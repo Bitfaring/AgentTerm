@@ -5,7 +5,7 @@
 #   DRY_RUN=1 scripts/announce-discord.sh 0.3.0-beta.3     # print what would be posted
 #
 # The message is the version's release notes (packaging/release-notes), with
-# links to the GitHub release and to TestFlight. The webhook's address is a
+# links to the GitHub release and to the App Store. The webhook's address is a
 # secret: whoever has it can post in the channel. The release workflow gets
 # it from the DISCORD_WEBHOOK_URL secret and skips this when it is not set.
 set -euo pipefail
@@ -34,7 +34,7 @@ print(json.dumps({
         "color": 0x5C8DF6,
         "fields": [
             {"name": "Mac", "value": f"[Download]({repo}/releases/tag/v{version}) · `brew upgrade --cask agentterm`", "inline": True},
-            {"name": "iPhone", "value": "[TestFlight](https://testflight.apple.com/join/Ny2JKHUp)", "inline": True},
+            {"name": "iPhone", "value": "[App Store](https://apps.apple.com/us/app/agentterm-ai-coding-anywhere/id6833452372)", "inline": True},
         ],
     }],
     # Nobody is pinged, whatever the notes contain.

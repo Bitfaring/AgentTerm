@@ -23,7 +23,7 @@ reaches them over [Tailscale](https://tailscale.com). The agents work in the
 open: the shells they run commands in and the pages they browse are tabs you
 can see, use and take over.
 
-> **Status: beta.** Use the same version of the Mac and iPhone apps; see [Compatibility](#compatibility).
+> Use the same version of the Mac and iPhone apps; see [Compatibility](#compatibility).
 
 ## Features
 
@@ -109,7 +109,7 @@ drag AgentTerm to Applications.
 
 Either way the app is signed and notarized. It is built for Apple silicon.
 
-**iPhone:** [join the beta on TestFlight](https://testflight.apple.com/join/Ny2JKHUp).
+**iPhone:** [AgentTerm on the App Store](https://apps.apple.com/us/app/agentterm-ai-coding-anywhere/id6833452372).
 
 Requirements: macOS 14 or later, iOS 17 or later, at least one agent CLI
 installed on the Mac, and [Tailscale](https://tailscale.com) on both
