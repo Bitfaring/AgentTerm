@@ -1534,7 +1534,7 @@ final class PhoneModel: ObservableObject {
 
     /// A link from outside the app: asked first.
     func askToPair(with url: URL) {
-        guard let info = PairingInfo(url: url) else { return pair(with: url) }
+        guard let info = PairingInfo(url: url) else { return pair(with: url, via: .link) }
         pairingAsked = info
     }
 
@@ -1542,18 +1542,26 @@ final class PhoneModel: ObservableObject {
     func pairAsked() {
         guard let info = pairingAsked else { return }
         pairingAsked = nil
-        pair(with: info)
+        pair(with: info, via: .link)
     }
 
-    func pair(with url: URL) {
+    /// A code scanned in the pairing screen, or a link from elsewhere.
+    func pair(with url: URL, via way: TelemetryEvent.PairingWay = .scan) {
         guard let info = PairingInfo(url: url) else {
+            Telemetry.shared.record(.pairingFailed(reason: .notACode))
             message = "That is not an AgentTerm pairing code. Show a new one on the Mac and try again."
             return
         }
-        pair(with: info)
+        pair(with: info, via: way)
     }
 
-    private func pair(with info: PairingInfo) {
+    /// Whether the pairing under way was already counted as failed, so that
+    /// the connection closing after the Mac's refusal is not counted again.
+    private var pairingFailureCounted = false
+
+    private func pair(with info: PairingInfo, via way: TelemetryEvent.PairingWay) {
+        Telemetry.shared.record(.pairingStarted(via: way))
+        pairingFailureCounted = false
         // Another Mac comes on screen once paired (#282).
         leaveLiveActivity()
         disconnect()
@@ -1566,10 +1574,11 @@ final class PhoneModel: ObservableObject {
 
     func pair(withText text: String) {
         guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            Telemetry.shared.record(.pairingFailed(reason: .notACode))
             message = "That is not an AgentTerm pairing code."
             return
         }
-        pair(with: url)
+        pair(with: url, via: .pasted)
     }
 
     /// Shows another paired Mac. The connection moves with it.
@@ -1843,6 +1852,8 @@ final class PhoneModel: ObservableObject {
                 // could not be reached at all.
                 isPairing = false
                 pendingPairing = nil
+                if !pairingFailureCounted { Telemetry.shared.record(.pairingFailed(reason: .unreachable)) }
+                pairingFailureCounted = false
                 if message == nil {
                     message = "Could not reach the Mac. Check that Tailscale is connected on this \(ThisDevice.name) and on the Mac, then try again."
                 }
@@ -2169,6 +2180,16 @@ final class PhoneModel: ObservableObject {
             tab = "sessions"
             entered = true
         case .error(let text, _):
+            if isPairing, !pairingFailureCounted {
+                pairingFailureCounted = true
+                let reason: TelemetryEvent.PairingFailure
+                switch text {
+                case "invalid pairing code": reason = .expired
+                case "malformed message": reason = .olderHost
+                default: reason = .refused
+                }
+                Telemetry.shared.record(.pairingFailed(reason: reason))
+            }
             if text == "invalid token", !isPairing {
                 // Of the Mac on screen, never of one being paired (#279):
                 // that one was not asked with a token of this iPhone's.

@@ -1,4 +1,5 @@
 import AgentTermProtocol
+import AgentTermTelemetry
 import SwiftUI
 import VisionKit
 
@@ -10,6 +11,8 @@ struct PairView: View {
     @State private var scanning = false
     @State private var enteringLink = false
     @State private var link = ""
+    @State private var copied = false
+    @Environment(\.openURL) private var openURL
 
     private var canScan: Bool { DataScannerViewController.isSupported }
 
@@ -48,20 +51,56 @@ struct PairView: View {
                 .padding(.bottom, 22)
             Text(addingAnother ? "Pair another Mac" : "Pair with your Mac")
                 .font(.system(size: 28, weight: .bold))
-            Text("Run your coding agents on the Mac.\nSteer them from here.")
+            Text("AgentTerm on this \(ThisDevice.name) steers the coding agents that run in AgentTerm on your Mac.")
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
 
-            VStack(alignment: .leading, spacing: 16) {
-                Step(number: 1, text: "Connect this \(ThisDevice.name) and your Mac to Tailscale.")
-                Step(number: 2, text: addingAnother ? "Open AgentTerm on that Mac and choose Pair Device." : "Open AgentTerm on the Mac and choose Pair Device.")
-                Step(number: 3, text: "Scan the code it shows.")
+            Label("You need a Mac with macOS 14 or later, and Tailscale on both devices.", systemImage: "info.circle")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Palette.raised))
+                .padding(.top, 20)
+                .accessibilityIdentifier("pair-needs")
+
+            VStack(alignment: .leading, spacing: 22) {
+                Step(number: 1, text: addingAnother ? "Install AgentTerm on that Mac." : "Install AgentTerm on the Mac.") {
+                    HStack(spacing: 10) {
+                        ShareLink(item: ProjectLinks.page, subject: Text("AgentTerm for Mac"), message: Text("Install AgentTerm on this Mac: \(ProjectLinks.page.absoluteString)")) {
+                            Label("Send Link", systemImage: "square.and.arrow.up")
+                        }
+                        .simultaneousGesture(TapGesture().onEnded { Telemetry.shared.record(.macLinkShared) })
+                        .accessibilityIdentifier("send-mac-link")
+                        Button {
+                            UIPasteboard.general.url = ProjectLinks.page
+                            Telemetry.shared.record(.macLinkShared)
+                            copied = true
+                        } label: {
+                            Label(copied ? "Copied" : "Copy Link", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        }
+                        .accessibilityIdentifier("copy-mac-link")
+                    }
+                }
+                Step(number: 2, text: "Install Tailscale on this \(ThisDevice.name) and on the Mac, and sign in to the same account on both.") {
+                    Button {
+                        Telemetry.shared.record(.tailscaleOpened)
+                        openURL(ProjectLinks.tailscaleAppStore)
+                    } label: {
+                        Label("Get Tailscale", systemImage: "arrow.up.forward.app")
+                    }
+                    .accessibilityIdentifier("get-tailscale")
+                }
+                Step(number: 3, text: "In AgentTerm on the Mac, choose Pair Device, then scan the code it shows.")
             }
-            .padding(.top, 34)
-            .padding(.bottom, 40)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .padding(.top, 28)
+            .padding(.bottom, 36)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if let message = model.message {
@@ -104,9 +143,11 @@ struct PairView: View {
     }
 }
 
-private struct Step: View {
+/// One numbered step of pairing, with what helps do it below its words.
+private struct Step<Actions: View>: View {
     let number: Int
     let text: String
+    @ViewBuilder var actions: Actions
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
@@ -114,10 +155,19 @@ private struct Step: View {
                 .font(.system(size: 13, weight: .bold, design: .rounded))
                 .frame(width: 24, height: 24)
                 .background(Circle().fill(Palette.raised))
-            Text(text)
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(text)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                actions
+            }
         }
+    }
+}
+
+extension Step where Actions == EmptyView {
+    init(number: Int, text: String) {
+        self.init(number: number, text: text) { EmptyView() }
     }
 }
 

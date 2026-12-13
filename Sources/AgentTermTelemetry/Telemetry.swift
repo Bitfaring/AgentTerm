@@ -11,10 +11,42 @@ public enum TelemetryEvent: Equatable, Sendable {
     case sessionStart(agent: Agent)
     /// A phone was paired with a Mac.
     case devicePaired
+    /// A phone began pairing with a Mac, and how the code reached it.
+    case pairingStarted(via: PairingWay)
+    /// A pairing did not work out, and why, in one of a fixed set of words.
+    case pairingFailed(reason: PairingFailure)
+    /// The phone's pairing screen handed on the link to AgentTerm for Mac.
+    case macLinkShared
+    /// The phone's pairing screen opened Tailscale in the App Store.
+    case tailscaleOpened
     /// A conversation was handed to another agent.
     case handoff(from: Agent, to: Agent, otherFolder: Bool)
     /// The host and the app were of different versions.
     case versionMismatch(hostIsOlder: Bool)
+
+    /// How a pairing code reached the phone.
+    public enum PairingWay: String, Sendable, CaseIterable {
+        /// Scanned in the app's own pairing screen.
+        case scan
+        /// Pasted into the app's own pairing screen.
+        case pasted
+        /// A link opened from outside the app.
+        case link
+    }
+
+    /// Why a pairing did not work out.
+    public enum PairingFailure: String, Sendable, CaseIterable {
+        /// What was scanned or pasted is not an AgentTerm pairing code.
+        case notACode = "not_a_code"
+        /// The Mac refused the code: it ran out or was used already.
+        case expired
+        /// The Mac could not be reached.
+        case unreachable
+        /// The Mac's AgentTerm is from an older release.
+        case olderHost = "older_host"
+        /// The Mac answered with another error.
+        case refused
+    }
 
     public enum Agent: String, Sendable, CaseIterable {
         case claude, codex, agy, copilot, shell
@@ -30,6 +62,10 @@ public enum TelemetryEvent: Equatable, Sendable {
         case .appOpen: return "app_open"
         case .sessionStart: return "session_start"
         case .devicePaired: return "device_paired"
+        case .pairingStarted: return "pairing_started"
+        case .pairingFailed: return "pairing_failed"
+        case .macLinkShared: return "mac_link_shared"
+        case .tailscaleOpened: return "tailscale_opened"
         case .handoff: return "handoff"
         case .versionMismatch: return "version_mismatch"
         }
@@ -37,7 +73,9 @@ public enum TelemetryEvent: Equatable, Sendable {
 
     public var parameters: [String: String] {
         switch self {
-        case .appOpen, .devicePaired: return [:]
+        case .appOpen, .devicePaired, .macLinkShared, .tailscaleOpened: return [:]
+        case .pairingStarted(let way): return ["via": way.rawValue]
+        case .pairingFailed(let reason): return ["reason": reason.rawValue]
         case .sessionStart(let agent): return ["agent": agent.rawValue]
         case .handoff(let from, let to, let otherFolder):
             return ["from": from.rawValue, "to": to.rawValue, "other_folder": otherFolder ? "yes" : "no"]

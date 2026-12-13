@@ -142,15 +142,30 @@ final class TelemetryTests: XCTestCase {
         XCTAssertEqual(TelemetryEvent.Agent(id: "codex"), .codex)
         XCTAssertEqual(TelemetryEvent.Agent(id: nil), .shell)
         XCTAssertEqual(TelemetryEvent.Agent(id: "/Users/me/secret-project/run.sh"), .shell, "an unknown command says nothing about itself")
-        let all: [TelemetryEvent] = [
-            .appOpen, .devicePaired, .sessionStart(agent: .agy), .versionMismatch(hostIsOlder: true),
-            .handoff(from: .claude, to: .copilot, otherFolder: true),
-        ]
-        let allowed = Set(TelemetryEvent.Agent.allCases.map(\.rawValue) + ["yes", "no", "older", "newer"])
+        let all: [TelemetryEvent] =
+            [
+                .appOpen, .devicePaired, .sessionStart(agent: .agy), .versionMismatch(hostIsOlder: true),
+                .handoff(from: .claude, to: .copilot, otherFolder: true), .macLinkShared, .tailscaleOpened,
+            ] + TelemetryEvent.PairingWay.allCases.map(TelemetryEvent.pairingStarted) + TelemetryEvent.PairingFailure.allCases.map(TelemetryEvent.pairingFailed)
+        let allowed = Set(
+            TelemetryEvent.Agent.allCases.map(\.rawValue) + TelemetryEvent.PairingWay.allCases.map(\.rawValue)
+                + TelemetryEvent.PairingFailure.allCases.map(\.rawValue) + ["yes", "no", "older", "newer"]
+        )
         for event in all {
             XCTAssertTrue(event.name.allSatisfy { $0.isLowercase || $0 == "_" }, event.name)
             for value in event.parameters.values { XCTAssertTrue(allowed.contains(value), "\(event.name): \(value)") }
         }
         XCTAssertEqual(TelemetryEvent.handoff(from: .claude, to: .codex, otherFolder: false).parameters, ["from": "claude", "to": "codex", "other_folder": "no"])
+    }
+
+    /// TEL-6: the steps of pairing a phone are counted, each with only a
+    /// fixed word for how the code came or why it did not work out.
+    func testPairingIsCountedWithFixedWords() {
+        XCTAssertEqual(TelemetryEvent.pairingStarted(via: .scan).name, "pairing_started")
+        XCTAssertEqual(TelemetryEvent.pairingStarted(via: .link).parameters, ["via": "link"])
+        XCTAssertEqual(TelemetryEvent.pairingFailed(reason: .notACode).parameters, ["reason": "not_a_code"])
+        XCTAssertEqual(TelemetryEvent.pairingFailed(reason: .olderHost).name, "pairing_failed")
+        XCTAssertEqual(TelemetryEvent.macLinkShared.name, "mac_link_shared")
+        XCTAssertEqual(TelemetryEvent.tailscaleOpened.parameters, [:])
     }
 }

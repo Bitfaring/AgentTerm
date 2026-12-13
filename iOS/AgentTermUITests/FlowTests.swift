@@ -418,7 +418,16 @@ final class FlowTests: XCTestCase {
         // simulator has no camera to scan with.
         let enterLink = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Enter a pairing link'")).firstMatch
         XCTAssertTrue(enterLink.waitForExistence(timeout: 10))
+        // PAIR-13: the first screen says what is needed, and helps get it:
+        // the Mac app's link to send or copy, and Tailscale.
+        XCTAssertTrue(app.descendants(matching: .any)["pair-needs"].firstMatch.exists, "the pair screen does not say a Mac and Tailscale are needed")
+        XCTAssertTrue(app.descendants(matching: .any)["send-mac-link"].firstMatch.exists, "no way to send the Mac app's link")
+        XCTAssertTrue(app.buttons["get-tailscale"].exists, "no way to get Tailscale")
+        let copy = app.buttons["copy-mac-link"]
+        XCTAssertTrue(copy.exists, "no way to copy the Mac app's link")
         capture("1-pair")
+        copy.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Copied'")).firstMatch.waitForExistence(timeout: 5), "copying the link says nothing")
         app.openPairingLink(try XCTUnwrap(URL(string: link)))
         allowNotifications()
 
