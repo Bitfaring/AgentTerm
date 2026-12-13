@@ -90,6 +90,37 @@ choose_test_simulator() {
     fi
 }
 
+# Two test runs on one simulator undo each other (#342): each uninstalls the
+# app, resets the keychain and launches the app again, so the other's app is
+# killed at whatever step it was ("Test crashed with signal kill"). A run
+# holds the simulator for as long as it lasts, and a second one is refused,
+# naming the first. A hold left by a run that is gone is taken over.
+#
+#   hold_simulator              after choosing one; adds to SIM_LOCKS
+#   release_simulator           in the script's cleanup: lets go of all
+hold_simulator() {
+    local lock="${TMPDIR:-/tmp}/agentterm-simulator-$SIM_UDID.lock" holder
+    if ! mkdir "$lock" 2>/dev/null; then
+        holder="$(cat "$lock/pid" 2>/dev/null || true)"
+        if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+            echo "$(basename "$0"): $SIM_NAME ($SIM_UDID) is in use by another test run, pid $holder: $(ps -o command= -p "$holder" 2>/dev/null | cut -c1-160). Wait for it to end, or stop it, then run this again." >&2
+            exit 1
+        fi
+        rm -rf "$lock"
+        mkdir "$lock" 2>/dev/null || { echo "$(basename "$0"): $SIM_NAME ($SIM_UDID) was just taken by another test run. Run this again once it has ended." >&2; exit 1; }
+    fi
+    echo "$$" > "$lock/pid"
+    SIM_LOCKS="${SIM_LOCKS:-} $lock"
+}
+
+release_simulator() {
+    local lock
+    for lock in ${SIM_LOCKS:-}; do
+        if [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$$" ]; then rm -rf "$lock"; fi
+    done
+    return 0
+}
+
 # Shows the software keyboard in a simulator, as on a device with no
 # keyboard attached. Once a Mac's keyboard has been typed on in an iPad's
 # simulator, iPadOS remembers it and shrinks its own keyboard to a small
