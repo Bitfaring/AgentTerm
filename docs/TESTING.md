@@ -677,6 +677,7 @@ new, `new.txt` new. "A second device" is another client on the same host.
 | PAIR-10 (#279) | A pairing link opened from elsewhere (a web page, another app, the tests' `open`) | Opened | Asked first, naming the Mac, its host and port (`PairingWords`); paired only on Pair, nothing on Cancel. A code scanned in the app's own Pair screen is not asked about. Before the fix any link paired at once and dropped the connection to the Mac on screen. Every iPhone UI test that pairs says Pair | P |
 | PAIR-11 (#308) | A paired device listed in the Mac's pairing window | Remove… pressed; Cancel; then Remove… and Remove | The question (`DeleteWords.deviceTitle`) comes first; Cancel keeps the device; Remove takes it away. Before the fix one click removed it. `MoreWindowTests.testRemovingADeviceAsksFirst` | M |
 | PAIR-12 (#279) | The iPhone on a paired Mac | A pairing link to it whose code the host refuses is opened, and Pair answered | Said in the host's words; nothing is paired or kept of it; the Mac that was paired is still connected and opens. `BADLINK=only scripts/test-ios.sh "iPhone Air"` | P |
+| PAIR-13 | The iPhone with no Mac paired | Its pairing screen; Copy Link | It says a Mac with macOS 14 or later and Tailscale on both are needed, and offers to send or copy the Mac app's link and to get Tailscale; Copy Link says it was copied. `FlowTests.testPairStartSessionAndType` | P |
 | SET-6 (#155) | The iPhone connected to a host with stand-in agents | Settings: Hooks & MCP, Install Claude Code; Shell; Agents; Browser | Install offered and run, then Remove; the shell's program, the agent's words and a new profile there | P |
 
 ### Another Mac
@@ -1154,6 +1155,7 @@ and the test talks to the real `agenttermd mcp` with it.
 | TEL-3 | The Mac app, told to show the question though it has no service (`AGENTTERM_REPORTING_PREVIEW`), the onboarding turned off for the tests | Opened; its Reports step; usage statistics turned off; Next; Skip; Settings > Privacy; opened again | The onboarding all the same, its Reports step with both switches on; answered; crash reports on and usage statistics off; the onboarding not shown again | M |
 | TEL-4 | A released build of each app, never opened before | Opened | The screen, in the same words on both; on the iPhone it cannot be swiped away | hand |
 | TEL-5 (#212) | A build with no reporting service, both switches kept on; a build with one | Settings > Privacy, on both apps | With no service both show off, dimmed, with `TelemetryPreferences.Wording.unavailable` beside them, and what they keep stays; with one, nothing stops them. Before the fix they showed what they kept, under words that said nothing was sent "whatever these switches say". `TelemetryTests` (what stops them), `DependentSwitchTests` (what is shown) | H |
+| TEL-6 | Pairing a phone | Begun, by each way; failed, for each reason; the link shared; Tailscale opened | Each counted under its name, with only a fixed word for the way or the reason. `TelemetryTests.testPairingIsCountedWithFixedWords` | H |
 
 ## What the tests found
 

@@ -1446,7 +1446,9 @@ panel.
 
 A released build of either app can send two things to its developer
 through Google's Firebase: crash reports, and usage statistics, counts of
-which features are used. Never what a terminal shows, prompts, file names
+which features are used, and how far pairing a phone got (begun, by scan,
+pasted link or outside link; failed, with one of a fixed set of reasons; the
+Mac app's link shared; Tailscale opened). Never what a terminal shows, prompts, file names
 or folders. At its first launch such a build asks it (#48), never in an
 alert that could be taken for one of the system's, and never as a second
 sheet over another (the owner's decision, 2026-11-21): on the Mac it is
@@ -1729,6 +1731,13 @@ edits here is not merged; saving overwrites it.
   the code by itself once Tailscale is ready.
 - Next to the code, the screen says that the iPhone needs Tailscale too, signed
   in to the same account.
+- The iPhone's pairing screen, the one it opens on while no Mac is paired,
+  says first what is needed: a Mac with macOS 14 or later, and Tailscale on
+  both devices. Then three steps, each with what helps do it: install
+  AgentTerm on the Mac (the project page's link, sent through the share sheet
+  or copied, so it can be opened on the Mac); install Tailscale on both and
+  sign in to the same account (Tailscale in the App Store, which offers to
+  open it when installed); choose Pair Device on the Mac and scan the code.
 
 ### iPhone app
 

@@ -104,4 +104,7 @@ public enum ProjectLinks {
     public static let page = URL(string: "https://bitfaring.com/products/agentterm/")!
     /// The source code.
     public static let source = URL(string: "https://github.com/Bitfaring/AgentTerm")!
+    /// Tailscale in the App Store, which offers to open it when it is
+    /// installed already.
+    public static let tailscaleAppStore = URL(string: "https://apps.apple.com/app/tailscale/id1470499037")!
 }

@@ -71,6 +71,7 @@ Use the Mac app and the iPhone app from the same row, and restart the host when 
 
 | Mac app | iPhone app | Protocol |
 |---|---|---|
+| 0.15.2 | 0.15.2 | 45 |
 | 0.15.1 | 0.15.1 | 45 |
 | 0.15.0 | 0.15.0 | 40 |
 | 0.14.x | 0.14.x | 39 |
