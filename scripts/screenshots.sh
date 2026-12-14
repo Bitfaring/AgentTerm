@@ -76,11 +76,13 @@ fi
 if [ -n "$DO_IPHONE" ]; then
     choose_simulator "${1:-iPhone Air}" "iPhone Air"
     DEVICE="$SIM_UDID"
+    hold_simulator
     echo "The iPhone's pictures are taken on $SIM_NAME ($SIM_UDID)."
 fi
 if [ -n "$DO_IPAD" ]; then
     choose_simulator "${IPAD:-iPad Pro 13-inch (M5)}" "iPad Pro 13-inch (M5)"
     IPAD_DEVICE="$SIM_UDID"
+    hold_simulator
     echo "The iPad's pictures are taken on $SIM_NAME ($SIM_UDID)."
 fi
 
@@ -187,7 +189,7 @@ for agent in claude codex agy copilot; do cp scripts/demo-agent.py "$AGENTS/$age
 # own, since dist may hold a copy that is running.
 IDENTIFIER="$IDENTIFIER" OUT="$ROOT/app" CONFIG=debug CHANNEL=dev ./scripts/bundle-mac.sh > "$LOG" 2>&1 || { tail -20 "$LOG" >&2; echo "screenshots.sh: the app did not build" >&2; exit 1; }
 APP="$ROOT/app/AgentTerm Dev.app/Contents/MacOS"
-swift build --build-tests > "$LOG" 2>&1 || { grep -E "error:" "$LOG" | cut -c1-300 >&2; echo "screenshots.sh: the tests did not build" >&2; exit 1; }
+swift build --build-tests > "$LOG" 2>&1 || { grep -E "error:" "$LOG" | cut -c1-300 >&2 || tail -5 "$LOG" >&2; echo "screenshots.sh: the tests did not build" >&2; exit 1; }
 
 HOME="$FAKE_HOME" ZDOTDIR="$FAKE_HOME" CFFIXED_USER_HOME="$FAKE_HOME" AGENTTERM_STATE_DIR="$STATE" AGENTTERM_DEMO_TOOL="$APP/agenttermd" "$APP/agenttermd" --port "$PORT" --local-only --no-account-usage --home "$FAKE_HOME" --agents "$AGENTS" > "$STATE/daemon.log" 2>&1 &
 DAEMON=$!
@@ -196,6 +198,7 @@ WEB=$!
 MAC=""
 cleanup() {
     local status=$?
+    if declare -F release_simulator >/dev/null; then release_simulator; fi
     # The app first, and gone before its host is stopped: an app that
     # loses its host starts the one in its bundle (#221).
     stop_then_remove "$MAC"
@@ -229,7 +232,7 @@ part() {
         fi
         echo "  done: $name"
     else
-        grep -E "error:|Test Case .* failed|XCTAssert|TEST FAILED" "$LOG" | cut -c1-900 >&2
+        grep -E "error:|Test Case .* failed|XCTAssert|crashed with signal|encountered an error|TEST FAILED" "$LOG" | cut -c1-900 >&2 || tail -5 "$LOG" >&2
         echo "screenshots.sh: failed in: $name. Full log in $LOG" >&2
         exit 1
     fi
@@ -240,7 +243,7 @@ build() {
     local name="$1"
     shift
     if ! "$@" > "$LOG" 2>&1; then
-        grep -E "error:|BUILD FAILED" "$LOG" | cut -c1-900 >&2
+        grep -E "error:|BUILD FAILED" "$LOG" | cut -c1-900 >&2 || tail -5 "$LOG" >&2
         echo "screenshots.sh: failed in: $name. Full log in $LOG" >&2
         exit 1
     fi

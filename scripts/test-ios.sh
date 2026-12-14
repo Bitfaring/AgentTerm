@@ -25,6 +25,7 @@ if [ "${1:-}" = "--list" ] || [ "${1:-}" = "-l" ]; then print_simulators; exit 0
 # The fallback is not the simulator run-ios.sh falls back to: this test
 # resets the simulator's keychain, which unpairs the app you are trying out.
 choose_test_simulator "${1:-}"
+hold_simulator
 # NARROW=only is for an iPad: on an iPhone the test returns at once, having
 # checked nothing, which would be said to pass (#319).
 if [ "${NARROW:-}" = only ] && [[ "$SIM_NAME" != iPad* ]]; then
@@ -141,6 +142,7 @@ TAKEOVER_PID=""
 UNANSWERED_WATCH=""
 cleanup() {
     local status=$?
+    release_simulator
     stop_then_remove "$DAEMON $SECOND_DAEMON $GONE_WATCH $TAKEOVER_PID $UNANSWERED_WATCH"
     # Whatever else is on the hosts' ports or runs from their folders (#221).
     stop_what_is_left "$PORT $SECOND_PORT" "$STATE" "$SECOND_STATE"
@@ -164,7 +166,7 @@ XCODEBUILD=(xcodebuild -project iOS/AgentTerm.xcodeproj -scheme AgentTerm
 # Build first: a pairing link only lives five minutes, and a clean build can
 # take longer than that.
 if ! "${XCODEBUILD[@]}" build-for-testing > "$LOG" 2>&1; then
-    grep -E "error:|BUILD FAILED" "$LOG" | cut -c1-300 >&2
+    grep -E "error:|BUILD FAILED" "$LOG" | cut -c1-300 >&2 || tail -5 "$LOG" >&2
     echo "test-ios.sh: build failed, full log in $LOG" >&2
     exit 1
 fi
@@ -352,7 +354,7 @@ if "${XCODEBUILD[@]}" test-without-building > "$LOG" 2>&1; then
     echo "iOS UI test passed."
     rm -f "$LOG"
 else
-    grep -E "error:|Test Case .* failed|XCTAssert|BUILD FAILED|TEST FAILED" "$LOG" | cut -c1-300 >&2
+    grep -E "error:|Test Case .* failed|XCTAssert|crashed with signal|encountered an error|BUILD FAILED|TEST FAILED" "$LOG" | cut -c1-300 >&2 || tail -5 "$LOG" >&2
     echo "test-ios.sh: failed, full log in $LOG" >&2
     exit 1
 fi

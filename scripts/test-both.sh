@@ -26,6 +26,7 @@ source scripts/lib-cleanup.sh
 source scripts/lib-test-log.sh
 # It resets the simulator's keychain: never the booted one by default (#311).
 choose_test_simulator "${1:-}"
+hold_simulator
 DEVICE="$SIM_UDID"
 echo "Testing on this Mac and on $SIM_NAME ($SIM_UDID)."
 PORT=7795
@@ -80,6 +81,7 @@ MAC=""
 PROXY=""
 cleanup() {
     local status=$?
+    release_simulator
     # The app first, and gone before its host is stopped: an app that
     # loses its host starts the one in its bundle (#221).
     stop_then_remove "$MAC"
@@ -101,7 +103,7 @@ XCODEBUILD=(xcodebuild -project iOS/AgentTerm.xcodeproj -scheme AgentTerm
     -destination "platform=iOS Simulator,id=$DEVICE"
     -derivedDataPath .build/ios -skipPackagePluginValidation)
 if ! "${XCODEBUILD[@]}" build-for-testing > "$LOG" 2>&1; then
-    grep -E "error:|BUILD FAILED" "$LOG" | cut -c1-300 >&2
+    grep -E "error:|BUILD FAILED" "$LOG" | cut -c1-300 >&2 || tail -5 "$LOG" >&2
     echo "test-both.sh: build failed, full log in $LOG" >&2
     exit 1
 fi
@@ -130,7 +132,7 @@ part() {
         fi
         echo "  passed: $name"
     else
-        grep -E "error:|Test Case .* failed|XCTAssert|TEST FAILED" "$LOG" | cut -c1-700 >&2
+        grep -E "error:|Test Case .* failed|XCTAssert|crashed with signal|encountered an error|TEST FAILED" "$LOG" | cut -c1-700 >&2 || tail -5 "$LOG" >&2
         echo "test-both.sh: failed in: $name. Full log in $LOG" >&2
         exit 1
     fi

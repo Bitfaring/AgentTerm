@@ -119,6 +119,19 @@ touch on an entry of the terminal's menu was lost too, now and then, and
 the menu stayed open: the test puts the keyboard down before that menu
 there. Why either touch is lost is #83's, still open.
 
+**One test run at a time on a simulator** (#342). `test-ios.sh`,
+`test-both.sh` and `screenshots.sh` each uninstall the app, reset the
+simulator's keychain and launch the app again. Two of them on one simulator,
+started from two sessions at once, killed each other's app at whatever step
+it was ("Test crashed with signal kill"), a different one each run, and on
+`main` too. Each now holds the simulator it uses for as long as it runs
+(`hold_simulator`, `scripts/lib-simulator.sh`, a folder under `$TMPDIR` with
+its pid): a second run is refused at once, naming the first, and a hold left
+by a run that is gone is taken over. A run that fails says where its full log
+is, also when nothing in the log matches what is looked for: before, with
+`pipefail`, that `grep` ended the script first. Alone on the simulator the
+iPhone test passed (2026-12-14).
+
 **The scripts ask for their ports first, and stop what a test's app
 started** (#221). A Mac app that loses its host starts the one in its own
 bundle, in a session of its own, so it is nobody's child. `test-both.sh`
