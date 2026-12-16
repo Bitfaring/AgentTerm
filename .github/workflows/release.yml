@@ -5,8 +5,8 @@ name: Release
 #   - the iPhone app, uploaded to TestFlight.
 # Both jobs run the fastlane lanes of fastlane/Fastfile. See docs/RELEASE.md.
 #
-# Secrets (Settings → Secrets and variables → Actions). They are set from the private dotfiles
-# repo with its scripts/sync-agentterm.sh, never typed in by hand:
+# Secrets (Settings → Secrets and variables → Actions). They are set from the private
+# workspace repo with its scripts/ci-secrets/agentterm.sh, never typed in by hand:
 #   APPLE_TEAM_ID                 the developer team
 #   ASC_KEY_ID, ASC_ISSUER_ID     App Store Connect API key
 #   ASC_KEY_P8                    the key file's text

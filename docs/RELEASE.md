@@ -152,7 +152,7 @@ the same bundle identifier. Their config files are in the dotfiles repo, at
 
 - `scripts/release.sh` hands them to the lanes as `FIREBASE_CONFIG_MAC` and
   `FIREBASE_CONFIG_IOS`; the workflow gets them from secrets of the same
-  names (`scripts/sync-agentterm.sh` in dotfiles sets them).
+  names (`scripts/ci-secrets/agentterm.sh` in the private workspace repo sets them).
 - `bundle-mac.sh` copies the Mac's into a release bundle; the iPhone lane
   copies the other into the project for the build.
 - Without a file the app is built with no service and reports nothing. That
@@ -217,8 +217,8 @@ Its secrets are set from the dotfiles repo, which shows what it would set
 before setting anything:
 
 ```sh
-scripts/sync-agentterm.sh            # in the dotfiles repo: dry run
-scripts/sync-agentterm.sh --apply
+scripts/ci-secrets/agentterm.sh   # in ~/Project (workspace repo): dry run
+scripts/ci-secrets/agentterm.sh --apply
 ```
 
 `.github/workflows/ci.yml` builds the package and runs its tests on every
