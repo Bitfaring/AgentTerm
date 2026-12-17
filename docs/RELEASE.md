@@ -217,7 +217,7 @@ Its secrets are set from the dotfiles repo, which shows what it would set
 before setting anything:
 
 ```sh
-scripts/ci-secrets/agentterm.sh   # in ~/Project (workspace repo): dry run
+scripts/ci-secrets/agentterm.sh   # in ~/Project/workspace (workspace repo): dry run
 scripts/ci-secrets/agentterm.sh --apply
 ```
 

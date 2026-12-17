@@ -11,7 +11,7 @@
 # Anything after the lane goes to fastlane, e.g. `ios build create:true`
 # to let match make the provisioning profile the first time.
 #
-#   DOTFILES   the dotfiles repo (default: ../../dotfiles, i.e. ~/Project/dotfiles)
+#   DOTFILES   the dotfiles repo (default: ../../dotfiles, i.e. ~/Project/workspace/dotfiles)
 #   VERSION    version to build (default: the one in the VERSION file)
 set -euo pipefail
 
