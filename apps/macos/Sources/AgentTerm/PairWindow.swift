@@ -191,8 +191,12 @@ final class ComputersPopover: NSViewController, NSPopoverDelegate {
     var newLocalTab: (() -> Void)?
 
     private static let width: CGFloat = 420
+    /// Past this the list scrolls, so many tabs do not stretch the popover down the screen.
+    private static let maxListHeight: CGFloat = 360
     private let popover = NSPopover()
     private let list = NSStackView()
+    private let listScroll = NSScrollView()
+    private lazy var listHeight = listScroll.heightAnchor.constraint(equalToConstant: 0)
     private var observer: NSObjectProtocol?
 
     private init() {
@@ -220,14 +224,31 @@ final class ComputersPopover: NSViewController, NSPopoverDelegate {
             title: String(localized: "Pair with Another Computer…"), target: self, action: #selector(pairClicked))
         pair.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
         pair.imagePosition = .imageLeading
-        let stack = NSStackView(views: [title, detail, list, pair])
+        let document = FlippedView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        list.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(list)
+        listScroll.documentView = document
+        listScroll.drawsBackground = false
+        listScroll.hasVerticalScroller = true
+        listScroll.autohidesScrollers = true
+        NSLayoutConstraint.activate([
+            list.topAnchor.constraint(equalTo: document.topAnchor),
+            list.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            list.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            list.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+            document.widthAnchor.constraint(equalTo: listScroll.contentView.widthAnchor),
+            listHeight,
+        ])
+        let stack = EscapableStackView(views: [title, detail, listScroll, pair])
+        stack.onEscape = { [weak self] in self?.popover.close() }
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
         stack.setCustomSpacing(12, after: detail)
-        stack.setCustomSpacing(12, after: list)
+        stack.setCustomSpacing(12, after: listScroll)
         stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
-        for view in [detail, list] {
+        for view in [detail, listScroll] {
             view.widthAnchor.constraint(equalToConstant: Self.width - 28).isActive = true
         }
         stack.widthAnchor.constraint(equalToConstant: Self.width).isActive = true
@@ -245,6 +266,9 @@ final class ComputersPopover: NSViewController, NSPopoverDelegate {
             forName: RemoteConnection.didChange, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.reload() } }
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+        // Keys go to the popover while it is open, so Esc closes it instead of reaching the terminal.
+        view.window?.makeKey()
+        view.window?.makeFirstResponder(view)
     }
 
     func popoverDidClose(_ notification: Notification) {
@@ -305,6 +329,8 @@ final class ComputersPopover: NSViewController, NSPopoverDelegate {
         }
         list.setViews(rows, in: .top)
         for row in rows { row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true }
+        list.layoutSubtreeIfNeeded()
+        listHeight.constant = min(list.fittingSize.height, Self.maxListHeight)
         view.layoutSubtreeIfNeeded()
         // The width is fixed; long titles are cut short instead of pushing buttons past the edge.
         popover.contentSize = NSSize(width: Self.width, height: view.fittingSize.height)
@@ -570,4 +596,16 @@ private final class PillButton: NSButton {
     private func updateFill() {
         layer?.backgroundColor = color.withAlphaComponent(isHovered ? 1 : 0.88).cgColor
     }
+}
+
+/// A document view that lays out from the top, as a scrolled list should.
+private final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// The popover's content: takes the keys while the popover is open and closes it on Esc.
+private final class EscapableStackView: NSStackView {
+    var onEscape: (() -> Void)?
+    override var acceptsFirstResponder: Bool { true }
+    override func cancelOperation(_ sender: Any?) { onEscape?() }
 }
