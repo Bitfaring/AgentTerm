@@ -30,7 +30,14 @@ pub fn is_installed() -> bool {
 /// The IPv4 addresses Tailscale says are this machine's (`tailscale ip -4`); None when it could
 /// not be asked.
 fn own_addresses() -> Option<Vec<Ipv4Addr>> {
-    let output = Command::new(cli()?).args(["ip", "-4"]).output().ok()?;
+    // The Mac app's program is the command line tool only when told so or run from a terminal;
+    // under launchd, with neither, it tries to start a second copy of the app instead.
+    let output = Command::new(cli()?)
+        .args(["ip", "-4"])
+        .env("TAILSCALE_BE_CLI", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
     if !output.status.success() {
         return None;
     }

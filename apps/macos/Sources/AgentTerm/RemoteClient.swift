@@ -11,7 +11,8 @@ struct PairedComputer: Codable, Equatable {
     var address: String
 }
 
-/// The connection to one computer, and the tabs it has.
+/// The connection to one computer, and the tabs it has: another computer over Tailscale, or this
+/// Mac's own service through its local socket (`isLocal`).
 @MainActor
 final class RemoteConnection {
     static let didChange = Notification.Name("AgentTerm.remoteConnectionDidChange")
@@ -41,20 +42,34 @@ final class RemoteConnection {
         let reason: String
     }
 
-    private init?(address: String, token: String?, code: String?, computer: PairedComputer?) {
+    private init?(
+        address: String, token: String?, code: String?, computer: PairedComputer?, localSocket: String? = nil
+    ) {
         pendingAddress = address
         self.computer = computer
+        isLocal = localSocket != nil
         let name = Host.current().localizedName ?? "Mac"
         // The callbacks carry this number, not a pointer: a late callback finds nothing.
         number = ConnectionBox.shared.nextNumber()
         let callbacks = AtClientCallbacks(
             userdata: UnsafeMutableRawPointer(bitPattern: number), on_event: onClientEvent, on_paired: onClientPaired)
-        guard let client = at_client_connect(address, token, code, name, callbacks) else { return nil }
-        self.client = client
+        let made =
+            if let localSocket { at_client_connect_local(localSocket, name, callbacks) } else {
+                at_client_connect(address, token, code, name, callbacks)
+            }
+        guard let made else { return nil }
+        client = made
         ConnectionBox.shared.connections[number] = self
     }
 
     private let number: UInt
+    /// This Mac's service, not another computer.
+    let isLocal: Bool
+
+    /// Connects to this Mac's service through its socket at `socketPath`.
+    static func local(socketPath: String) -> RemoteConnection? {
+        RemoteConnection(address: "", token: nil, code: nil, computer: nil, localSocket: socketPath)
+    }
 
     /// Connects to a computer paired before.
     static func open(_ computer: PairedComputer) -> RemoteConnection? {
@@ -76,6 +91,75 @@ final class RemoteConnection {
     }
 
     var isClosed: Bool { client == nil }
+
+    // MARK: - The service (local only)
+
+    struct Service {
+        enum Remote { case off, on, failed }
+        var remote = Remote.off
+        var address = ""
+        var words = ""
+        var clients = 0
+        var pairingCode = ""
+        var pairingExpires: Date?
+    }
+
+    struct Device {
+        let id: String
+        let name: String
+        let kind: String
+        let lastSeen: Date?
+    }
+
+    var service: Service {
+        guard let client else { return Service() }
+        var state = AtService()
+        at_client_service(client, &state)
+        let code = takeClientString(state.pairing_code)
+        return Service(
+            remote: state.remote == AT_REMOTE_ON ? .on : state.remote == AT_REMOTE_FAILED ? .failed : .off,
+            address: takeClientString(state.address), words: takeClientString(state.words),
+            clients: Int(state.clients), pairingCode: code,
+            pairingExpires: code.isEmpty ? nil : Date().addingTimeInterval(TimeInterval(state.pairing_left)))
+    }
+
+    var devices: [Device] {
+        guard let client else { return [] }
+        var list: [Device] = []
+        var index = 0
+        var device = AtDevice()
+        while at_client_device(client, index, &device) {
+            list.append(
+                Device(
+                    id: takeClientString(device.id), name: takeClientString(device.name),
+                    kind: takeClientString(device.kind),
+                    lastSeen: device.last_seen == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(device.last_seen)))
+            )
+            index += 1
+        }
+        return list
+    }
+
+    var hostID: String {
+        guard let client else { return "" }
+        return takeClientString(at_client_host_id(client))
+    }
+
+    func setRemote(_ on: Bool) {
+        if let client { at_client_set_remote(client, on) }
+    }
+
+    func startPairing() {
+        if let client { at_client_start_pairing(client) }
+    }
+
+    func stopPairing() {
+        if let client { at_client_stop_pairing(client) }
+    }
+
+    func removeDevice(_ id: String) {
+        if let client { at_client_remove_device(client, id) }
+    }
 
     /// A view of one of the host's sessions; null once the connection is closed.
     func makeView(
@@ -114,23 +198,33 @@ final class RemoteConnection {
         return list
     }
 
-    func openTab(cols: Int, rows: Int) {
+    /// Asks the host for a new tab whose shell starts in `cwd` (nil for the home folder); `then`
+    /// is called with its session once the host made it.
+    func openTab(cols: Int, rows: Int, cwd: String? = nil, then: @escaping (UInt64) -> Void) {
         guard let client else { return }
-        at_client_open_tab(client, UInt16(clamping: cols), UInt16(clamping: rows))
+        let request = cwd.withOptionalCString {
+            at_client_open_tab(client, UInt16(clamping: cols), UInt16(clamping: rows), $0)
+        }
+        pendingOpens[request] = then
     }
 
-    /// Opens a window for a tab the host made at this Mac's request.
-    var onTabOpened: ((UInt64) -> Void)?
+    /// Ends a tab's program on the host.
+    func closeTab(_ session: UInt64) {
+        guard let client else { return }
+        at_client_close_tab(client, session)
+    }
+
+    private var pendingOpens: [UInt64: (UInt64) -> Void] = [:]
 
     /// Called when the host's tab list arrives or changes.
     var onTabsListed: (() -> Void)?
 
-    fileprivate func handle(event: UInt32, session: UInt64) {
+    fileprivate func handle(event: UInt32, session: UInt64, request: UInt64) {
         if event == AT_CLIENT_EVENT_TABS {
             onTabsListed?()
         }
-        if event == AT_CLIENT_EVENT_TAB_OPENED {
-            onTabOpened?(session)
+        if event == AT_CLIENT_EVENT_TAB_OPENED, let then = pendingOpens.removeValue(forKey: request) {
+            then(session)
         }
         if event == AT_CLIENT_EVENT_STATUS {
             finishPairing()
@@ -186,11 +280,13 @@ private func takeClientString(_ string: AtString) -> String {
 }
 
 /// Client callbacks come on the connection's thread; each moves to the main thread.
-private let onClientEvent: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt64) -> Void = {
-    userdata, event, session in
+private let onClientEvent: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt64, UInt64) -> Void = {
+    userdata, event, session, request in
     let number = UInt(bitPattern: userdata)
     DispatchQueue.main.async {
-        MainActor.assumeIsolated { ConnectionBox.shared.connections[number]?.handle(event: event, session: session) }
+        MainActor.assumeIsolated {
+            ConnectionBox.shared.connections[number]?.handle(event: event, session: session, request: request)
+        }
     }
 }
 
@@ -559,12 +655,10 @@ final class RemoteMenu: NSObject, NSMenuDelegate {
     @objc private func newTabChosen(_ sender: NSMenuItem) {
         guard let choice = sender.representedObject as? TabChoice else { return }
         let connection = choice.connection
-        connection.onTabOpened = { [weak self, weak connection] session in
+        connection.openTab(cols: 80, rows: 24) { [weak self, weak connection] session in
             guard let self, let connection else { return }
-            connection.onTabOpened = nil
             self.openTab?(connection, session)
         }
-        connection.openTab(cols: 80, rows: 24)
     }
 
     @objc private func forgetChosen(_ sender: NSMenuItem) {
@@ -609,6 +703,8 @@ final class RemoteTitlebarButtons: NSTitlebarAccessoryViewController {
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage()
         let button = NSButton(image: image, target: self, action: action)
         button.isBordered = false
+        // Typing goes to the terminal: a space never presses these.
+        button.refusesFirstResponder = true
         button.bezelStyle = .accessoryBarAction
         button.toolTip = label
         button.contentTintColor = .secondaryLabelColor

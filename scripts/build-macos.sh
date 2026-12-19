@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds AgentTerm.app for macOS: the Rust core (release), the Swift app, then the bundle.
+# Builds AgentTerm.app for macOS: the Rust core (release), the Swift app, then the bundle, with
+# the background service agenttermd beside the app's own program.
 #   scripts/build-macos.sh            -> apps/macos/build/AgentTerm.app
 set -euo pipefail
 
@@ -13,7 +14,7 @@ if [[ ! -f "$root/core/third_party/libghostty-vt/1.1.0/lib/libghostty-vt.a" ]]; 
   exit 1
 fi
 
-(cd "$root/core" && cargo build --release -p at-ffi)
+(cd "$root/core" && cargo build --release -p at-ffi -p at-daemon)
 (cd "$root/apps/macos" && swift build -c release)
 bin="$(cd "$root/apps/macos" && swift build -c release --show-bin-path)/AgentTerm"
 
@@ -21,6 +22,8 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$bin" "$app/Contents/MacOS/AgentTerm"
 strip -x "$app/Contents/MacOS/AgentTerm"
+cp "$root/core/target/release/agenttermd" "$app/Contents/MacOS/agenttermd"
+strip -x "$app/Contents/MacOS/agenttermd"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -46,5 +49,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+codesign --force --sign - "$app/Contents/MacOS/agenttermd"
 codesign --force --sign - "$app"
 echo "built $app ($(du -sh "$app" | cut -f1))"

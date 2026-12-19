@@ -1,5 +1,6 @@
 //! A connection to a host and the sessions viewed through it (DESIGN sections 4 and 9). Used by
-//! every app that views another machine: the phones, and a desktop's remote tabs.
+//! every app: the phones, a desktop's remote tabs, and a desktop's own tabs, which view the
+//! service on the same machine through its local socket.
 //!
 //! One thread per connection waits in `poll` on its socket and a wake pipe; the app's calls queue
 //! messages and wake it. The connection comes back by itself after a drop, with growing pauses.
@@ -8,23 +9,27 @@
 //! a local session gives, so a renderer draws both alike. A frame is acknowledged when the app
 //! takes it to draw: a view nobody draws stops being sent frames (principle 2).
 
-use std::collections::{HashMap, HashSet};
-use std::io;
+use std::collections::HashMap;
+use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::net::UnixStream;
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use at_poll::{READABLE, WRITABLE, Waker, poll};
-use at_proto::{ClientMessage, Device, DeviceKind, HostMessage, PROTOCOL, error};
+use at_proto::{ClientMessage, Device, DeviceKind, HostMessage, PROTOCOL, Remote, error};
 use at_vt::{CELL_WIDE, CELL_WIDE_TAIL, Cell, Frame, GridSize};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 
 /// The host's port when an address names none.
 pub const DEFAULT_PORT: u16 = 7720;
+/// An address that starts so is the path of the service's local socket on this machine.
+pub const LOCAL_PREFIX: &str = "unix:";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10);
 const FIRST_RETRY: Duration = Duration::from_millis(500);
@@ -45,6 +50,8 @@ pub enum Auth {
     Token(String),
     /// A pairing code the host shows; the token it gives is sent as `ClientEvent::Paired`.
     Code(String),
+    /// The app on the service's own machine, through its local socket: no token.
+    Local,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,8 +71,36 @@ pub enum ClientEvent {
     /// Pairing worked: keep this token for next time (in the system's keychain).
     Paired(String),
     Tabs,
-    /// The host opened the tab this client asked for with `open_tab`.
-    TabOpened(u64),
+    /// The host opened the tab this client asked for with `open_tab`, which gave `request`.
+    TabOpened {
+        request: u64,
+        session: u64,
+    },
+    /// Local app only: the service's state changed (`Client::service`).
+    Service,
+    /// Local app only: the paired devices changed (`Client::devices`).
+    Devices,
+}
+
+/// The service's state, as the app on its machine hears it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServiceState {
+    pub remote: Remote,
+    pub address: String,
+    pub words: String,
+    pub clients: u32,
+    pub pairing_code: String,
+    /// When the pairing code stops working.
+    pub pairing_expires: Option<Instant>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairedDevice {
+    pub id: String,
+    pub name: String,
+    pub kind: DeviceKind,
+    pub paired_at: u64,
+    pub last_seen: u64,
 }
 
 /// What a view hears about its session.
@@ -270,11 +305,9 @@ struct State {
     host_name: String,
     host_id: String,
     tabs: Vec<Tab>,
-    known_sessions: HashSet<u64>,
-    /// A tab list came: sessions new after it are new on the host.
-    has_listed: bool,
-    waiting_for_open: bool,
     mirrors: HashMap<u64, Mirror>,
+    service: ServiceState,
+    devices: Vec<PairedDevice>,
 }
 
 struct Shared {
@@ -285,7 +318,69 @@ struct Shared {
     outbox: Mutex<Vec<Vec<u8>>>,
     waker: Waker,
     stop: AtomicBool,
+    next_request: AtomicU64,
     sink: ClientSink,
+}
+
+/// A connection's stream: TCP to a device's host, or the local socket of this machine's service.
+enum Stream {
+    Tcp(TcpStream),
+    Unix(UnixStream),
+}
+
+impl Stream {
+    fn set_nonblocking(&self, on: bool) -> io::Result<()> {
+        match self {
+            Self::Tcp(stream) => stream.set_nonblocking(on),
+            Self::Unix(stream) => stream.set_nonblocking(on),
+        }
+    }
+
+    fn set_timeouts(&self, timeout: Duration) {
+        let _ = match self {
+            Self::Tcp(stream) => stream
+                .set_read_timeout(Some(timeout))
+                .and_then(|()| stream.set_write_timeout(Some(timeout)))
+                .and_then(|()| stream.set_nodelay(true)),
+            Self::Unix(stream) => stream
+                .set_read_timeout(Some(timeout))
+                .and_then(|()| stream.set_write_timeout(Some(timeout))),
+        };
+    }
+}
+
+impl Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Tcp(stream) => stream.read(buf),
+            Self::Unix(stream) => stream.read(buf),
+        }
+    }
+}
+
+impl Write for Stream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Tcp(stream) => stream.write(buf),
+            Self::Unix(stream) => stream.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Tcp(stream) => stream.flush(),
+            Self::Unix(stream) => stream.flush(),
+        }
+    }
+}
+
+impl AsRawFd for Stream {
+    fn as_raw_fd(&self) -> RawFd {
+        match self {
+            Self::Tcp(stream) => stream.as_raw_fd(),
+            Self::Unix(stream) => stream.as_raw_fd(),
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -313,8 +408,11 @@ pub struct Client {
     thread: Option<JoinHandle<()>>,
 }
 
-/// `name` or `name:port`, with the default port when none is given.
+/// `name` or `name:port`, with the default port when none is given; a local socket as it is.
 fn with_port(address: &str) -> String {
+    if address.starts_with(LOCAL_PREFIX) {
+        return address.to_owned();
+    }
     let has_port = address.rsplit_once(':').is_some_and(|(host, port)| {
         !host.is_empty() && !host.ends_with(':') && port.parse::<u16>().is_ok()
     });
@@ -326,7 +424,8 @@ fn with_port(address: &str) -> String {
 }
 
 impl Client {
-    /// Starts connecting to `address` (a Tailscale name or address, with or without a port).
+    /// Starts connecting to `address`: a Tailscale name or address, with or without a port, or
+    /// `unix:<path>` for the service on this machine (with `Auth::Local`).
     pub fn connect(
         address: &str,
         auth: Auth,
@@ -343,14 +442,14 @@ impl Client {
                 host_name: String::new(),
                 host_id: String::new(),
                 tabs: Vec::new(),
-                known_sessions: HashSet::new(),
-                has_listed: false,
-                waiting_for_open: false,
                 mirrors: HashMap::new(),
+                service: ServiceState::default(),
+                devices: Vec::new(),
             }),
             outbox: Mutex::new(Vec::new()),
             waker: Waker::new()?,
             stop: AtomicBool::new(false),
+            next_request: AtomicU64::new(1),
             sink,
         });
         let thread = {
@@ -382,10 +481,46 @@ impl Client {
         lock(&self.shared.state).tabs.clone()
     }
 
-    /// Asks the host for a new tab; `ClientEvent::TabOpened` names it.
-    pub fn open_tab(&self, cols: u16, rows: u16) {
-        lock(&self.shared.state).waiting_for_open = true;
-        self.shared.send(ClientMessage::Open { cols, rows });
+    /// Asks the host for a new tab whose shell starts in `cwd` (empty for the home folder).
+    /// `ClientEvent::TabOpened` names it, with the request number returned here.
+    pub fn open_tab(&self, cols: u16, rows: u16, cwd: &str) -> u64 {
+        let request = self.shared.next_request.fetch_add(1, Ordering::Relaxed);
+        self.shared.send(ClientMessage::Open {
+            cols,
+            rows,
+            request,
+            cwd,
+        });
+        request
+    }
+
+    /// Local app only: the service's state.
+    pub fn service(&self) -> ServiceState {
+        lock(&self.shared.state).service.clone()
+    }
+
+    /// Local app only: the paired devices.
+    pub fn devices(&self) -> Vec<PairedDevice> {
+        lock(&self.shared.state).devices.clone()
+    }
+
+    /// Local app only: lets devices in, or stops them.
+    pub fn set_remote(&self, on: bool) {
+        self.shared.send(ClientMessage::SetRemote { on });
+    }
+
+    /// Local app only: opens pairing; the code comes in `service`.
+    pub fn start_pairing(&self) {
+        self.shared.send(ClientMessage::StartPairing);
+    }
+
+    pub fn stop_pairing(&self) {
+        self.shared.send(ClientMessage::StopPairing);
+    }
+
+    /// Local app only: forgets a device, by `PairedDevice::id`.
+    pub fn remove_device(&self, id: &str) {
+        self.shared.send(ClientMessage::RemoveDevice { id });
     }
 
     pub fn close_tab(&self, session: u64) {
@@ -618,7 +753,7 @@ fn run(shared: &Arc<Shared>) {
     }
 }
 
-type Socket = WebSocket<TcpStream>;
+type Socket = WebSocket<Stream>;
 
 fn resolve(address: &str) -> io::Result<SocketAddr> {
     address
@@ -644,16 +779,20 @@ fn read_blocking(socket: &mut Socket) -> Option<Vec<u8>> {
 /// Signs in; the socket and whether it is ready, or how it ended.
 fn sign_in(shared: &Shared) -> Result<Socket, Ended> {
     let dropped = Ended::Dropped { connected: false };
-    let address = resolve(&shared.address).map_err(|_| Ended::Dropped { connected: false })?;
-    let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)
-        .map_err(|_| Ended::Dropped { connected: false })?;
-    let _ = stream.set_read_timeout(Some(SIGN_IN_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(SIGN_IN_TIMEOUT));
-    let _ = stream.set_nodelay(true);
+    let (stream, host) = if let Some(path) = shared.address.strip_prefix(LOCAL_PREFIX) {
+        let stream = UnixStream::connect(path).map_err(|_| Ended::Dropped { connected: false })?;
+        (Stream::Unix(stream), "localhost")
+    } else {
+        let address = resolve(&shared.address).map_err(|_| Ended::Dropped { connected: false })?;
+        let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)
+            .map_err(|_| Ended::Dropped { connected: false })?;
+        (Stream::Tcp(stream), shared.address.as_str())
+    };
+    stream.set_timeouts(SIGN_IN_TIMEOUT);
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_INCOMING_MESSAGE))
         .max_frame_size(Some(MAX_INCOMING_MESSAGE));
-    let url = format!("ws://{}/", shared.address);
+    let url = format!("ws://{host}/");
     let (mut socket, _) =
         tungstenite::client::client_with_config(url.as_str(), stream, Some(config))
             .map_err(|_| Ended::Dropped { connected: false })?;
@@ -672,6 +811,12 @@ fn sign_in(shared: &Shared) -> Result<Socket, Ended> {
         }
         .encode(&mut bytes),
         Auth::Code(code) => ClientMessage::Pair { code, device }.encode(&mut bytes),
+        Auth::Local => ClientMessage::Hello {
+            protocol: PROTOCOL,
+            token: "",
+            device,
+        }
+        .encode(&mut bytes),
     }
     socket
         .send(Message::Binary(bytes.into()))
@@ -728,6 +873,11 @@ fn connection(shared: &Arc<Shared>) -> Ended {
         ClientMessage::List.encode(&mut bytes);
         let mut outbox = lock(&shared.outbox);
         outbox.push(bytes);
+        if matches!(state.auth, Auth::Local) {
+            let mut bytes = Vec::new();
+            ClientMessage::Watch.encode(&mut bytes);
+            outbox.push(bytes);
+        }
         for (session, mirror) in &mut state.mirrors {
             mirror.unacknowledged = None;
             let mut bytes = Vec::new();
@@ -825,15 +975,37 @@ fn receive(shared: &Shared, bytes: &[u8]) {
                     {
                         view_events.push((mirror.sink.clone(), ViewEvent::TitleChanged));
                     }
-                    let is_new = state.known_sessions.insert(tab.session);
-                    if is_new && state.waiting_for_open && state.has_listed {
-                        state.waiting_for_open = false;
-                        client_events.push(ClientEvent::TabOpened(tab.session));
-                    }
                 }
                 state.tabs = tabs;
-                state.has_listed = true;
                 client_events.push(ClientEvent::Tabs);
+            }
+            Ok(HostMessage::Opened { request, session }) => {
+                client_events.push(ClientEvent::TabOpened { request, session });
+            }
+            Ok(HostMessage::Service(service)) => {
+                state.service = ServiceState {
+                    remote: service.remote,
+                    address: service.address.to_owned(),
+                    words: service.words.to_owned(),
+                    clients: service.clients,
+                    pairing_code: service.pairing_code.to_owned(),
+                    pairing_expires: (!service.pairing_code.is_empty())
+                        .then(|| Instant::now() + Duration::from_secs(service.pairing_left.into())),
+                };
+                client_events.push(ClientEvent::Service);
+            }
+            Ok(HostMessage::Devices(devices)) => {
+                state.devices = devices
+                    .filter_map(Result::ok)
+                    .map(|device| PairedDevice {
+                        id: device.id.to_owned(),
+                        name: device.name.to_owned(),
+                        kind: device.kind,
+                        paired_at: device.paired_at,
+                        last_seen: device.last_seen,
+                    })
+                    .collect();
+                client_events.push(ClientEvent::Devices);
             }
             Ok(HostMessage::Frame(header, lines)) => {
                 if let Some(mirror) = state.mirrors.get_mut(&header.session) {

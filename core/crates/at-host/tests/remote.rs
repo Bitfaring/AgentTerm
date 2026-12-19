@@ -1,44 +1,73 @@
 //! End to end, no window (DESIGN section 14): a host on loopback, real sessions, and a scripted
 //! client over a real WebSocket.
 
+use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpStream};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use at_host::{Config, Desktop, Host, Listen};
 use at_proto::{ClientMessage, Device, DeviceKind, HostMessage, PROTOCOL, error};
 use at_pty::Command;
-use at_session::{Options, Session};
+use at_session::{Options, Session, SessionHandle};
 use at_vt::GridSize;
 use tungstenite::{Message, WebSocket};
 
+/// Owns the sessions the host opens, as the service does.
 #[derive(Default)]
 struct FakeDesktop {
-    opened: Mutex<Vec<(u16, u16)>>,
+    opened: Mutex<Vec<(u16, u16, String)>>,
+    sessions: Mutex<Vec<(u64, Session)>>,
+    closed: Mutex<Vec<u64>>,
 }
 
+/// Sessions the desktop opens are numbered from here, away from those a test adds itself.
+const FIRST_OPENED: u64 = 100;
+
 impl Desktop for &'static FakeDesktop {
-    fn open_tab(&self, cols: u16, rows: u16) {
-        self.opened.lock().unwrap().push((cols, rows));
+    fn open_tab(&self, cols: u16, rows: u16, cwd: &str) -> Option<(u64, SessionHandle)> {
+        self.opened
+            .lock()
+            .unwrap()
+            .push((cols, rows, cwd.to_owned()));
+        let session = session_running("echo opened; sleep 30");
+        let handle = session.handle();
+        let mut sessions = self.sessions.lock().unwrap();
+        let id = FIRST_OPENED + sessions.len() as u64;
+        sessions.push((id, session));
+        Some((id, handle))
     }
-    fn close_tab(&self, _session: u64) {}
-    fn devices_changed(&self) {}
+    fn close_tab(&self, session: u64) {
+        self.closed.lock().unwrap().push(session);
+        self.sessions
+            .lock()
+            .unwrap()
+            .retain(|(id, _)| *id != session);
+    }
+}
+
+fn folder(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("at-host-it-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    folder
+}
+
+fn config(name: &str) -> Config {
+    Config {
+        folder: folder(name),
+        host_name: "test host".into(),
+        port: 0,
+        listen: Listen::Address(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        remote: Some(true),
+        local_socket: None,
+    }
 }
 
 fn start_host(name: &str) -> (Host, &'static FakeDesktop) {
     let desktop: &'static FakeDesktop = Box::leak(Box::default());
-    let folder = std::env::temp_dir().join(format!("at-host-it-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&folder);
-    let host = Host::start(
-        Config {
-            folder,
-            host_name: "test host".into(),
-            port: 0,
-            listen: Listen::Address(IpAddr::V4(Ipv4Addr::LOCALHOST)),
-        },
-        Box::new(desktop),
-    )
-    .expect("host starts");
+    let host = Host::start(config(name), Box::new(desktop)).expect("host starts");
     (host, desktop)
 }
 
@@ -55,8 +84,25 @@ fn session_running(script: &str) -> Session {
     .expect("session starts")
 }
 
-struct Client {
-    socket: WebSocket<TcpStream>,
+/// A stream a test client reads with a deadline.
+trait TestStream: Read + Write {
+    fn set_wait(&self, wait: Duration);
+}
+
+impl TestStream for TcpStream {
+    fn set_wait(&self, wait: Duration) {
+        self.set_read_timeout(Some(wait)).unwrap();
+    }
+}
+
+impl TestStream for UnixStream {
+    fn set_wait(&self, wait: Duration) {
+        self.set_read_timeout(Some(wait)).unwrap();
+    }
+}
+
+struct Client<S: TestStream = TcpStream> {
+    socket: WebSocket<S>,
 }
 
 const DEVICE: Device<'static> = Device {
@@ -66,15 +112,26 @@ const DEVICE: Device<'static> = Device {
 
 impl Client {
     fn connect(host: &Host) -> Self {
-        let stream = TcpStream::connect(host.address()).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        let url = format!("ws://{}/", host.address());
+        let address = host.address().expect("devices are let in");
+        let stream = TcpStream::connect(address).unwrap();
+        stream.set_wait(Duration::from_secs(5));
+        let url = format!("ws://{address}/");
         let (socket, _) = tungstenite::client::client(url.as_str(), stream).expect("handshake");
         Self { socket }
     }
+}
 
+impl Client<UnixStream> {
+    fn connect_local(path: &std::path::Path) -> Self {
+        let stream = UnixStream::connect(path).unwrap();
+        stream.set_wait(Duration::from_secs(5));
+        let (socket, _) =
+            tungstenite::client::client("ws://localhost/", stream).expect("handshake");
+        Self { socket }
+    }
+}
+
+impl<S: TestStream> Client<S> {
     fn send(&mut self, message: ClientMessage<'_>) {
         let mut bytes = Vec::new();
         message.encode(&mut bytes);
@@ -83,7 +140,7 @@ impl Client {
 
     /// The next binary message, or None when the connection closed or `wait` passed.
     fn next(&mut self, wait: Duration) -> Option<Vec<u8>> {
-        self.socket.get_ref().set_read_timeout(Some(wait)).unwrap();
+        self.socket.get_ref().set_wait(wait);
         loop {
             match self.socket.read() {
                 Ok(Message::Binary(bytes)) => return Some(bytes.to_vec()),
@@ -273,12 +330,19 @@ fn a_client_sees_the_screen_and_types() {
     host.local_took_control(1);
     assert!(!host.is_driven_remotely(1));
 
-    phone.send(ClientMessage::Open { cols: 30, rows: 8 });
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while desktop.opened.lock().unwrap().is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert_eq!(*desktop.opened.lock().unwrap(), [(30, 8)]);
+    phone.send(ClientMessage::Open {
+        cols: 30,
+        rows: 8,
+        request: 5,
+        cwd: "",
+    });
+    let opened = loop {
+        if let Ok(HostMessage::Opened { request, session }) = HostMessage::decode(&phone.expect()) {
+            break (request, session);
+        }
+    };
+    assert_eq!(opened, (5, FIRST_OPENED));
+    assert_eq!(*desktop.opened.lock().unwrap(), [(30, 8, String::new())]);
 }
 
 #[test]
@@ -287,9 +351,7 @@ fn one_copy_hosts_per_folder_and_keeps_its_id() {
     let _ = std::fs::remove_dir_all(&folder);
     let config = Config {
         folder,
-        host_name: "test host".into(),
-        port: 0,
-        listen: Listen::Address(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        ..config("lock")
     };
     let desktop: &'static FakeDesktop = Box::leak(Box::default());
     let first = Host::start(config.clone(), Box::new(desktop)).unwrap();
@@ -347,4 +409,146 @@ fn a_flood_sends_one_frame_until_it_is_acknowledged() {
         next > frames[0],
         "the next frame is the screen as it is now"
     );
+}
+
+/// The app on the host's machine: through the local socket, with no pairing, it is told the
+/// service's state, turns devices away and back, opens and closes tabs, and sees a tab whose
+/// program ended go.
+#[test]
+fn the_local_app_drives_the_service() {
+    let desktop: &'static FakeDesktop = Box::leak(Box::default());
+    let mut config = config("local");
+    std::fs::create_dir_all(&config.folder).unwrap();
+    let socket = config.folder.join("service.sock");
+    config.local_socket = Some(socket.clone());
+    config.remote = Some(false);
+    let host = Host::start(config, Box::new(desktop)).expect("host starts");
+    assert_eq!(host.address(), None);
+    let mode = std::fs::metadata(&socket).unwrap();
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&mode.permissions()) & 0o777,
+        0o600
+    );
+
+    let mut app = Client::connect_local(&socket);
+    app.sign_in("");
+    app.send(ClientMessage::Watch);
+    let service = |app: &mut Client<UnixStream>| loop {
+        if let Ok(HostMessage::Service(service)) = HostMessage::decode(&app.expect()) {
+            return (
+                service.remote,
+                service.address.to_owned(),
+                service.pairing_code.to_owned(),
+            );
+        }
+    };
+    assert_eq!(service(&mut app).0, at_proto::Remote::Off);
+
+    app.send(ClientMessage::SetRemote { on: true });
+    let (remote, address, _) = service(&mut app);
+    assert_eq!(remote, at_proto::Remote::On);
+    assert_eq!(Some(address), host.address().map(|a| a.to_string()));
+
+    app.send(ClientMessage::StartPairing);
+    let (_, _, code) = service(&mut app);
+    assert_eq!(code.len(), 6);
+    let mut phone = Client::connect(&host);
+    phone.send(ClientMessage::Pair {
+        code: &code,
+        device: DEVICE,
+    });
+    assert!(matches!(
+        HostMessage::decode(&phone.expect()),
+        Ok(HostMessage::Paired { .. })
+    ));
+    let devices = loop {
+        if let Ok(HostMessage::Devices(devices)) = HostMessage::decode(&app.expect()) {
+            let devices: Vec<String> = devices.map(|d| d.unwrap().id.to_owned()).collect();
+            if !devices.is_empty() {
+                break devices;
+            }
+        }
+    };
+    assert!(matches!(
+        HostMessage::decode(&phone.expect()),
+        Ok(HostMessage::Welcome { .. })
+    ));
+    app.send(ClientMessage::RemoveDevice { id: &devices[0] });
+    assert_eq!(
+        phone.next(Duration::from_secs(5)),
+        None,
+        "the removed device is let go"
+    );
+    assert!(host.devices().is_empty());
+
+    app.send(ClientMessage::SetRemote { on: false });
+    // Updates sent before it (the devices changed) may come first.
+    while service(&mut app).0 != at_proto::Remote::Off {}
+    assert_eq!(host.address(), None);
+
+    app.send(ClientMessage::Open {
+        cols: 50,
+        rows: 10,
+        request: 1,
+        cwd: "/tmp",
+    });
+    let session = loop {
+        if let Ok(HostMessage::Opened {
+            request: 1,
+            session,
+        }) = HostMessage::decode(&app.expect())
+        {
+            break session;
+        }
+    };
+    app.send(ClientMessage::Close { session });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while desktop.closed.lock().unwrap().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(*desktop.closed.lock().unwrap(), [session]);
+
+    // A session whose program ends leaves the list, and its viewer is told how it ended.
+    let short = session_running("exit 3");
+    host.add_session(7, short.handle());
+    app.send(ClientMessage::Attach {
+        session: 7,
+        cols: 40,
+        rows: 6,
+    });
+    let code = loop {
+        match HostMessage::decode(&app.expect()) {
+            Ok(HostMessage::Ended { session: 7, code }) => break code,
+            Ok(HostMessage::Frame(header, _)) => app.send(ClientMessage::Ack {
+                session: 7,
+                generation: header.generation,
+            }),
+            _ => {}
+        }
+    };
+    assert_eq!(code, 3);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !desktop.closed.lock().unwrap().contains(&7) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(desktop.closed.lock().unwrap().contains(&7));
+    drop(host);
+    assert!(!socket.exists(), "the socket goes with the host");
+}
+
+#[test]
+fn a_device_may_not_drive_the_service() {
+    let (host, _) = start_host("not-local");
+    let token = pair(&host);
+    let mut phone = Client::connect(&host);
+    phone.sign_in(&token);
+    phone.send(ClientMessage::SetRemote { on: false });
+    assert!(matches!(
+        HostMessage::decode(&phone.expect()),
+        Ok(HostMessage::Error {
+            code: error::NOT_LOCAL,
+            ..
+        })
+    ));
+    assert!(host.address().is_some());
 }

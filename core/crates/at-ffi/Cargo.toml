@@ -7,7 +7,6 @@ rust-version.workspace = true
 
 [dependencies]
 at-client = { version = "0.1.0", path = "../at-client" }
-at-host = { version = "0.1.0", path = "../at-host" }
 at-proto = { version = "0.1.0", path = "../at-proto" }
 at-session = { version = "0.1.0", path = "../at-session" }
 at-vt = { version = "0.1.0", path = "../at-vt" }

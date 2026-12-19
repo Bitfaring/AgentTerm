@@ -1,5 +1,6 @@
-//! Remote access to a desktop's sessions (DESIGN section 9): the listener on the Tailscale address,
-//! pairing, the devices, and the screen sync with each client.
+//! The host of a desktop's sessions (DESIGN section 9): the listener on the Tailscale address,
+//! pairing, the devices, and the screen sync with each client; and the local socket through which
+//! the app on the same machine shows the same sessions (DESIGN section 2, "Processes").
 //!
 //! No async runtime: one thread accepts, and each connection has a thread that waits in `poll` on
 //! its socket and a wake pipe. A session's watcher wakes the connections viewing it; a connection
@@ -12,16 +13,19 @@ mod sha256;
 pub mod tailscale;
 
 use std::collections::HashMap;
-use std::io;
+use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
-use std::os::fd::AsRawFd;
-use std::path::PathBuf;
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use at_proto::{ClientMessage, HostMessage, PROTOCOL, error};
+use at_proto::{ClientMessage, HostMessage, PROTOCOL, Remote, error};
 use at_session::{Event, SessionHandle};
 use at_vt::{GridSize, KeyAction, KeyInput};
 use tungstenite::protocol::WebSocketConfig;
@@ -51,6 +55,11 @@ const HOST_ID_FILE: &str = "host-id";
 /// Held while a copy of the app hosts: one host per machine and build (DESIGN section 2).
 const LOCK_FILE: &str = "host.lock";
 const HOST_ID_BYTES: usize = 16;
+/// Whether devices were let in, kept across restarts: "on" or "off".
+const REMOTE_FILE: &str = "remote";
+/// How often a host that should let devices in, and could not, tries again (Tailscale comes up
+/// after login, or reconnects).
+const REMOTE_RETRY: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug)]
 pub enum Listen {
@@ -62,24 +71,171 @@ pub enum Listen {
 
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// Where the devices file is kept.
+    /// Where the devices file, the machine's id and the lock are kept.
     pub folder: PathBuf,
     /// The name clients show for this machine.
     pub host_name: String,
     pub port: u16,
     pub listen: Listen,
+    /// Whether devices are let in from the start; `None` for as it was last left (off at first).
+    pub remote: Option<bool>,
+    /// The socket the app on this machine connects to, readable by its user only. Whoever can
+    /// open it is trusted as the user: no pairing.
+    pub local_socket: Option<PathBuf>,
 }
 
-/// What the host asks of the desktop app. Called from connection threads: the app moves the work
-/// to its own thread.
+/// What the host asks of whoever owns the sessions. Called from connection threads.
 pub trait Desktop: Send + Sync + 'static {
-    /// A client asked for a new tab; the app adds its session with `Host::add_session`.
-    fn open_tab(&self, cols: u16, rows: u16);
+    /// A client asked for a new tab: its session's number and handle, or `None` when it could not
+    /// start. The host adds it.
+    fn open_tab(&self, cols: u16, rows: u16, cwd: &str) -> Option<(u64, SessionHandle)>;
+    /// A client closed a tab, or its program ended: its session is to be dropped. Called on a
+    /// thread of the host's, never a session's own.
     fn close_tab(&self, session: u64);
     /// A device paired, signed in or left: the devices or the connected clients changed.
-    fn devices_changed(&self);
+    fn devices_changed(&self) {}
     /// A client took a session's grid, or gave it back.
     fn driver_changed(&self, _session: u64) {}
+}
+
+/// A connection's stream: TCP from a device, or the local socket from the app.
+enum Stream {
+    Tcp(TcpStream),
+    Unix(UnixStream),
+}
+
+impl Stream {
+    fn set_nonblocking(&self, on: bool) -> io::Result<()> {
+        match self {
+            Self::Tcp(stream) => stream.set_nonblocking(on),
+            Self::Unix(stream) => stream.set_nonblocking(on),
+        }
+    }
+
+    fn set_timeouts(&self, timeout: Option<Duration>) -> io::Result<()> {
+        match self {
+            Self::Tcp(stream) => {
+                stream.set_read_timeout(timeout)?;
+                stream.set_write_timeout(timeout)
+            }
+            Self::Unix(stream) => {
+                stream.set_read_timeout(timeout)?;
+                stream.set_write_timeout(timeout)
+            }
+        }
+    }
+
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        match self {
+            Self::Tcp(stream) => stream.set_read_timeout(timeout),
+            Self::Unix(stream) => stream.set_read_timeout(timeout),
+        }
+    }
+
+    fn is_local(&self) -> bool {
+        matches!(self, Self::Unix(_))
+    }
+}
+
+impl Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Tcp(stream) => stream.read(buf),
+            Self::Unix(stream) => stream.read(buf),
+        }
+    }
+}
+
+impl Write for Stream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Tcp(stream) => stream.write(buf),
+            Self::Unix(stream) => stream.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Tcp(stream) => stream.flush(),
+            Self::Unix(stream) => stream.flush(),
+        }
+    }
+}
+
+impl AsRawFd for Stream {
+    fn as_raw_fd(&self) -> RawFd {
+        match self {
+            Self::Tcp(stream) => stream.as_raw_fd(),
+            Self::Unix(stream) => stream.as_raw_fd(),
+        }
+    }
+}
+
+enum Listener {
+    Tcp(TcpListener),
+    Unix(UnixListener),
+}
+
+impl Listener {
+    fn accept(&self) -> io::Result<(Stream, String)> {
+        match self {
+            Self::Tcp(listener) => listener
+                .accept()
+                .map(|(stream, peer)| (Stream::Tcp(stream), peer.to_string())),
+            Self::Unix(listener) => listener
+                .accept()
+                .map(|(stream, _)| (Stream::Unix(stream), "this machine".to_owned())),
+        }
+    }
+
+    fn fd(&self) -> RawFd {
+        match self {
+            Self::Tcp(listener) => listener.as_raw_fd(),
+            Self::Unix(listener) => listener.as_raw_fd(),
+        }
+    }
+}
+
+/// A listener's thread, stopped when dropped.
+struct Acceptor {
+    stop: Arc<Waker>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Acceptor {
+    fn start(inner: &Arc<Inner>, listener: Listener) -> io::Result<Self> {
+        let stop = Arc::new(Waker::new()?);
+        let thread = {
+            let inner = inner.clone();
+            let stop = stop.clone();
+            std::thread::Builder::new()
+                .name("at-host accept".into())
+                .stack_size(CONNECTION_STACK)
+                .spawn(move || accept_loop(&inner, &listener, &stop))?
+        };
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Acceptor {
+    fn drop(&mut self) {
+        self.stop.wake();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Whether devices are let in, and where.
+#[derive(Clone, Debug, Default)]
+struct RemoteState {
+    wanted: bool,
+    address: Option<SocketAddr>,
+    /// Why it is not listening though wanted.
+    failure: String,
 }
 
 struct Pairing {
@@ -104,8 +260,14 @@ struct Client {
     sizes_changed: AtomicBool,
     closing: AtomicBool,
     attached: Mutex<Vec<u64>>,
-    /// The token hash of the device signed in on it.
+    /// The token hash of the device signed in on it; empty for the local app.
     device: Mutex<String>,
+    /// The app on this machine, through the local socket.
+    is_local: bool,
+    /// Asked for the service's state (`Watch`), and it changed since last sent.
+    watching: AtomicBool,
+    service_changed: AtomicBool,
+    devices_changed: AtomicBool,
 }
 
 impl Client {
@@ -131,6 +293,19 @@ struct Inner {
     /// Who sets each session's grid: a client's number, or `LOCAL`. Absent is `LOCAL`.
     drivers: Mutex<HashMap<u64, u64>>,
     next_client: AtomicU64,
+    remote: Mutex<RemoteState>,
+    /// The listener on the Tailscale address, while devices are let in.
+    remote_acceptor: Mutex<Option<Acceptor>>,
+    /// How sessions that ended ended, kept after their handle is gone: a signal is its number,
+    /// negated.
+    exit_codes: Mutex<HashMap<u64, i32>>,
+    /// Sessions whose program ended, for the reaper to drop.
+    reaper: Mutex<mpsc::Sender<Reap>>,
+}
+
+enum Reap {
+    Session(u64),
+    Stop,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -159,6 +334,144 @@ impl Inner {
                 }
             }
         }
+        if let Event::Exited = event {
+            if let Some(handle) = self.handle(session) {
+                let code = match handle.exit_status() {
+                    Some(at_session::ExitStatus::Code(code)) => code,
+                    Some(at_session::ExitStatus::Signal(signal)) => -signal,
+                    None => -1,
+                };
+                lock(&self.exit_codes).insert(session, code);
+            }
+            // This runs on the session's own thread, which dropping the session would wait for.
+            let _ = lock(&self.reaper).send(Reap::Session(session));
+        }
+    }
+
+    fn local_clients(&self) -> Vec<Arc<Client>> {
+        self.clients()
+            .into_iter()
+            .filter(|client| client.is_local && client.watching.load(Ordering::Acquire))
+            .collect()
+    }
+
+    /// The service's state changed: the local app is told.
+    fn service_changed(&self) {
+        for client in self.local_clients() {
+            client.service_changed.store(true, Ordering::Release);
+            client.wake();
+        }
+    }
+
+    /// A device paired, signed in, left or was removed.
+    fn devices_changed(&self) {
+        self.desktop.devices_changed();
+        for client in self.local_clients() {
+            client.devices_changed.store(true, Ordering::Release);
+            client.service_changed.store(true, Ordering::Release);
+            client.wake();
+        }
+    }
+
+    fn add_session(self: &Arc<Self>, session: u64, handle: SessionHandle) {
+        let weak: Weak<Inner> = Arc::downgrade(self);
+        let watch = handle.watch(Arc::new(move |event| {
+            if let Some(inner) = weak.upgrade() {
+                inner.session_event(session, event);
+            }
+        }));
+        lock(&self.tabs).push(Tab {
+            session,
+            handle,
+            watch,
+        });
+        self.tabs_changed();
+    }
+
+    fn remove_session(&self, session: u64) {
+        let removed: Vec<Tab> = {
+            let mut tabs = lock(&self.tabs);
+            let (removed, kept) = tabs.drain(..).partition(|tab| tab.session == session);
+            *tabs = kept;
+            removed
+        };
+        for tab in removed {
+            if let Some(watch) = tab.watch {
+                tab.handle.unwatch(watch);
+            }
+        }
+        lock(&self.drivers).remove(&session);
+        self.tabs_changed();
+    }
+
+    /// Ends a tab: off the list, then its session dropped by whoever owns it.
+    fn close_tab(&self, session: u64) {
+        self.remove_session(session);
+        self.desktop.close_tab(session);
+    }
+
+    fn remote_clients(&self) -> usize {
+        lock(&self.clients)
+            .iter()
+            .filter(|client| !client.is_local)
+            .count()
+    }
+
+    /// Starts or stops letting devices in, as `remote.wanted` says.
+    fn apply_remote(self: &Arc<Self>) {
+        let wanted = lock(&self.remote).wanted;
+        let listening = lock(&self.remote_acceptor).is_some();
+        if wanted == listening {
+            return;
+        }
+        if !wanted {
+            lock(&self.remote_acceptor).take();
+            for client in self.clients() {
+                if !client.is_local {
+                    client.closing.store(true, Ordering::Release);
+                    client.wake();
+                }
+            }
+            let mut remote = lock(&self.remote);
+            remote.address = None;
+            remote.failure.clear();
+        } else {
+            match self.listen_remote() {
+                Ok((acceptor, address)) => {
+                    *lock(&self.remote_acceptor) = Some(acceptor);
+                    let mut remote = lock(&self.remote);
+                    remote.address = Some(address);
+                    remote.failure.clear();
+                }
+                Err(error) => {
+                    let words = match error.kind() {
+                        io::ErrorKind::AddrInUse => {
+                            format!("port {} is used by another program", self.config.port)
+                        }
+                        _ => error.to_string(),
+                    };
+                    let mut remote = lock(&self.remote);
+                    if remote.failure == words {
+                        return;
+                    }
+                    remote.failure = words;
+                }
+            }
+        }
+        self.service_changed();
+    }
+
+    fn listen_remote(self: &Arc<Self>) -> io::Result<(Acceptor, SocketAddr)> {
+        let ip = match self.config.listen {
+            Listen::Tailscale => IpAddr::V4(tailscale::address().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "Tailscale is not connected")
+            })?),
+            Listen::Address(ip) => ip,
+        };
+        let listener = TcpListener::bind((ip, self.config.port))?;
+        listener.set_nonblocking(true)?;
+        let address = listener.local_addr()?;
+        Ok((Acceptor::start(self, Listener::Tcp(listener))?, address))
     }
 
     fn tabs_changed(&self) {
@@ -205,9 +518,8 @@ impl Inner {
 
 pub struct Host {
     inner: Arc<Inner>,
-    address: SocketAddr,
-    stop: Arc<Waker>,
-    accept: Option<JoinHandle<()>>,
+    local_acceptor: Option<Acceptor>,
+    reaper: Option<JoinHandle<()>>,
     /// Held for as long as this copy hosts; the system lets go of it if the app dies.
     _lock: std::fs::File,
 }
@@ -247,24 +559,44 @@ fn load_host_id(folder: &std::path::Path) -> io::Result<String> {
     Ok(id)
 }
 
+fn load_remote(folder: &Path) -> bool {
+    std::fs::read_to_string(folder.join(REMOTE_FILE)).is_ok_and(|text| text.trim() == "on")
+}
+
+fn save_remote(folder: &Path, on: bool) -> io::Result<()> {
+    std::fs::write(folder.join(REMOTE_FILE), if on { "on\n" } else { "off\n" })
+}
+
+/// Listens on `path`, which only its user can open.
+fn listen_local(path: &Path) -> io::Result<UnixListener> {
+    // A socket left by a host that died is in the way; a live host holds the lock, taken first.
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let listener = UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
 impl Host {
-    /// Starts listening. Fails with `ResourceBusy` when another copy of the app hosts from the
-    /// same folder, `NotFound` when Tailscale is not connected (for `Listen::Tailscale`), and
-    /// `AddrInUse` when something else has the port.
+    /// Starts hosting. Fails with `ResourceBusy` when another copy hosts from the same folder.
+    /// Letting devices in (`Config::remote`) does not fail the start: when it cannot listen,
+    /// `remote_failure` says why and it tries again by itself.
     pub fn start(config: Config, desktop: Box<dyn Desktop>) -> io::Result<Self> {
         std::fs::create_dir_all(&config.folder)?;
         let lock = take_host_lock(&config.folder)?;
         let host_id = load_host_id(&config.folder)?;
-        let ip = match config.listen {
-            Listen::Tailscale => IpAddr::V4(tailscale::address().ok_or_else(|| {
-                io::Error::new(io::ErrorKind::NotFound, "Tailscale is not connected")
-            })?),
-            Listen::Address(ip) => ip,
-        };
-        let listener = TcpListener::bind((ip, config.port))?;
-        listener.set_nonblocking(true)?;
-        let address = listener.local_addr()?;
         let devices = DeviceStore::open(config.folder.join(DEVICES_FILE))?;
+        let wanted = config.remote.unwrap_or_else(|| load_remote(&config.folder));
+        let local_listener = config
+            .local_socket
+            .as_deref()
+            .map(listen_local)
+            .transpose()?;
+        let (reap_sender, reap_receiver) = mpsc::channel();
         let inner = Arc::new(Inner {
             config,
             host_id,
@@ -275,23 +607,46 @@ impl Host {
             clients: Mutex::new(Vec::new()),
             drivers: Mutex::new(HashMap::new()),
             next_client: AtomicU64::new(1),
+            remote: Mutex::new(RemoteState {
+                wanted,
+                ..RemoteState::default()
+            }),
+            remote_acceptor: Mutex::new(None),
+            exit_codes: Mutex::new(HashMap::new()),
+            reaper: Mutex::new(reap_sender),
         });
-        let stop = Arc::new(Waker::new()?);
-        let accept = {
-            let inner = inner.clone();
-            let stop = stop.clone();
+        let local_acceptor = local_listener
+            .map(|listener| Acceptor::start(&inner, Listener::Unix(listener)))
+            .transpose()?;
+        inner.apply_remote();
+        let reaper = {
+            let weak = Arc::downgrade(&inner);
             std::thread::Builder::new()
-                .name("at-host accept".into())
+                .name("at-host reaper".into())
                 .stack_size(CONNECTION_STACK)
-                .spawn(move || accept_loop(&inner, &listener, &stop))?
+                .spawn(move || reap_loop(&weak, &reap_receiver))?
         };
         Ok(Self {
             inner,
-            address,
-            stop,
-            accept: Some(accept),
+            local_acceptor,
+            reaper: Some(reaper),
             _lock: lock,
         })
+    }
+
+    /// Where devices reach this host, while they are let in.
+    pub fn address(&self) -> Option<SocketAddr> {
+        lock(&self.inner.remote).address
+    }
+
+    /// Why devices cannot reach this host though they are to be let in; empty otherwise.
+    pub fn remote_failure(&self) -> String {
+        lock(&self.inner.remote).failure.clone()
+    }
+
+    /// Lets devices in, or stops them (and closes their connections). Kept for the next start.
+    pub fn set_remote(&self, on: bool) -> io::Result<()> {
+        set_remote(&self.inner, on)
     }
 
     /// The machine's id, as clients are told it.
@@ -299,40 +654,13 @@ impl Host {
         &self.inner.host_id
     }
 
-    pub fn address(&self) -> SocketAddr {
-        self.address
-    }
-
     /// Makes a session reachable by clients under the number `session`.
     pub fn add_session(&self, session: u64, handle: SessionHandle) {
-        let weak: Weak<Inner> = Arc::downgrade(&self.inner);
-        let watch = handle.watch(Arc::new(move |event| {
-            if let Some(inner) = weak.upgrade() {
-                inner.session_event(session, event);
-            }
-        }));
-        lock(&self.inner.tabs).push(Tab {
-            session,
-            handle,
-            watch,
-        });
-        self.inner.tabs_changed();
+        self.inner.add_session(session, handle);
     }
 
     pub fn remove_session(&self, session: u64) {
-        let removed: Vec<Tab> = {
-            let mut tabs = lock(&self.inner.tabs);
-            let (removed, kept) = tabs.drain(..).partition(|tab| tab.session == session);
-            *tabs = kept;
-            removed
-        };
-        for tab in removed {
-            if let Some(watch) = tab.watch {
-                tab.handle.unwatch(watch);
-            }
-        }
-        lock(&self.inner.drivers).remove(&session);
-        self.inner.tabs_changed();
+        self.inner.remove_session(session);
     }
 
     /// The desktop's own window was typed in: it sets the grid again, and clients stop driving.
@@ -347,17 +675,12 @@ impl Host {
 
     /// Opens pairing: a new code, good once, for five minutes, while `stop_pairing` is not called.
     pub fn start_pairing(&self) -> io::Result<String> {
-        let code = devices::new_pairing_code()?;
-        *lock(&self.inner.pairing) = Some(Pairing {
-            code: code.clone(),
-            expires: Instant::now() + PAIRING_LIFETIME,
-            wrong: 0,
-        });
-        Ok(code)
+        start_pairing(&self.inner)
     }
 
     pub fn stop_pairing(&self) {
         *lock(&self.inner.pairing) = None;
+        self.inner.service_changed();
     }
 
     pub fn devices(&self) -> Vec<Device> {
@@ -366,27 +689,77 @@ impl Host {
 
     /// Forgets a device and closes its connections.
     pub fn remove_device(&self, token_hash: &str) -> io::Result<bool> {
-        let removed = lock(&self.inner.devices).remove(token_hash)?;
-        for client in self.inner.clients() {
-            if *lock(&client.device) == token_hash {
-                client.closing.store(true, Ordering::Release);
-                client.wake();
-            }
-        }
-        Ok(removed)
+        remove_device(&self.inner, token_hash)
     }
 
-    /// How many clients are connected and signed in.
+    /// How many devices are connected and signed in (the local app is not counted).
     pub fn client_count(&self) -> usize {
-        lock(&self.inner.clients).len()
+        self.inner.remote_clients()
+    }
+}
+
+fn set_remote(inner: &Arc<Inner>, on: bool) -> io::Result<()> {
+    lock(&inner.remote).wanted = on;
+    save_remote(&inner.config.folder, on)?;
+    inner.apply_remote();
+    Ok(())
+}
+
+fn start_pairing(inner: &Inner) -> io::Result<String> {
+    let code = devices::new_pairing_code()?;
+    *lock(&inner.pairing) = Some(Pairing {
+        code: code.clone(),
+        expires: Instant::now() + PAIRING_LIFETIME,
+        wrong: 0,
+    });
+    inner.service_changed();
+    Ok(code)
+}
+
+fn remove_device(inner: &Inner, token_hash: &str) -> io::Result<bool> {
+    if token_hash.is_empty() {
+        return Ok(false);
+    }
+    let removed = lock(&inner.devices).remove(token_hash)?;
+    for client in inner.clients() {
+        if *lock(&client.device) == token_hash {
+            client.closing.store(true, Ordering::Release);
+            client.wake();
+        }
+    }
+    inner.devices_changed();
+    Ok(removed)
+}
+
+/// Drops sessions whose program ended, and tries again to let devices in when it could not.
+fn reap_loop(inner: &Weak<Inner>, requests: &mpsc::Receiver<Reap>) {
+    loop {
+        let request = match requests.recv_timeout(REMOTE_RETRY) {
+            Ok(request) => Some(request),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        };
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        match request {
+            Some(Reap::Stop) => return,
+            Some(Reap::Session(session)) => inner.close_tab(session),
+            None => inner.apply_remote(),
+        }
     }
 }
 
 impl Drop for Host {
     fn drop(&mut self) {
-        self.stop.wake();
-        if let Some(accept) = self.accept.take() {
-            let _ = accept.join();
+        self.local_acceptor.take();
+        lock(&self.inner.remote_acceptor).take();
+        let _ = lock(&self.inner.reaper).send(Reap::Stop);
+        if let Some(reaper) = self.reaper.take() {
+            let _ = reaper.join();
+        }
+        if let Some(path) = &self.inner.config.local_socket {
+            let _ = std::fs::remove_file(path);
         }
         for client in self.inner.clients() {
             client.closing.store(true, Ordering::Release);
@@ -400,13 +773,10 @@ impl Drop for Host {
     }
 }
 
-fn accept_loop(inner: &Arc<Inner>, listener: &TcpListener, stop: &Waker) {
+fn accept_loop(inner: &Arc<Inner>, listener: &Listener, stop: &Waker) {
     loop {
         let ready = match poll(
-            &[
-                (listener.as_raw_fd(), libc::POLLIN),
-                (stop.fd(), libc::POLLIN),
-            ],
+            &[(listener.fd(), libc::POLLIN), (stop.fd(), libc::POLLIN)],
             -1,
         ) {
             Ok(ready) => ready,
@@ -444,7 +814,7 @@ fn accept_loop(inner: &Arc<Inner>, listener: &TcpListener, stop: &Waker) {
     }
 }
 
-type Socket = WebSocket<TcpStream>;
+type Socket = WebSocket<Stream>;
 
 fn websocket_config() -> WebSocketConfig {
     WebSocketConfig::default()
@@ -464,13 +834,15 @@ fn is_would_block(error: &tungstenite::Error) -> bool {
 }
 
 /// The first part of a connection, blocking with a deadline: the handshake and the sign-in.
-fn sign_in(inner: &Inner, stream: TcpStream) -> io::Result<Option<(Socket, String)>> {
+fn sign_in(inner: &Inner, stream: Stream) -> io::Result<Option<(Socket, String)>> {
     let deadline = Instant::now() + SIGN_IN_TIMEOUT;
+    let is_local = stream.is_local();
     // Accepted sockets take the listener's non-blocking mode on BSD and macOS.
     stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(SIGN_IN_TIMEOUT))?;
-    stream.set_write_timeout(Some(SIGN_IN_TIMEOUT))?;
-    stream.set_nodelay(true)?;
+    stream.set_timeouts(Some(SIGN_IN_TIMEOUT))?;
+    if let Stream::Tcp(tcp) = &stream {
+        tcp.set_nodelay(true)?;
+    }
     let reject_browsers =
         |request: &tungstenite::handshake::server::Request,
          response: tungstenite::handshake::server::Response| {
@@ -515,18 +887,23 @@ fn sign_in(inner: &Inner, stream: TcpStream) -> io::Result<Option<(Socket, Strin
                 );
                 return Ok(None);
             }
-            let Some(device) = lock(&inner.devices).sign_in(token) else {
-                refuse(
-                    &mut socket,
-                    error::UNKNOWN_DEVICE,
-                    "this device is not paired",
-                );
-                return Ok(None);
-            };
-            inner.desktop.devices_changed();
-            device.token_hash
+            if is_local {
+                // The socket only its user can open is the proof: the app needs no token.
+                String::new()
+            } else {
+                let Some(device) = lock(&inner.devices).sign_in(token) else {
+                    refuse(
+                        &mut socket,
+                        error::UNKNOWN_DEVICE,
+                        "this device is not paired",
+                    );
+                    return Ok(None);
+                };
+                inner.devices_changed();
+                device.token_hash
+            }
         }
-        Ok(ClientMessage::Pair { code, device }) => {
+        Ok(ClientMessage::Pair { code, device }) if !is_local => {
             if !take_pairing_code(inner, code) {
                 refuse(
                     &mut socket,
@@ -536,7 +913,8 @@ fn sign_in(inner: &Inner, stream: TcpStream) -> io::Result<Option<(Socket, Strin
                 return Ok(None);
             }
             let token = lock(&inner.devices).pair(device.name, device.kind.name())?;
-            inner.desktop.devices_changed();
+            inner.service_changed();
+            inner.devices_changed();
             HostMessage::Paired { token: &token }.encode(&mut reply);
             send(&mut socket, std::mem::take(&mut reply)).map_err(io_error)?;
             devices::hash_token(&token)
@@ -567,11 +945,15 @@ fn take_pairing_code(inner: &Inner, code: &str) -> bool {
     }
     if constant_time_eq(open.code.as_bytes(), code.as_bytes()) {
         *pairing = None;
+        drop(pairing);
+        inner.service_changed();
         return true;
     }
     open.wrong += 1;
     if open.wrong >= PAIRING_ATTEMPTS {
         *pairing = None;
+        drop(pairing);
+        inner.service_changed();
     }
     false
 }
@@ -607,7 +989,7 @@ struct Attachment {
 }
 
 struct Connection<'a> {
-    inner: &'a Inner,
+    inner: &'a Arc<Inner>,
     client: Arc<Client>,
     socket: Socket,
     attachments: Vec<Attachment>,
@@ -616,7 +998,8 @@ struct Connection<'a> {
     scratch: frames::Scratch,
 }
 
-fn serve(inner: &Arc<Inner>, stream: TcpStream) -> io::Result<()> {
+fn serve(inner: &Arc<Inner>, stream: Stream) -> io::Result<()> {
+    let is_local = stream.is_local();
     let Some((socket, device)) = sign_in(inner, stream)? else {
         return Ok(());
     };
@@ -630,9 +1013,15 @@ fn serve(inner: &Arc<Inner>, stream: TcpStream) -> io::Result<()> {
         closing: AtomicBool::new(false),
         attached: Mutex::new(Vec::new()),
         device: Mutex::new(device),
+        is_local,
+        watching: AtomicBool::new(false),
+        service_changed: AtomicBool::new(false),
+        devices_changed: AtomicBool::new(false),
     });
     lock(&inner.clients).push(client.clone());
-    inner.desktop.devices_changed();
+    if !is_local {
+        inner.devices_changed();
+    }
     let mut connection = Connection {
         inner,
         client: client.clone(),
@@ -656,7 +1045,9 @@ fn serve(inner: &Arc<Inner>, stream: TcpStream) -> io::Result<()> {
     for session in given_back {
         inner.desktop.driver_changed(session);
     }
-    inner.desktop.devices_changed();
+    if !is_local {
+        inner.devices_changed();
+    }
     result
 }
 
@@ -743,8 +1134,26 @@ impl Connection<'_> {
         match message {
             ClientMessage::Pair { .. } | ClientMessage::Hello { .. } => {}
             ClientMessage::List => self.client.tabs_changed.store(true, Ordering::Release),
-            ClientMessage::Open { cols, rows } => self.inner.desktop.open_tab(cols, rows),
-            ClientMessage::Close { session } => self.inner.desktop.close_tab(session),
+            ClientMessage::Open {
+                cols,
+                rows,
+                request,
+                cwd,
+            } => {
+                let Some((session, handle)) = self.inner.desktop.open_tab(cols, rows, cwd) else {
+                    return self.error(error::FAILED, "the shell could not start");
+                };
+                self.inner.add_session(session, handle);
+                let mut bytes = Vec::new();
+                HostMessage::Opened { request, session }.encode(&mut bytes);
+                self.write_bytes(bytes)?;
+            }
+            ClientMessage::Close { session } => self.inner.close_tab(session),
+            ClientMessage::Watch
+            | ClientMessage::SetRemote { .. }
+            | ClientMessage::StartPairing
+            | ClientMessage::StopPairing
+            | ClientMessage::RemoveDevice { .. } => return self.handle_local(message),
             ClientMessage::Attach {
                 session,
                 cols,
@@ -860,6 +1269,83 @@ impl Connection<'_> {
         Ok(())
     }
 
+    /// What only the app on this machine may ask.
+    fn handle_local(&mut self, message: ClientMessage<'_>) -> io::Result<()> {
+        if !self.client.is_local {
+            return self.error(
+                error::NOT_LOCAL,
+                "only the app on the host's machine may ask that",
+            );
+        }
+        let result = match message {
+            ClientMessage::Watch => {
+                self.client.watching.store(true, Ordering::Release);
+                self.client.service_changed.store(true, Ordering::Release);
+                self.client.devices_changed.store(true, Ordering::Release);
+                Ok(())
+            }
+            ClientMessage::SetRemote { on } => set_remote(self.inner, on),
+            ClientMessage::StartPairing => start_pairing(self.inner).map(|_| ()),
+            ClientMessage::StopPairing => {
+                *lock(&self.inner.pairing) = None;
+                self.inner.service_changed();
+                Ok(())
+            }
+            ClientMessage::RemoveDevice { id } => remove_device(self.inner, id).map(|_| ()),
+            _ => Ok(()),
+        };
+        match result {
+            Ok(()) => Ok(()),
+            Err(failure) => self.error(error::FAILED, &failure.to_string()),
+        }
+    }
+
+    fn send_service(&mut self) -> io::Result<()> {
+        let remote = lock(&self.inner.remote).clone();
+        let (code, left) = match lock(&self.inner.pairing).as_ref() {
+            Some(pairing) if pairing.expires > Instant::now() => (
+                pairing.code.clone(),
+                pairing
+                    .expires
+                    .saturating_duration_since(Instant::now())
+                    .as_secs() as u32,
+            ),
+            _ => (String::new(), 0),
+        };
+        let address = remote.address.map(|a| a.to_string()).unwrap_or_default();
+        let mut bytes = Vec::new();
+        HostMessage::Service(at_proto::Service {
+            remote: match (&remote.address, remote.wanted) {
+                (Some(_), _) => Remote::On,
+                (None, true) => Remote::Failed,
+                (None, false) => Remote::Off,
+            },
+            address: &address,
+            words: &remote.failure,
+            clients: self.inner.remote_clients() as u32,
+            pairing_code: &code,
+            pairing_left: left,
+        })
+        .encode(&mut bytes);
+        self.write_bytes(bytes)
+    }
+
+    fn send_devices(&mut self) -> io::Result<()> {
+        let devices = lock(&self.inner.devices).devices().to_vec();
+        let mut bytes = Vec::new();
+        at_proto::encode_devices(
+            &mut bytes,
+            devices.iter().map(|device| at_proto::PairedDevice {
+                id: &device.token_hash,
+                name: &device.name,
+                kind: at_proto::DeviceKind::from_name(&device.kind),
+                paired_at: device.paired_at,
+                last_seen: device.last_seen,
+            }),
+        );
+        self.write_bytes(bytes)
+    }
+
     /// The client is being used: it drives the session's grid from now.
     fn take_control(&mut self, session: u64, size: Option<GridSize>) -> Option<SessionHandle> {
         let id = self.client.id;
@@ -919,6 +1405,12 @@ impl Connection<'_> {
     }
 
     fn send_updates(&mut self) -> io::Result<()> {
+        if self.client.service_changed.swap(false, Ordering::AcqRel) {
+            self.send_service()?;
+        }
+        if self.client.devices_changed.swap(false, Ordering::AcqRel) {
+            self.send_devices()?;
+        }
         if self.client.tabs_changed.swap(false, Ordering::AcqRel) {
             let mut bytes = Vec::new();
             let tabs: Vec<(u64, String, GridSize)> = lock(&self.inner.tabs)
@@ -967,7 +1459,10 @@ impl Connection<'_> {
             let code = match attachment.handle.exit_status() {
                 Some(at_session::ExitStatus::Code(code)) => code,
                 Some(at_session::ExitStatus::Signal(signal)) => -signal,
-                None => -1,
+                None => lock(&self.inner.exit_codes)
+                    .get(&attachment.session)
+                    .copied()
+                    .unwrap_or(-1),
             };
             attachment.ended = true;
             let mut bytes = Vec::new();

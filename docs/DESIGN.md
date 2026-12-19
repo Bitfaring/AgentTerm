@@ -43,7 +43,7 @@ that are a terminal (`CAgentTermPTY`, `AgentTermTerminal`, `AgentTermClient`) ar
 | Android | Kotlin. |
 | Browser | A browser is a client too. |
 | Where | A new folder and repository, `agenttermv2`, started from nothing (D5). |
-| Processes | One process on the desktop, no daemon (D4). |
+| Processes | **A background service holds the sessions, as v1's host did (owner, 2026-12-19, replacing D4's "no daemon").** `agenttermd` owns every PTY, emulator and the remote host; the desktop app is a client of it over a socket only the user can open, so quitting or crashing the app ends no shell, and opening it again brings every tab back. Closing one tab (⌘W) ends that tab's shell, as in any terminal. The service starts at login (a launch agent on macOS, which launchd starts again should it crash); there is no switch for it. |
 | Requirement | Faster and lighter than macOS's Terminal on every figure; the technology is chosen by measurement (the owner left the choice to it, 2026-12-19). |
 | Emulator | libghostty-vt, chosen on the M0 figures (D2). |
 | Who reaches whom | Every desktop app (macOS, Windows, Linux) is both a host and a client: a tab can show a session of another desktop. iPhone and Android reach all three hosts. "Linux" is Linux in general (Ubuntu is the example), not one distribution. (Owner, 2026-12-19; this takes "a desktop viewing another desktop" out of D8.) |
@@ -56,7 +56,7 @@ that are a terminal (`CAgentTermPTY`, `AgentTermTerminal`, `AgentTermClient`) ar
 | D1 | **Linux: GTK 4, written in Rust (`gtk4-rs`), the terminal drawn with OpenGL in a `GtkGLArea`; no libadwaita.** | GTK is the nearest thing Linux has to a native toolkit, it is what Ghostty uses there, and Procyon's Linux app is GTK 4 already. It gives Wayland and X11, input methods (ibus, fcitx5: Telex), clipboard and scaling. In Rust the app links the core with no bridge and reuses the OpenGL renderer Android and the browser need anyway. | GTK's fixed memory is the largest of the three desktop shells (reports of about 20 MB for an empty GTK 4 window, more with some GL drivers: not measured by us). | No toolkit, straight on Wayland and X11 as Alacritty, kitty and foot do: least memory, but input methods, clipboard, decorations and scaling are then ours to write, twice. Taken only if the M6 measurement says GTK cannot meet the budget. |
 | D2 | **Decided 2026-12-19 on the M0 figures ([MEASUREMENTS.md](MEASUREMENTS.md)): twice the throughput of `alacritty_terminal`, a third to a fifteenth of its memory, and compression of idle scrollback (100,000 lines: 101.8 MiB to 20.9 MiB). The emulator is libghostty-vt 1.x (MIT), a C library built with Zig, inside the Rust core, behind a trait.** | It is the emulator of Ghostty, with a C ABI stable from 1.0 (2026-11-06), and it has what a shared core needs in one place: parser, screen, scrollback, reflow, key and mouse encoders (Kitty keyboard protocol), selection, search, a render-state API, a formatter. Writing our own to that quality is years of corner cases. | Zig 0.17 joins the build of the desktop core. On Windows the library is gnu ABI: the MSVC app links it as a DLL through its import library. The Rust bindings on crates.io are third-party and unstable, so we generate our own from the C headers. "Core in Rust" then means: our code is Rust, the emulator inside it is not. | `alacritty_terminal` 0.26 (Apache-2.0, pure Rust): simpler build, no key encoder, no formatter, and a larger cell. M0 measures both; the trait keeps the choice open. |
 | D3 | **Only the host emulates. Remote clients get the screen, not the bytes.** (This replaces what was said earlier in chat, a VT core compiled to WASM in the browser.) | One emulator per session instead of two or three; a phone or a browser holds a screenful of cells and no emulator; a program that floods output costs a remote client nothing; the web client stays small. It also removes v1's hardest problems by construction (section 9). | Earlier lines are fetched from the host a page at a time (as v1's iPhone already does). A new sync protocol to design and test. | v1's way: send the PTY's bytes, emulate again on every client. |
-| D4 | **Decided by the owner on 2026-12-19. One process on the desktop, no daemon.** The app owns the PTYs. | Least memory, and no second program to start, watch, update and explain (v1's "a host that stopped", "a host from another copy of the app"). | Sessions end when the app quits, crashes or is updated. Softened: closing the last window does not quit (macOS as usual; Windows and Linux with "keep running in the background", a tray icon), and an app with no window holds no window or GPU memory. | A small headless host process that outlives the app, as v1 has. The core is a library, so this can be added later without redesign. |
+| D4 | **Replaced by the owner on 2026-12-19: a background service holds the sessions** (see "Processes" above; first decided as one process, no daemon). | Sessions outlive the app: a quit, a crash or an update of the app ends no shell, and the phone reaches the Mac with the app closed. One host per machine falls out of it: every copy of the app is a client of the same service. | A second program to start, watch and update (v1's "a host that stopped", "a host from another copy of the app" come back and are handled as v1 does). The local window reads the screen through the protocol instead of in-process memory: selection, scrollback, search, mouse and links go through the protocol, which phones need anyway; latency and memory are measured against the budgets once it works. | One process, sessions ending with the app (the first decision). |
 | D5 | **Decided by the owner on 2026-12-19: a new folder and repository, `agenttermv2`, started from nothing.** v1 stays in its own repository, untouched. Still open: the GitHub repository (name, owner, public or private), the product's name, and what happens to v1 once v2 can replace it (after M2). No migration: v1's state is not read, and devices pair again (principle 6). | | v1's history, releases and watchers stay with v1. | |
 | D6 | **Browsers reach the host over plain HTTP inside Tailscale by default; HTTPS through Tailscale Serve is a switch.** | Plain HTTP needs no setup and is encrypted by WireGuard. HTTPS gives a secure context (the async Clipboard API, installing as a PWA, WebGPU), but a machine that gets a certificate has its name published in the public Certificate Transparency log, so it is the user's call. | Without HTTPS: copy and paste go through the older browser paths, and no PWA install. | HTTPS only. |
 | D7 | **No telemetry and no crash upload in 2.0.** A crash is written to a local file the app offers to show. | v1's Firebase is one of the things being cut, and "what is sent off the machine" is always the owner's decision. | Crashes are learned of only when someone reports them. | Keep crash reporting. |
@@ -77,17 +77,17 @@ that are a terminal (`CAgentTermPTY`, `AgentTermTerminal`, `AgentTermClient`) ar
 ## 3. Architecture
 
 ```
-                 one process on the desktop (macOS | Windows | Linux)
+                         the desktop (macOS | Windows | Linux)
  ┌─────────────────────────────────────────────────────────────────────────────┐
- │ native shell: windows, tabs, menus, text input, glyph rasterizer, GPU backend│
- │        ▲ frame: instance buffers, shared memory        │ keys, text, mouse   │
- │ ┌──────┴───────────────────────────────────────────────▼──────────────────┐ │
- │ │ core (Rust)                                                              │ │
- │ │   view ◄── session ◄── emulator ◄── PTY ◄── zsh, pwsh, claude, …        │ │
- │ │               │                                                          │ │
- │ │             host: pairing, devices, WebSocket on the Tailscale address   │ │
- │ └───────────────┬──────────────────────────────────────────────────────────┘ │
- └─────────────────┼────────────────────────────────────────────────────────────┘
+ │ the app: windows, tabs, menus, text input, glyph rasterizer, GPU backend     │
+ │   view (at-client) ◄── screen sync ──┐        keys, text, mouse ──┐          │
+ └──────────────────────────────────────┼────────────────────────────┼──────────┘
+                 local socket, only this user (no token)              │
+ ┌──────────────────────────────────────┴────────────────────────────▼──────────┐
+ │ agenttermd, the service (Rust), started at login, kept running by the system │
+ │   session ◄── emulator ◄── PTY ◄── zsh, pwsh, claude, …                      │
+ │   host: pairing, devices, WebSocket on the Tailscale address (when turned on)│
+ └─────────────────┬─────────────────────────────────────────────────────────────┘
                    │ screen sync: binary, the latest state only (inside Tailscale)
         ┌──────────┼─────────────┬──────────────────────────┐
      iPhone      Android       browser               another desktop's app
@@ -96,9 +96,10 @@ that are a terminal (`CAgentTermPTY`, `AgentTermTerminal`, `AgentTermClient`) ar
    the core's view and client crates only: no emulator, no PTY
 ```
 
-Every desktop app holds both halves: the host for its own sessions, and the client for tabs it opens on another
-desktop. A remote tab is drawn by the same renderer as a local one; only what feeds its view differs (the session
-in the same process, or `at-client`).
+The service holds every session of the machine (D4): the app is one of its clients, through a socket only the user
+can open, and a phone is another, over Tailscale. Closing the app ends no shell; opening it again shows the same
+tabs. A tab of another desktop is drawn by the same renderer as one of this machine's, through the same client.
+(A measured run, `AGENTTERM_PERF=1`, keeps its sessions in the app, so the figures are of the terminal alone.)
 
 Five rules everything below follows from:
 
@@ -108,8 +109,10 @@ Five rules everything below follows from:
    copy, no GPU memory and no frame work: its output is parsed and that is all.
 3. **The latest state, never a backlog.** A viewer is sent what the screen is now. A slow link gets fewer frames,
    not older ones, and nothing queues without bound.
-4. **The local window has no protocol in its way.** The shell calls the core and reads its memory. (v1's Mac app
-   reached its own terminals through JSON over a loopback WebSocket and a second emulator.)
+4. **The local window pays as little as it can for the service.** Binary messages over a local socket and one
+   emulator, in the service, never a second one in the app. (v1's Mac app reached its own terminals through JSON
+   over a loopback WebSocket and a second emulator.) What this costs in latency and memory is measured against
+   the budgets (section 12).
 5. **Nothing runs on a timer.** Work starts when a byte arrives, a key is pressed or a frame is due. At rest the
    process does not wake.
 
@@ -528,7 +531,7 @@ Each ends with something usable, tested and inside its budgets. No dates here: t
 | Typing Vietnamese into a view we draw, six times over. | A spike per platform before its shell; the compose field on phones takes composition away from the terminal altogether. |
 | GTK's fixed memory. | Measured on a real machine in M6 against the budget; the no-toolkit shell is the fallback (D1). |
 | Six shells to keep alike. | Everything that can be shared is in the core: the screen, the frame builder, the atlas, key encoding, the words. A shell is input, a rasterizer and a few hundred lines of GPU code. |
-| Sessions end with the app (D4). | Said plainly in the app when quitting with programs running; the headless host is a later option the design leaves open. |
+| The service stops or crashes, taking its sessions (D4). | launchd starts it again; the app says what ended, as v1 does. |
 | No Linux machine in use. | A VM for building and testing; the memory figure needs real hardware once. |
 
 ## 17. Sources, checked 2026-12-19

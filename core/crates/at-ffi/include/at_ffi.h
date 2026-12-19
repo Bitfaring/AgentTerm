@@ -72,25 +72,6 @@
 
 #define AT_POINTER_AUTOSCROLL_DOWN (1 << 3)
 
-#define AT_HOST_STARTED 0
-
-/**
- * Another copy of the app hosts already.
- */
-#define AT_HOST_BUSY 1
-
-/**
- * Tailscale is not installed or not connected.
- */
-#define AT_HOST_NO_TAILSCALE 2
-
-/**
- * Something else listens on the port.
- */
-#define AT_HOST_PORT_TAKEN 3
-
-#define AT_HOST_FAILED 4
-
 #define AT_CLIENT_CONNECTING 0
 
 #define AT_CLIENT_CONNECTED 1
@@ -114,9 +95,26 @@
  */
 #define AT_CLIENT_EVENT_TAB_OPENED 2
 
-typedef struct AtClient AtClient;
+/**
+ * Local only: the service's state changed (`at_client_service`).
+ */
+#define AT_CLIENT_EVENT_SERVICE 3
 
-typedef struct AtHost AtHost;
+/**
+ * Local only: the paired devices changed (`at_client_device`).
+ */
+#define AT_CLIENT_EVENT_DEVICES 4
+
+/**
+ * Whether the service lets devices in, as `AtService::remote` says.
+ */
+#define AT_REMOTE_OFF 0
+
+#define AT_REMOTE_ON 1
+
+#define AT_REMOTE_FAILED 2
+
+typedef struct AtClient AtClient;
 
 /**
  * A session seen through a client, with the frame its renderer reads.
@@ -246,49 +244,12 @@ typedef struct AtFrame {
   uint32_t scrollback_rows;
 } AtFrame;
 
-/**
- * What the host asks of the app.
- */
-typedef struct AtHostCallbacks {
-  void *userdata;
-  /**
-   * A client asked for a new tab of `cols` x `rows`.
-   */
-  void (*open_tab)(void *userdata, uint16_t cols, uint16_t rows);
-  void (*close_tab)(void *userdata, uint64_t session);
-  /**
-   * The devices or the connected clients changed.
-   */
-  void (*devices_changed)(void *userdata);
-  /**
-   * A client took or gave back a session's grid.
-   */
-  void (*driver_changed)(void *userdata, uint64_t session);
-} AtHostCallbacks;
-
-/**
- * A paired device, as `at_host_device` gives it.
- */
-typedef struct AtDevice {
-  /**
-   * Its name and kind (iphone, android, mac, ...); give back with `at_string_free`.
-   */
-  struct AtString name;
-  struct AtString kind;
-  /**
-   * What `at_host_remove_device` takes.
-   */
-  struct AtString id;
-  /**
-   * Unix seconds.
-   */
-  uint64_t paired_at;
-  uint64_t last_seen;
-} AtDevice;
-
 typedef struct AtClientCallbacks {
   void *userdata;
-  void (*on_event)(void *userdata, uint32_t event, uint64_t session);
+  /**
+   * `session` and `request` are those of `AT_CLIENT_EVENT_TAB_OPENED`, 0 otherwise.
+   */
+  void (*on_event)(void *userdata, uint32_t event, uint64_t session, uint64_t request);
   /**
    * Pairing worked: the token to keep (in the keychain) for next time, UTF-8, `len` bytes.
    */
@@ -307,6 +268,56 @@ typedef struct AtRemoteTab {
   uint16_t cols;
   uint16_t rows;
 } AtRemoteTab;
+
+/**
+ * The service's state, for the app on its machine.
+ */
+typedef struct AtService {
+  /**
+   * One of `AT_REMOTE_*`.
+   */
+  uint8_t remote;
+  /**
+   * Where devices reach it while on; give back with `at_string_free`, as the other strings.
+   */
+  struct AtString address;
+  /**
+   * Why it is off or failed, when it says.
+   */
+  struct AtString words;
+  /**
+   * Devices connected now.
+   */
+  uint32_t clients;
+  /**
+   * The pairing code while pairing is open, otherwise empty.
+   */
+  struct AtString pairing_code;
+  /**
+   * Seconds the code has left.
+   */
+  uint32_t pairing_left;
+} AtService;
+
+/**
+ * A paired device, as `at_client_device` gives it.
+ */
+typedef struct AtDevice {
+  /**
+   * Its name and kind (iphone, android, mac, ...); give back with `at_string_free`.
+   */
+  struct AtString name;
+  struct AtString kind;
+  /**
+   * What `at_client_remove_device` takes.
+   */
+  struct AtString id;
+  /**
+   * Unix seconds.
+   */
+  uint64_t paired_at;
+  uint64_t last_seen;
+} AtDevice;
 
 #ifdef __cplusplus
 extern "C" {
@@ -432,60 +443,6 @@ size_t at_session_title(struct AtSession *session, uint8_t *buf, size_t cap);
 int32_t at_session_exit_code(struct AtSession *session);
 
 /**
- * Starts the host on this machine's Tailscale address and `port`, keeping its files in `folder`.
- * `status` gets one of `AT_HOST_*`; null unless `AT_HOST_STARTED`.
- */
-struct AtHost *at_host_start(const char *folder,
-                             const char *host_name,
-                             uint16_t port,
-                             struct AtHostCallbacks callbacks,
-                             int32_t *status);
-
-void at_host_free(struct AtHost *host);
-
-/**
- * "address:port" the host listens on.
- */
-struct AtString at_host_address(struct AtHost *host);
-
-struct AtString at_host_id(struct AtHost *host);
-
-/**
- * Lets clients see and use a session, under the number `id`.
- */
-void at_host_add_session(struct AtHost *host, struct AtSession *session, uint64_t id);
-
-void at_host_remove_session(struct AtHost *host, uint64_t id);
-
-/**
- * The window was typed in: it takes the session's grid back.
- */
-void at_host_local_took_control(struct AtHost *host, uint64_t id);
-
-bool at_host_is_driven_remotely(struct AtHost *host, uint64_t id);
-
-/**
- * Opens pairing and returns its six-digit code; false when no code could be made.
- */
-bool at_host_start_pairing(struct AtHost *host, struct AtString *code);
-
-void at_host_stop_pairing(struct AtHost *host);
-
-size_t at_host_client_count(struct AtHost *host);
-
-size_t at_host_device_count(struct AtHost *host);
-
-/**
- * The device at `index`; false past the end. Free its three strings with `at_string_free`.
- */
-bool at_host_device(struct AtHost *host, size_t index, struct AtDevice *out);
-
-/**
- * Forgets a device and closes its connections.
- */
-bool at_host_remove_device(struct AtHost *host, const char *id);
-
-/**
  * Connects to `address` (a Tailscale name or address, with or without a port), signing in with
  * `token`, or pairing with `code` when `token` is null. Never null unless an argument is.
  */
@@ -494,6 +451,14 @@ struct AtClient *at_client_connect(const char *address,
                                    const char *code,
                                    const char *device_name,
                                    struct AtClientCallbacks callbacks);
+
+/**
+ * Connects to the service on this machine through its socket at `socket_path`: the app's own
+ * sessions. No token: the socket only the user can open is the proof.
+ */
+struct AtClient *at_client_connect_local(const char *socket_path,
+                                         const char *device_name,
+                                         struct AtClientCallbacks callbacks);
 
 /**
  * Disconnects. Views made from the client stay valid and show their last screen.
@@ -516,7 +481,28 @@ size_t at_client_tab_count(struct AtClient *client);
  */
 bool at_client_tab(struct AtClient *client, size_t index, struct AtRemoteTab *out);
 
-void at_client_open_tab(struct AtClient *client, uint16_t cols, uint16_t rows);
+/**
+ * Asks for a new tab whose shell starts in `cwd` (NUL-terminated, or null for the home folder).
+ * Returns the request number `AT_CLIENT_EVENT_TAB_OPENED` comes back with.
+ */
+uint64_t at_client_open_tab(struct AtClient *client, uint16_t cols, uint16_t rows, const char *cwd);
+
+void at_client_service(struct AtClient *client, struct AtService *out);
+
+size_t at_client_device_count(struct AtClient *client);
+
+/**
+ * The paired device at `index`; false past the end.
+ */
+bool at_client_device(struct AtClient *client, size_t index, struct AtDevice *out);
+
+void at_client_set_remote(struct AtClient *client, bool on);
+
+void at_client_start_pairing(struct AtClient *client);
+
+void at_client_stop_pairing(struct AtClient *client);
+
+void at_client_remove_device(struct AtClient *client, const char *id);
 
 void at_client_close_tab(struct AtClient *client, uint64_t session);
 

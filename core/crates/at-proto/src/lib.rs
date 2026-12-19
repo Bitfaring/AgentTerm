@@ -104,10 +104,13 @@ pub enum ClientMessage<'a> {
     },
     /// Asks for the tabs; they are sent again whenever they change.
     List,
-    /// A new tab in the host's front window.
+    /// A new tab; the host answers with `Opened` and the same `request`. `cwd` is the folder its
+    /// shell starts in, empty for the home folder.
     Open {
         cols: u16,
         rows: u16,
+        request: u64,
+        cwd: &'a str,
     },
     Close {
         session: u64,
@@ -162,6 +165,62 @@ pub enum ClientMessage<'a> {
         session: u64,
         rows: i32,
     },
+    /// The messages below are taken only from the app on the host's own machine, which reaches
+    /// the service through its local socket (DESIGN section 2, "Processes").
+    ///
+    /// Asks for `Service` and `Devices`; both are sent again whenever they change.
+    Watch,
+    /// Lets devices on the tailnet in, or stops them.
+    SetRemote {
+        on: bool,
+    },
+    /// Opens pairing with a new code (in `Service`), good once, for five minutes.
+    StartPairing,
+    StopPairing,
+    /// Forgets a device, by its id from `Devices`, and closes its connections.
+    RemoveDevice {
+        id: &'a str,
+    },
+}
+
+/// Whether the host lets devices in, as `Service` says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Remote {
+    #[default]
+    Off = 0,
+    On = 1,
+    /// Turned on, and it could not listen: `Service::words` says why.
+    Failed = 2,
+}
+
+/// The service's state, for the app on its machine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Service<'a> {
+    pub remote: Remote,
+    /// Where devices reach it while on: the Tailscale address and port.
+    pub address: &'a str,
+    /// Why it is off or failed, when it says.
+    pub words: &'a str,
+    /// Remote clients connected now (the local app is not counted).
+    pub clients: u32,
+    /// The pairing code while pairing is open, otherwise empty.
+    pub pairing_code: &'a str,
+    /// Seconds the pairing code has left.
+    pub pairing_left: u32,
+}
+
+/// A paired device as `Devices` lists it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PairedDevice<'a> {
+    /// Its id for `RemoveDevice`: the hash of its token.
+    pub id: &'a str,
+    pub name: &'a str,
+    pub kind: DeviceKind,
+    /// Unix seconds.
+    pub paired_at: u64,
+    /// Unix seconds; 0 for never.
+    pub last_seen: u64,
 }
 
 /// A tab as the host lists it.
@@ -257,6 +316,15 @@ pub enum HostMessage<'a> {
         code: u16,
         words: &'a str,
     },
+    /// The answer to `Open`: the tab it made.
+    Opened {
+        request: u64,
+        session: u64,
+    },
+    /// Local app only: the service's state.
+    Service(Service<'a>),
+    /// Local app only: the paired devices.
+    Devices(PairedDevices<'a>),
 }
 
 /// Error codes of `HostMessage::Error`.
@@ -266,6 +334,10 @@ pub mod error {
     pub const PROTOCOL: u16 = 3;
     pub const NO_SUCH_SESSION: u16 = 4;
     pub const TOO_SLOW: u16 = 5;
+    /// A message only the local app may send came from a device.
+    pub const NOT_LOCAL: u16 = 6;
+    /// The service could not do what was asked; the words say why.
+    pub const FAILED: u16 = 7;
 }
 
 mod tag {
@@ -283,6 +355,11 @@ mod tag {
     pub const RESIZE: u8 = 12;
     pub const TAKE_CONTROL: u8 = 13;
     pub const SCROLL: u8 = 14;
+    pub const WATCH: u8 = 15;
+    pub const SET_REMOTE: u8 = 16;
+    pub const START_PAIRING: u8 = 17;
+    pub const STOP_PAIRING: u8 = 18;
+    pub const REMOVE_DEVICE: u8 = 19;
 
     pub const WELCOME: u8 = 128;
     pub const PAIRED: u8 = 129;
@@ -292,6 +369,9 @@ mod tag {
     pub const ENDED: u8 = 133;
     pub const BELL: u8 = 134;
     pub const ERROR: u8 = 135;
+    pub const OPENED: u8 = 136;
+    pub const SERVICE: u8 = 137;
+    pub const DEVICES: u8 = 138;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -389,8 +469,17 @@ impl ClientMessage<'_> {
             Self::List => {
                 w.u8(tag::LIST);
             }
-            Self::Open { cols, rows } => {
-                w.u8(tag::OPEN).varint(cols.into()).varint(rows.into());
+            Self::Open {
+                cols,
+                rows,
+                request,
+                cwd,
+            } => {
+                w.u8(tag::OPEN)
+                    .varint(cols.into())
+                    .varint(rows.into())
+                    .varint(request)
+                    .str(cwd);
             }
             Self::Close { session } => {
                 w.u8(tag::CLOSE).varint(session);
@@ -461,6 +550,21 @@ impl ClientMessage<'_> {
             Self::Scroll { session, rows } => {
                 w.u8(tag::SCROLL).varint(session).signed(rows.into());
             }
+            Self::Watch => {
+                w.u8(tag::WATCH);
+            }
+            Self::SetRemote { on } => {
+                w.u8(tag::SET_REMOTE).bool(on);
+            }
+            Self::StartPairing => {
+                w.u8(tag::START_PAIRING);
+            }
+            Self::StopPairing => {
+                w.u8(tag::STOP_PAIRING);
+            }
+            Self::RemoveDevice { id } => {
+                w.u8(tag::REMOVE_DEVICE).str(id);
+            }
         }
     }
 
@@ -480,6 +584,8 @@ impl ClientMessage<'_> {
             tag::OPEN => ClientMessage::Open {
                 cols: r.u16()?,
                 rows: r.u16()?,
+                request: r.varint()?,
+                cwd: r.str()?,
             },
             tag::CLOSE => ClientMessage::Close {
                 session: r.varint()?,
@@ -530,6 +636,11 @@ impl ClientMessage<'_> {
                 session: r.varint()?,
                 rows: i32::try_from(r.signed()?).map_err(|_| DecodeError::TooLarge)?,
             },
+            tag::WATCH => ClientMessage::Watch,
+            tag::SET_REMOTE => ClientMessage::SetRemote { on: r.bool()? },
+            tag::START_PAIRING => ClientMessage::StartPairing,
+            tag::STOP_PAIRING => ClientMessage::StopPairing,
+            tag::REMOVE_DEVICE => ClientMessage::RemoveDevice { id: r.str()? },
             other => return Err(DecodeError::UnknownType(other)),
         };
         Ok(message)
@@ -545,6 +656,22 @@ pub fn encode_tabs<'t>(out: &mut Vec<u8>, tabs: impl ExactSizeIterator<Item = Ta
             .str(tab.title)
             .varint(tab.cols.into())
             .varint(tab.rows.into());
+    }
+}
+
+/// Writes a `Devices` message one device at a time.
+pub fn encode_devices<'d>(
+    out: &mut Vec<u8>,
+    devices: impl ExactSizeIterator<Item = PairedDevice<'d>>,
+) {
+    let mut w = Writer::new(out);
+    w.u8(tag::DEVICES).varint(devices.len() as u64);
+    for device in devices {
+        w.str(device.id)
+            .str(device.name)
+            .u8(device.kind as u8)
+            .varint(device.paired_at)
+            .varint(device.last_seen);
     }
 }
 
@@ -625,8 +752,20 @@ impl HostMessage<'_> {
             Self::Paired { token } => {
                 w.u8(tag::PAIRED).str(token);
             }
-            Self::Tabs(_) | Self::Frame(..) => {
-                panic!("Tabs and Frame are written with encode_tabs and FrameWriter")
+            Self::Tabs(_) | Self::Frame(..) | Self::Devices(_) => {
+                panic!("Tabs, Frame and Devices have writers of their own")
+            }
+            Self::Opened { request, session } => {
+                w.u8(tag::OPENED).varint(request).varint(session);
+            }
+            Self::Service(service) => {
+                w.u8(tag::SERVICE)
+                    .u8(service.remote as u8)
+                    .str(service.address)
+                    .str(service.words)
+                    .varint(service.clients.into())
+                    .str(service.pairing_code)
+                    .varint(service.pairing_left.into());
             }
             Self::Resized {
                 session,
@@ -708,6 +847,29 @@ impl HostMessage<'_> {
                 code: r.u16()?,
                 words: r.str()?,
             },
+            tag::OPENED => HostMessage::Opened {
+                request: r.varint()?,
+                session: r.varint()?,
+            },
+            tag::SERVICE => HostMessage::Service(Service {
+                remote: match r.u8()? {
+                    1 => Remote::On,
+                    2 => Remote::Failed,
+                    _ => Remote::Off,
+                },
+                address: r.str()?,
+                words: r.str()?,
+                clients: r.u32()?,
+                pairing_code: r.str()?,
+                pairing_left: r.u32()?,
+            }),
+            tag::DEVICES => {
+                let count = r.varint()?;
+                HostMessage::Devices(PairedDevices {
+                    reader: Reader::new(r.rest()),
+                    left: count,
+                })
+            }
             other => return Err(DecodeError::UnknownType(other)),
         };
         Ok(message)
@@ -818,6 +980,34 @@ impl<'a> Iterator for Tabs<'a> {
     }
 }
 
+/// The devices of a `Devices` message, read one at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PairedDevices<'a> {
+    reader: Reader<'a>,
+    left: u64,
+}
+
+impl<'a> Iterator for PairedDevices<'a> {
+    type Item = Result<PairedDevice<'a>, DecodeError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.left == 0 {
+            return None;
+        }
+        self.left -= 1;
+        let r = &mut self.reader;
+        Some((|| {
+            Ok(PairedDevice {
+                id: r.str()?,
+                name: r.str()?,
+                kind: DeviceKind::from_u8(r.u8()?),
+                paired_at: r.varint()?,
+                last_seen: r.varint()?,
+            })
+        })())
+    }
+}
+
 /// The lines of a `Frame` message, read one at a time; each line's runs are read with `Runs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameLines<'a> {
@@ -916,7 +1106,17 @@ mod tests {
             device,
         });
         round_trip(ClientMessage::List);
-        round_trip(ClientMessage::Open { cols: 50, rows: 30 });
+        round_trip(ClientMessage::Open {
+            cols: 50,
+            rows: 30,
+            request: 7,
+            cwd: "/Users/mạnh/dự án",
+        });
+        round_trip(ClientMessage::Watch);
+        round_trip(ClientMessage::SetRemote { on: true });
+        round_trip(ClientMessage::StartPairing);
+        round_trip(ClientMessage::StopPairing);
+        round_trip(ClientMessage::RemoveDevice { id: "ab12" });
         round_trip(ClientMessage::Attach {
             session: 3,
             cols: 45,
@@ -1058,6 +1258,33 @@ mod tests {
     }
 
     #[test]
+    fn devices_read_back_one_by_one() {
+        let devices = [
+            PairedDevice {
+                id: "aa",
+                name: "iPhone của Mạnh",
+                kind: DeviceKind::IPhone,
+                paired_at: 1_800_000_000,
+                last_seen: 0,
+            },
+            PairedDevice {
+                id: "bb",
+                name: "MacBook",
+                kind: DeviceKind::Mac,
+                paired_at: 1,
+                last_seen: 2,
+            },
+        ];
+        let mut bytes = Vec::new();
+        encode_devices(&mut bytes, devices.iter().copied());
+        let Ok(HostMessage::Devices(read)) = HostMessage::decode(&bytes) else {
+            panic!("not a Devices message");
+        };
+        let read: Vec<PairedDevice> = read.map(Result::unwrap).collect();
+        assert_eq!(read, devices);
+    }
+
+    #[test]
     fn host_messages_survive_the_trip() {
         for message in [
             HostMessage::Welcome {
@@ -1080,6 +1307,18 @@ mod tests {
                 code: error::WRONG_CODE,
                 words: "Sai mã",
             },
+            HostMessage::Opened {
+                request: 9,
+                session: 4,
+            },
+            HostMessage::Service(Service {
+                remote: Remote::On,
+                address: "100.64.0.1:7720",
+                words: "",
+                clients: 2,
+                pairing_code: "123456",
+                pairing_left: 299,
+            }),
         ] {
             let mut bytes = Vec::new();
             message.encode(&mut bytes);

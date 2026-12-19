@@ -7,6 +7,11 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
     let terminal: TerminalView
     var onClose: ((TerminalWindowController) -> Void)?
     private var closeObserver: NSObjectProtocol?
+    /// The session shown, when it is held by a service (this Mac's or another computer's).
+    let session: UInt64?
+    let connection: RemoteConnection?
+    /// Closed by the user (⌘W, the close button), not because the shell ended or the app quits.
+    private var isClosedByUser = false
 
     isolated deinit {
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
@@ -14,6 +19,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
 
     init(cwd: String? = nil, remote: (connection: RemoteConnection, session: UInt64)? = nil) {
         terminal = TerminalView(cwd: cwd, remote: remote)
+        session = remote?.session
+        connection = remote?.connection
         let size = terminal.contentSize(cols: 80, rows: 24)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
@@ -34,12 +41,23 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
         window.delegate = self
         window.initialFirstResponder = terminal
         window.addTitlebarAccessoryViewController(RemoteTitlebarButtons())
-        // A remote tab says whose it is.
-        let computer = remote.map { " — \($0.connection.computer?.name ?? $0.connection.hostName)" } ?? ""
+        // Another computer's tab says whose it is.
+        let computer =
+            remote.flatMap {
+                $0.connection.isLocal ? nil : " — \($0.connection.computer?.name ?? $0.connection.hostName)"
+            } ?? ""
         terminal.onTitleChange = { [weak window] title in
             window?.title = (title.isEmpty ? "AgentTerm" : title) + computer
         }
-        if !computer.isEmpty { window.title = "AgentTerm" + computer }
+        // A session the service already had keeps its title until the next change.
+        let knownTitle = remote.flatMap { remote in
+            remote.connection.tabs.first { $0.session == remote.session }?.title
+        }
+        if let knownTitle, !knownTitle.isEmpty {
+            window.title = knownTitle + computer
+        } else if !computer.isEmpty {
+            window.title = "AgentTerm" + computer
+        }
         terminal.onExit = { [weak window] in window?.close() }
         // A forgotten computer's tabs close with it.
         if let connection = remote?.connection {
@@ -57,8 +75,17 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        isClosedByUser = true
+        return true
+    }
+
     func windowWillClose(_ notification: Notification) {
         terminal.close()
+        // Closing one of this Mac's tabs ends its shell (owner, 2026-12-19). Quitting does not:
+        // the service keeps the shells for the next launch. Another computer's tab only closes
+        // here.
+        if isClosedByUser, let connection, connection.isLocal, let session { connection.closeTab(session) }
         onClose?(self)
     }
 
@@ -80,13 +107,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsObserver = NotificationCenter.default.addObserver(
             forName: Settings.didChange, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.settingsChanged() } }
-        openWindow(tabbedWith: nil)
-        Perf.mark("window-ordered-front")
-        RemoteHost.shared.onOpenTab = { [weak self] in
-            guard let self else { return }
-            self.openWindow(tabbedWith: NSApp.keyWindow ?? self.controllers.last?.window)
+        // Measurements are of the terminal alone: its tabs run in the app.
+        if !Perf.isEnabled { LocalService.shared.start() }
+        if let local = LocalService.shared.connection {
+            local.onTabsListed = { [weak self] in self?.localTabsListed() }
+            // A service that never answers leaves a terminal in the app, not an empty screen.
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.serviceWait) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, !self.hasListedLocalTabs, self.controllers.isEmpty else { return }
+                    NSLog("AgentTerm: the service did not answer; this tab runs in the app")
+                    self.openWindow(tabbedWith: nil)
+                }
+            }
+        } else {
+            openWindow(tabbedWith: nil)
+            Perf.mark("window-ordered-front")
         }
-        RemoteHost.shared.startIfEnabled()
         remoteMenu.openTab = { [weak self] connection, session in
             self?.openRemoteTab(connection, session)
         }
@@ -142,8 +178,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows { openWindow(tabbedWith: nil) }
+        if !hasVisibleWindows { newTab(nil) }
         return true
+    }
+
+    // MARK: - This Mac's tabs, held by the service
+
+    private static let serviceWait: TimeInterval = 5
+    private var hasListedLocalTabs = false
+    /// Sessions closed here that the service may still list for a moment.
+    private var closingSessions: Set<UInt64> = []
+
+    /// The service's tabs arrived or changed. At launch, each gets its window again, or a first
+    /// tab opens; later, a tab opened from a device shows here too, and a window whose session
+    /// is gone closes.
+    private func localTabsListed() {
+        guard let local = LocalService.shared.connection else { return }
+        let sessions = local.tabs.map(\.session)
+        closingSessions.formIntersection(sessions)
+        if !hasListedLocalTabs {
+            hasListedLocalTabs = true
+            Perf.mark("tabs-listed")
+            if sessions.isEmpty { openLocalTab(tabbed: false) }
+        }
+        for session in sessions where !closingSessions.contains(session) {
+            showLocal(session, tabbed: true)
+        }
+        let gone = controllers.filter { controller in
+            controller.connection === local && controller.session.map { !sessions.contains($0) } ?? false
+        }
+        for controller in gone { controller.window?.close() }
+        // The service lost every shell (it stopped): a fresh one, rather than no window.
+        if !gone.isEmpty, controllers.isEmpty { openLocalTab(tabbed: false) }
+    }
+
+    private func openLocalTab(tabbed: Bool) {
+        guard let local = LocalService.shared.connection else { return }
+        local.openTab(cols: 80, rows: 24) { [weak self] session in self?.showLocal(session, tabbed: tabbed) }
+    }
+
+    /// A window for one of the service's sessions, unless one shows it already.
+    private func showLocal(_ session: UInt64, tabbed: Bool) {
+        guard let local = LocalService.shared.connection,
+            !controllers.contains(where: { $0.connection === local && $0.session == session })
+        else { return }
+        let controller = TerminalWindowController(remote: (local, session))
+        controller.onClose = { [weak self] closed in
+            guard let self else { return }
+            self.controllers.removeAll { $0 === closed }
+            if let session = closed.session { self.closingSessions.insert(session) }
+        }
+        controllers.append(controller)
+        guard let window = controller.window else { return }
+        if tabbed, let host = NSApp.keyWindow ?? controllers.dropLast().last?.window,
+            host.tabbingIdentifier == TerminalWindowController.tabbingIdentifier
+        {
+            host.addTabbedWindow(window, ordered: .above)
+        } else if !tabbed, let last = NSApp.keyWindow {
+            window.tabbingMode = .disallowed
+            window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: last.frame.minX, y: last.frame.maxY)))
+        } else {
+            window.center()
+        }
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(controller.terminal)
+        window.tabbingMode = .automatic
+        controller.terminal.drawFirstFrame()
+        Perf.mark("window-ordered-front")
     }
 
     @discardableResult
@@ -187,6 +288,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func newWindow(_ sender: Any?) {
+        if LocalService.shared.connection != nil, hasListedLocalTabs {
+            openLocalTab(tabbed: false)
+            return
+        }
         // A new window, not a tab, even when the system prefers tabs.
         let controller = TerminalWindowController()
         controller.window?.tabbingMode = .disallowed
@@ -198,6 +303,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func newTab(_ sender: Any?) {
+        if LocalService.shared.connection != nil, hasListedLocalTabs {
+            openLocalTab(tabbed: true)
+            return
+        }
         openWindow(tabbedWith: NSApp.keyWindow)
     }
 
@@ -302,7 +411,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 Perf.mark("main")
-TerminalView.prestartSession()
+// Only measured runs keep their shells in the app; the service holds the others'.
+if Perf.isEnabled { TerminalView.prestartSession() }
 // Compiling the shaders takes milliseconds: done while AppKit starts, not when the window draws.
 Thread { _ = MetalContext.shared }.start()
 let app = NSApplication.shared

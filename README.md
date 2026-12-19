@@ -3,8 +3,10 @@
 A small, fast terminal: tabs of shells on macOS, Windows and Linux, which an iPhone, an Android phone or a browser
 can watch and type into over [Tailscale](https://tailscale.com). Nothing else.
 
-**Status: early.** The macOS app runs: tabs, the remote host, and tabs of another computer. What is planned and
-why: [`docs/DESIGN.md`](docs/DESIGN.md).
+**Status: early.** The macOS app runs: tabs, the remote host, and tabs of another computer. Its shells live in a
+background service, `agenttermd`, which starts at login: quitting the app ends none of them, and opening it again
+shows the same tabs. Not yet in the app's own tabs: selecting and copying, scrollback, find and links. What is
+planned and why: [`docs/DESIGN.md`](docs/DESIGN.md).
 
 - Core in Rust; native shells: AppKit + Metal (macOS), UIKit + Metal (iOS), C++ Win32 + Direct3D 11 (Windows),
   GTK 4 + OpenGL (Linux, proposed), Kotlin + OpenGL ES (Android), WebGL 2 (browser).
