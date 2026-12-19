@@ -46,6 +46,7 @@ that are a terminal (`CAgentTermPTY`, `AgentTermTerminal`, `AgentTermClient`) ar
 | Processes | One process on the desktop, no daemon (D4). |
 | Requirement | Faster and lighter than macOS's Terminal on every figure; the technology is chosen by measurement (the owner left the choice to it, 2026-12-19). |
 | Emulator | libghostty-vt, chosen on the M0 figures (D2). |
+| Who reaches whom | Every desktop app (macOS, Windows, Linux) is both a host and a client: a tab can show a session of another desktop. iPhone and Android reach all three hosts. "Linux" is Linux in general (Ubuntu is the example), not one distribution. (Owner, 2026-12-19; this takes "a desktop viewing another desktop" out of D8.) |
 
 ### Proposed here: each needs the owner's yes
 
@@ -58,7 +59,7 @@ that are a terminal (`CAgentTermPTY`, `AgentTermTerminal`, `AgentTermClient`) ar
 | D5 | **Decided by the owner on 2026-12-19: a new folder and repository, `agenttermv2`, started from nothing.** v1 stays in its own repository, untouched. Still open: the GitHub repository (name, owner, public or private), the product's name, and what happens to v1 once v2 can replace it (after M2). No migration: v1's state is not read, and devices pair again (principle 6). | | v1's history, releases and watchers stay with v1. | |
 | D6 | **Browsers reach the host over plain HTTP inside Tailscale by default; HTTPS through Tailscale Serve is a switch.** | Plain HTTP needs no setup and is encrypted by WireGuard. HTTPS gives a secure context (the async Clipboard API, installing as a PWA, WebGPU), but a machine that gets a certificate has its name published in the public Certificate Transparency log, so it is the user's call. | Without HTTPS: copy and paste go through the older browser paths, and no PWA install. | HTTPS only. |
 | D7 | **No telemetry and no crash upload in 2.0.** A crash is written to a local file the app offers to show. | v1's Firebase is one of the things being cut, and "what is sent off the machine" is always the owner's decision. | Crashes are learned of only when someone reports them. | Keep crash reporting. |
-| D8 | **Left out of 2.0:** split panes, images (Kitty graphics, sixel), ligatures across cells, search from a remote client, keeping the computer awake, notifications, a desktop viewing another desktop, a headless host on a server. | Each is real work, and none is "terminal, tabs, remote". | Keeping the computer awake is the one remote access misses most: a sleeping Mac cannot be reached. It is the first candidate to come back. | Add any of them to 2.0. |
+| D8 | **Left out of 2.0:** split panes, images (Kitty graphics, sixel), ligatures across cells, search from a remote client, keeping the computer awake, notifications, a headless host on a server. (A desktop viewing another desktop was listed here until the owner put it in, 2026-12-19.) | Each is real work, and none is "terminal, tabs, remote". | Keeping the computer awake is the one remote access misses most: a sleeping Mac cannot be reached. It is the first candidate to come back. | Add any of them to 2.0. |
 | D9 | **Order: macOS → iPhone → browser → Android → Windows → Linux.** | macOS and iPhone exist in v1 and are used daily. The browser client is where the OpenGL renderer is written; Android and Linux then reuse it. | Windows and Linux hosts come last. There is no Linux machine among the three in use: Linux needs a VM or a machine. | Windows before the phones. |
 | D10 | **Oldest systems:** macOS 14, iOS 17 (as v1), Windows 10 1809 (the first with ConPTY; to be confirmed in M5), Android 10, GTK 4.12, browsers with WebGL 2. | | | |
 
@@ -87,11 +88,16 @@ that are a terminal (`CAgentTermPTY`, `AgentTermTerminal`, `AgentTermClient`) ar
  │ └───────────────┬──────────────────────────────────────────────────────────┘ │
  └─────────────────┼────────────────────────────────────────────────────────────┘
                    │ screen sync: binary, the latest state only (inside Tailscale)
-        ┌──────────┼─────────────┐
-     iPhone      Android       browser
-   Swift, Metal  Kotlin, GLES  TypeScript, wasm, WebGL 2
+        ┌──────────┼─────────────┬──────────────────────────┐
+     iPhone      Android       browser               another desktop's app
+   Swift, Metal  Kotlin, GLES  TypeScript, wasm,     (macOS | Windows | Linux):
+                               WebGL 2               a remote tab beside local ones
    the core's view and client crates only: no emulator, no PTY
 ```
+
+Every desktop app holds both halves: the host for its own sessions, and the client for tabs it opens on another
+desktop. A remote tab is drawn by the same renderer as a local one; only what feeds its view differs (the session
+in the same process, or `at-client`).
 
 Five rules everything below follows from:
 
@@ -118,7 +124,7 @@ A Cargo workspace. Nothing in it draws, and nothing in it knows a UI toolkit.
 | `at-proto` | everywhere | The sync protocol: message types, binary encoding. No I/O, no allocation on decode. |
 | `at-host` | hosts | Listeners, WebSocket server (`tungstenite`), pairing and the device registry, the web client's files, Tailscale lookup. |
 | `at-view` | everywhere | What a viewer holds: lines, selection, link detection, the glyph atlas, the frame builder that turns rows into GPU instances. Fed by a session in the same process, or by `at-client`. |
-| `at-client` | viewers | Connects to a host, reconnects, keeps a view in step. |
+| `at-client` | every app | Connects to a host, reconnects, keeps a view in step. Desktops use it for remote tabs. |
 | `at-render-gl` | Linux, Android, browser | The OpenGL ES 3.0 / WebGL 2 backend, once, on `glow`. |
 | `at-ffi` | Apple, Windows | The C ABI, `agentterm.h` (written by `cbindgen`). |
 | `at-jni`, `at-web` | Android, browser | The same surface through JNI (`jni`) and `wasm-bindgen`. |
@@ -274,7 +280,7 @@ Changed:
 
 - There is no local token and no loopback control port: the desktop UI is in the process. Every connection is a
   remote device, wherever it comes from.
-- The default port is not v1's 7717, and the protocol's number starts at 100, so a v1 app and a v2 app never
+- The default port is 7720, not v1's 7717, and the protocol's number starts at 100, so a v1 app and a v2 app never
   mistake each other, and a development build has a port and folders of its own (principle 7).
 - **Browsers.** The same listener serves the web client's files and its WebSocket at
   `http://<tailscale name>:<port>/`. A browser pairs as a device does: the link carries the code, the token is
@@ -294,7 +300,7 @@ Binary WebSocket messages: a type byte, then fields as varints and length-prefix
 
 | From a client | Meaning |
 |---|---|
-| `pair(code, device)` / `hello(protocol, token, device)` | First message. `device` is a name and a kind (iphone, ipad, android, browser). |
+| `pair(code, device)` / `hello(protocol, token, device)` | First message. `device` is a name and a kind (iphone, ipad, android, browser, mac, windows, linux). |
 | `list` | The windows, tabs and their sessions. Pushed again whenever they change. |
 | `open(size, cwd?)` / `close(session)` | A new tab in the host's front window; close one. |
 | `attach(session, size, epoch?, generation?)` / `detach(session)` | Start or stop viewing. With what the client already has, the host sends only what changed since. |
@@ -505,11 +511,11 @@ Each ends with something usable, tested and inside its budgets. No dates here: t
 |---|---|---|
 | M0 | The four measurements of section 2, and the core's skeleton with one session and no window. | The emulator is chosen on figures; the budgets are real; each typing spike has a verdict. |
 | M1 | Core and the macOS app: tabs, Metal, typing, selection, copy and paste, scrollback, search, links, settings, the gate. | The owner uses it as the daily terminal on the Mac. |
-| M2 | Remote: host, pairing, the protocol; the iPhone and iPad app. | The iPhone does what v1's does for a terminal, inside the remote budgets. v2 can replace v1 (D5: what happens to v1 is the owner's call). |
+| M2 | Remote: host, pairing, the protocol; the iPhone and iPad app; remote tabs in the macOS app. | The iPhone does what v1's does for a terminal, inside the remote budgets; one Mac opens a tab on another. v2 can replace v1 (D5: what happens to v1 is the owner's call). |
 | M3 | The browser client and the OpenGL backend. | A paired browser on a phone and on a desktop. |
 | M4 | Android. | |
-| M5 | Windows host. | |
-| M6 | Linux host. | |
+| M5 | Windows: host and remote tabs. | Windows reaches the Mac and the Mac reaches Windows. |
+| M6 | Linux: host and remote tabs. | The same with Linux. |
 | M7 | 2.0: packaging, signing, stores, the documents. | |
 
 ## 16. Risks
