@@ -370,10 +370,13 @@ rasterizer and a GPU backend.
 matters; if it does not, Settings may use it). One `NSView` on a `CAMetalLayer` per window, implementing
 `NSTextInputClient`. Tabs are the system's window tabs, which give dragging a tab out, merging windows and the
 tab overview for nothing; if M1 shows a hidden system tab cannot be brought under its budget, the tab strip is
-drawn by us instead. The core arrives as an XCFramework; a Swift package (`AgentTermKit`: bindings, the Metal
-backend, the text view) is shared with iOS.
+drawn by us instead. What iOS shares with the Mac (the Metal renderer, the glyph atlas, connections to hosts, paired
+computers) lives in `apps/macos/Sources/AgentTerm/Shared` and is compiled into both apps; the core is linked as a
+static library per platform (`scripts/build-ios-core.sh` builds `at-ffi` without its `session` feature: a phone has
+no emulator and no PTY). A Swift package and an XCFramework may replace this once a third Apple app needs them.
 
-**iPhone and iPad.** UIKit. Hosts → tabs → terminal. The Metal backend of the Mac; a key bar for what a touch
+**iPhone and iPad.** UIKit, laid out as v1's app (owner, 2026-12-19): dark, computers → tabs → terminal, the
+last computer opened at launch. The Metal backend of the Mac; a key bar for what a touch
 keyboard lacks; the compose field of v1 (section 11); pairing by scanning the code. Needs Tailscale, as v1.
 
 **Android.** Kotlin with plain Views, no Compose (three small screens do not earn a second UI runtime). The

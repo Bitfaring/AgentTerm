@@ -8,8 +8,13 @@ rust-version.workspace = true
 [dependencies]
 at-client = { version = "0.1.0", path = "../at-client" }
 at-proto = { version = "0.1.0", path = "../at-proto" }
-at-session = { version = "0.1.0", path = "../at-session" }
-at-vt = { version = "0.1.0", path = "../at-vt" }
+at-session = { version = "0.1.0", path = "../at-session", optional = true }
+at-vt = { version = "0.1.0", path = "../at-vt", default-features = false }
+
+[features]
+default = ["session"]
+# Sessions in this process (the desktop app); the phone apps are only clients.
+session = ["dep:at-session", "at-vt/ghostty"]
 
 [build-dependencies]
 cbindgen = { version = "0.29.4", default-features = false }

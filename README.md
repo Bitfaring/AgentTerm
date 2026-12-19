@@ -3,7 +3,8 @@
 A small, fast terminal: tabs of shells on macOS, Windows and Linux, which an iPhone, an Android phone or a browser
 can watch and type into over [Tailscale](https://tailscale.com). Nothing else.
 
-**Status: early.** The macOS app runs: tabs, the remote host, and tabs of another computer. Its shells live in a
+**Status: early.** The macOS app runs: tabs, the remote host, and tabs of another computer. The iPhone and iPad
+app pairs with a computer and shows and types into its tabs. Its shells live in a
 background service, `agenttermd`, which starts at login: quitting the app ends none of them, and opening it again
 shows the same tabs. Not yet in the app's own tabs: selecting and copying, scrollback, find and links. What is
 planned and why: [`docs/DESIGN.md`](docs/DESIGN.md).
@@ -17,6 +18,12 @@ planned and why: [`docs/DESIGN.md`](docs/DESIGN.md).
 ```sh
 scripts/build-libghostty-vt.sh   # once: the emulator library (needs Zig)
 scripts/run-macos.sh             # build, then open the app; --help for the options
+```
+
+## Run on iPhone
+
+```sh
+scripts/run-ios.sh               # build, then open the app on a simulator (needs XcodeGen)
 ```
 
 AgentTerm 1, the Mac terminal for coding agents with an iPhone remote, is a separate project:

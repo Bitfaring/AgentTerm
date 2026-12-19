@@ -862,12 +862,3 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         window?.makeFirstResponder(self)
     }
 }
-
-extension Optional where Wrapped == String {
-    func withOptionalCString<Result>(_ body: (UnsafePointer<CChar>?) -> Result) -> Result {
-        switch self {
-        case .some(let string): return string.withCString(body)
-        case .none: return body(nil)
-        }
-    }
-}

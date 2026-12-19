@@ -7,8 +7,11 @@
 
 #![allow(clippy::missing_safety_doc)]
 
+#[cfg(feature = "session")]
 use at_session::{Event, Options, Session};
-use at_vt::{Frame, GridSize, KeyAction, KeyInput, NativeKeys};
+use at_vt::{Frame, NativeKeys};
+#[cfg(feature = "session")]
+use at_vt::{GridSize, KeyAction, KeyInput};
 use std::ffi::{CStr, c_char, c_void};
 
 // Written out so cbindgen can put them in the header; checked against the core's own here.
@@ -57,6 +60,7 @@ pub const AT_KEY_REPEAT: u8 = 2;
 pub type AtEventFn = Option<unsafe extern "C" fn(userdata: *mut c_void, event: u32)>;
 
 /// A session and the frame its renderer reads.
+#[cfg(feature = "session")]
 pub struct AtSession {
     session: Session,
     frame: Frame,
@@ -122,6 +126,7 @@ unsafe fn str_from<'a>(text: *const c_char, len: usize) -> &'a str {
 /// Starts the user's login shell in `cwd` (NUL-terminated, or null for the home folder), keeping
 /// up to `scrollback_bytes` of scrollback (0 for the default, 10 MB).
 /// Returns null when it cannot start; the reason is written to standard error.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_new(
     cols: u16,
@@ -173,6 +178,7 @@ pub unsafe extern "C" fn at_session_new(
 }
 
 /// Closes the session: the program is hung up, and the memory is given back.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_free(session: *mut AtSession) {
     if !session.is_null() {
@@ -180,6 +186,7 @@ pub unsafe extern "C" fn at_session_free(session: *mut AtSession) {
     }
 }
 
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_resize(session: *mut AtSession, cols: u16, rows: u16) {
     let session = unsafe { &mut *session };
@@ -193,6 +200,7 @@ pub unsafe extern "C" fn at_session_resize(session: *mut AtSession, cols: u16, r
 
 /// A key from the keyboard. `native_key` is the platform's key code (`NSEvent.keyCode` on a Mac);
 /// `text` is what the key types in the current layout, UTF-8, `text_len` bytes.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_key(
     session: *mut AtSession,
@@ -222,12 +230,14 @@ pub unsafe extern "C" fn at_session_key(
 }
 
 /// Text an input method committed (Telex, VNI, dictation...), UTF-8.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_text(session: *mut AtSession, text: *const c_char, len: usize) {
     let session = unsafe { &mut *session };
     session.session.text(unsafe { str_from(text, len) });
 }
 
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_paste(
     session: *mut AtSession,
@@ -296,6 +306,7 @@ pub struct AtSearch {
     pub index: i64,
 }
 
+#[cfg(feature = "session")]
 fn outcome_bits(outcome: at_session::PointerOutcome) -> u32 {
     let mut bits = 0;
     if outcome.to_program {
@@ -312,6 +323,7 @@ fn outcome_bits(outcome: at_session::PointerOutcome) -> u32 {
     bits
 }
 
+#[cfg(feature = "session")]
 fn string_out(text: Option<String>, out: *mut AtString) -> bool {
     let Some(text) = text else { return false };
     let mut bytes = text.into_bytes().into_boxed_slice();
@@ -324,6 +336,7 @@ fn string_out(text: Option<String>, out: *mut AtString) -> bool {
     true
 }
 
+#[cfg(feature = "session")]
 fn search_out(state: at_session::SearchState) -> AtSearch {
     AtSearch {
         total: state.total,
@@ -339,6 +352,7 @@ pub unsafe extern "C" fn at_string_free(string: AtString) {
     }
 }
 
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_set_geometry(session: *mut AtSession, geometry: AtGeometry) {
     let session = unsafe { &*session };
@@ -353,6 +367,7 @@ pub unsafe extern "C" fn at_session_set_geometry(session: *mut AtSession, geomet
 }
 
 /// A mouse button or move. Returns `AT_POINTER_*` bits.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_pointer(
     session: *mut AtSession,
@@ -386,6 +401,7 @@ pub unsafe extern "C" fn at_session_pointer(
 }
 
 /// One step of a selection drag held past the top or bottom edge. Returns `AT_POINTER_*` bits.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_autoscroll(
     session: *mut AtSession,
@@ -398,6 +414,7 @@ pub unsafe extern "C" fn at_session_autoscroll(
 }
 
 /// The wheel, in rows (negative is up), at a position.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_wheel(
     session: *mut AtSession,
@@ -411,6 +428,7 @@ pub unsafe extern "C" fn at_session_wheel(
 }
 
 /// The selected text, as copied. Returns false when nothing is selected.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_selection_text(
     session: *mut AtSession,
@@ -420,6 +438,7 @@ pub unsafe extern "C" fn at_session_selection_text(
     string_out(session.session.selection_text(), out)
 }
 
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_select_all(session: *mut AtSession) {
     let session = unsafe { &*session };
@@ -427,6 +446,7 @@ pub unsafe extern "C" fn at_session_select_all(session: *mut AtSession) {
 }
 
 /// The link under a position, if any.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_link_at(
     session: *mut AtSession,
@@ -439,6 +459,7 @@ pub unsafe extern "C" fn at_session_link_at(
 }
 
 /// Searches the screen and scrollback for `needle` (UTF-8) and selects the newest match.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_search(
     session: *mut AtSession,
@@ -450,6 +471,7 @@ pub unsafe extern "C" fn at_session_search(
 }
 
 /// Moves to the next match toward older output, or toward newer output when `older` is false.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_search_step(session: *mut AtSession, older: bool) -> AtSearch {
     let session = unsafe { &*session };
@@ -461,6 +483,7 @@ pub unsafe extern "C" fn at_session_search_step(session: *mut AtSession, older: 
     search_out(session.session.search_step(step))
 }
 
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_search_end(session: *mut AtSession) {
     let session = unsafe { &*session };
@@ -468,6 +491,7 @@ pub unsafe extern "C" fn at_session_search_end(session: *mut AtSession) {
 }
 
 /// The colours used when a program asks for none, 0x00RRGGBB.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_set_colors(
     session: *mut AtSession,
@@ -483,6 +507,7 @@ pub unsafe extern "C" fn at_session_set_colors(
 
 /// Scrolls the view by `rows`; negative goes back into the scrollback. For the wheel, use
 /// `at_session_wheel`, which also serves programs that take the mouse.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_scroll(session: *mut AtSession, rows: i32) {
     let session = unsafe { &mut *session };
@@ -491,6 +516,7 @@ pub unsafe extern "C" fn at_session_scroll(session: *mut AtSession, rows: i32) {
 
 /// Brings the frame up to date and describes it in `out`. Returns false, and leaves `out` as it
 /// was, when nothing changed since the last call.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_frame(session: *mut AtSession, out: *mut AtFrame) -> bool {
     let session = unsafe { &mut *session };
@@ -530,6 +556,7 @@ fn frame_out(frame: &Frame) -> AtFrame {
 }
 
 /// The renderer drew the frame: its rows are no longer dirty.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_frame_taken(session: *mut AtSession) {
     let session = unsafe { &mut *session };
@@ -542,6 +569,7 @@ pub unsafe extern "C" fn at_session_frame_taken(session: *mut AtSession) {
 
 /// Copies the title the program set into `buf` (UTF-8, not terminated) and returns its full
 /// length, which may be more than `cap`.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_title(
     session: *mut AtSession,
@@ -559,6 +587,7 @@ pub unsafe extern "C" fn at_session_title(
 
 /// The exit code once the program ended: 0–255, 128 + the signal number for a signal, or -1 while
 /// it runs.
+#[cfg(feature = "session")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_exit_code(session: *mut AtSession) -> i32 {
     let session = unsafe { &*session };
@@ -1028,6 +1057,38 @@ pub unsafe extern "C" fn at_remote_view_text(
     unsafe { &*view }
         .view
         .text(unsafe { str_from(text, len) }, paste);
+}
+
+/// A key by its W3C code name ("Escape", "Tab", "ArrowUp", "KeyC"), pressed with `mods`
+/// (`AT_MODS_*`): for keys a touch keyboard lacks, and a hardware keyboard on a phone.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_remote_view_named_key(
+    view: *mut AtRemoteView,
+    name: *const c_char,
+    mods: u16,
+) {
+    let Some(name) = (unsafe { str_arg(name) }) else {
+        return;
+    };
+    let key = at_vt::key_from_w3c(name);
+    if key != 0 {
+        unsafe { &*view }
+            .view
+            .key(key, mods, at_proto::KeyAction::Press, "");
+    }
+}
+
+/// Text written in a compose field, sent whole and followed by Return (DESIGN section 11): the
+/// host puts it in a bracketed paste when it is long, as agents need.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_remote_view_submit(
+    view: *mut AtRemoteView,
+    text: *const c_char,
+    len: usize,
+) {
+    unsafe { &*view }
+        .view
+        .submit(unsafe { str_from(text, len) });
 }
 
 #[unsafe(no_mangle)]

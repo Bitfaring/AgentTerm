@@ -1,7 +1,12 @@
-import AppKit
 import CAtFFI
 import Metal
 import QuartzCore
+
+#if canImport(AppKit)
+    import AppKit
+#else
+    import UIKit
+#endif
 
 /// A filled rectangle: a background run, a cursor, an underline. Matches `RectInstance` in the shader.
 struct RectInstance {
@@ -188,12 +193,12 @@ final class TerminalRenderer {
 
     var metrics: CellMetrics { atlas.metrics }
 
-    init(font: NSFont, scale: CGFloat) {
+    init(font: PlatformFont, scale: CGFloat) {
         atlas = GlyphAtlas.shared(device: MetalContext.shared.device, font: font, scale: scale)
         padding = Int((4 * scale).rounded())
     }
 
-    func setFont(_ font: NSFont, scale: CGFloat) {
+    func setFont(_ font: PlatformFont, scale: CGFloat) {
         atlas = GlyphAtlas.shared(device: context.device, font: font, scale: scale)
         atlasGeneration = -1
     }
@@ -322,9 +327,12 @@ final class TerminalRenderer {
         onPresented: (@Sendable (CFTimeInterval) -> Void)? = nil
     ) {
         guard let drawable = layer.nextDrawable(), let commands = context.queue.makeCommandBuffer() else { return }
-        if let onPresented {
-            drawable.addPresentedHandler { onPresented($0.presentedTime) }
-        }
+        #if os(macOS)
+            // Only the Mac's measurements ask when a frame was on screen.
+            if let onPresented {
+                drawable.addPresentedHandler { onPresented($0.presentedTime) }
+            }
+        #endif
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .clear

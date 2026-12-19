@@ -545,6 +545,18 @@ void at_remote_view_key(struct AtRemoteView *view,
 
 void at_remote_view_text(struct AtRemoteView *view, const char *text, size_t len, bool paste);
 
+/**
+ * A key by its W3C code name ("Escape", "Tab", "ArrowUp", "KeyC"), pressed with `mods`
+ * (`AT_MODS_*`): for keys a touch keyboard lacks, and a hardware keyboard on a phone.
+ */
+void at_remote_view_named_key(struct AtRemoteView *view, const char *name, uint16_t mods);
+
+/**
+ * Text written in a compose field, sent whole and followed by Return (DESIGN section 11): the
+ * host puts it in a bracketed paste when it is long, as agents need.
+ */
+void at_remote_view_submit(struct AtRemoteView *view, const char *text, size_t len);
+
 void at_remote_view_resize(struct AtRemoteView *view, uint16_t cols, uint16_t rows);
 
 /**

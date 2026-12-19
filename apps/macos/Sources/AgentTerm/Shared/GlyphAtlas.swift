@@ -1,6 +1,13 @@
-import AppKit
 import CoreText
 import Metal
+
+#if canImport(AppKit)
+    import AppKit
+    typealias PlatformFont = NSFont
+#else
+    import UIKit
+    typealias PlatformFont = UIFont
+#endif
 
 /// Cell geometry of the terminal font, in device pixels.
 struct CellMetrics: Equatable {
@@ -87,7 +94,7 @@ final class GlyphAtlas {
     private var maskPacker = ShelfPacker(size: GlyphAtlas.maskSizes.first)
     private var colorPacker = ShelfPacker(size: GlyphAtlas.colorSizes.first)
 
-    static func shared(device: MTLDevice, font: NSFont, scale: CGFloat) -> GlyphAtlas {
+    static func shared(device: MTLDevice, font: PlatformFont, scale: CGFloat) -> GlyphAtlas {
         let key = "\(font.fontName)-\(font.pointSize)-\(scale)"
         if let atlas = shared[key] { return atlas }
         let atlas = GlyphAtlas(device: device, font: font, scale: scale)
@@ -100,7 +107,7 @@ final class GlyphAtlas {
         shared = shared.filter { _, atlas in inUse.contains { $0 === atlas } }
     }
 
-    private init(device: MTLDevice, font: NSFont, scale: CGFloat) {
+    private init(device: MTLDevice, font: PlatformFont, scale: CGFloat) {
         self.device = device
         self.scale = scale
         let size = font.pointSize * scale
