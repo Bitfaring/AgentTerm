@@ -1,0 +1,10 @@
+[package]
+name = "at-poll"
+version = "0.1.0"
+description = "Waiting on sockets and waking a waiting thread, without an async runtime"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+libc = "0.2"

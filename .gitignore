@@ -1,23 +1,37 @@
+# Rust
+/target/
+**/target/
+
+# Apple
 .build/
 .swiftpm/
-*.xcodeproj
+*.xcodeproj/
 xcuserdata/
 DerivedData/
-.DS_Store
+
+# Android
+.gradle/
+local.properties
+**/build/
+
+# Windows / C++
+/out/
+compile_commands.json
+
+# Web
+node_modules/
 dist/
-iOS/AgentTerm/Info.plist
-iOS/Version.xcconfig
-# Put there for a release build only; see docs/RELEASE.md.
-iOS/AgentTerm/GoogleService-Info.plist
 
-# fastlane
-fastlane/report.xml
-fastlane/README.md
-*.ipa
-*.dSYM.zip
+# Editors and OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
 
-# The push relay (relay/README.md): wrangler's own state, packages, and the
-# secrets `wrangler dev` reads, which never belong here.
-relay/.wrangler/
-relay/node_modules/
-relay/.dev.vars
+# Claude Code
+.claude/settings.local.json
+.claude/worktrees/
+
+# Third-party sources and builds (scripts/build-libghostty-vt.sh)
+/core/third_party/

@@ -1,0 +1,18 @@
+[package]
+name = "at-host"
+version = "0.1.0"
+description = "Remote access to a desktop's sessions: listener, pairing, devices, screen sync"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+at-poll = { version = "0.1.0", path = "../at-poll" }
+at-proto = { version = "0.1.0", path = "../at-proto" }
+at-session = { version = "0.1.0", path = "../at-session" }
+at-vt = { version = "0.1.0", path = "../at-vt" }
+libc = "0.2"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
+[dev-dependencies]
+at-pty = { version = "0.1.0", path = "../at-pty" }
