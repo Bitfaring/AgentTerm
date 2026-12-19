@@ -26,5 +26,5 @@ scripts/run-macos.sh             # build, then open the app; --help for the opti
 scripts/run-ios.sh               # build, then open the app on a simulator (needs XcodeGen)
 ```
 
-AgentTerm 1, the Mac terminal for coding agents with an iPhone remote, is a separate project:
-[Bitfaring/AgentTerm](https://github.com/Bitfaring/AgentTerm).
+AgentTerm 2 replaces AgentTerm 1, the Mac terminal for coding agents with an iPhone remote, in this repository;
+AgentTerm 1 stays in its history and its releases. MIT License: [`LICENSE`](LICENSE).

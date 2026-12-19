@@ -127,11 +127,11 @@ mod tests {
 
     #[test]
     fn only_an_address_tailscale_owns_is_taken() {
-        let interfaces = found(&[("utun3", "100.96.0.5"), ("utun4", "100.109.201.17")]);
-        let own = ["100.109.201.17".parse().unwrap()];
+        let interfaces = found(&[("utun3", "100.96.0.5"), ("utun4", "100.101.102.103")]);
+        let own = ["100.101.102.103".parse().unwrap()];
         assert_eq!(
             choose(&interfaces, Some(&own), true),
-            Some("100.109.201.17".parse().unwrap())
+            Some("100.101.102.103".parse().unwrap())
         );
         // Another VPN's tunnel in the same range is not taken when Tailscale says otherwise.
         assert_eq!(
