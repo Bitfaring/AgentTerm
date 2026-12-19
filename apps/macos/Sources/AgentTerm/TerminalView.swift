@@ -382,6 +382,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
                     padding_x: UInt32(renderer.padding), padding_y: UInt32(renderer.padding),
                     width: UInt32(width), height: UInt32(height)))
         }
+        renderer.viewGrid = (cols, rows)
         if (cols, rows) != grid {
             grid = (cols, rows)
             if let session {
@@ -713,6 +714,8 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     override func mouseDown(with event: NSEvent) {
         guard isInside(event) else { return }
         window?.makeFirstResponder(self)
+        // A click means this window is the one in use: its grid becomes every viewer's.
+        if let remoteView { at_remote_view_take_control(remoteView) }
         if event.modifierFlags.contains(.command), let url = link(at: event) {
             NSWorkspace.shared.open(url)
             return

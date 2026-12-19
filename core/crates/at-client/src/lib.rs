@@ -685,6 +685,21 @@ impl View {
         });
     }
 
+    /// The view is being used (clicked, or opened on a phone): its grid becomes the session's,
+    /// and every other viewer shows that grid (DESIGN section 9). Typing does the same by itself.
+    pub fn take_control(&self) {
+        let wanted = lock(&self.shared.state)
+            .mirrors
+            .get(&self.session)
+            .map(|mirror| mirror.wanted);
+        let Some(wanted) = wanted else { return };
+        self.shared.send(ClientMessage::TakeControl {
+            session: self.session,
+            cols: wanted.cols,
+            rows: wanted.rows,
+        });
+    }
+
     pub fn title(&self) -> String {
         lock(&self.shared.state)
             .tabs

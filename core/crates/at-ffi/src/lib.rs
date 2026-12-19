@@ -1096,6 +1096,12 @@ pub unsafe extern "C" fn at_remote_view_resize(view: *mut AtRemoteView, cols: u1
     unsafe { &*view }.view.resize(cols, rows);
 }
 
+/// The view is being used: its grid becomes the session's, for every viewer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_remote_view_take_control(view: *mut AtRemoteView) {
+    unsafe { &*view }.view.take_control();
+}
+
 /// As `at_session_title`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_remote_view_title(

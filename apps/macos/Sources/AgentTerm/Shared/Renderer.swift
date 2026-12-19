@@ -1,6 +1,7 @@
 import CAtFFI
 import Metal
 import QuartzCore
+import simd
 
 #if canImport(AppKit)
     import AppKit
@@ -13,6 +14,12 @@ struct RectInstance {
     var origin: SIMD2<Float>
     var size: SIMD2<Float>
     var color: SIMD4<UInt8>
+}
+
+/// Where drawing lands in the drawable. Matches `Uniforms` in the shader.
+private struct Uniforms {
+    var viewport: SIMD2<Float>
+    var offset: SIMD2<Float>
 }
 
 /// A glyph quad. Matches `GlyphInstance` in the shader.
@@ -28,7 +35,7 @@ private let shaderSource = """
     #include <metal_stdlib>
     using namespace metal;
 
-    struct Uniforms { float2 viewport; };
+    struct Uniforms { float2 viewport; float2 offset; };
     struct RectInstance { float2 origin; float2 size; uchar4 color; };
     struct GlyphInstance { float2 origin; float2 size; float2 uv; uchar4 color; uint is_color; };
     struct VertexOut {
@@ -49,7 +56,7 @@ private let shaderSource = """
                                  const device RectInstance *rects [[buffer(1)]]) {
         RectInstance r = rects[iid];
         VertexOut out;
-        out.position = to_clip(r.origin + corners[vid] * r.size, u.viewport);
+        out.position = to_clip(r.origin + corners[vid] * r.size + u.offset, u.viewport);
         out.color = float4(r.color) / 255.0;
         out.uv = float2(0);
         out.is_color = 0;
@@ -65,7 +72,7 @@ private let shaderSource = """
                                   const device GlyphInstance *glyphs [[buffer(1)]]) {
         GlyphInstance g = glyphs[iid];
         VertexOut out;
-        out.position = to_clip(g.origin + corners[vid] * g.size, u.viewport);
+        out.position = to_clip(g.origin + corners[vid] * g.size + u.offset, u.viewport);
         out.uv = g.uv + corners[vid] * g.size;
         out.color = float4(g.color) / 255.0;
         out.is_color = g.is_color;
@@ -75,7 +82,9 @@ private let shaderSource = """
     fragment float4 glyph_fragment(VertexOut in [[stage_in]],
                                    texture2d<float> mask [[texture(0)]],
                                    texture2d<float> color [[texture(1)]]) {
-        constexpr sampler pixels(coord::pixel, filter::nearest);
+        // Linear, so another device's larger grid drawn smaller stays legible. At full size glyphs sit
+        // on whole pixels and it samples texel centres, as nearest does.
+        constexpr sampler pixels(coord::pixel, filter::linear);
         if (in.is_color != 0) {
             return color.sample(pixels, in.uv);
         }
@@ -180,9 +189,14 @@ final class TerminalRenderer {
     private var nextBuffer = 0
     /// A buffer is written again only once the GPU has finished the frame that read it.
     private let buffersInFlight = DispatchSemaphore(value: 2)
+    /// How much darker than the background the area around another device's smaller grid is.
+    private static let surroundDimming = 0.6
     /// Vertex buffer offsets on macOS must be multiples of 256 bytes.
     private static let bufferOffsetAlignment = 256
     private var cols = 0
+    /// The grid that fits the view. A frame with another grid is another device's (the one being
+    /// used, DESIGN section 9): it is drawn centred, scaled down when larger, on a dimmed surround.
+    var viewGrid = (cols: 0, rows: 0)
     private(set) var background: UInt32 = 0
     private var foreground: UInt32 = 0
     private var cursor = CursorState()
@@ -337,14 +351,27 @@ final class TerminalRenderer {
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
+        let width = Float(drawable.texture.width)
+        let height = Float(drawable.texture.height)
+        let isForeign = !rows.isEmpty && (cols, rows.count) != (viewGrid.cols, viewGrid.rows)
+        let content = SIMD2(
+            Float(cols * metrics.width + 2 * padding), Float(rows.count * metrics.height + 2 * padding))
+        let fit = isForeign ? min(1, width / content.x, height / content.y) : 1
+        let viewport = SIMD2(width, height) / fit
+        let offset = isForeign ? simd_max((viewport - content) / 2, .zero).rounded(.down) : .zero
         let bg = rgba(background)
+        let surround = isForeign ? Self.surroundDimming : 1
         pass.colorAttachments[0].clearColor = MTLClearColor(
-            red: Double(bg.x) / 255, green: Double(bg.y) / 255, blue: Double(bg.z) / 255, alpha: 1)
+            red: Double(bg.x) / 255 * surround, green: Double(bg.y) / 255 * surround,
+            blue: Double(bg.z) / 255 * surround, alpha: 1)
         guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
 
         frameBackgrounds.removeAll(keepingCapacity: true)
         frameGlyphs.removeAll(keepingCapacity: true)
         frameOverlays.removeAll(keepingCapacity: true)
+        if isForeign {
+            frameBackgrounds.append(RectInstance(origin: .zero, size: content, color: bg))
+        }
         for row in rows {
             frameBackgrounds += row.backgrounds
             frameGlyphs += row.glyphs
@@ -373,8 +400,8 @@ final class TerminalRenderer {
         copy(frameGlyphs, into: buffer, at: glyphsOffset)
         copy(frameOverlays, into: buffer, at: overlaysOffset)
 
-        var uniforms = SIMD2<Float>(Float(drawable.texture.width), Float(drawable.texture.height))
-        encoder.setVertexBytes(&uniforms, length: MemoryLayout<SIMD2<Float>>.stride, index: 0)
+        var uniforms = Uniforms(viewport: viewport, offset: offset)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         drawRects(count: frameBackgrounds.count, buffer: buffer, offset: 0, encoder: encoder)
         if !frameGlyphs.isEmpty {
             encoder.setRenderPipelineState(context.glyphPipeline)

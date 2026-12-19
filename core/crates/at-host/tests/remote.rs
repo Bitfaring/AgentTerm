@@ -316,15 +316,15 @@ fn a_client_sees_the_screen_and_types() {
     });
     let mut screen = Vec::new();
     phone.frames_until(1, &mut screen, "xin chào");
-    // Attaching does not take the grid.
-    assert_eq!(session.size(), GridSize { cols: 40, rows: 6 });
+    // The only viewer takes the grid when it attaches.
+    assert_eq!(session.size(), GridSize { cols: 30, rows: 8 });
 
     phone.send(ClientMessage::Submit {
         session: 1,
         text: "ổn",
     });
     phone.frames_until(1, &mut screen, "got:ổn");
-    // Typing does: the session now has the phone's grid.
+    // Typing keeps it: the session has the phone's grid.
     assert_eq!(session.size(), GridSize { cols: 30, rows: 8 });
     assert!(host.is_driven_remotely(1));
     host.local_took_control(1);
@@ -343,6 +343,69 @@ fn a_client_sees_the_screen_and_types() {
     };
     assert_eq!(opened, (5, FIRST_OPENED));
     assert_eq!(*desktop.opened.lock().unwrap(), [(30, 8, String::new())]);
+}
+
+/// Waits for the session's grid to become `size`, which a connection's thread sets.
+fn wait_for_size(session: &Session, size: GridSize) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while session.size() != size {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the grid stayed {:?}, not {size:?}",
+            session.size()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn the_client_being_used_sets_the_grid_for_all() {
+    let (host, _) = start_host("driver");
+    let session = session_running("sleep 30");
+    host.add_session(1, session.handle());
+    let token = pair(&host);
+    let phone_grid = GridSize { cols: 30, rows: 8 };
+    let mac_grid = GridSize { cols: 50, rows: 12 };
+
+    let mut phone = Client::connect(&host);
+    phone.sign_in(&token);
+    phone.send(ClientMessage::Attach {
+        session: 1,
+        cols: phone_grid.cols,
+        rows: phone_grid.rows,
+    });
+    wait_for_size(&session, phone_grid);
+
+    // A second viewer attaching leaves the grid to the one being used.
+    let mut mac = Client::connect(&host);
+    mac.sign_in(&token);
+    mac.send(ClientMessage::Attach {
+        session: 1,
+        cols: mac_grid.cols,
+        rows: mac_grid.rows,
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(session.size(), phone_grid);
+
+    // Typing there makes it the one: every viewer now shows its grid.
+    mac.send(ClientMessage::Text {
+        session: 1,
+        text: "x",
+        paste: false,
+    });
+    wait_for_size(&session, mac_grid);
+
+    // Taking control, as a click or opening the tab on a phone does, takes it back.
+    phone.send(ClientMessage::TakeControl {
+        session: 1,
+        cols: phone_grid.cols,
+        rows: phone_grid.rows,
+    });
+    wait_for_size(&session, phone_grid);
+
+    // The one in use leaving gives the grid to the other at once.
+    phone.send(ClientMessage::Detach { session: 1 });
+    wait_for_size(&session, mac_grid);
 }
 
 #[test]

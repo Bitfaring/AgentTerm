@@ -260,6 +260,12 @@ struct Client {
     sizes_changed: AtomicBool,
     closing: AtomicBool,
     attached: Mutex<Vec<u64>>,
+    /// The grid that fits this client's view of each session it is attached to, for handing a
+    /// session's grid to it from another connection's thread.
+    wanted: Mutex<HashMap<u64, GridSize>>,
+    /// When the client last used a session (attached, typed, took control): the most recent
+    /// one is handed the grid when its driver leaves.
+    last_used: AtomicU64,
     /// The token hash of the device signed in on it; empty for the local app.
     device: Mutex<String>,
     /// The app on this machine, through the local socket.
@@ -293,6 +299,8 @@ struct Inner {
     /// Who sets each session's grid: a client's number, or `LOCAL`. Absent is `LOCAL`.
     drivers: Mutex<HashMap<u64, u64>>,
     next_client: AtomicU64,
+    /// Orders uses of sessions across clients (`Client::last_used`).
+    use_clock: AtomicU64,
     remote: Mutex<RemoteState>,
     /// The listener on the Tailscale address, while devices are let in.
     remote_acceptor: Mutex<Option<Acceptor>>,
@@ -488,6 +496,42 @@ impl Inner {
             .map(|tab| tab.handle.clone())
     }
 
+    /// A number that grows with every use of a session by any client.
+    fn tick(&self) -> u64 {
+        self.use_clock.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// `leaving` drove `session` and stops viewing it: the client that used the session most
+    /// recently among those still viewing it drives from now, at its own size (v1's rule, DESIGN
+    /// section 9: the phone leaving gives the Mac its size back). With nobody left the grid stays.
+    fn hand_over(&self, session: u64, leaving: u64) {
+        if self.driver(session) != leaving {
+            return;
+        }
+        let next = self
+            .clients()
+            .into_iter()
+            .filter(|client| client.id != leaving && client.views(session))
+            .max_by_key(|client| client.last_used.load(Ordering::Relaxed));
+        let Some(next) = next else {
+            lock(&self.drivers).remove(&session);
+            self.desktop.driver_changed(session);
+            return;
+        };
+        let size = lock(&next.wanted).get(&session).copied();
+        self.set_driver(session, next.id);
+        if let (Some(size), Some(handle)) = (size, self.handle(session))
+            && size.cols > 0
+            && size.rows > 0
+            && handle.size() != Some(size)
+        {
+            if let Err(error) = handle.resize(size) {
+                eprintln!("at-host: resizing session {session} failed: {error}");
+            }
+            self.sizes_changed(session);
+        }
+    }
+
     fn driver(&self, session: u64) -> u64 {
         lock(&self.drivers).get(&session).copied().unwrap_or(LOCAL)
     }
@@ -606,6 +650,7 @@ impl Host {
             tabs: Mutex::new(Vec::new()),
             clients: Mutex::new(Vec::new()),
             drivers: Mutex::new(HashMap::new()),
+            use_clock: AtomicU64::new(0),
             next_client: AtomicU64::new(1),
             remote: Mutex::new(RemoteState {
                 wanted,
@@ -1012,6 +1057,8 @@ fn serve(inner: &Arc<Inner>, stream: Stream) -> io::Result<()> {
         sizes_changed: AtomicBool::new(false),
         closing: AtomicBool::new(false),
         attached: Mutex::new(Vec::new()),
+        wanted: Mutex::new(HashMap::new()),
+        last_used: AtomicU64::new(0),
         device: Mutex::new(device),
         is_local,
         watching: AtomicBool::new(false),
@@ -1033,17 +1080,14 @@ fn serve(inner: &Arc<Inner>, stream: Stream) -> io::Result<()> {
     };
     let result = connection.run();
     lock(&inner.clients).retain(|other| other.id != client.id);
-    // Clients that drove a session give the grid back to the window.
-    let mut given_back = Vec::new();
-    lock(&inner.drivers).retain(|session, driver| {
-        let keep = *driver != client.id;
-        if !keep {
-            given_back.push(*session);
-        }
-        keep
-    });
-    for session in given_back {
-        inner.desktop.driver_changed(session);
+    // Sessions this client drove go to the client that used each most recently.
+    let driven: Vec<u64> = lock(&inner.drivers)
+        .iter()
+        .filter(|(_, driver)| **driver == client.id)
+        .map(|(session, _)| *session)
+        .collect();
+    for session in driven {
+        inner.hand_over(session, client.id);
     }
     if !is_local {
         inner.devices_changed();
@@ -1175,9 +1219,28 @@ impl Connection<'_> {
                     told: None,
                     ended: false,
                 });
-                let mut attached = lock(&self.client.attached);
-                if !attached.contains(&session) {
-                    attached.push(session);
+                {
+                    let mut attached = lock(&self.client.attached);
+                    if !attached.contains(&session) {
+                        attached.push(session);
+                    }
+                }
+                lock(&self.client.wanted).insert(session, GridSize { cols, rows });
+                self.client
+                    .last_used
+                    .store(self.inner.tick(), Ordering::Relaxed);
+                // Attaching takes the grid only from nobody: a session opened on a phone must not
+                // jump to the size of a Mac that shows every tab (DESIGN section 9).
+                let id = self.client.id;
+                let driver = self.inner.driver(session);
+                let driver_views = driver != LOCAL
+                    && self
+                        .inner
+                        .clients()
+                        .iter()
+                        .any(|client| client.id == driver && client.views(session));
+                if driver != id && !driver_views {
+                    self.take_control(session, Some(GridSize { cols, rows }));
                 }
             }
             ClientMessage::Detach { session } => self.detach(session),
@@ -1248,6 +1311,7 @@ impl Connection<'_> {
                 rows,
             } => {
                 let drives = self.inner.driver(session) == self.client.id;
+                lock(&self.client.wanted).insert(session, GridSize { cols, rows });
                 if let Some(attachment) = self.attachment(session) {
                     attachment.wanted = GridSize { cols, rows };
                     if drives {
@@ -1349,6 +1413,12 @@ impl Connection<'_> {
     /// The client is being used: it drives the session's grid from now.
     fn take_control(&mut self, session: u64, size: Option<GridSize>) -> Option<SessionHandle> {
         let id = self.client.id;
+        self.client
+            .last_used
+            .store(self.inner.tick(), Ordering::Relaxed);
+        if let Some(size) = size {
+            lock(&self.client.wanted).insert(session, size);
+        }
         let attachment = self.attachment(session)?;
         if let Some(size) = size {
             attachment.wanted = size;
@@ -1396,6 +1466,8 @@ impl Connection<'_> {
         self.attachments
             .retain(|attachment| attachment.session != session);
         lock(&self.client.attached).retain(|attached| *attached != session);
+        lock(&self.client.wanted).remove(&session);
+        self.inner.hand_over(session, self.client.id);
     }
 
     fn error(&mut self, code: u16, words: &str) -> io::Result<()> {

@@ -560,6 +560,11 @@ void at_remote_view_submit(struct AtRemoteView *view, const char *text, size_t l
 void at_remote_view_resize(struct AtRemoteView *view, uint16_t cols, uint16_t rows);
 
 /**
+ * The view is being used: its grid becomes the session's, for every viewer.
+ */
+void at_remote_view_take_control(struct AtRemoteView *view);
+
+/**
  * As `at_session_title`.
  */
 size_t at_remote_view_title(struct AtRemoteView *view, uint8_t *buf, size_t cap);

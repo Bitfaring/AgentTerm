@@ -116,9 +116,14 @@ final class RemoteTerminalView: UIView, UIKeyInput {
         guard metrics.width > 0, metrics.height > 0, width > 0, height > 0 else { return }
         let cols = max(1, width / metrics.width)
         let rows = max(1, height / metrics.height)
+        renderer.viewGrid = (cols, rows)
         if (cols, rows) != grid, let remoteView {
+            let isFirst = grid == (0, 0)
             grid = (cols, rows)
             at_remote_view_resize(remoteView, UInt16(clamping: cols), UInt16(clamping: rows))
+            // Opening a tab here means using it: the phone's grid becomes every viewer's (v1 did
+            // the same), and the Mac gets its own back when the phone leaves the tab.
+            if isFirst { at_remote_view_take_control(remoteView) }
         }
         needsRedraw = true
         requestFrame()
@@ -182,6 +187,7 @@ final class RemoteTerminalView: UIView, UIKeyInput {
     // MARK: - Typing
 
     @objc private func tapped() {
+        if let remoteView { at_remote_view_take_control(remoteView) }
         if !isFirstResponder { _ = becomeFirstResponder() }
     }
 
