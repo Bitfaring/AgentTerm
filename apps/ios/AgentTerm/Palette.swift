@@ -33,6 +33,9 @@ final class CardControl: UIControl {
         backgroundColor = Palette.panel
         layer.cornerRadius = Palette.cardRadius
         layer.cornerCurve = .continuous
+        // A plain UIControl sends no primary action of its own (UIButton does): a tap on the card
+        // is turned into one, which is what its owners listen for.
+        addAction(UIAction { [weak self] _ in self?.sendActions(for: .primaryActionTriggered) }, for: .touchUpInside)
     }
 
     @available(*, unavailable)

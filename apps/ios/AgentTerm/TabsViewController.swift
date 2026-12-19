@@ -34,10 +34,19 @@ final class TabsViewController: CardListViewController {
         reload()
     }
 
+    /// What the list showed last: cards are made again only when it changes, since a card
+    /// replaced under a finger loses the tap.
+    private var shown: [String]?
+
     private func reload() {
         guard isViewLoaded else { return }
-        for view in stack.arrangedSubviews { view.removeFromSuperview() }
         let status = connection.status
+        let now =
+            ["\(status) \(isOpeningTab)"]
+            + connection.tabs.map { "\($0.session) \($0.title) \($0.cols)x\($0.rows)" }
+        guard now != shown else { return }
+        shown = now
+        for view in stack.arrangedSubviews { view.removeFromSuperview() }
         if status != .connected {
             stack.addArrangedSubview(statusCard(status))
         }
@@ -154,12 +163,12 @@ extension TabsViewController: UIContextMenuInteractionDelegate {
     ) -> UIContextMenuConfiguration? {
         guard let view = interaction.view else { return nil }
         let session = UInt64(truncatingIfNeeded: view.tag)
-        return UIContextMenuConfiguration(actionProvider: { _ in
+        return UIContextMenuConfiguration(actionProvider: { [weak self, weak view] _ in
             UIMenu(children: [
                 UIAction(
                     title: String(localized: "Close Tab…"), image: UIImage(systemName: "xmark.circle"),
                     attributes: .destructive
-                ) { [weak self, weak view] _ in
+                ) { _ in
                     guard let self, let view else { return }
                     self.confirmClose(session, from: view)
                 }

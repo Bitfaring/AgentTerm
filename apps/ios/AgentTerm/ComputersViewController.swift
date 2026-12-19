@@ -22,11 +22,19 @@ final class ComputersViewController: CardListViewController {
         reload()
     }
 
+    /// What the list showed last: cards are made again only when it changes, since a card
+    /// replaced under a finger loses the tap.
+    private var shown: [String]?
+
     func reload() {
-        for view in stack.arrangedSubviews { view.removeFromSuperview() }
-        for computer in PairedComputers.shared.all.sorted(by: {
+        let computers = PairedComputers.shared.all.sorted(by: {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
-        }) {
+        })
+        let now = computers.map { "\($0.id) \($0.name) \(detail(for: $0))" }
+        guard now != shown else { return }
+        shown = now
+        for view in stack.arrangedSubviews { view.removeFromSuperview() }
+        for computer in computers {
             stack.addArrangedSubview(card(for: computer))
         }
         let pair = UIButton.outlined(
@@ -37,22 +45,25 @@ final class ComputersViewController: CardListViewController {
         stack.addArrangedSubview(versionLabel())
     }
 
-    private func card(for computer: PairedComputer) -> UIView {
+    private func detail(for computer: PairedComputer) -> String {
         let connection = PairedComputers.shared.existingConnection(to: computer)
-        let detail: String
         switch connection?.status {
         case .connected?:
-            let count = connection?.tabs.count ?? 0
-            switch count {
-            case 0: detail = String(localized: "Connected")
-            case 1: detail = String(localized: "Connected · 1 tab")
-            default: detail = String(localized: "Connected · \(count) tabs")
+            switch connection?.tabs.count ?? 0 {
+            case 0: return String(localized: "Connected")
+            case 1: return String(localized: "Connected · 1 tab")
+            case let count: return String(localized: "Connected · \(count) tabs")
             }
-        case .connecting?: detail = String(localized: "Connecting…")
-        case .disconnected?: detail = String(localized: "Not reachable right now")
-        case .failed(let reason)?: detail = reason
-        case nil: detail = computer.address
+        case .connecting?: return String(localized: "Connecting…")
+        case .disconnected?: return String(localized: "Not reachable right now")
+        case .failed(let reason)?: return reason
+        case nil: return computer.address
         }
+    }
+
+    private func card(for computer: PairedComputer) -> UIView {
+        let connection = PairedComputers.shared.existingConnection(to: computer)
+        let detail = detail(for: computer)
         let card = CardControl.row(
             symbol: "desktopcomputer", title: computer.name, detail: detail,
             isActive: connection?.status == .connected)

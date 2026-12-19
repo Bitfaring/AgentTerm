@@ -182,7 +182,7 @@ final class RemoteTerminalView: UIView, UIKeyInput {
     // MARK: - Typing
 
     @objc private func tapped() {
-        if !isFirstResponder { becomeFirstResponder() }
+        if !isFirstResponder { _ = becomeFirstResponder() }
     }
 
     override var canBecomeFirstResponder: Bool { true }
