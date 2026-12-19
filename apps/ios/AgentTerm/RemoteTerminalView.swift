@@ -199,16 +199,27 @@ final class RemoteTerminalView: UIView, UIKeyInput {
         badge.translatesAutoresizingMaskIntoConstraints = false
         addSubview(badge)
         NSLayoutConstraint.activate([
-            badge.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            badge.topAnchor.constraint(equalTo: topAnchor, constant: Self.badgeTop),
             badge.centerXAnchor.constraint(equalTo: centerXAnchor),
-            badge.heightAnchor.constraint(equalToConstant: 26),
+            badge.heightAnchor.constraint(equalToConstant: Self.badgeHeight),
             badge.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -16),
         ])
         return badge
     }()
 
     /// Says which device uses the tab while another one does; a tap here takes it back.
+    private static let badgeTop: CGFloat = 6
+    private static let badgeHeight: CGFloat = 26
+    private static let badgeGap: CGFloat = 6
+
     private func updateDriverBadge(_ driver: TabDriver?) {
+        renderer.showsOtherDevice = driver != nil
+        // The other device's grid is drawn below the badge, so the badge covers none of it.
+        renderer.topInset =
+            driver == nil
+            ? 0 : Int(((Self.badgeTop + Self.badgeHeight + Self.badgeGap) * renderer.atlas.scale).rounded())
+        needsRedraw = true
+        requestFrame()
         guard let driver else {
             driverBadge.isHidden = true
             return

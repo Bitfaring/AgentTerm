@@ -194,9 +194,15 @@ final class TerminalRenderer {
     /// Vertex buffer offsets on macOS must be multiples of 256 bytes.
     private static let bufferOffsetAlignment = 256
     private var cols = 0
-    /// The grid that fits the view. A frame with another grid is another device's (the one being
-    /// used, DESIGN section 9): it is drawn centred, scaled down when larger, on a dimmed surround.
+    /// The grid that fits the view.
     var viewGrid = (cols: 0, rows: 0)
+    /// Set while another device drives the session (DESIGN section 9): a frame whose grid is not
+    /// `viewGrid` is then that device's, drawn centred below `topInset`, scaled down when larger,
+    /// on a dimmed surround. Otherwise a frame of another grid is only this view's own resize
+    /// still on its way, and is drawn as it stands: scaling it would flash bands on both sides.
+    var showsOtherDevice = false
+    /// Pixels kept clear at the top for the badge naming the other device.
+    var topInset = 0
     private(set) var background: UInt32 = 0
     private var foreground: UInt32 = 0
     private var cursor = CursorState()
@@ -353,12 +359,16 @@ final class TerminalRenderer {
         pass.colorAttachments[0].storeAction = .store
         let width = Float(drawable.texture.width)
         let height = Float(drawable.texture.height)
-        let isForeign = !rows.isEmpty && (cols, rows.count) != (viewGrid.cols, viewGrid.rows)
+        let isForeign =
+            showsOtherDevice && !rows.isEmpty && (cols, rows.count) != (viewGrid.cols, viewGrid.rows)
         let content = SIMD2(
             Float(cols * metrics.width + 2 * padding), Float(rows.count * metrics.height + 2 * padding))
-        let fit = isForeign ? min(1, width / content.x, height / content.y) : 1
+        let inset = isForeign ? Float(min(topInset, Int(height) / 2)) : 0
+        let fit = isForeign ? min(1, width / content.x, (height - inset) / content.y) : 1
         let viewport = SIMD2(width, height) / fit
-        let offset = isForeign ? simd_max((viewport - content) / 2, .zero).rounded(.down) : .zero
+        let free = viewport - content - SIMD2(0, inset / fit)
+        let offset =
+            isForeign ? (simd_max(free / 2, .zero) + SIMD2(0, inset / fit)).rounded(.down) : SIMD2<Float>.zero
         let bg = rgba(background)
         let surround = isForeign ? Self.surroundDimming : 1
         pass.colorAttachments[0].clearColor = MTLClearColor(

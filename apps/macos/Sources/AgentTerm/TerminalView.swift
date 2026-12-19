@@ -360,6 +360,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         if scale != renderer.atlas.scale {
             renderer.setFont(font, scale: scale)
             onCellSizeChange?()
+            if driverBadge != nil { updateDriverBadge() }
         }
         updateGrid()
     }
@@ -833,9 +834,15 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     private var driverBadge: DriverBadge?
 
     /// Shows which device uses the tab while another one does; a click here takes it back.
+    private static let badgeTop: CGFloat = 8
+    private static let badgeGap: CGFloat = 6
+
     private func updateDriverBadge() {
         let driver = remoteView.flatMap(TabDriver.of)
+        renderer.showsOtherDevice = driver != nil
+        requestFrame()
         guard let driver else {
+            renderer.topInset = 0
             driverBadge?.removeFromSuperview()
             driverBadge = nil
             return
@@ -847,7 +854,9 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
             driverBadge = badge
         }
         badge.show(driver)
-        badge.setFrameOrigin(NSPoint(x: ((bounds.width - badge.frame.width) / 2).rounded(), y: 8))
+        badge.setFrameOrigin(NSPoint(x: ((bounds.width - badge.frame.width) / 2).rounded(), y: Self.badgeTop))
+        // The other device's grid is drawn below the badge, so the badge covers none of it.
+        renderer.topInset = Int(((Self.badgeTop + badge.frame.height + Self.badgeGap) * renderer.atlas.scale).rounded())
     }
 
     @objc func findNext(_ sender: Any?) { stepFind(older: true) }
