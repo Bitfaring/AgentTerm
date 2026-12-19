@@ -8,6 +8,7 @@ final class SessionEvents: @unchecked Sendable {
     private var isPending = false
     private var titleChanged = false
     private var exited = false
+    private var driverChanged = false
     /// When the first output of the pending batch was read, for the measurement hooks.
     private var firstOutputTime: CFTimeInterval = 0
     /// Read and written on the main thread only.
@@ -20,6 +21,7 @@ final class SessionEvents: @unchecked Sendable {
         if !wasPending, Perf.isEnabled { firstOutputTime = CACurrentMediaTime() }
         if event == AT_EVENT_TITLE_CHANGED { titleChanged = true }
         if event == AT_EVENT_EXITED { exited = true }
+        if event == AT_EVENT_DRIVER_CHANGED { driverChanged = true }
         lock.unlock()
         if !wasPending {
             DispatchQueue.main.async { MainActor.assumeIsolated { self.deliver() } }
@@ -42,12 +44,14 @@ final class SessionEvents: @unchecked Sendable {
         }
         let title = titleChanged
         let exit = exited
+        let driver = driverChanged
         let outputTime = firstOutputTime
         titleChanged = false
         exited = false
+        driverChanged = false
         lock.unlock()
         if Perf.isEnabled { Perf.shared.sessionOutput(at: outputTime) }
-        view?.sessionChanged(titleChanged: title, exited: exit)
+        view?.sessionChanged(titleChanged: title, exited: exit, driverChanged: driver)
     }
 }
 
@@ -401,9 +405,10 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         displayLinkHandle?.isPaused = false
     }
 
-    func sessionChanged(titleChanged: Bool, exited: Bool) {
+    func sessionChanged(titleChanged: Bool, exited: Bool, driverChanged: Bool = false) {
         guard session != nil || remoteView != nil else { return }
         Perf.mark("session-output")
+        if driverChanged { updateDriverBadge() }
         if titleChanged {
             var buffer = [UInt8](repeating: 0, count: 256)
             let length =
@@ -821,6 +826,28 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         let bar = findBar ?? makeFindBar()
         window?.makeFirstResponder(bar.field)
         bar.field.selectText(nil)
+    }
+
+    // MARK: - Who uses the tab
+
+    private var driverBadge: DriverBadge?
+
+    /// Shows which device uses the tab while another one does; a click here takes it back.
+    private func updateDriverBadge() {
+        let driver = remoteView.flatMap(TabDriver.of)
+        guard let driver else {
+            driverBadge?.removeFromSuperview()
+            driverBadge = nil
+            return
+        }
+        let badge = driverBadge ?? DriverBadge()
+        if driverBadge == nil {
+            badge.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
+            addSubview(badge)
+            driverBadge = badge
+        }
+        badge.show(driver)
+        badge.setFrameOrigin(NSPoint(x: ((bounds.width - badge.frame.width) / 2).rounded(), y: 8))
     }
 
     @objc func findNext(_ sender: Any?) { stepFind(older: true) }

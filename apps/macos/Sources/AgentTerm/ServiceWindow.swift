@@ -76,7 +76,7 @@ final class ServiceWindowController: NSWindowController {
             value.isSelectable = true
         }
         let valueWidth = Self.width - 2 * Self.inset - 140
-        for value in [statusValue, loginValue, remoteValue] {
+        for value in [statusValue, loginValue, devicesValue, remoteValue] {
             value.lineBreakMode = .byTruncatingTail
             value.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
@@ -190,7 +190,9 @@ final class ServiceWindowController: NSWindowController {
         let tabs = isConnected ? connection?.tabs.count ?? 0 : 0
         tabsValue.stringValue = isConnected ? "\(tabs)" : "–"
         let service = connection?.service ?? RemoteConnection.Service()
-        devicesValue.stringValue = isConnected ? "\(service.clients)" : "–"
+        let connected = (connection?.devices ?? []).filter(\.isConnected).map(\.name)
+        devicesValue.stringValue =
+            !isConnected ? "–" : connected.isEmpty ? "\(service.clients)" : connected.joined(separator: ", ")
         switch (isConnected, service.remote) {
         case (false, _): remoteValue.stringValue = "–"
         case (true, .on): remoteValue.stringValue = String(localized: "On at \(service.address)")

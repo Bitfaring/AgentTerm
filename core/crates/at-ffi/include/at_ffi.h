@@ -13,6 +13,11 @@
 
 #define AT_EVENT_EXITED 2
 
+/**
+ * A remote view's session changed hands, or its grid: `at_remote_view_driver` says who uses it.
+ */
+#define AT_EVENT_DRIVER_CHANGED 3
+
 #define AT_CELL_BOLD (1 << 0)
 
 #define AT_CELL_ITALIC (1 << 1)
@@ -317,6 +322,18 @@ typedef struct AtDevice {
    */
   uint64_t paired_at;
   uint64_t last_seen;
+  /**
+   * Connected now.
+   */
+  bool connected;
+  /**
+   * Tabs it shows now.
+   */
+  uint32_t viewing;
+  /**
+   * The session of a tab it is using now (it sets its grid); 0 for none.
+   */
+  uint64_t driving;
 } AtDevice;
 
 #ifdef __cplusplus
@@ -576,6 +593,12 @@ size_t at_remote_view_title(struct AtRemoteView *view, uint8_t *buf, size_t cap)
 int32_t at_remote_view_exit_code(struct AtRemoteView *view);
 
 bool at_remote_view_has_ended(struct AtRemoteView *view);
+
+/**
+ * Who is using the session now (sets its grid): writes its name and kind (iphone, mac, ...),
+ * to give back with `at_string_free`; the name is empty for nobody.
+ */
+void at_remote_view_driver(struct AtRemoteView *view, struct AtString *name, struct AtString *kind);
 
 /**
  * Whether this view's typing sets the session's grid now.

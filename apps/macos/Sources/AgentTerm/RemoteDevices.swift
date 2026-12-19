@@ -369,20 +369,21 @@ final class RemoteWindowController: NSWindowController {
     }
 
     private func deviceRow(_ device: RemoteConnection.Device) -> NSView {
-        let symbol =
-            device.kind.lowercased().contains("iphone") || device.kind.lowercased().contains("ipad")
-            ? "iphone" : "desktopcomputer"
+        let symbol = TabDriver.symbol(kind: device.kind.lowercased())
         let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
-        icon.contentTintColor = .secondaryLabelColor
+        let activity = device.activity(tabs: service?.tabs ?? [])
+        icon.contentTintColor = activity == nil ? .secondaryLabelColor : .systemGreen
         icon.widthAnchor.constraint(equalToConstant: 18).isActive = true
         let name = NSTextField(labelWithString: device.name)
         name.font = .systemFont(ofSize: 12.5)
         name.lineBreakMode = .byTruncatingTail
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let seen = Self.label(
-            device.lastSeen.map {
-                String(localized: "Last used \($0.formatted(date: .abbreviated, time: .shortened))")
-            } ?? String(localized: "Not used yet"), size: 10.5)
+            activity
+                ?? device.lastSeen.map {
+                    String(localized: "Last used \($0.formatted(date: .abbreviated, time: .shortened))")
+                } ?? String(localized: "Not used yet"), size: 10.5)
+        if activity != nil { seen.textColor = .systemGreen }
         let text = NSStackView(views: [name, seen])
         text.orientation = .vertical
         text.alignment = .leading

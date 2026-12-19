@@ -114,6 +114,27 @@ final class RemoteConnection {
         let name: String
         let kind: String
         let lastSeen: Date?
+        var isConnected = false
+        /// Tabs it shows now.
+        var viewing = 0
+        /// The session of a tab it is using now (it sets its grid); 0 for none.
+        var driving: UInt64 = 0
+
+        /// What it does now, with `tabs` to name the tab it uses; nil while it is not connected.
+        func activity(tabs: [Tab]) -> String? {
+            guard isConnected else { return nil }
+            if driving != 0 {
+                let title = tabs.first { $0.session == driving }?.title ?? ""
+                return title.isEmpty
+                    ? String(localized: "Connected · using a tab")
+                    : String(localized: "Connected · using “\(title)”")
+            }
+            switch viewing {
+            case 0: return String(localized: "Connected")
+            case 1: return String(localized: "Connected · watching 1 tab")
+            default: return String(localized: "Connected · watching \(viewing) tabs")
+            }
+        }
     }
 
     var service: Service {
@@ -138,7 +159,8 @@ final class RemoteConnection {
                 Device(
                     id: takeClientString(device.id), name: takeClientString(device.name),
                     kind: takeClientString(device.kind),
-                    lastSeen: device.last_seen == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(device.last_seen)))
+                    lastSeen: device.last_seen == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(device.last_seen)),
+                    isConnected: device.connected, viewing: Int(device.viewing), driving: device.driving)
             )
             index += 1
         }
@@ -277,7 +299,7 @@ private final class ConnectionBox {
     }
 }
 
-private func takeClientString(_ string: AtString) -> String {
+func takeClientString(_ string: AtString) -> String {
     guard let pointer = string.ptr else { return "" }
     let text = String(decoding: UnsafeBufferPointer(start: pointer, count: string.len), as: UTF8.self)
     at_string_free(string)

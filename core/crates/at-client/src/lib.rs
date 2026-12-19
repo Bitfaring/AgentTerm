@@ -101,6 +101,11 @@ pub struct PairedDevice {
     pub kind: DeviceKind,
     pub paired_at: u64,
     pub last_seen: u64,
+    pub connected: bool,
+    /// Tabs it shows now.
+    pub viewing: u32,
+    /// A tab it is using now (it sets its grid); 0 for none.
+    pub driving: u64,
 }
 
 /// What a view hears about its session.
@@ -148,6 +153,8 @@ struct Mirror {
     /// The grid that fits this client's view.
     wanted: GridSize,
     driving: bool,
+    /// The name and kind of whoever drives the session; an empty name for nobody.
+    driver: (String, DeviceKind),
     ended: Option<i32>,
     sink: ViewSink,
 }
@@ -166,6 +173,7 @@ impl Mirror {
             unacknowledged: None,
             wanted,
             driving: false,
+            driver: (String::new(), DeviceKind::Other),
             ended: None,
             sink,
         }
@@ -714,6 +722,16 @@ impl View {
         lock(&self.shared.state).mirrors.get(&self.session)?.ended
     }
 
+    /// Who sets the session's grid now: a device's name and kind, or the host machine's own name
+    /// for its app; an empty name for nobody.
+    pub fn driver(&self) -> (String, DeviceKind) {
+        lock(&self.shared.state)
+            .mirrors
+            .get(&self.session)
+            .map(|mirror| mirror.driver.clone())
+            .unwrap_or((String::new(), DeviceKind::Other))
+    }
+
     /// Whether this client sets the session's grid now.
     pub fn is_driving(&self) -> bool {
         lock(&self.shared.state)
@@ -1018,6 +1036,9 @@ fn receive(shared: &Shared, bytes: &[u8]) {
                         kind: device.kind,
                         paired_at: device.paired_at,
                         last_seen: device.last_seen,
+                        connected: device.connected,
+                        viewing: device.viewing,
+                        driving: device.driving,
                     })
                     .collect();
                 client_events.push(ClientEvent::Devices);
@@ -1031,10 +1052,14 @@ fn receive(shared: &Shared, bytes: &[u8]) {
                 }
             }
             Ok(HostMessage::Resized {
-                session, driving, ..
+                session,
+                driving,
+                driver,
+                ..
             }) => {
                 if let Some(mirror) = state.mirrors.get_mut(&session) {
                     mirror.driving = driving;
+                    mirror.driver = (driver.name.to_owned(), driver.kind);
                     view_events.push((mirror.sink.clone(), ViewEvent::Resized));
                 }
             }

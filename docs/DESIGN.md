@@ -354,6 +354,11 @@ resizing never takes control unless it is the only viewer; reports are debounced
 drive shows the driver's grid, centered with a dimmed surround where it is smaller than the view, scaled down
 where it is larger. tmux's rule, the smallest viewer, stays rejected.
 
+Who drives is shown, as in v1. `resized` names the driving device, so a viewer that does not drive shows a badge
+"<device> is using this tab"; a click or a tap takes control back. The host's paired-device list says, for each
+device, whether it is connected, how many tabs it views and which one it drives: Pair a Device and Background
+Service show it.
+
 Simpler than v1: there is one emulator, so "every client's emulator takes the foreign grid", "answers are passed
 on only from the driver" and "replies are not counted as typing" have nothing left to say.
 

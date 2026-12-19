@@ -36,6 +36,8 @@ const _: () = {
 pub const AT_EVENT_CHANGED: u32 = 0;
 pub const AT_EVENT_TITLE_CHANGED: u32 = 1;
 pub const AT_EVENT_EXITED: u32 = 2;
+/// A remote view's session changed hands, or its grid: `at_remote_view_driver` says who uses it.
+pub const AT_EVENT_DRIVER_CHANGED: u32 = 3;
 
 pub const AT_CELL_BOLD: u16 = 1 << 0;
 pub const AT_CELL_ITALIC: u16 = 1 << 1;
@@ -612,6 +614,12 @@ pub struct AtDevice {
     /// Unix seconds.
     pub paired_at: u64,
     pub last_seen: u64,
+    /// Connected now.
+    pub connected: bool,
+    /// Tabs it shows now.
+    pub viewing: u32,
+    /// The session of a tab it is using now (it sets its grid); 0 for none.
+    pub driving: u64,
 }
 
 unsafe fn str_arg<'a>(text: *const c_char) -> Option<&'a str> {
@@ -908,6 +916,9 @@ pub unsafe extern "C" fn at_client_device(
             id: owned_string(device.id),
             paired_at: device.paired_at,
             last_seen: device.last_seen,
+            connected: device.connected,
+            viewing: device.viewing,
+            driving: device.driving,
         }
     };
     true
@@ -962,7 +973,8 @@ pub unsafe extern "C" fn at_remote_view_new(
     let sink: at_client::ViewSink = std::sync::Arc::new(move |event| {
         let Some(callback) = &callback else { return };
         let code = match event {
-            at_client::ViewEvent::Changed | at_client::ViewEvent::Resized => AT_EVENT_CHANGED,
+            at_client::ViewEvent::Changed => AT_EVENT_CHANGED,
+            at_client::ViewEvent::Resized => AT_EVENT_DRIVER_CHANGED,
             at_client::ViewEvent::TitleChanged => AT_EVENT_TITLE_CHANGED,
             at_client::ViewEvent::Ended => AT_EVENT_EXITED,
         };
@@ -1127,6 +1139,21 @@ pub unsafe extern "C" fn at_remote_view_exit_code(view: *mut AtRemoteView) -> i3
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_remote_view_has_ended(view: *mut AtRemoteView) -> bool {
     unsafe { &*view }.view.ended().is_some()
+}
+
+/// Who is using the session now (sets its grid): writes its name and kind (iphone, mac, ...),
+/// to give back with `at_string_free`; the name is empty for nobody.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_remote_view_driver(
+    view: *mut AtRemoteView,
+    name: *mut AtString,
+    kind: *mut AtString,
+) {
+    let (driver, driver_kind) = unsafe { &*view }.view.driver();
+    unsafe {
+        *name = owned_string(driver);
+        *kind = owned_string(driver_kind.name().to_owned());
+    }
 }
 
 /// Whether this view's typing sets the session's grid now.

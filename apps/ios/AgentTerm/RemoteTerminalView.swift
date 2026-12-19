@@ -167,9 +167,10 @@ final class RemoteTerminalView: UIView, UIKeyInput {
         return true
     }
 
-    fileprivate func handle(titleChanged: Bool, ended: Bool) {
+    fileprivate func handle(titleChanged: Bool, ended: Bool, driverChanged: Bool) {
         requestFrame()
         guard let remoteView else { return }
+        if driverChanged { updateDriverBadge(TabDriver.of(remoteView)) }
         if titleChanged {
             var buffer = [UInt8](repeating: 0, count: 512)
             let length = at_remote_view_title(remoteView, &buffer, buffer.count)
@@ -182,6 +183,44 @@ final class RemoteTerminalView: UIView, UIKeyInput {
         if ended || at_remote_view_has_ended(remoteView) {
             onEnded?(at_remote_view_exit_code(remoteView))
         }
+    }
+
+    // MARK: - Who uses the tab
+
+    private lazy var driverBadge: UILabel = {
+        let badge = PaddedLabel()
+        badge.font = .systemFont(ofSize: 12, weight: .medium)
+        badge.textColor = .white
+        badge.backgroundColor = UIColor.systemOrange.withAlphaComponent(0.92)
+        badge.layer.cornerRadius = 13
+        badge.layer.masksToBounds = true
+        badge.lineBreakMode = .byTruncatingTail
+        badge.isHidden = true
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(badge)
+        NSLayoutConstraint.activate([
+            badge.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            badge.centerXAnchor.constraint(equalTo: centerXAnchor),
+            badge.heightAnchor.constraint(equalToConstant: 26),
+            badge.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -16),
+        ])
+        return badge
+    }()
+
+    /// Says which device uses the tab while another one does; a tap here takes it back.
+    private func updateDriverBadge(_ driver: TabDriver?) {
+        guard let driver else {
+            driverBadge.isHidden = true
+            return
+        }
+        let text = NSMutableAttributedString()
+        if let image = UIImage(systemName: driver.symbol)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
+            text.append(NSAttributedString(attachment: NSTextAttachment(image: image)))
+            text.append(NSAttributedString(string: " "))
+        }
+        text.append(NSAttributedString(string: String(localized: "\(driver.name) is using this tab · tap to use it")))
+        driverBadge.attributedText = text
+        driverBadge.isHidden = false
     }
 
     // MARK: - Typing
@@ -293,6 +332,7 @@ private final class ViewEvents: @unchecked Sendable {
     private var isPending = false
     private var titleChanged = false
     private var ended = false
+    private var driverChanged = false
     /// Read and written on the main thread only.
     weak var view: RemoteTerminalView?
 
@@ -302,6 +342,7 @@ private final class ViewEvents: @unchecked Sendable {
         isPending = true
         if event == AT_EVENT_TITLE_CHANGED { titleChanged = true }
         if event == AT_EVENT_EXITED { ended = true }
+        if event == AT_EVENT_DRIVER_CHANGED { driverChanged = true }
         lock.unlock()
         if !wasPending {
             DispatchQueue.main.async { MainActor.assumeIsolated { self.deliver() } }
@@ -312,11 +353,13 @@ private final class ViewEvents: @unchecked Sendable {
         lock.lock()
         let title = titleChanged
         let end = ended
+        let driver = driverChanged
         isPending = false
         titleChanged = false
         ended = false
+        driverChanged = false
         lock.unlock()
-        view?.handle(titleChanged: title, ended: end)
+        view?.handle(titleChanged: title, ended: end, driverChanged: driver)
     }
 }
 
@@ -340,5 +383,17 @@ private final class DisplayTarget: NSObject {
             return
         }
         view.tick()
+    }
+}
+
+/// A label with room around its text, for the badge over the terminal.
+private final class PaddedLabel: UILabel {
+    private static let inset = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+
+    override func drawText(in rect: CGRect) { super.drawText(in: rect.inset(by: Self.inset)) }
+
+    override var intrinsicContentSize: CGSize {
+        let size = super.intrinsicContentSize
+        return CGSize(width: size.width + Self.inset.left + Self.inset.right, height: size.height)
     }
 }

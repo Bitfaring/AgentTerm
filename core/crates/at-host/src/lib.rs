@@ -45,6 +45,15 @@ const PAIRING_LIFETIME: Duration = Duration::from_secs(5 * 60);
 /// Wrong codes a pairing window takes before it closes: six digits are not guessed in five tries.
 const PAIRING_ATTEMPTS: u32 = 5;
 const PING_INTERVAL: Duration = Duration::from_secs(30);
+/// What this machine is, for clients shown its app as a tab's driver.
+const THIS_KIND: &str = if cfg!(target_os = "macos") {
+    "mac"
+} else if cfg!(target_os = "windows") {
+    "windows"
+} else {
+    "linux"
+};
+
 /// A driver's size reports are applied this long after the last one (DESIGN section 9).
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(120);
 /// A client sends keys and short texts; a paste is the largest thing it sends.
@@ -532,6 +541,40 @@ impl Inner {
         }
     }
 
+    /// The name and kind of the client numbered `driver`: the device it signed in as, or this
+    /// machine for its own app; an empty name when it is gone.
+    fn driver_device(&self, driver: u64) -> (String, at_proto::DeviceKind) {
+        let this_machine = (
+            self.config.host_name.clone(),
+            at_proto::DeviceKind::from_name(THIS_KIND),
+        );
+        if driver == LOCAL {
+            return this_machine;
+        }
+        let Some(client) = self
+            .clients()
+            .into_iter()
+            .find(|client| client.id == driver)
+        else {
+            return (String::new(), at_proto::DeviceKind::Other);
+        };
+        if client.is_local {
+            return this_machine;
+        }
+        let hash = lock(&client.device).clone();
+        lock(&self.devices)
+            .devices()
+            .iter()
+            .find(|device| device.token_hash == hash)
+            .map(|device| {
+                (
+                    device.name.clone(),
+                    at_proto::DeviceKind::from_name(&device.kind),
+                )
+            })
+            .unwrap_or((String::new(), at_proto::DeviceKind::Other))
+    }
+
     fn driver(&self, session: u64) -> u64 {
         lock(&self.drivers).get(&session).copied().unwrap_or(LOCAL)
     }
@@ -542,6 +585,7 @@ impl Inner {
             return;
         }
         self.desktop.driver_changed(session);
+        self.devices_changed();
         for client in self.clients() {
             if client.views(session) {
                 client.sizes_changed.store(true, Ordering::Release);
@@ -1029,7 +1073,8 @@ struct Attachment {
     /// When the client's size report is to be applied, if it drives.
     resize_due: Option<Instant>,
     /// The last `resized` sent: size and whether it drove.
-    told: Option<(GridSize, bool)>,
+    /// The grid and the driver the client was last told of.
+    told: Option<(GridSize, u64)>,
     ended: bool,
 }
 
@@ -1226,6 +1271,9 @@ impl Connection<'_> {
                     }
                 }
                 lock(&self.client.wanted).insert(session, GridSize { cols, rows });
+                if !self.client.is_local {
+                    self.inner.devices_changed();
+                }
                 self.client
                     .last_used
                     .store(self.inner.tick(), Ordering::Relaxed);
@@ -1396,15 +1444,45 @@ impl Connection<'_> {
 
     fn send_devices(&mut self) -> io::Result<()> {
         let devices = lock(&self.inner.devices).devices().to_vec();
+        let clients = self.inner.clients();
+        let drivers = lock(&self.inner.drivers).clone();
+        // What each device does now, over all its connections.
+        let using = |hash: &str| {
+            let mut connected = false;
+            let mut viewing = 0u32;
+            let mut driving = 0u64;
+            for client in clients
+                .iter()
+                .filter(|client| *lock(&client.device) == hash)
+            {
+                connected = true;
+                let attached = lock(&client.attached);
+                viewing += attached.len() as u32;
+                if driving == 0
+                    && let Some(session) = attached
+                        .iter()
+                        .find(|session| drivers.get(session) == Some(&client.id))
+                {
+                    driving = *session;
+                }
+            }
+            (connected, viewing, driving)
+        };
         let mut bytes = Vec::new();
         at_proto::encode_devices(
             &mut bytes,
-            devices.iter().map(|device| at_proto::PairedDevice {
-                id: &device.token_hash,
-                name: &device.name,
-                kind: at_proto::DeviceKind::from_name(&device.kind),
-                paired_at: device.paired_at,
-                last_seen: device.last_seen,
+            devices.iter().map(|device| {
+                let (connected, viewing, driving) = using(&device.token_hash);
+                at_proto::PairedDevice {
+                    id: &device.token_hash,
+                    name: &device.name,
+                    kind: at_proto::DeviceKind::from_name(&device.kind),
+                    paired_at: device.paired_at,
+                    last_seen: device.last_seen,
+                    connected,
+                    viewing,
+                    driving,
+                }
             }),
         );
         self.write_bytes(bytes)
@@ -1468,6 +1546,9 @@ impl Connection<'_> {
         lock(&self.client.attached).retain(|attached| *attached != session);
         lock(&self.client.wanted).remove(&session);
         self.inner.hand_over(session, self.client.id);
+        if !self.client.is_local {
+            self.inner.devices_changed();
+        }
     }
 
     fn error(&mut self, code: u16, words: &str) -> io::Result<()> {
@@ -1548,14 +1629,16 @@ impl Connection<'_> {
         let mut out = Vec::new();
         if sizes_changed || attachment.told.is_none() {
             let size = attachment.handle.size().unwrap_or_default();
-            let driving = self.inner.driver(attachment.session) == client;
-            if attachment.told != Some((size, driving)) {
-                attachment.told = Some((size, driving));
+            let driver = self.inner.driver(attachment.session);
+            if attachment.told != Some((size, driver)) {
+                attachment.told = Some((size, driver));
+                let (name, kind) = self.inner.driver_device(driver);
                 HostMessage::Resized {
                     session: attachment.session,
                     cols: size.cols,
                     rows: size.rows,
-                    driving,
+                    driving: driver == client,
+                    driver: at_proto::Device { name: &name, kind },
                 }
                 .encode(&mut out);
                 self.write_bytes(std::mem::take(&mut out))?;

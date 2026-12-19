@@ -394,6 +394,18 @@ fn the_client_being_used_sets_the_grid_for_all() {
         paste: false,
     });
     wait_for_size(&session, mac_grid);
+    // The phone is told it no longer drives, and who does.
+    let driver = loop {
+        if let Ok(HostMessage::Resized {
+            driving: false,
+            driver,
+            ..
+        }) = HostMessage::decode(&phone.expect())
+        {
+            break (driver.name.to_owned(), driver.kind);
+        }
+    };
+    assert_eq!(driver, (DEVICE.name.to_owned(), DEVICE.kind));
 
     // Taking control, as a click or opening the tab on a phone does, takes it back.
     phone.send(ClientMessage::TakeControl {

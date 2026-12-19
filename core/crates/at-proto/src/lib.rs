@@ -11,7 +11,7 @@ use std::fmt;
 
 /// The protocol's number. It starts at 100 so that a v1 app and a v2 app never take each other for
 /// their own (DESIGN section 9).
-pub const PROTOCOL: u32 = 100;
+pub const PROTOCOL: u32 = 101;
 
 /// What kind of device a client is, for the host's list of devices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -221,6 +221,12 @@ pub struct PairedDevice<'a> {
     pub paired_at: u64,
     /// Unix seconds; 0 for never.
     pub last_seen: u64,
+    /// Connected now.
+    pub connected: bool,
+    /// How many tabs it shows now.
+    pub viewing: u32,
+    /// A tab whose grid it sets now (it is using it); 0 for none.
+    pub driving: u64,
 }
 
 /// A tab as the host lists it.
@@ -298,12 +304,14 @@ pub enum HostMessage<'a> {
     Tabs(Tabs<'a>),
     /// The lines that changed since the generation the client acknowledged.
     Frame(FrameHeader, FrameLines<'a>),
-    /// The session's grid, and whether this client is the one driving it.
+    /// The session's grid, whether this client is the one driving it, and who is: a device's name
+    /// and kind, or the host's own name for its app; an empty name for nobody.
     Resized {
         session: u64,
         cols: u16,
         rows: u16,
         driving: bool,
+        driver: Device<'a>,
     },
     Ended {
         session: u64,
@@ -671,7 +679,10 @@ pub fn encode_devices<'d>(
             .str(device.name)
             .u8(device.kind as u8)
             .varint(device.paired_at)
-            .varint(device.last_seen);
+            .varint(device.last_seen)
+            .bool(device.connected)
+            .varint(device.viewing.into())
+            .varint(device.driving);
     }
 }
 
@@ -772,12 +783,15 @@ impl HostMessage<'_> {
                 cols,
                 rows,
                 driving,
+                driver,
             } => {
                 w.u8(tag::RESIZED)
                     .varint(session)
                     .varint(cols.into())
                     .varint(rows.into())
-                    .bool(driving);
+                    .bool(driving)
+                    .str(driver.name)
+                    .u8(driver.kind as u8);
             }
             Self::Ended { session, code } => {
                 w.u8(tag::ENDED).varint(session).signed(code.into());
@@ -835,6 +849,10 @@ impl HostMessage<'_> {
                 cols: r.u16()?,
                 rows: r.u16()?,
                 driving: r.bool()?,
+                driver: Device {
+                    name: r.str()?,
+                    kind: DeviceKind::from_u8(r.u8()?),
+                },
             },
             tag::ENDED => HostMessage::Ended {
                 session: r.varint()?,
@@ -1003,6 +1021,9 @@ impl<'a> Iterator for PairedDevices<'a> {
                 kind: DeviceKind::from_u8(r.u8()?),
                 paired_at: r.varint()?,
                 last_seen: r.varint()?,
+                connected: r.bool()?,
+                viewing: r.u32()?,
+                driving: r.varint()?,
             })
         })())
     }
@@ -1266,6 +1287,9 @@ mod tests {
                 kind: DeviceKind::IPhone,
                 paired_at: 1_800_000_000,
                 last_seen: 0,
+                connected: true,
+                viewing: 2,
+                driving: 7,
             },
             PairedDevice {
                 id: "bb",
@@ -1273,6 +1297,9 @@ mod tests {
                 kind: DeviceKind::Mac,
                 paired_at: 1,
                 last_seen: 2,
+                connected: false,
+                viewing: 0,
+                driving: 0,
             },
         ];
         let mut bytes = Vec::new();
@@ -1297,7 +1324,11 @@ mod tests {
                 session: 1,
                 cols: 40,
                 rows: 20,
-                driving: true,
+                driving: false,
+                driver: Device {
+                    name: "iPhone của Mạnh",
+                    kind: DeviceKind::IPhone,
+                },
             },
             HostMessage::Ended {
                 session: 1,
