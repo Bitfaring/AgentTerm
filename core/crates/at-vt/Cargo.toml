@@ -7,10 +7,8 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-alacritty_terminal = { version = "0.26.0", optional = true }
 at-ghostty-sys = { path = "../at-ghostty-sys", optional = true }
 
 [features]
-default = ["ghostty", "alacritty"]
+default = ["ghostty"]
 ghostty = ["dep:at-ghostty-sys"]
-alacritty = ["dep:alacritty_terminal"]

@@ -16,8 +16,8 @@ from an iPhone, an Android phone or a browser. That is all of it.
 
 Goals, in the order they win when they conflict:
 
-1. **Fast and small.** The lowest latency and the lowest memory of any terminal on the same machine, shown by
-   measurement and kept by a gate (section 12).
+1. **Faster and lighter than macOS's Terminal, on every figure** (the owner's requirement, 2026-12-19), and
+   then than every other terminal on the same machine, shown by measurement and kept by a gate (section 12).
 2. **A correct terminal.** What Claude Code, Codex, vim, tmux and htop draw is drawn right, Vietnamese is typed
    right, on every platform.
 3. **Everywhere.** Hosts: macOS, Windows, Linux. Viewers: iPhone, iPad, Android, any current browser.
@@ -44,13 +44,15 @@ that are a terminal (`CAgentTermPTY`, `AgentTermTerminal`, `AgentTermClient`) ar
 | Browser | A browser is a client too. |
 | Where | A new folder and repository, `agenttermv2`, started from nothing (D5). |
 | Processes | One process on the desktop, no daemon (D4). |
+| Requirement | Faster and lighter than macOS's Terminal on every figure; the technology is chosen by measurement (the owner left the choice to it, 2026-12-19). |
+| Emulator | libghostty-vt, chosen on the M0 figures (D2). |
 
 ### Proposed here: each needs the owner's yes
 
 | # | Proposal | Why | What it costs | The other choice |
 |---|---|---|---|---|
 | D1 | **Linux: GTK 4, written in Rust (`gtk4-rs`), the terminal drawn with OpenGL in a `GtkGLArea`; no libadwaita.** | GTK is the nearest thing Linux has to a native toolkit, it is what Ghostty uses there, and Procyon's Linux app is GTK 4 already. It gives Wayland and X11, input methods (ibus, fcitx5: Telex), clipboard and scaling. In Rust the app links the core with no bridge and reuses the OpenGL renderer Android and the browser need anyway. | GTK's fixed memory is the largest of the three desktop shells (reports of about 20 MB for an empty GTK 4 window, more with some GL drivers: not measured by us). | No toolkit, straight on Wayland and X11 as Alacritty, kitty and foot do: least memory, but input methods, clipboard, decorations and scaling are then ours to write, twice. Taken only if the M6 measurement says GTK cannot meet the budget. |
-| D2 | **The emulator is libghostty-vt 1.x (MIT), a C library built with Zig, inside the Rust core, behind a trait.** | It is the emulator of Ghostty, with a C ABI stable from 1.0 (2026-11-06), and it has what a shared core needs in one place: parser, screen, scrollback, reflow, key and mouse encoders (Kitty keyboard protocol), selection, search, a render-state API, a formatter. Writing our own to that quality is years of corner cases. | Zig 0.17 joins the build of the desktop core. On Windows the library is gnu ABI: the MSVC app links it as a DLL through its import library. The Rust bindings on crates.io are third-party and unstable, so we generate our own from the C headers. "Core in Rust" then means: our code is Rust, the emulator inside it is not. | `alacritty_terminal` 0.26 (Apache-2.0, pure Rust): simpler build, no key encoder, no formatter, and a larger cell. M0 measures both; the trait keeps the choice open. |
+| D2 | **Decided 2026-12-19 on the M0 figures ([MEASUREMENTS.md](MEASUREMENTS.md)): twice the throughput of `alacritty_terminal`, a third to a fifteenth of its memory, and compression of idle scrollback (100,000 lines: 101.8 MiB to 20.9 MiB). The emulator is libghostty-vt 1.x (MIT), a C library built with Zig, inside the Rust core, behind a trait.** | It is the emulator of Ghostty, with a C ABI stable from 1.0 (2026-11-06), and it has what a shared core needs in one place: parser, screen, scrollback, reflow, key and mouse encoders (Kitty keyboard protocol), selection, search, a render-state API, a formatter. Writing our own to that quality is years of corner cases. | Zig 0.17 joins the build of the desktop core. On Windows the library is gnu ABI: the MSVC app links it as a DLL through its import library. The Rust bindings on crates.io are third-party and unstable, so we generate our own from the C headers. "Core in Rust" then means: our code is Rust, the emulator inside it is not. | `alacritty_terminal` 0.26 (Apache-2.0, pure Rust): simpler build, no key encoder, no formatter, and a larger cell. M0 measures both; the trait keeps the choice open. |
 | D3 | **Only the host emulates. Remote clients get the screen, not the bytes.** (This replaces what was said earlier in chat, a VT core compiled to WASM in the browser.) | One emulator per session instead of two or three; a phone or a browser holds a screenful of cells and no emulator; a program that floods output costs a remote client nothing; the web client stays small. It also removes v1's hardest problems by construction (section 9). | Earlier lines are fetched from the host a page at a time (as v1's iPhone already does). A new sync protocol to design and test. | v1's way: send the PTY's bytes, emulate again on every client. |
 | D4 | **Decided by the owner on 2026-12-19. One process on the desktop, no daemon.** The app owns the PTYs. | Least memory, and no second program to start, watch, update and explain (v1's "a host that stopped", "a host from another copy of the app"). | Sessions end when the app quits, crashes or is updated. Softened: closing the last window does not quit (macOS as usual; Windows and Linux with "keep running in the background", a tray icon), and an app with no window holds no window or GPU memory. | A small headless host process that outlives the app, as v1 has. The core is a library, so this can be added later without redesign. |
 | D5 | **Decided by the owner on 2026-12-19: a new folder and repository, `agenttermv2`, started from nothing.** v1 stays in its own repository, untouched. Still open: the GitHub repository (name, owner, public or private), the product's name, and what happens to v1 once v2 can replace it (after M2). No migration: v1's state is not read, and devices pair again (principle 6). | | v1's history, releases and watchers stay with v1. | |
@@ -426,27 +428,31 @@ Where memory goes, and what keeps it small:
 | Remote clients | A screenful of lines and a bounded cache of earlier ones. No emulator. |
 | Code | No WebView, no UI kit, no async runtime, no serializer. Link-time optimization, symbols stripped. |
 
-**Budgets.** The first column is what v1 measured on 2026-11-13 ([v1 PERFORMANCE](https://github.com/Bitfaring/AgentTerm/blob/89e52e9/docs/PERFORMANCE.md), release
-build). The last is provisional: M0 replaces it with figures taken on the owner's machines, and from then on a
-budget only gets tighter.
+**Budgets.** Each is a ceiling the release build must stay under on the owner's MacBook Pro, and only ever gets
+tighter. Where macOS's Terminal was measured ([MEASUREMENTS.md](MEASUREMENTS.md), 2026-12-19, its own figure in
+the second column), the budget is below it: that is the requirement. v1's figures are from its
+[PERFORMANCE.md](https://github.com/Bitfaring/AgentTerm/blob/89e52e9/docs/PERFORMANCE.md).
 
-| What | v1, measured | v2 budget (provisional) |
+| What | Terminal.app, measured | v2 budget |
 |---|---|---|
-| Processes on the desktop | 2 | 1 |
-| Core with no session | 15 MB (host) | 4 MB |
-| Each idle session, nothing scrolled back | 280 KB in the host, plus the app's emulator | 1 MB in all |
-| 10,000 lines of 120 columns scrolled back, session idle | not measured | 3 MB |
-| 12,000 lines (1.2 MB) taken in | 10 ms | 10 ms, and no slower than the fastest terminal measured in M0 |
-| Attaching to a session with 10,000 lines | 81 ms, 1 MB sent | first frame built within 5 ms, under 16 KB sent |
-| Key pressed → frame presented, local | not measured | within one display frame; the app's own share under 4 ms at the 99th percentile |
-| Wake-ups at rest, cursor not blinking | not measured | 0 a second |
-| Desktop app with one tab | not measured | no more than the lightest of Terminal.app, Ghostty and Alacritty on the same Mac |
-| Each further hidden tab | not measured | 1 MB plus its scrollback; no GPU memory |
-| Launch → prompt on screen (warm) | not measured | 150 ms |
-| A remote client while the program floods output | every byte sent, cut off at 8 MB unsent | at most 60 frames and 150 KB a second; typing still answered |
+| 100,000 lines (15.4 MiB) shown with `cat` | 0.61 s (about 25 MiB/s) | 0.15 s |
+| One more window, one empty tab | +24.6 MiB | 8 MiB |
+| 10,000 lines of scrollback, session idle | +2.5 MiB | 2.5 MiB, compressed (measured 2.45 MiB for the emulator alone) |
+| 100,000 lines of scrollback, session idle | +26.2 MiB | 22 MiB, compressed (measured 20.9 MiB for the emulator alone) |
+| Memory given back after a window closes | none (345 → 385 MiB) | all but 2 MiB |
+| Each further tab in a window, hidden, empty | not measured (Terminal's tabs are windows) | 0.5 MiB; no GPU memory |
+| Processes on the desktop | 1 | 1 |
+| 12,000 lines (1.84 MiB) taken in by the emulator | not measurable | 5 ms (measured 3.7 ms; v1: 10 ms) |
+| Key pressed → frame presented, local | not measured yet | within one display frame; the app's own share under 4 ms at the 99th percentile |
+| Wake-ups at rest, cursor not blinking | not measured yet | 0 a second |
+| Launch → prompt on screen (warm) | not measured yet | 150 ms |
+| Attaching a remote client to a session with 10,000 lines | (v1: 81 ms, 1 MB sent) | first frame built within 5 ms, under 16 KB sent |
+| A remote client while the program floods output | (v1: every byte, cut off at 8 MB unsent) | at most 60 frames and 150 KB a second; typing still answered |
 | A remote client on an idle session | | nothing sent but a ping every 30 s |
 | Web client, downloaded | | 300 KB compressed |
-| After 200 tabs opened and closed | within 15% of what it was after the first 20 (v1's threshold) | the same |
+| After 200 tabs opened and closed | | within 15% of what it was after the first 20 |
+
+Rows marked "not measured yet" get Terminal.app's figure, and a budget below it, before M1 is done.
 
 **The gate.** `perf/budgets.toml` holds the budgets; `perf/` holds a harness that drives the core without a
 window (recorded output replayed into sessions, a scripted remote client) and a script per shell for what needs

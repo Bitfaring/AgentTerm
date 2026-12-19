@@ -1,9 +1,8 @@
 //! The terminal emulator, behind one trait.
 //!
-//! This is the only crate that knows which emulator is in use (DESIGN section 6). For M0 it has
-//! two, so they can be measured side by side: libghostty-vt (feature `ghostty`) and
-//! `alacritty_terminal` (feature `alacritty`). The trait grows as later milestones need more of
-//! the emulator; it holds only what M0 measures and checks.
+//! This is the only crate that knows which emulator is in use (DESIGN section 6): libghostty-vt,
+//! chosen on the M0 figures (D2). It stays behind a trait so another can be measured beside it.
+//! The trait grows as later milestones need more of the emulator.
 
 /// A grid size in cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,8 +72,6 @@ pub fn available() -> Vec<&'static str> {
     vec![
         #[cfg(feature = "ghostty")]
         ghostty::NAME,
-        #[cfg(feature = "alacritty")]
-        alacritty::NAME,
     ]
 }
 
@@ -83,8 +80,6 @@ pub fn create(name: &str, options: EmulatorOptions) -> Option<Box<dyn Emulator>>
     match name {
         #[cfg(feature = "ghostty")]
         ghostty::NAME => Some(Box::new(ghostty::Ghostty::new(options))),
-        #[cfg(feature = "alacritty")]
-        alacritty::NAME => Some(Box::new(alacritty::Alacritty::new(options))),
         _ => None,
     }
 }
@@ -258,106 +253,13 @@ pub mod ghostty {
     }
 }
 
-#[cfg(feature = "alacritty")]
-pub mod alacritty {
-    use super::{Compression, Emulator, EmulatorOptions, GridSize};
-    use alacritty_terminal::event::VoidListener;
-    use alacritty_terminal::grid::Dimensions;
-    use alacritty_terminal::index::{Column, Line};
-    use alacritty_terminal::term::{Config, Term};
-    use alacritty_terminal::vte::ansi::Processor;
-
-    pub const NAME: &str = "alacritty";
-
-    struct Size(GridSize);
-
-    impl Dimensions for Size {
-        fn total_lines(&self) -> usize {
-            self.0.rows as usize
-        }
-        fn screen_lines(&self) -> usize {
-            self.0.rows as usize
-        }
-        fn columns(&self) -> usize {
-            self.0.cols as usize
-        }
-    }
-
-    pub struct Alacritty {
-        term: Term<VoidListener>,
-        parser: Processor,
-    }
-
-    impl Alacritty {
-        pub fn new(options: EmulatorOptions) -> Self {
-            let config = Config {
-                scrolling_history: options.scrollback_lines,
-                ..Config::default()
-            };
-            Self {
-                term: Term::new(config, &Size(options.size), VoidListener),
-                parser: Processor::new(),
-            }
-        }
-    }
-
-    impl Emulator for Alacritty {
-        fn name(&self) -> &'static str {
-            NAME
-        }
-
-        fn feed(&mut self, bytes: &[u8]) {
-            self.parser.advance(&mut self.term, bytes);
-        }
-
-        fn resize(&mut self, size: GridSize) {
-            self.term.resize(Size(size));
-        }
-
-        fn size(&self) -> GridSize {
-            GridSize {
-                cols: self.term.columns() as u16,
-                rows: self.term.screen_lines() as u16,
-            }
-        }
-
-        fn scrollback_len(&self) -> usize {
-            self.term.grid().history_size()
-        }
-
-        fn screen_row_text(&self, row: u16) -> String {
-            let grid = self.term.grid();
-            let line = &grid[Line(row as i32)];
-            let mut text = String::new();
-            for col in 0..grid.columns() {
-                let cell = &line[Column(col)];
-                if cell
-                    .flags
-                    .contains(alacritty_terminal::term::cell::Flags::WIDE_CHAR_SPACER)
-                {
-                    continue;
-                }
-                text.push(cell.c);
-                if let Some(zerowidth) = cell.zerowidth() {
-                    text.extend(zerowidth);
-                }
-            }
-            text.trim_end().to_owned()
-        }
-
-        fn compress_idle(&mut self) -> Compression {
-            Compression::Unsupported
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn each_emulator(test: impl Fn(Box<dyn Emulator>)) {
         let names = available();
-        assert!(!names.is_empty(), "build with --features ghostty,alacritty");
+        assert!(!names.is_empty(), "build with --features ghostty");
         for name in names {
             let options = EmulatorOptions {
                 size: GridSize { cols: 40, rows: 5 },
@@ -402,8 +304,8 @@ mod tests {
                 emulator.feed(format!("line {i}\r\n").as_bytes());
             }
             let kept = emulator.scrollback_len();
-            // alacritty keeps exactly the limit; libghostty-vt prunes whole pages, so it keeps the
-            // limit plus up to a page of lines (its header says so), but far fewer than written.
+            // libghostty-vt prunes whole pages, so it keeps the limit plus up to a page of lines
+            // (its header says so), but far fewer than were written.
             assert!(kept >= 100, "{}: kept {kept}", emulator.name());
             assert!(
                 kept < WRITTEN / 4,

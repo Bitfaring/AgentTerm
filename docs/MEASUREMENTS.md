@@ -43,5 +43,10 @@ limit not set in its preferences. The same workload files, shown with `cat` in a
 | 10,000 lines shown in it | +2.5 MiB more |
 | 100,000 lines more (after clearing scrollback) | +26.2 MiB more |
 | After closing that window | not given back (385 MiB) |
+| 100,000 lines (15.4 MiB) shown with `cat`, window 120 columns | 0.61 s, 0.62 s, 0.62 s (`/usr/bin/time -p`, three runs): about 25 MiB/s |
 
-Not yet measured: Ghostty, Alacritty and iTerm2 (not installed), and Terminal.app on its own.
+Not yet measured: Ghostty, Alacritty and iTerm2 (not installed), and Terminal.app on its own, its input latency,
+idle wake-ups and launch time.
+
+Decision taken on these figures (2026-12-19): libghostty-vt is the emulator (DESIGN.md, D2). `alacritty_terminal`
+was removed from the core afterwards; it is in the history at `faa7b77` to measure again.
