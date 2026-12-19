@@ -216,6 +216,7 @@ fn new_emulator(name: &str, scrollback_lines: usize) -> Box<dyn Emulator> {
                 rows: ROWS,
             },
             scrollback_lines,
+            scrollback_bytes: usize::MAX,
         },
     )
     .unwrap_or_else(|| panic!("emulator {name} is not compiled in"))

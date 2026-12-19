@@ -50,3 +50,34 @@ idle wake-ups and launch time.
 
 Decision taken on these figures (2026-12-19): libghostty-vt is the emulator (DESIGN.md, D2). `alacritty_terminal`
 was removed from the core afterwards; it is in the history at `faa7b77` to measure again.
+
+## M1, first run of the macOS app (2026-12-19)
+
+AgentTerm.app built by `scripts/build-macos.sh` (release, 1.8 MB bundle), SF Mono 12 pt, window 80x24 unless said,
+MacBook Pro, macOS 27.3. Memory is `phys_footprint` from `footprint -p`, each run in a fresh process. Output is
+written to the shell's terminal device from outside (`cat file > /dev/ttysNNN`): the same bytes a `cat` inside
+the shell sends, without typing through the owner's input method.
+
+| | Terminal.app (above) | AgentTerm, M1 first run | Budget |
+|---|---|---|---|
+| `cat` 100,000 lines (15.4 MiB), 120 columns | 0.61–0.62 s | 0.10–0.16 s (five runs over two builds) | 0.15 s |
+| Process with one window | not measured alone | 29 MiB | |
+| One more window | +24.6 MiB | +13 MiB (7.3 MiB of it two drawables) | 8 MiB |
+| 10,000 lines, idle | +2.5 MiB | +4 MiB | 2.5 MiB |
+| 100,000 lines, idle, scrollback not limited | +26.2 MiB | +19 MiB (175 MiB at peak, before compression) | 22 MiB |
+| Memory back after closing a window | none | 8 of 13 MiB | all but 2 MiB |
+| A new tab beside one (the other hidden) | not measured | +6 MiB | 0.5 MiB a hidden tab |
+| Idle wake-ups | not measured | about 0.25 a second (`top` IDLEW) | 0 |
+
+Scrollback in AgentTerm is limited to 10 MB a tab by default (DESIGN section 6); the 100,000-line row was run with
+`AGENTTERM_SCROLLBACK_BYTES` set high, as Terminal.app keeps every line by default.
+
+What the figures point at:
+
+- A window's two drawables are 3.7 MiB each at 80x24 on a Retina screen. A hidden tab now drops its Metal layer.
+  Next: keep one surface at rest.
+- About 5 MiB of `Malloc Small` per window stays dirty after the window closes, although live allocations grow by
+  only 0.6 MiB a window (`heap`). `malloc_zone_pressure_relief` after idle compression and on close does not give
+  it back. Where the transient allocations come from is not found yet.
+
+Not measured yet: key latency, launch time, Terminal.app's idle wake-ups (it was not running).

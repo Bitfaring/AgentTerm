@@ -17,6 +17,8 @@ pub struct EmulatorOptions {
     pub size: GridSize,
     /// Lines kept above the screen.
     pub scrollback_lines: usize,
+    /// Memory the scrollback may use, as the emulator counts it.
+    pub scrollback_bytes: usize,
 }
 
 /// What compressing idle scrollback did.
@@ -101,6 +103,7 @@ mod tests {
             let options = EmulatorOptions {
                 size: GridSize { cols: 40, rows: 5 },
                 scrollback_lines: 100,
+                scrollback_bytes: usize::MAX,
             };
             test(create(name, options).expect("compiled in"));
         }

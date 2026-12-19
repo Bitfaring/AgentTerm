@@ -27,8 +27,10 @@ use std::time::Duration;
 
 /// How long output must stop before idle scrollback is compressed.
 const COMPRESS_AFTER: Duration = Duration::from_secs(3);
-/// Lines kept above the screen by default.
-pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
+/// Scrollback is limited by memory, not by lines (DESIGN section 6): 10 MB a tab by default.
+pub const DEFAULT_SCROLLBACK_BYTES: usize = 10_000_000;
+/// Until settings exist, the byte limit can be set for measurements with this variable.
+const SCROLLBACK_BYTES_VARIABLE: &str = "AGENTTERM_SCROLLBACK_BYTES";
 const READ_CHUNK: usize = 64 * 1024;
 /// How often the reader checks whether a program that closed its terminal has exited.
 const EXIT_POLL: Duration = Duration::from_millis(20);
@@ -48,6 +50,7 @@ pub struct Options {
     pub size: GridSize,
     pub command: Command,
     pub scrollback_lines: usize,
+    pub scrollback_bytes: usize,
 }
 
 impl Options {
@@ -68,7 +71,11 @@ impl Options {
         Ok(Self {
             size,
             command,
-            scrollback_lines: DEFAULT_SCROLLBACK_LINES,
+            scrollback_lines: usize::MAX,
+            scrollback_bytes: std::env::var(SCROLLBACK_BYTES_VARIABLE)
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(DEFAULT_SCROLLBACK_BYTES),
         })
     }
 }
@@ -143,6 +150,7 @@ impl Session {
         let mut terminal = Ghostty::new(EmulatorOptions {
             size: options.size,
             scrollback_lines: options.scrollback_lines,
+            scrollback_bytes: options.scrollback_bytes,
         });
         // The terminal's answers to the program's questions go out the same way typing does.
         let answers = input.clone();
@@ -265,6 +273,13 @@ impl Session {
         })
     }
 
+    pub fn set_default_colors(&self, foreground: u32, background: u32, cursor: u32) {
+        self.state()
+            .terminal
+            .set_default_colors(foreground, background, cursor);
+        (self.shared().events)(Event::Changed);
+    }
+
     pub fn size(&self) -> GridSize {
         self.state().terminal.size()
     }
@@ -316,6 +331,7 @@ impl Drop for Session {
         } = state;
         // The grid's memory goes back now; the program may take up to a few seconds to end.
         drop(terminal);
+        release_free_memory();
         if pty.try_wait().ok().flatten().is_none() {
             let reaper = std::thread::Builder::new()
                 .name("at-session-reaper".into())
@@ -326,6 +342,27 @@ impl Drop for Session {
                 eprintln!("at-session: could not start the reaper thread: {error}");
             }
         }
+    }
+}
+
+/// Gives pages the allocator holds free back to the system. Freed memory otherwise stays in the
+/// process's footprint until the system runs short, which would break "memory comes back on close"
+/// (DESIGN section 12). Called only after idle compression and after a session closes.
+pub fn release_free_memory() {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(
+                zone: *mut libc::c_void,
+                goal: libc::size_t,
+            ) -> libc::size_t;
+        }
+        // SAFETY: a null zone means every zone; a goal of 0 means as much as possible.
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
     }
 }
 
@@ -430,6 +467,8 @@ fn read_loop(mut pty: File, shared: Arc<Shared>, stop: &StopPipe) {
                 // Output stopped: compress what scrolled off, then sleep until the next byte.
                 let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
                 while state.terminal.compress_idle() == Compression::Pending {}
+                drop(state);
+                release_free_memory();
                 needs_compress = false;
                 continue;
             }
@@ -527,6 +566,7 @@ mod tests {
             size: GridSize { cols: 40, rows: 6 },
             command,
             scrollback_lines: 1000,
+            scrollback_bytes: usize::MAX,
         };
         let session = Session::spawn(
             options,

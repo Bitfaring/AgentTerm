@@ -1,0 +1,480 @@
+import AppKit
+import CAtFFI
+import QuartzCore
+
+/// Carries a session's events from its threads to the main thread, at most one hop per frame.
+final class SessionEvents: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isPending = false
+    private var titleChanged = false
+    private var exited = false
+    /// Read and written on the main thread only.
+    weak var view: TerminalView?
+
+    func post(_ event: UInt32) {
+        lock.lock()
+        let wasPending = isPending
+        isPending = true
+        if event == AT_EVENT_TITLE_CHANGED { titleChanged = true }
+        if event == AT_EVENT_EXITED { exited = true }
+        lock.unlock()
+        if !wasPending {
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.deliver() } }
+        }
+    }
+
+    @MainActor private func deliver() {
+        lock.lock()
+        isPending = false
+        let title = titleChanged
+        let exit = exited
+        titleChanged = false
+        exited = false
+        lock.unlock()
+        view?.sessionChanged(titleChanged: title, exited: exit)
+    }
+}
+
+private let onSessionEvent: AtEventFn = { userdata, event in
+    guard let userdata else { return }
+    Unmanaged<SessionEvents>.fromOpaque(userdata).takeUnretainedValue().post(event)
+}
+
+/// Colours used when a program asks for none.
+struct TerminalColors {
+    var foreground: UInt32
+    var background: UInt32
+    var cursor: UInt32
+
+    static func matching(_ appearance: NSAppearance) -> TerminalColors {
+        if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+            return TerminalColors(foreground: 0xE5E5E5, background: 0x1E1E1E, cursor: 0xA6A6A6)
+        }
+        return TerminalColors(foreground: 0x000000, background: 0xFFFFFF, cursor: 0x7F7F7F)
+    }
+}
+
+/// One terminal: its session, its Metal layer, keyboard and input-method handling.
+@MainActor
+final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDelegate {
+    static let defaultFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+
+    var onTitleChange: ((String) -> Void)?
+    var onExit: (() -> Void)?
+
+    private var session: OpaquePointer?
+    private let events = SessionEvents()
+    private var renderer: TerminalRenderer
+    private var displayLinkHandle: CADisplayLink?
+    private var needsRedraw = true
+    private var font = TerminalView.defaultFont
+    private var grid = (cols: 0, rows: 0)
+    private var scrollRemainder: CGFloat = 0
+
+    private var markedText = ""
+    /// Text the input method committed during the current `keyDown`, or nil outside one.
+    private var keyText: [String]?
+    /// The input method passed the current key on as a command (Return, an arrow...): it did not
+    /// use the key itself, so the terminal still gets it.
+    private var keyPassedOn = false
+
+    /// Exists only while the window is visible: dropping it gives its drawables back, which is
+    /// most of what a hidden tab would otherwise keep (DESIGN section 12: 0.5 MiB a hidden tab).
+    private var metalLayer: CAMetalLayer?
+    private var occlusionObserver: NSObjectProtocol?
+
+    init(cwd: String?) {
+        renderer = TerminalRenderer(font: font, scale: NSScreen.main?.backingScaleFactor ?? 2)
+        super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        events.view = self
+        let userdata = Unmanaged.passRetained(events).toOpaque()
+        session = cwd.withOptionalCString { at_session_new(80, 24, $0, onSessionEvent, userdata) }
+        if session == nil {
+            Unmanaged<SessionEvents>.fromOpaque(userdata).release()
+        }
+        applyColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Ends the session: the shell is hung up and the memory given back.
+    func close() {
+        displayLinkHandle?.invalidate()
+        displayLinkHandle = nil
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        occlusionObserver = nil
+        dropMetalLayer()
+        if let session {
+            at_session_free(session)
+            self.session = nil
+            Unmanaged.passUnretained(events).release()
+        }
+    }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override var isOpaque: Bool { true }
+
+    private func makeMetalLayer() -> CAMetalLayer {
+        let metal = CAMetalLayer()
+        metal.device = MetalContext.shared.device
+        metal.pixelFormat = .bgra8Unorm
+        metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        metal.isOpaque = true
+        metal.framebufferOnly = true
+        // Two drawables instead of three: a terminal rarely draws two frames in a row.
+        metal.maximumDrawableCount = 2
+        metal.delegate = self
+        metal.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
+        metal.anchorPoint = .zero
+        return metal
+    }
+
+    private func ensureMetalLayer() -> CAMetalLayer? {
+        if let metalLayer { return metalLayer }
+        guard let layer else { return nil }
+        let metal = makeMetalLayer()
+        layer.addSublayer(metal)
+        metalLayer = metal
+        layoutMetalLayer()
+        return metal
+    }
+
+    private func dropMetalLayer() {
+        metalLayer?.removeFromSuperlayer()
+        metalLayer = nil
+    }
+
+    private func layoutMetalLayer() {
+        guard let metalLayer else { return }
+        let scale = renderer.atlas.scale
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        metalLayer.contentsScale = scale
+        metalLayer.frame = bounds
+        metalLayer.drawableSize = CGSize(width: Int(bounds.width * scale), height: Int(bounds.height * scale))
+        CATransaction.commit()
+    }
+
+    @objc private func occlusionChanged() {
+        guard let window else { return }
+        if window.occlusionState.contains(.visible) {
+            _ = ensureMetalLayer()
+            requestFrame()
+        } else {
+            dropMetalLayer()
+        }
+    }
+
+    /// The size of `cols` x `rows` cells with padding, in points.
+    func contentSize(cols: Int, rows: Int) -> NSSize {
+        let scale = renderer.atlas.scale
+        let metrics = renderer.metrics
+        return NSSize(
+            width: CGFloat(cols * metrics.width + 2 * renderer.padding) / scale,
+            height: CGFloat(rows * metrics.height + 2 * renderer.padding) / scale)
+    }
+
+    var cellSizeInPoints: NSSize {
+        let scale = renderer.atlas.scale
+        return NSSize(width: CGFloat(renderer.metrics.width) / scale, height: CGFloat(renderer.metrics.height) / scale)
+    }
+
+    // MARK: - Drawing
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        if occlusionObserver == nil {
+            occlusionObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.occlusionChanged() } }
+        }
+        if displayLinkHandle == nil {
+            let link = displayLink(target: self, selector: #selector(displayTick(_:)))
+            link.add(to: .main, forMode: .common)
+            link.isPaused = true
+            displayLinkHandle = link
+        }
+        updateScale()
+        requestFrame()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateScale()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    private func applyColors() {
+        guard let session else { return }
+        let colors = TerminalColors.matching(effectiveAppearance)
+        at_session_set_colors(session, colors.foreground, colors.background, colors.cursor)
+    }
+
+    private func updateScale() {
+        let scale = window?.backingScaleFactor ?? 2
+        if scale != renderer.atlas.scale {
+            renderer.setFont(font, scale: scale)
+        }
+        updateGrid()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateGrid()
+    }
+
+    private func updateGrid() {
+        let scale = renderer.atlas.scale
+        let width = Int(bounds.width * scale)
+        let height = Int(bounds.height * scale)
+        guard width > 0, height > 0 else { return }
+        layoutMetalLayer()
+        let metrics = renderer.metrics
+        let cols = max(1, (width - 2 * renderer.padding) / metrics.width)
+        let rows = max(1, (height - 2 * renderer.padding) / metrics.height)
+        if (cols, rows) != grid, let session {
+            grid = (cols, rows)
+            at_session_resize(session, UInt16(clamping: cols), UInt16(clamping: rows))
+        }
+        requestFrame()
+    }
+
+    /// Asks for a frame at the next display refresh. The display link runs only while there is
+    /// something to draw: at rest it is paused and the app does not wake.
+    func requestFrame() {
+        needsRedraw = true
+        displayLinkHandle?.isPaused = false
+    }
+
+    func sessionChanged(titleChanged: Bool, exited: Bool) {
+        guard let session else { return }
+        if titleChanged {
+            var buffer = [UInt8](repeating: 0, count: 256)
+            let length = at_session_title(session, &buffer, buffer.count)
+            let title = String(decoding: buffer.prefix(min(length, buffer.count)), as: UTF8.self)
+            onTitleChange?(title)
+        }
+        if exited {
+            onExit?()
+            return
+        }
+        displayLinkHandle?.isPaused = false
+    }
+
+    @objc private func displayTick(_ link: CADisplayLink) {
+        guard let session else {
+            link.isPaused = true
+            return
+        }
+        var frame = AtFrame()
+        if at_session_frame(session, &frame) {
+            renderer.update(from: frame)
+            at_session_frame_taken(session)
+            needsRedraw = true
+        }
+        if needsRedraw, window?.occlusionState.contains(.visible) == true, let metal = ensureMetalLayer() {
+            needsRedraw = false
+            renderer.draw(into: metal, focused: window?.isKeyWindow == true && window?.firstResponder === self,
+                          markedText: markedText)
+        } else {
+            link.isPaused = true
+        }
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        requestFrame()
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        requestFrame()
+        return true
+    }
+
+    // MARK: - Keyboard
+
+    private func modifiers(_ flags: NSEvent.ModifierFlags) -> UInt16 {
+        var mods: UInt16 = 0
+        if flags.contains(.shift) { mods |= UInt16(AT_MODS_SHIFT) }
+        if flags.contains(.control) { mods |= UInt16(AT_MODS_CTRL) }
+        if flags.contains(.option) { mods |= UInt16(AT_MODS_ALT) }
+        if flags.contains(.command) { mods |= UInt16(AT_MODS_SUPER) }
+        if flags.contains(.capsLock) { mods |= UInt16(AT_MODS_CAPS_LOCK) }
+        return mods
+    }
+
+    /// Text a key types, without control characters and the private-use code points AppKit uses
+    /// for function keys: those the encoder derives from the key itself.
+    private func typedText(_ characters: String?) -> String {
+        guard let characters, let scalar = characters.unicodeScalars.first else { return "" }
+        if scalar.value < 0x20 || scalar.value == 0x7F || (0xF700...0xF8FF).contains(scalar.value) { return "" }
+        return characters
+    }
+
+    private func sendKey(_ event: NSEvent, action: UInt8, text: String?) {
+        guard let session else { return }
+        let mods = modifiers(event.modifierFlags)
+        let typed = text ?? typedText(event.characters)
+        let unshifted = event.characters(byApplyingModifiers: [])?.unicodeScalars.first?.value ?? 0
+        var consumed: UInt16 = 0
+        if !typed.isEmpty {
+            // Shift and Option, when they changed what the key types, are part of the text.
+            if event.modifierFlags.contains(.shift) { consumed |= UInt16(AT_MODS_SHIFT) }
+            if event.modifierFlags.contains(.option), typed.unicodeScalars.first?.value != unshifted {
+                consumed |= UInt16(AT_MODS_ALT)
+            }
+        }
+        var utf8 = Array(typed.utf8)
+        utf8.withUnsafeMutableBufferPointer { bytes in
+            bytes.baseAddress!.withMemoryRebound(to: CChar.self, capacity: max(bytes.count, 1)) { pointer in
+                at_session_key(session, event.keyCode, mods, consumed, action, pointer, bytes.count, unshifted)
+            }
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard session != nil else { return }
+        let action = UInt8(event.isARepeat ? AT_KEY_REPEAT : AT_KEY_PRESS)
+        let flags = event.modifierFlags
+        if flags.contains(.command) { return }
+        if flags.contains(.control), !hasMarkedText() {
+            sendKey(event, action: action, text: "")
+            return
+        }
+        let hadMarkedText = hasMarkedText()
+        keyText = []
+        keyPassedOn = false
+        interpretKeyEvents([event])
+        let committed = keyText ?? []
+        let passedOn = keyPassedOn
+        keyText = nil
+        if committed.count == 1, !hadMarkedText, !hasMarkedText(), !passedOn {
+            // Plain typing: one key, its text. Sent as a key so programs that ask for key events get one.
+            sendKey(event, action: action, text: committed[0])
+            return
+        }
+        // Text an input method finished composing (Telex "ệ"), then the key itself when the
+        // method passed it on: Return after a composed word both commits it and runs the line.
+        for text in committed { sendText(text) }
+        if hasMarkedText() { return }
+        if passedOn || (committed.isEmpty && !hadMarkedText) {
+            sendKey(event, action: action, text: nil)
+        }
+    }
+
+    override func keyUp(with event: NSEvent) {
+        guard !event.modifierFlags.contains(.command), !hasMarkedText() else { return }
+        sendKey(event, action: UInt8(AT_KEY_RELEASE), text: "")
+    }
+
+    private func sendText(_ text: String) {
+        guard let session, !text.isEmpty else { return }
+        var utf8 = Array(text.utf8)
+        utf8.withUnsafeMutableBufferPointer { bytes in
+            bytes.baseAddress!.withMemoryRebound(to: CChar.self, capacity: bytes.count) {
+                at_session_text(session, $0, bytes.count)
+            }
+        }
+    }
+
+    @objc func paste(_ sender: Any?) {
+        guard let session, let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
+        var utf8 = Array(text.utf8)
+        utf8.withUnsafeMutableBufferPointer { bytes in
+            bytes.baseAddress!.withMemoryRebound(to: CChar.self, capacity: bytes.count) {
+                at_session_paste(session, $0, bytes.count)
+            }
+        }
+    }
+
+    // MARK: - NSTextInputClient
+
+    func insertText(_ string: Any, replacementRange: NSRange) {
+        let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+        let wasComposing = hasMarkedText()
+        markedText = ""
+        if wasComposing { requestFrame() }
+        if keyText != nil {
+            keyText?.append(text)
+        } else {
+            sendText(text)
+        }
+    }
+
+    func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        markedText = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+        requestFrame()
+    }
+
+    func unmarkText() {
+        if !markedText.isEmpty {
+            markedText = ""
+            requestFrame()
+        }
+    }
+
+    func selectedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
+
+    func markedRange() -> NSRange {
+        markedText.isEmpty ? NSRange(location: NSNotFound, length: 0) : NSRange(location: 0, length: markedText.utf16.count)
+    }
+
+    func hasMarkedText() -> Bool { !markedText.isEmpty }
+
+    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? { nil }
+
+    func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
+
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        let scale = renderer.atlas.scale
+        let pixels = renderer.cursorRect()
+        let rect = NSRect(x: pixels.minX / scale, y: pixels.minY / scale, width: pixels.width / scale, height: pixels.height / scale)
+        guard let window else { return rect }
+        return window.convertToScreen(convert(rect, to: nil))
+    }
+
+    func characterIndex(for point: NSPoint) -> Int { NSNotFound }
+
+    override func doCommand(by selector: Selector) {
+        // Keys behind commands (Return, Backspace, arrows) are encoded by the terminal in keyDown.
+        if keyText != nil { keyPassedOn = true }
+    }
+
+    // MARK: - Mouse
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard let session else { return }
+        var delta = event.scrollingDeltaY
+        if event.hasPreciseScrollingDeltas {
+            delta /= cellSizeInPoints.height
+        }
+        scrollRemainder += delta
+        let rows = Int(scrollRemainder)
+        guard rows != 0 else { return }
+        scrollRemainder -= CGFloat(rows)
+        // Content moving down means looking further back.
+        at_session_scroll(session, Int32(-rows))
+    }
+}
+
+extension Optional where Wrapped == String {
+    func withOptionalCString<Result>(_ body: (UnsafePointer<CChar>?) -> Result) -> Result {
+        switch self {
+        case .some(let string): return string.withCString(body)
+        case .none: return body(nil)
+        }
+    }
+}

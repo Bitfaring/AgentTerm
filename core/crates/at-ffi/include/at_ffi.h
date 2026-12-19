@@ -159,6 +159,14 @@ void at_session_text(struct AtSession *session, const char *text, size_t len);
 void at_session_paste(struct AtSession *session, const char *text, size_t len);
 
 /**
+ * The colours used when a program asks for none, 0x00RRGGBB.
+ */
+void at_session_set_colors(struct AtSession *session,
+                           uint32_t foreground,
+                           uint32_t background,
+                           uint32_t cursor);
+
+/**
  * Scrolls the view by `rows`; negative goes back into the scrollback.
  */
 void at_session_scroll(struct AtSession *session, int32_t rows);

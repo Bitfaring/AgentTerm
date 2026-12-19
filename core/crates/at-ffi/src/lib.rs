@@ -233,6 +233,20 @@ pub unsafe extern "C" fn at_session_paste(
     session.session.paste(unsafe { str_from(text, len) });
 }
 
+/// The colours used when a program asks for none, 0x00RRGGBB.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_session_set_colors(
+    session: *mut AtSession,
+    foreground: u32,
+    background: u32,
+    cursor: u32,
+) {
+    let session = unsafe { &mut *session };
+    session
+        .session
+        .set_default_colors(foreground, background, cursor);
+}
+
 /// Scrolls the view by `rows`; negative goes back into the scrollback.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_scroll(session: *mut AtSession, rows: i32) {

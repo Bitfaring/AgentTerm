@@ -23,8 +23,11 @@ const STYLE_UNDERLINE_MASK: u16 = 0b111 << STYLE_UNDERLINE_SHIFT;
 const UNDERLINE_DOUBLE: u16 = 2;
 const UNDERLINE_CURLY: u16 = 3;
 
-/// DEC private mode 2004, as `ghostty_mode_new(2004, false)` builds it.
+/// DEC private modes, as `ghostty_mode_new(n, false)` builds them.
 const MODE_BRACKETED_PASTE: ffi::GhosttyMode = 2004;
+/// Grapheme clusters (an emoji with a skin tone, a flag) take the cells of the whole cluster, as
+/// Terminal.app and Ghostty draw them, instead of one per code point.
+const MODE_GRAPHEME_CLUSTER: ffi::GhosttyMode = 2027;
 
 /// Most code points one cell's cluster can bring; the rest of a longer cluster is dropped.
 const MAX_CLUSTER: usize = 16;
@@ -108,11 +111,23 @@ impl Ghostty {
             ffi::GhosttyTerminalOption::GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES,
             options.scrollback_lines,
         );
-        // Limited by lines here; the session decides any byte limit.
         terminal.set_size_option(
             ffi::GhosttyTerminalOption::GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
-            usize::MAX,
+            options.scrollback_bytes,
         );
+        let grapheme = ffi::GhosttyTerminalModeConfig {
+            mode: MODE_GRAPHEME_CLUSTER,
+            value: true,
+        };
+        // SAFETY: MODE_DEFAULT takes a `GhosttyTerminalModeConfig*` read during the call.
+        let result = unsafe {
+            ffi::ghostty_terminal_set(
+                terminal.raw,
+                ffi::GhosttyTerminalOption::GHOSTTY_TERMINAL_OPT_MODE_DEFAULT,
+                (&raw const grapheme).cast::<c_void>(),
+            )
+        };
+        check(result, "terminal_set grapheme cluster mode");
         terminal
     }
 
@@ -171,6 +186,36 @@ impl Ghostty {
             );
         }
         self.pty_writer = Some(boxed);
+    }
+
+    /// The colours a program gets when it asks for none, 0x00RRGGBB.
+    pub fn set_default_colors(&mut self, foreground: u32, background: u32, cursor: u32) {
+        let to_rgb = |c: u32| ffi::GhosttyColorRgb {
+            r: (c >> 16) as u8,
+            g: (c >> 8) as u8,
+            b: c as u8,
+        };
+        for (option, color) in [
+            (
+                ffi::GhosttyTerminalOption::GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND,
+                foreground,
+            ),
+            (
+                ffi::GhosttyTerminalOption::GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND,
+                background,
+            ),
+            (
+                ffi::GhosttyTerminalOption::GHOSTTY_TERMINAL_OPT_COLOR_CURSOR,
+                cursor,
+            ),
+        ] {
+            let rgb = to_rgb(color);
+            // SAFETY: each colour option takes a `GhosttyColorRgb*` read during the call.
+            let result = unsafe {
+                ffi::ghostty_terminal_set(self.raw, option, (&raw const rgb).cast::<c_void>())
+            };
+            check(result, "terminal_set color");
+        }
     }
 
     fn mode(&self, mode: ffi::GhosttyMode) -> bool {
@@ -721,6 +766,7 @@ mod tests {
         Ghostty::new(EmulatorOptions {
             size: GridSize { cols, rows },
             scrollback_lines: 1000,
+            scrollback_bytes: usize::MAX,
         })
     }
 
@@ -755,12 +801,33 @@ mod tests {
     }
 
     #[test]
-    fn clusters_of_several_code_points_are_kept_whole() {
-        let mut t = terminal(10, 2);
-        t.feed("e\u{301} 👍🏽".as_bytes());
+    fn default_colors_reach_the_frame() {
+        let mut t = terminal(4, 2);
+        t.set_default_colors(0x00ddeeff, 0x00102030, 0x00ff0000);
+        t.feed(b"a");
         let mut frame = Frame::default();
         t.snapshot(&mut frame);
-        assert_eq!(frame.row_text(0), "e\u{301} 👍🏽");
+        assert_eq!(
+            (frame.foreground, frame.background),
+            (0x00ddeeff, 0x00102030)
+        );
+        assert_eq!(
+            (frame.cells[0].fg, frame.cells[0].bg),
+            (0x00ddeeff, 0x00102030)
+        );
+        assert_eq!(frame.cursor.color, 0x00ff0000);
+    }
+
+    #[test]
+    fn clusters_of_several_code_points_are_kept_whole() {
+        let mut t = terminal(10, 2);
+        t.feed("e\u{301} 👍🏽x".as_bytes());
+        let mut frame = Frame::default();
+        t.snapshot(&mut frame);
+        assert_eq!(frame.row_text(0), "e\u{301} 👍🏽x");
+        // The skin tone joins the thumb in one wide cell, so "x" comes right after its tail.
+        assert!(frame.cells[2].flags & CELL_WIDE != 0);
+        assert_eq!(frame.cells[4].codepoint, 'x' as u32);
     }
 
     #[test]
