@@ -527,16 +527,27 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         return URL(string: link)
     }
 
+    /// A press can reach the view from outside its bounds (events posted to the window by
+    /// assistive tools); acting on one would clear the selection the user just made.
+    private var isLeftPressed = false
+
+    private func isInside(_ event: NSEvent) -> Bool {
+        bounds.contains(convert(event.locationInWindow, from: nil))
+    }
+
     override func mouseDown(with event: NSEvent) {
+        guard isInside(event) else { return }
         window?.makeFirstResponder(self)
         if event.modifierFlags.contains(.command), let url = link(at: event) {
             NSWorkspace.shared.open(url)
             return
         }
+        isLeftPressed = true
         sendPointer(event, action: UInt8(AT_POINTER_PRESS), button: UInt8(AT_BUTTON_LEFT))
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard isLeftPressed else { return }
         let bits = sendPointer(event, action: UInt8(AT_POINTER_MOTION), button: UInt8(AT_BUTTON_NONE), leftHeld: true)
         lastDragPoint = pixelPoint(event)
         dragIsRectangle = event.modifierFlags.contains(.option)
@@ -545,10 +556,13 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
 
     override func mouseUp(with event: NSEvent) {
         stopAutoscroll()
+        guard isLeftPressed else { return }
+        isLeftPressed = false
         sendPointer(event, action: UInt8(AT_POINTER_RELEASE), button: UInt8(AT_BUTTON_LEFT))
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        guard isInside(event) else { return }
         sendPointer(event, action: UInt8(AT_POINTER_PRESS), button: UInt8(AT_BUTTON_RIGHT))
     }
 
@@ -557,6 +571,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     }
 
     override func otherMouseDown(with event: NSEvent) {
+        guard isInside(event) else { return }
         sendPointer(event, action: UInt8(AT_POINTER_PRESS), button: UInt8(AT_BUTTON_MIDDLE))
     }
 
