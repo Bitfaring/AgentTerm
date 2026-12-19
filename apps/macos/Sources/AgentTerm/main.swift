@@ -388,6 +388,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openWindow(tabbedWith: NSApp.keyWindow)
     }
 
+    /// Shows the tab numbered by the item's tag (1 to 9) in the key window, if there is one.
+    @objc func showTab(_ sender: NSMenuItem) {
+        guard let window = NSApp.keyWindow else { return }
+        let tabs = window.tabbedWindows ?? [window]
+        guard sender.tag >= 1, sender.tag <= tabs.count else { return }
+        tabs[sender.tag - 1].makeKeyAndOrderFront(nil)
+    }
+
     @objc func showSettings(_ sender: Any?) {
         SettingsWindowController.shared.show()
     }
@@ -483,6 +491,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windowMenu.addItem(.separator())
         windowMenu.addItem(item("Show Previous Tab", #selector(NSWindow.selectPreviousTab(_:)), "{"))
         windowMenu.addItem(item("Show Next Tab", #selector(NSWindow.selectNextTab(_:)), "}"))
+        // ⌘1 to ⌘9 show the first nine tabs of the window; later tabs have no shortcut (owner,
+        // 2026-12-19). The items stay out of sight: nine of them would crowd the menu.
+        for number in 1...9 {
+            let tabItem = item("Show Tab \(number)", #selector(showTab(_:)), "\(number)")
+            tabItem.tag = number
+            tabItem.isHidden = true
+            tabItem.allowsKeyEquivalentWhenHidden = true
+            windowMenu.addItem(tabItem)
+        }
         let windowItem = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
         windowItem.submenu = windowMenu
         main.addItem(windowItem)
