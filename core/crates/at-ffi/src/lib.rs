@@ -565,3 +565,247 @@ pub unsafe extern "C" fn at_session_exit_code(session: *mut AtSession) -> i32 {
         None => -1,
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// The remote host (DESIGN section 9). Called on the UI thread; its callbacks come from the host's
+// connection threads and must only schedule work.
+
+pub const AT_HOST_STARTED: i32 = 0;
+/// Another copy of the app hosts already.
+pub const AT_HOST_BUSY: i32 = 1;
+/// Tailscale is not installed or not connected.
+pub const AT_HOST_NO_TAILSCALE: i32 = 2;
+/// Something else listens on the port.
+pub const AT_HOST_PORT_TAKEN: i32 = 3;
+pub const AT_HOST_FAILED: i32 = 4;
+
+/// What the host asks of the app.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AtHostCallbacks {
+    pub userdata: *mut c_void,
+    /// A client asked for a new tab of `cols` x `rows`.
+    pub open_tab: Option<unsafe extern "C" fn(userdata: *mut c_void, cols: u16, rows: u16)>,
+    pub close_tab: Option<unsafe extern "C" fn(userdata: *mut c_void, session: u64)>,
+    /// The devices or the connected clients changed.
+    pub devices_changed: Option<unsafe extern "C" fn(userdata: *mut c_void)>,
+    /// A client took or gave back a session's grid.
+    pub driver_changed: Option<unsafe extern "C" fn(userdata: *mut c_void, session: u64)>,
+}
+
+// SAFETY: the app promises its callbacks may be called from any thread.
+unsafe impl Send for AtHostCallbacks {}
+unsafe impl Sync for AtHostCallbacks {}
+
+impl at_host::Desktop for AtHostCallbacks {
+    fn open_tab(&self, cols: u16, rows: u16) {
+        if let Some(callback) = self.open_tab {
+            unsafe { callback(self.userdata, cols, rows) };
+        }
+    }
+
+    fn close_tab(&self, session: u64) {
+        if let Some(callback) = self.close_tab {
+            unsafe { callback(self.userdata, session) };
+        }
+    }
+
+    fn devices_changed(&self) {
+        if let Some(callback) = self.devices_changed {
+            unsafe { callback(self.userdata) };
+        }
+    }
+
+    fn driver_changed(&self, session: u64) {
+        if let Some(callback) = self.driver_changed {
+            unsafe { callback(self.userdata, session) };
+        }
+    }
+}
+
+pub struct AtHost {
+    host: at_host::Host,
+}
+
+/// A paired device, as `at_host_device` gives it.
+#[repr(C)]
+pub struct AtDevice {
+    /// Its name and kind (iphone, android, mac, ...); give back with `at_string_free`.
+    pub name: AtString,
+    pub kind: AtString,
+    /// What `at_host_remove_device` takes.
+    pub id: AtString,
+    /// Unix seconds.
+    pub paired_at: u64,
+    pub last_seen: u64,
+}
+
+unsafe fn str_arg<'a>(text: *const c_char) -> Option<&'a str> {
+    if text.is_null() {
+        return None;
+    }
+    unsafe { CStr::from_ptr(text) }.to_str().ok()
+}
+
+fn owned_string(text: String) -> AtString {
+    let mut bytes = text.into_bytes().into_boxed_slice();
+    let string = AtString {
+        ptr: bytes.as_mut_ptr(),
+        len: bytes.len(),
+    };
+    std::mem::forget(bytes);
+    string
+}
+
+/// Starts the host on this machine's Tailscale address and `port`, keeping its files in `folder`.
+/// `status` gets one of `AT_HOST_*`; null unless `AT_HOST_STARTED`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_host_start(
+    folder: *const c_char,
+    host_name: *const c_char,
+    port: u16,
+    callbacks: AtHostCallbacks,
+    status: *mut i32,
+) -> *mut AtHost {
+    let report = |code: i32| {
+        if !status.is_null() {
+            unsafe { *status = code };
+        }
+    };
+    let (Some(folder), Some(host_name)) =
+        (unsafe { str_arg(folder) }, unsafe { str_arg(host_name) })
+    else {
+        report(AT_HOST_FAILED);
+        return std::ptr::null_mut();
+    };
+    let config = at_host::Config {
+        folder: folder.into(),
+        host_name: host_name.to_owned(),
+        port,
+        listen: at_host::Listen::Tailscale,
+    };
+    match at_host::Host::start(config, Box::new(callbacks)) {
+        Ok(host) => {
+            report(AT_HOST_STARTED);
+            Box::into_raw(Box::new(AtHost { host }))
+        }
+        Err(error) => {
+            eprintln!("at-ffi: the host did not start: {error}");
+            report(match error.kind() {
+                std::io::ErrorKind::ResourceBusy => AT_HOST_BUSY,
+                std::io::ErrorKind::NotFound => AT_HOST_NO_TAILSCALE,
+                std::io::ErrorKind::AddrInUse => AT_HOST_PORT_TAKEN,
+                _ => AT_HOST_FAILED,
+            });
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_host_free(host: *mut AtHost) {
+    if !host.is_null() {
+        drop(unsafe { Box::from_raw(host) });
+    }
+}
+
+/// "address:port" the host listens on.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_host_address(host: *mut AtHost) -> AtString {
+    owned_string(unsafe { &*host }.host.address().to_string())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_host_id(host: *mut AtHost) -> AtString {
+    owned_string(unsafe { &*host }.host.host_id().to_owned())
+}
+
+/// Lets clients see and use a session, under the number `id`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_host_add_session(host: *mut AtHost, session: *mut AtSession, id: u64) {
+    let handle = unsafe { &*session }.session.handle();
+    unsafe { &*host }.host.add_session(id, handle);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_host_remove_session(host: *mut AtHost, id: u64) {
+    unsafe { &*host }.host.remove_session(id);
+}
+
+/// The window was typed in: it takes the session's grid back.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_host_local_took_control(host: *mut AtHost, id: u64) {
+    unsafe { &*host }.host.local_took_control(id);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_host_is_driven_remotely(host: *mut AtHost, id: u64) -> bool {
+    unsafe { &*host }.host.is_driven_remotely(id)
+}
+
+/// Opens pairing and returns its six-digit code; false when no code could be made.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_host_start_pairing(host: *mut AtHost, code: *mut AtString) -> bool {
+    match unsafe { &*host }.host.start_pairing() {
+        Ok(text) => {
+            unsafe { *code = owned_string(text) };
+            true
+        }
+        Err(error) => {
+            eprintln!("at-ffi: no pairing code: {error}");
+            false
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_host_stop_pairing(host: *mut AtHost) {
+    unsafe { &*host }.host.stop_pairing();
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_host_client_count(host: *mut AtHost) -> usize {
+    unsafe { &*host }.host.client_count()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_host_device_count(host: *mut AtHost) -> usize {
+    unsafe { &*host }.host.devices().len()
+}
+
+/// The device at `index`; false past the end. Free its three strings with `at_string_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_host_device(
+    host: *mut AtHost,
+    index: usize,
+    out: *mut AtDevice,
+) -> bool {
+    let Some(device) = unsafe { &*host }.host.devices().into_iter().nth(index) else {
+        return false;
+    };
+    unsafe {
+        *out = AtDevice {
+            name: owned_string(device.name),
+            kind: owned_string(device.kind),
+            id: owned_string(device.token_hash),
+            paired_at: device.paired_at,
+            last_seen: device.last_seen,
+        }
+    };
+    true
+}
+
+/// Forgets a device and closes its connections.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_host_remove_device(host: *mut AtHost, id: *const c_char) -> bool {
+    let Some(id) = (unsafe { str_arg(id) }) else {
+        return false;
+    };
+    match unsafe { &*host }.host.remove_device(id) {
+        Ok(removed) => removed,
+        Err(error) => {
+            eprintln!("at-ffi: removing a device failed: {error}");
+            false
+        }
+    }
+}

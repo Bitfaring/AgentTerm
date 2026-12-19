@@ -66,6 +66,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in MainActor.assumeIsolated { self?.settingsChanged() } }
         openWindow(tabbedWith: nil)
         Perf.mark("window-ordered-front")
+        RemoteHost.shared.onOpenTab = { [weak self] in
+            guard let self else { return }
+            self.openWindow(tabbedWith: NSApp.keyWindow ?? self.controllers.last?.window)
+        }
+        RemoteHost.shared.startIfEnabled()
         NSApp.activate()
         if Perf.isEnabled {
             Perf.shared.onCommand = { [weak self] command in self?.perform(command) }
@@ -139,6 +144,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SettingsWindowController.shared.show()
     }
 
+    @objc func showRemote(_ sender: Any?) {
+        RemoteWindowController.shared.show()
+    }
+
     @objc func biggerFont(_ sender: Any?) { Settings.shared.fontSize += 1 }
     @objc func smallerFont(_ sender: Any?) { Settings.shared.fontSize -= 1 }
     @objc func defaultFontSize(_ sender: Any?) { Settings.shared.fontSize = Settings.defaultFontSize }
@@ -179,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 item("About \(appName)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
                 .separator(),
                 item("Settings…", #selector(showSettings(_:)), ","),
+                item("Remote Devices…", #selector(showRemote(_:)), ""),
                 .separator(),
                 item("Hide \(appName)", #selector(NSApplication.hide(_:)), "h"),
                 item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),

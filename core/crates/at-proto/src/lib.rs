@@ -219,7 +219,10 @@ pub struct FrameHeader {
 pub enum HostMessage<'a> {
     Welcome {
         protocol: u32,
+        /// The machine's name, to show.
         host: &'a str,
+        /// The machine's id: the same across addresses and restarts.
+        host_id: &'a str,
     },
     /// The answer to `Pair`: the device's token, which it keeps and sends in `Hello`.
     Paired {
@@ -601,8 +604,15 @@ impl HostMessage<'_> {
     pub fn encode(&self, out: &mut Vec<u8>) {
         let mut w = Writer::new(out);
         match *self {
-            Self::Welcome { protocol, host } => {
-                w.u8(tag::WELCOME).varint(protocol.into()).str(host);
+            Self::Welcome {
+                protocol,
+                host,
+                host_id,
+            } => {
+                w.u8(tag::WELCOME)
+                    .varint(protocol.into())
+                    .str(host)
+                    .str(host_id);
             }
             Self::Paired { token } => {
                 w.u8(tag::PAIRED).str(token);
@@ -640,6 +650,7 @@ impl HostMessage<'_> {
             tag::WELCOME => HostMessage::Welcome {
                 protocol: r.u32()?,
                 host: r.str()?,
+                host_id: r.str()?,
             },
             tag::PAIRED => HostMessage::Paired { token: r.str()? },
             tag::TABS => {
@@ -1037,6 +1048,7 @@ mod tests {
             HostMessage::Welcome {
                 protocol: PROTOCOL,
                 host: "macbook",
+                host_id: "0123abcd",
             },
             HostMessage::Paired { token: "t0k3n" },
             HostMessage::Resized {

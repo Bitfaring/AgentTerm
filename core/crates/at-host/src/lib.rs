@@ -48,6 +48,10 @@ const RESIZE_DEBOUNCE: Duration = Duration::from_millis(120);
 const MAX_INCOMING_MESSAGE: usize = 4 << 20;
 const CONNECTION_STACK: usize = 256 * 1024;
 const DEVICES_FILE: &str = "devices.tsv";
+const HOST_ID_FILE: &str = "host-id";
+/// Held while a copy of the app hosts: one host per machine and build (DESIGN section 2).
+const LOCK_FILE: &str = "host.lock";
+const HOST_ID_BYTES: usize = 16;
 
 #[derive(Clone, Debug)]
 pub enum Listen {
@@ -73,8 +77,10 @@ pub trait Desktop: Send + Sync + 'static {
     /// A client asked for a new tab; the app adds its session with `Host::add_session`.
     fn open_tab(&self, cols: u16, rows: u16);
     fn close_tab(&self, session: u64);
-    /// A device paired, or one signed in: the list of devices changed.
+    /// A device paired, signed in or left: the devices or the connected clients changed.
     fn devices_changed(&self);
+    /// A client took a session's grid, or gave it back.
+    fn driver_changed(&self, _session: u64) {}
 }
 
 struct Pairing {
@@ -117,6 +123,7 @@ impl Client {
 
 struct Inner {
     config: Config,
+    host_id: String,
     desktop: Box<dyn Desktop>,
     devices: Mutex<DeviceStore>,
     pairing: Mutex<Option<Pairing>>,
@@ -174,9 +181,11 @@ impl Inner {
     }
 
     fn set_driver(&self, session: u64, driver: u64) {
-        if lock(&self.drivers).insert(session, driver) == Some(driver) {
+        let before = lock(&self.drivers).insert(session, driver).unwrap_or(LOCAL);
+        if before == driver {
             return;
         }
+        self.desktop.driver_changed(session);
         for client in self.clients() {
             if client.views(session) {
                 client.sizes_changed.store(true, Ordering::Release);
@@ -200,12 +209,53 @@ pub struct Host {
     address: SocketAddr,
     stop: Arc<Waker>,
     accept: Option<JoinHandle<()>>,
+    /// Held for as long as this copy hosts; the system lets go of it if the app dies.
+    _lock: std::fs::File,
+}
+
+fn take_host_lock(folder: &std::path::Path) -> io::Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(folder.join(LOCK_FILE))?;
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::WouldBlock {
+            return Err(io::Error::new(
+                io::ErrorKind::ResourceBusy,
+                "another copy of the app is the host",
+            ));
+        }
+        return Err(error);
+    }
+    Ok(file)
+}
+
+/// The machine's id, made the first time and kept.
+fn load_host_id(folder: &std::path::Path) -> io::Result<String> {
+    let path = folder.join(HOST_ID_FILE);
+    if let Ok(id) = std::fs::read_to_string(&path) {
+        let id = id.trim();
+        if id.len() == HOST_ID_BYTES * 2 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(id.to_owned());
+        }
+    }
+    let mut bytes = [0u8; HOST_ID_BYTES];
+    devices::random_bytes(&mut bytes)?;
+    let id = sha256::hex(&bytes);
+    std::fs::write(&path, format!("{id}\n"))?;
+    Ok(id)
 }
 
 impl Host {
-    /// Starts listening. Fails when Tailscale is not connected (for `Listen::Tailscale`) or the
-    /// port is taken.
+    /// Starts listening. Fails with `ResourceBusy` when another copy of the app hosts from the
+    /// same folder, `NotFound` when Tailscale is not connected (for `Listen::Tailscale`), and
+    /// `AddrInUse` when something else has the port.
     pub fn start(config: Config, desktop: Box<dyn Desktop>) -> io::Result<Self> {
+        std::fs::create_dir_all(&config.folder)?;
+        let lock = take_host_lock(&config.folder)?;
+        let host_id = load_host_id(&config.folder)?;
         let ip = match config.listen {
             Listen::Tailscale => IpAddr::V4(tailscale::address().ok_or_else(|| {
                 io::Error::new(io::ErrorKind::NotFound, "Tailscale is not connected")
@@ -218,6 +268,7 @@ impl Host {
         let devices = DeviceStore::open(config.folder.join(DEVICES_FILE))?;
         let inner = Arc::new(Inner {
             config,
+            host_id,
             desktop,
             devices: Mutex::new(devices),
             pairing: Mutex::new(None),
@@ -240,7 +291,13 @@ impl Host {
             address,
             stop,
             accept: Some(accept),
+            _lock: lock,
         })
+    }
+
+    /// The machine's id, as clients are told it.
+    pub fn host_id(&self) -> &str {
+        &self.inner.host_id
     }
 
     pub fn address(&self) -> SocketAddr {
@@ -493,6 +550,7 @@ fn sign_in(inner: &Inner, stream: TcpStream) -> io::Result<Option<(Socket, Strin
     HostMessage::Welcome {
         protocol: PROTOCOL,
         host: &inner.config.host_name,
+        host_id: &inner.host_id,
     }
     .encode(&mut reply);
     send(&mut socket, reply).map_err(io_error)?;
@@ -575,6 +633,7 @@ fn serve(inner: &Arc<Inner>, stream: TcpStream) -> io::Result<()> {
         device: Mutex::new(device),
     });
     lock(&inner.clients).push(client.clone());
+    inner.desktop.devices_changed();
     let mut connection = Connection {
         inner,
         client: client.clone(),
@@ -587,7 +646,18 @@ fn serve(inner: &Arc<Inner>, stream: TcpStream) -> io::Result<()> {
     let result = connection.run();
     lock(&inner.clients).retain(|other| other.id != client.id);
     // Clients that drove a session give the grid back to the window.
-    lock(&inner.drivers).retain(|_, driver| *driver != client.id);
+    let mut given_back = Vec::new();
+    lock(&inner.drivers).retain(|session, driver| {
+        let keep = *driver != client.id;
+        if !keep {
+            given_back.push(*session);
+        }
+        keep
+    });
+    for session in given_back {
+        inner.desktop.driver_changed(session);
+    }
+    inner.desktop.devices_changed();
     result
 }
 

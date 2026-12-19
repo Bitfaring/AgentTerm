@@ -282,6 +282,30 @@ fn a_client_sees_the_screen_and_types() {
 }
 
 #[test]
+fn one_copy_hosts_per_folder_and_keeps_its_id() {
+    let folder = std::env::temp_dir().join(format!("at-host-it-{}-lock", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let config = Config {
+        folder,
+        host_name: "test host".into(),
+        port: 0,
+        listen: Listen::Address(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+    };
+    let desktop: &'static FakeDesktop = Box::leak(Box::default());
+    let first = Host::start(config.clone(), Box::new(desktop)).unwrap();
+    let id = first.host_id().to_owned();
+    assert_eq!(id.len(), 32);
+    let second = Host::start(config.clone(), Box::new(desktop));
+    assert_eq!(
+        second.err().map(|error| error.kind()),
+        Some(std::io::ErrorKind::ResourceBusy)
+    );
+    drop(first);
+    let again = Host::start(config, Box::new(desktop)).expect("the lock goes with the host");
+    assert_eq!(again.host_id(), id);
+}
+
+#[test]
 fn a_flood_sends_one_frame_until_it_is_acknowledged() {
     let (host, _) = start_host("flood");
     let session = session_running("while :; do echo flood flood flood; done");

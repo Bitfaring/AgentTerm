@@ -72,6 +72,27 @@
 
 #define AT_POINTER_AUTOSCROLL_DOWN (1 << 3)
 
+#define AT_HOST_STARTED 0
+
+/**
+ * Another copy of the app hosts already.
+ */
+#define AT_HOST_BUSY 1
+
+/**
+ * Tailscale is not installed or not connected.
+ */
+#define AT_HOST_NO_TAILSCALE 2
+
+/**
+ * Something else listens on the port.
+ */
+#define AT_HOST_PORT_TAKEN 3
+
+#define AT_HOST_FAILED 4
+
+typedef struct AtHost AtHost;
+
 /**
  * A session and the frame its renderer reads.
  */
@@ -195,6 +216,46 @@ typedef struct AtFrame {
   uint32_t scrollback_rows;
 } AtFrame;
 
+/**
+ * What the host asks of the app.
+ */
+typedef struct AtHostCallbacks {
+  void *userdata;
+  /**
+   * A client asked for a new tab of `cols` x `rows`.
+   */
+  void (*open_tab)(void *userdata, uint16_t cols, uint16_t rows);
+  void (*close_tab)(void *userdata, uint64_t session);
+  /**
+   * The devices or the connected clients changed.
+   */
+  void (*devices_changed)(void *userdata);
+  /**
+   * A client took or gave back a session's grid.
+   */
+  void (*driver_changed)(void *userdata, uint64_t session);
+} AtHostCallbacks;
+
+/**
+ * A paired device, as `at_host_device` gives it.
+ */
+typedef struct AtDevice {
+  /**
+   * Its name and kind (iphone, android, mac, ...); give back with `at_string_free`.
+   */
+  struct AtString name;
+  struct AtString kind;
+  /**
+   * What `at_host_remove_device` takes.
+   */
+  struct AtString id;
+  /**
+   * Unix seconds.
+   */
+  uint64_t paired_at;
+  uint64_t last_seen;
+} AtDevice;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -317,6 +378,60 @@ size_t at_session_title(struct AtSession *session, uint8_t *buf, size_t cap);
  * it runs.
  */
 int32_t at_session_exit_code(struct AtSession *session);
+
+/**
+ * Starts the host on this machine's Tailscale address and `port`, keeping its files in `folder`.
+ * `status` gets one of `AT_HOST_*`; null unless `AT_HOST_STARTED`.
+ */
+struct AtHost *at_host_start(const char *folder,
+                             const char *host_name,
+                             uint16_t port,
+                             struct AtHostCallbacks callbacks,
+                             int32_t *status);
+
+void at_host_free(struct AtHost *host);
+
+/**
+ * "address:port" the host listens on.
+ */
+struct AtString at_host_address(struct AtHost *host);
+
+struct AtString at_host_id(struct AtHost *host);
+
+/**
+ * Lets clients see and use a session, under the number `id`.
+ */
+void at_host_add_session(struct AtHost *host, struct AtSession *session, uint64_t id);
+
+void at_host_remove_session(struct AtHost *host, uint64_t id);
+
+/**
+ * The window was typed in: it takes the session's grid back.
+ */
+void at_host_local_took_control(struct AtHost *host, uint64_t id);
+
+bool at_host_is_driven_remotely(struct AtHost *host, uint64_t id);
+
+/**
+ * Opens pairing and returns its six-digit code; false when no code could be made.
+ */
+bool at_host_start_pairing(struct AtHost *host, struct AtString *code);
+
+void at_host_stop_pairing(struct AtHost *host);
+
+size_t at_host_client_count(struct AtHost *host);
+
+size_t at_host_device_count(struct AtHost *host);
+
+/**
+ * The device at `index`; false past the end. Free its three strings with `at_string_free`.
+ */
+bool at_host_device(struct AtHost *host, size_t index, struct AtDevice *out);
+
+/**
+ * Forgets a device and closes its connections.
+ */
+bool at_host_remove_device(struct AtHost *host, const char *id);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+at-host = { version = "0.1.0", path = "../at-host" }
 at-session = { version = "0.1.0", path = "../at-session" }
 at-vt = { version = "0.1.0", path = "../at-vt" }
 

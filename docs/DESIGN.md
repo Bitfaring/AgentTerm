@@ -47,6 +47,7 @@ that are a terminal (`CAgentTermPTY`, `AgentTermTerminal`, `AgentTermClient`) ar
 | Requirement | Faster and lighter than macOS's Terminal on every figure; the technology is chosen by measurement (the owner left the choice to it, 2026-12-19). |
 | Emulator | libghostty-vt, chosen on the M0 figures (D2). |
 | Who reaches whom | Every desktop app (macOS, Windows, Linux) is both a host and a client: a tab can show a session of another desktop. iPhone and Android reach all three hosts. "Linux" is Linux in general (Ubuntu is the example), not one distribution. (Owner, 2026-12-19; this takes "a desktop viewing another desktop" out of D8.) |
+| Several copies of the app | One host per machine and build (owner, 2026-12-19). Opening the app again brings the running copy forward (macOS does so itself; Windows with a named mutex, Linux with a lock file). A copy started anyway (`open -n`) is a plain terminal: it does not host, and says so. Devices pair with the machine: the host has a random id kept in its folder, sent in `welcome`, so a client knows the machine when its address changes. A development build has its own port and folders, so it runs beside the release. |
 
 ### Proposed here: each needs the owner's yes
 
@@ -313,7 +314,7 @@ Binary WebSocket messages: a type byte, then fields as varints and length-prefix
 
 | From the host | Meaning |
 |---|---|
-| `welcome(protocol, host)` / `paired(token)` | |
+| `welcome(protocol, host, host_id)` / `paired(token)` | `host_id` is the machine's, the same across addresses and restarts. |
 | `tabs(…)` | Windows, tabs, titles, working directories, sizes, who drives. |
 | `frame(session, epoch, generation, first_row, size, cursor, changed lines)` | The screen, as the lines that changed since the generation the client acknowledged. |
 | `rows(session, epoch, from, lines)` | The answer to `rows`. |

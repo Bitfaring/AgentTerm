@@ -111,6 +111,10 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     var onExit: (() -> Void)?
 
     private var session: OpaquePointer?
+    /// The session, for the remote host to reach.
+    var sessionPointer: OpaquePointer? { session }
+    /// The session's number for remote clients.
+    private var remoteID: UInt64 = 0
     private let events: SessionEvents
     private var renderer: TerminalRenderer
     private var displayLinkHandle: CADisplayLink?
@@ -178,6 +182,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
             }
         }
         events.attach(self)
+        remoteID = RemoteHost.shared.register(self)
         applyColors()
         settingsObserver = NotificationCenter.default.addObserver(
             forName: Settings.didChange, object: nil, queue: .main
@@ -196,6 +201,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
         settingsObserver = nil
         dropMetalLayer()
+        RemoteHost.shared.unregister(remoteID)
         if let session {
             at_session_free(session)
             self.session = nil
@@ -364,6 +370,22 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         requestFrame()
     }
 
+    /// A device took the session's grid, or gave it back: when given back, the window's own grid
+    /// is the session's again.
+    func remoteDriverChanged() {
+        if !RemoteHost.shared.isDrivenRemotely(remoteID), let session, grid.cols > 0 {
+            at_session_resize(session, UInt16(clamping: grid.cols), UInt16(clamping: grid.rows))
+        }
+        requestFrame()
+    }
+
+    /// Typing here takes the grid back from a device that had it (DESIGN section 9: the viewer
+    /// being used wins).
+    private func takeGridBack() {
+        guard RemoteHost.shared.localTyped(remoteID), let session, grid.cols > 0 else { return }
+        at_session_resize(session, UInt16(clamping: grid.cols), UInt16(clamping: grid.rows))
+    }
+
     /// Asks for a frame at the next display refresh. The display link runs only while there is
     /// something to draw: at rest it is paused and the app does not wake.
     func requestFrame() {
@@ -472,6 +494,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
 
     private func sendKey(_ event: NSEvent, action: UInt8, text: String?) {
         guard let session else { return }
+        if action != UInt8(AT_KEY_RELEASE) { takeGridBack() }
         let mods = modifiers(event.modifierFlags)
         let typed = text ?? typedText(event.characters)
         let unshifted = event.characters(byApplyingModifiers: [])?.unicodeScalars.first?.value ?? 0
@@ -528,6 +551,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
 
     private func sendText(_ text: String) {
         guard let session, !text.isEmpty else { return }
+        takeGridBack()
         var utf8 = Array(text.utf8)
         utf8.withUnsafeMutableBufferPointer { bytes in
             bytes.baseAddress!.withMemoryRebound(to: CChar.self, capacity: bytes.count) {
@@ -538,6 +562,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
 
     @objc func paste(_ sender: Any?) {
         guard let session, let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
+        takeGridBack()
         var utf8 = Array(text.utf8)
         utf8.withUnsafeMutableBufferPointer { bytes in
             bytes.baseAddress!.withMemoryRebound(to: CChar.self, capacity: bytes.count) {
