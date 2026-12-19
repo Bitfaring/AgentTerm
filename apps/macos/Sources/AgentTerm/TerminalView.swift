@@ -527,10 +527,11 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         return URL(string: link)
     }
 
-    /// A press can reach the view from outside its bounds (events posted to the window by
-    /// assistive tools); acting on one would clear the selection the user just made.
+    /// Whether the view accepted the left press, so a drag or release belongs to it.
     private var isLeftPressed = false
 
+    /// A press can reach the view from outside its bounds (events posted to the window by
+    /// assistive tools); acting on one would clear the selection the user just made.
     private func isInside(_ event: NSEvent) -> Bool {
         bounds.contains(convert(event.locationInWindow, from: nil))
     }
