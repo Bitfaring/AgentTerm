@@ -500,10 +500,14 @@ pub unsafe extern "C" fn at_session_frame(session: *mut AtSession, out: *mut AtF
     {
         return false;
     }
-    let frame = &session.frame;
+    unsafe { *out = frame_out(&session.frame) };
+    true
+}
+
+fn frame_out(frame: &Frame) -> AtFrame {
     let cursor = frame.cursor;
-    unsafe {
-        *out = AtFrame {
+    {
+        AtFrame {
             cols: frame.cols,
             rows: frame.rows,
             cells: frame.cells.as_ptr(),
@@ -521,9 +525,8 @@ pub unsafe extern "C" fn at_session_frame(session: *mut AtSession, out: *mut AtF
             foreground: frame.foreground,
             scrolled_back: frame.scrolled_back,
             scrollback_rows: frame.scrollback_rows,
-        };
+        }
     }
-    true
 }
 
 /// The renderer drew the frame: its rows are no longer dirty.
@@ -808,4 +811,339 @@ pub unsafe extern "C" fn at_host_remove_device(host: *mut AtHost, id: *const c_c
             false
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Another machine's sessions (DESIGN section 9): a client connection and the views through it.
+// Called on the UI thread; callbacks come from the connection's thread and must only schedule.
+
+pub const AT_CLIENT_CONNECTING: i32 = 0;
+pub const AT_CLIENT_CONNECTED: i32 = 1;
+/// Dropped; it tries again by itself.
+pub const AT_CLIENT_DISCONNECTED: i32 = 2;
+/// Refused for good: `at_client_status` gives the host's reason.
+pub const AT_CLIENT_FAILED: i32 = 3;
+
+pub const AT_CLIENT_EVENT_STATUS: u32 = 0;
+pub const AT_CLIENT_EVENT_TABS: u32 = 1;
+/// `session` is the tab this client asked for with `at_client_open_tab`.
+pub const AT_CLIENT_EVENT_TAB_OPENED: u32 = 2;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AtClientCallbacks {
+    pub userdata: *mut c_void,
+    pub on_event: Option<unsafe extern "C" fn(userdata: *mut c_void, event: u32, session: u64)>,
+    /// Pairing worked: the token to keep (in the keychain) for next time, UTF-8, `len` bytes.
+    pub on_paired:
+        Option<unsafe extern "C" fn(userdata: *mut c_void, token: *const u8, len: usize)>,
+}
+
+// SAFETY: the app promises its callbacks may be called from any thread.
+unsafe impl Send for AtClientCallbacks {}
+unsafe impl Sync for AtClientCallbacks {}
+
+pub struct AtClient {
+    client: at_client::Client,
+}
+
+/// A tab of the host, as `at_client_tab` gives it.
+#[repr(C)]
+pub struct AtRemoteTab {
+    pub session: u64,
+    /// Give back with `at_string_free`.
+    pub title: AtString,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// Connects to `address` (a Tailscale name or address, with or without a port), signing in with
+/// `token`, or pairing with `code` when `token` is null. Never null unless an argument is.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_client_connect(
+    address: *const c_char,
+    token: *const c_char,
+    code: *const c_char,
+    device_name: *const c_char,
+    callbacks: AtClientCallbacks,
+) -> *mut AtClient {
+    let Some(address) = (unsafe { str_arg(address) }) else {
+        return std::ptr::null_mut();
+    };
+    let auth = match (unsafe { str_arg(token) }, unsafe { str_arg(code) }) {
+        (Some(token), _) => at_client::Auth::Token(token.to_owned()),
+        (None, Some(code)) => at_client::Auth::Code(code.to_owned()),
+        (None, None) => return std::ptr::null_mut(),
+    };
+    let device = at_proto::Device {
+        name: unsafe { str_arg(device_name) }.unwrap_or("AgentTerm"),
+        kind: if cfg!(target_os = "macos") {
+            at_proto::DeviceKind::Mac
+        } else if cfg!(target_os = "ios") {
+            at_proto::DeviceKind::IPhone
+        } else if cfg!(windows) {
+            at_proto::DeviceKind::Windows
+        } else if cfg!(target_os = "android") {
+            at_proto::DeviceKind::Android
+        } else {
+            at_proto::DeviceKind::Linux
+        },
+    };
+    let sink: at_client::ClientSink = Box::new(move |event| {
+        let callbacks = callbacks;
+        match event {
+            at_client::ClientEvent::Paired(token) => {
+                if let Some(on_paired) = callbacks.on_paired {
+                    unsafe { on_paired(callbacks.userdata, token.as_ptr(), token.len()) };
+                }
+            }
+            other => {
+                let (code, session) = match other {
+                    at_client::ClientEvent::Status => (AT_CLIENT_EVENT_STATUS, 0),
+                    at_client::ClientEvent::Tabs => (AT_CLIENT_EVENT_TABS, 0),
+                    at_client::ClientEvent::TabOpened(session) => {
+                        (AT_CLIENT_EVENT_TAB_OPENED, session)
+                    }
+                    at_client::ClientEvent::Paired(_) => return,
+                };
+                if let Some(on_event) = callbacks.on_event {
+                    unsafe { on_event(callbacks.userdata, code, session) };
+                }
+            }
+        }
+    });
+    match at_client::Client::connect(address, auth, device, sink) {
+        Ok(client) => Box::into_raw(Box::new(AtClient { client })),
+        Err(error) => {
+            eprintln!("at-ffi: the client did not start: {error}");
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Disconnects. Views made from the client stay valid and show their last screen.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_client_free(client: *mut AtClient) {
+    if !client.is_null() {
+        drop(unsafe { Box::from_raw(client) });
+    }
+}
+
+/// One of `AT_CLIENT_*`; for `AT_CLIENT_FAILED`, `reason` (if not null) gets the host's words.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_client_status(client: *mut AtClient, reason: *mut AtString) -> i32 {
+    match unsafe { &*client }.client.status() {
+        at_client::Status::Connecting => AT_CLIENT_CONNECTING,
+        at_client::Status::Connected => AT_CLIENT_CONNECTED,
+        at_client::Status::Disconnected => AT_CLIENT_DISCONNECTED,
+        at_client::Status::Failed(words) => {
+            if !reason.is_null() {
+                unsafe { *reason = owned_string(words) };
+            }
+            AT_CLIENT_FAILED
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_client_host_name(client: *mut AtClient) -> AtString {
+    owned_string(unsafe { &*client }.client.host_name())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_client_host_id(client: *mut AtClient) -> AtString {
+    owned_string(unsafe { &*client }.client.host_id())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_client_tab_count(client: *mut AtClient) -> usize {
+    unsafe { &*client }.client.tabs().len()
+}
+
+/// The host's tab at `index`; false past the end.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_client_tab(
+    client: *mut AtClient,
+    index: usize,
+    out: *mut AtRemoteTab,
+) -> bool {
+    let Some(tab) = unsafe { &*client }.client.tabs().into_iter().nth(index) else {
+        return false;
+    };
+    unsafe {
+        *out = AtRemoteTab {
+            session: tab.session,
+            title: owned_string(tab.title),
+            cols: tab.cols,
+            rows: tab.rows,
+        }
+    };
+    true
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_client_open_tab(client: *mut AtClient, cols: u16, rows: u16) {
+    unsafe { &*client }.client.open_tab(cols, rows);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_client_close_tab(client: *mut AtClient, session: u64) {
+    unsafe { &*client }.client.close_tab(session);
+}
+
+/// A session seen through a client, with the frame its renderer reads.
+pub struct AtRemoteView {
+    view: at_client::View,
+    frame: Frame,
+    seen: u64,
+    theme: at_client::Theme,
+}
+
+/// Starts viewing `session` in a view of `cols` x `rows`. `on_event` gets `AT_EVENT_*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_remote_view_new(
+    client: *mut AtClient,
+    session: u64,
+    cols: u16,
+    rows: u16,
+    on_event: AtEventFn,
+    userdata: *mut c_void,
+) -> *mut AtRemoteView {
+    let callback = on_event.map(|function| Callback { function, userdata });
+    let sink: at_client::ViewSink = std::sync::Arc::new(move |event| {
+        let Some(callback) = &callback else { return };
+        let code = match event {
+            at_client::ViewEvent::Changed | at_client::ViewEvent::Resized => AT_EVENT_CHANGED,
+            at_client::ViewEvent::TitleChanged => AT_EVENT_TITLE_CHANGED,
+            at_client::ViewEvent::Ended => AT_EVENT_EXITED,
+        };
+        unsafe { (callback.function)(callback.userdata, code) };
+    });
+    let view = unsafe { &*client }.client.view(session, cols, rows, sink);
+    Box::into_raw(Box::new(AtRemoteView {
+        view,
+        frame: Frame::default(),
+        seen: 0,
+        theme: at_client::Theme {
+            foreground: 0xFFFFFF,
+            background: 0,
+            cursor: 0xFFFFFF,
+        },
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_remote_view_free(view: *mut AtRemoteView) {
+    if !view.is_null() {
+        drop(unsafe { Box::from_raw(view) });
+    }
+}
+
+/// The theme's colours, as `at_session_set_colors`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_remote_view_set_colors(
+    view: *mut AtRemoteView,
+    foreground: u32,
+    background: u32,
+    cursor: u32,
+) {
+    unsafe { &mut *view }.theme = at_client::Theme {
+        foreground,
+        background,
+        cursor,
+    };
+}
+
+/// As `at_session_frame`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_remote_view_frame(view: *mut AtRemoteView, out: *mut AtFrame) -> bool {
+    let view = unsafe { &mut *view };
+    if !view
+        .view
+        .snapshot(&mut view.frame, &mut view.seen, view.theme)
+    {
+        return false;
+    }
+    unsafe { *out = frame_out(&view.frame) };
+    true
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_remote_view_frame_taken(view: *mut AtRemoteView) {
+    unsafe { &mut *view }
+        .frame
+        .row_dirty
+        .iter_mut()
+        .for_each(|dirty| *dirty = 0);
+}
+
+/// As `at_session_key`; the host encodes it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_remote_view_key(
+    view: *mut AtRemoteView,
+    native_key: u16,
+    mods: u16,
+    action: u8,
+    text: *const c_char,
+    text_len: usize,
+) {
+    let action = match action {
+        AT_KEY_RELEASE => at_proto::KeyAction::Release,
+        AT_KEY_REPEAT => at_proto::KeyAction::Repeat,
+        _ => at_proto::KeyAction::Press,
+    };
+    let key = at_vt::key_from_native(native_keys(), native_key);
+    unsafe { &*view }
+        .view
+        .key(key, mods, action, unsafe { str_from(text, text_len) });
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_remote_view_text(
+    view: *mut AtRemoteView,
+    text: *const c_char,
+    len: usize,
+    paste: bool,
+) {
+    unsafe { &*view }
+        .view
+        .text(unsafe { str_from(text, len) }, paste);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_remote_view_resize(view: *mut AtRemoteView, cols: u16, rows: u16) {
+    unsafe { &*view }.view.resize(cols, rows);
+}
+
+/// As `at_session_title`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_remote_view_title(
+    view: *mut AtRemoteView,
+    buf: *mut u8,
+    cap: usize,
+) -> usize {
+    let title = unsafe { &*view }.view.title();
+    let n = title.len().min(cap);
+    if n > 0 {
+        unsafe { std::ptr::copy_nonoverlapping(title.as_ptr(), buf, n) };
+    }
+    title.len()
+}
+
+/// The program's exit code once the session ended, -1 while it runs (and when the host did not
+/// say).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_remote_view_exit_code(view: *mut AtRemoteView) -> i32 {
+    unsafe { &*view }.view.ended().unwrap_or(-1)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_remote_view_has_ended(view: *mut AtRemoteView) -> bool {
+    unsafe { &*view }.view.ended().is_some()
+}
+
+/// Whether this view's typing sets the session's grid now.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_remote_view_is_driving(view: *mut AtRemoteView) -> bool {
+    unsafe { &*view }.view.is_driving()
 }

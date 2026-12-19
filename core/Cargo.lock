@@ -36,7 +36,9 @@ dependencies = [
 name = "at-ffi"
 version = "0.1.0"
 dependencies = [
+ "at-client",
  "at-host",
+ "at-proto",
  "at-session",
  "at-vt",
  "cbindgen",

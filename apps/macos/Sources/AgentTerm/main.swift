@@ -7,8 +7,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
     let terminal: TerminalView
     var onClose: ((TerminalWindowController) -> Void)?
 
-    init(cwd: String? = nil) {
-        terminal = TerminalView(cwd: cwd)
+    init(cwd: String? = nil, remote: (connection: RemoteConnection, session: UInt64)? = nil) {
+        terminal = TerminalView(cwd: cwd, remote: remote)
         let size = terminal.contentSize(cols: 80, rows: 24)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
@@ -28,9 +28,13 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         window.initialFirstResponder = terminal
+        window.addTitlebarAccessoryViewController(RemoteTitlebarButtons())
+        // A remote tab says whose it is.
+        let computer = remote.map { " — \($0.connection.computer?.name ?? $0.connection.hostName)" } ?? ""
         terminal.onTitleChange = { [weak window] title in
-            window?.title = title.isEmpty ? "AgentTerm" : title
+            window?.title = (title.isEmpty ? "AgentTerm" : title) + computer
         }
+        if !computer.isEmpty { window.title = "AgentTerm" + computer }
         terminal.onExit = { [weak window] in window?.close() }
         terminal.onCellSizeChange = { [weak window, weak terminal] in
             guard let window, let terminal else { return }
@@ -57,6 +61,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controllers: [TerminalWindowController] = []
     private var settingsObserver: NSObjectProtocol?
+    private let remoteMenu = RemoteMenu.shared
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Perf.mark("did-finish-launching")
@@ -71,6 +76,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.openWindow(tabbedWith: NSApp.keyWindow ?? self.controllers.last?.window)
         }
         RemoteHost.shared.startIfEnabled()
+        remoteMenu.openTab = { [weak self] connection, session in
+            self?.openRemoteTab(connection, session)
+        }
+        PairWindowController.shared.onPaired = { [weak self] computer in
+            // A computer just paired: its first tab opens, so the pairing shows it worked.
+            guard let self, let connection = PairedComputers.shared.connection(to: computer) else { return }
+            if let first = connection.tabs.first { self.openRemoteTab(connection, first.session) }
+        }
         NSApp.activate()
         if Perf.isEnabled {
             Perf.shared.onCommand = { [weak self] command in self?.perform(command) }
@@ -123,6 +136,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         controller.terminal.drawFirstFrame()
         return controller
+    }
+
+    /// A tab here showing a session of another computer.
+    private func openRemoteTab(_ connection: RemoteConnection, _ session: UInt64) {
+        let controller = TerminalWindowController(remote: (connection, session))
+        controller.onClose = { [weak self] closed in self?.controllers.removeAll { $0 === closed } }
+        controllers.append(controller)
+        guard let window = controller.window else { return }
+        if let host = NSApp.keyWindow, host.tabbingIdentifier == TerminalWindowController.tabbingIdentifier {
+            host.addTabbedWindow(window, ordered: .above)
+        } else {
+            window.center()
+        }
+        window.makeKeyAndOrderFront(nil)
+        controller.terminal.drawFirstFrame()
+    }
+
+    @objc func showPairing(_ sender: Any?) {
+        PairWindowController.shared.show()
     }
 
     @objc func newWindow(_ sender: Any?) {
@@ -188,7 +220,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 item("About \(appName)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
                 .separator(),
                 item("Settings…", #selector(showSettings(_:)), ","),
-                item("Remote Devices…", #selector(showRemote(_:)), ""),
                 .separator(),
                 item("Hide \(appName)", #selector(NSApplication.hide(_:)), "h"),
                 item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
@@ -222,6 +253,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 item("Smaller", #selector(smallerFont(_:)), "-"),
                 item("Default Size", #selector(defaultFontSize(_:)), "0"),
             ])
+        let remote = NSMenuItem(title: "Remote", action: nil, keyEquivalent: "")
+        let remoteSubmenu = NSMenu(title: "Remote")
+        remoteSubmenu.delegate = remoteMenu
+        remote.submenu = remoteSubmenu
+        main.addItem(remote)
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
         windowMenu.addItem(item("Zoom", #selector(NSWindow.performZoom(_:)), ""))

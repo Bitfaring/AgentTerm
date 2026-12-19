@@ -115,6 +115,11 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     var sessionPointer: OpaquePointer? { session }
     /// The session's number for remote clients.
     private var remoteID: UInt64 = 0
+    /// For a tab showing another computer's session: the view through its connection. Such a tab
+    /// has no local session; selection, find and links are the local session's and do nothing.
+    private var remoteView: OpaquePointer?
+    private(set) var remoteConnection: RemoteConnection?
+    var isRemote: Bool { remoteView != nil }
     private let events: SessionEvents
     private var renderer: TerminalRenderer
     private var displayLinkHandle: CADisplayLink?
@@ -159,11 +164,14 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         prestarted = PrestartedSession(scrollbackBytes: Settings.shared.scrollbackMegabytes * 1_000_000)
     }
 
-    init(cwd: String?) {
+    /// A terminal of a session here, or, with `remote`, of a session on another computer.
+    init(cwd: String?, remote: (connection: RemoteConnection, session: UInt64)? = nil) {
         Perf.mark("renderer-start")
         renderer = TerminalRenderer(font: font, scale: NSScreen.main?.backingScaleFactor ?? 2)
         Perf.mark("renderer-done")
-        if cwd == nil, let prestarted = TerminalView.prestarted?.take() {
+        if remote != nil {
+            events = SessionEvents()
+        } else if cwd == nil, let prestarted = TerminalView.prestarted?.take() {
             TerminalView.prestarted = nil
             events = prestarted.events
             session = prestarted.session
@@ -173,7 +181,11 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         wantsLayer = true
         layerContentsRedrawPolicy = .never
-        if session == nil {
+        if let remote {
+            remoteConnection = remote.connection
+            let userdata = Unmanaged.passRetained(events).toOpaque()
+            remoteView = at_remote_view_new(remote.connection.client, remote.session, 80, 24, onSessionEvent, userdata)
+        } else if session == nil {
             let userdata = Unmanaged.passRetained(events).toOpaque()
             let scrollback = Settings.shared.scrollbackMegabytes * 1_000_000
             session = cwd.withOptionalCString { at_session_new(80, 24, $0, scrollback, onSessionEvent, userdata) }
@@ -182,7 +194,8 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
             }
         }
         events.attach(self)
-        remoteID = RemoteHost.shared.register(self)
+        // Another computer's session is not offered to this Mac's own devices.
+        if remote == nil { remoteID = RemoteHost.shared.register(self) }
         applyColors()
         settingsObserver = NotificationCenter.default.addObserver(
             forName: Settings.didChange, object: nil, queue: .main
@@ -201,7 +214,12 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
         settingsObserver = nil
         dropMetalLayer()
-        RemoteHost.shared.unregister(remoteID)
+        if !isRemote { RemoteHost.shared.unregister(remoteID) }
+        if let remoteView {
+            at_remote_view_free(remoteView)
+            self.remoteView = nil
+            Unmanaged.passUnretained(events).release()
+        }
         if let session {
             at_session_free(session)
             self.session = nil
@@ -327,8 +345,12 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     var atlas: GlyphAtlas { renderer.atlas }
 
     private func applyColors() {
-        guard let session else { return }
         let colors = TerminalColors.current(for: self)
+        if let remoteView {
+            at_remote_view_set_colors(remoteView, colors.foreground, colors.background, colors.cursor)
+            requestFrame()
+        }
+        guard let session else { return }
         at_session_set_colors(session, colors.foreground, colors.background, colors.cursor)
     }
 
@@ -363,9 +385,13 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
                     padding_x: UInt32(renderer.padding), padding_y: UInt32(renderer.padding),
                     width: UInt32(width), height: UInt32(height)))
         }
-        if (cols, rows) != grid, let session {
+        if (cols, rows) != grid {
             grid = (cols, rows)
-            at_session_resize(session, UInt16(clamping: cols), UInt16(clamping: rows))
+            if let session {
+                at_session_resize(session, UInt16(clamping: cols), UInt16(clamping: rows))
+            } else if let remoteView {
+                at_remote_view_resize(remoteView, UInt16(clamping: cols), UInt16(clamping: rows))
+            }
         }
         requestFrame()
     }
@@ -394,11 +420,14 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     }
 
     func sessionChanged(titleChanged: Bool, exited: Bool) {
-        guard let session else { return }
+        guard session != nil || remoteView != nil else { return }
         Perf.mark("session-output")
         if titleChanged {
             var buffer = [UInt8](repeating: 0, count: 256)
-            let length = at_session_title(session, &buffer, buffer.count)
+            let length =
+                if let session { at_session_title(session, &buffer, buffer.count) } else {
+                    at_remote_view_title(remoteView, &buffer, buffer.count)
+                }
             let title = String(decoding: buffer.prefix(min(length, buffer.count)), as: UTF8.self)
             onTitleChange?(title)
         }
@@ -436,16 +465,22 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     /// 0.17 s instead of 0.12.
     @discardableResult
     private func drawFrame(isEcho: Bool = false) -> Bool {
-        guard let session else { return false }
+        guard session != nil || remoteView != nil, let window else { return false }
+        let isShown = window.occlusionState.contains(.visible) || (window.isVisible && !hasDrawn)
         var frame = AtFrame()
-        if at_session_frame(session, &frame) {
+        if let session, at_session_frame(session, &frame) {
             renderer.update(from: frame)
             at_session_frame_taken(session)
             needsRedraw = true
             hasUndrawnContent = true
+        } else if let remoteView, isShown, at_remote_view_frame(remoteView, &frame) {
+            // Taken only when shown: taking acknowledges it, and a hidden tab is sent nothing more
+            // until it shows (DESIGN section 3, principle 2).
+            renderer.update(from: frame)
+            at_remote_view_frame_taken(remoteView)
+            needsRedraw = true
+            hasUndrawnContent = true
         }
-        guard let window else { return false }
-        let isShown = window.occlusionState.contains(.visible) || (window.isVisible && !hasDrawn)
         if needsRedraw, isShown, let metal = ensureMetalLayer() {
             metal.displaySyncEnabled = !isEcho
             Perf.mark("draw")
@@ -493,6 +528,16 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     }
 
     private func sendKey(_ event: NSEvent, action: UInt8, text: String?) {
+        if let remoteView {
+            let typed = Array((text ?? typedText(event.characters)).utf8)
+            typed.withUnsafeBufferPointer { bytes in
+                bytes.withMemoryRebound(to: CChar.self) {
+                    at_remote_view_key(
+                        remoteView, event.keyCode, modifiers(event.modifierFlags), action, $0.baseAddress, $0.count)
+                }
+            }
+            return
+        }
         guard let session else { return }
         if action != UInt8(AT_KEY_RELEASE) { takeGridBack() }
         let mods = modifiers(event.modifierFlags)
@@ -515,7 +560,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     }
 
     override func keyDown(with event: NSEvent) {
-        guard session != nil else { return }
+        guard session != nil || remoteView != nil else { return }
         let action = UInt8(event.isARepeat ? AT_KEY_REPEAT : AT_KEY_PRESS)
         let flags = event.modifierFlags
         if flags.contains(.command) { return }
@@ -550,7 +595,12 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     }
 
     private func sendText(_ text: String) {
-        guard let session, !text.isEmpty else { return }
+        guard !text.isEmpty else { return }
+        if let remoteView {
+            sendRemoteText(remoteView, text, paste: false)
+            return
+        }
+        guard let session else { return }
         takeGridBack()
         var utf8 = Array(text.utf8)
         utf8.withUnsafeMutableBufferPointer { bytes in
@@ -561,13 +611,25 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     }
 
     @objc func paste(_ sender: Any?) {
-        guard let session, let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
+        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
+        if let remoteView {
+            sendRemoteText(remoteView, text, paste: true)
+            return
+        }
+        guard let session else { return }
         takeGridBack()
         var utf8 = Array(text.utf8)
         utf8.withUnsafeMutableBufferPointer { bytes in
             bytes.baseAddress!.withMemoryRebound(to: CChar.self, capacity: bytes.count) {
                 at_session_paste(session, $0, bytes.count)
             }
+        }
+    }
+
+    private func sendRemoteText(_ view: OpaquePointer, _ text: String, paste: Bool) {
+        let bytes = Array(text.utf8)
+        bytes.withUnsafeBufferPointer { buffer in
+            buffer.withMemoryRebound(to: CChar.self) { at_remote_view_text(view, $0.baseAddress, $0.count, paste) }
         }
     }
 

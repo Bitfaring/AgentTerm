@@ -271,6 +271,9 @@ final class RemoteWindowController: NSWindowController, NSTableViewDataSource, N
     private let qrView = NSImageView()
     private let codeLabel = NSTextField(labelWithString: "")
     private let expiryLabel = NSTextField(labelWithString: "")
+    /// The pairing link, for a device without a camera: pasted into its Connect window.
+    private var pairingLink = ""
+    private let copyButton = NSButton(title: String(localized: "Copy Pairing Link"), target: nil, action: nil)
     private var devices: [RemoteHost.Device] = []
     private var observer: NSObjectProtocol?
     private var pairingExpiry: Date?
@@ -301,6 +304,30 @@ final class RemoteWindowController: NSWindowController, NSTableViewDataSource, N
         reload()
         window?.center()
         showWindow(nil)
+    }
+
+    /// Shows the window with a pairing code already up, as the titlebar's pair button asks.
+    func showPairing() {
+        show()
+        // Pairing needs the host on: turned on here, the code comes once it has started.
+        pairsWhenOn = true
+        if !RemoteHost.shared.isEnabled { RemoteHost.shared.isEnabled = true }
+        pairIfAsked()
+    }
+
+    private var pairsWhenOn = false
+
+    private func pairIfAsked() {
+        guard pairsWhenOn else { return }
+        switch RemoteHost.shared.state {
+        case .on:
+            pairsWhenOn = false
+            pairClicked()
+        case .failed, .off:
+            pairsWhenOn = false
+        case .starting:
+            break
+        }
     }
 
     private func build() {
@@ -339,10 +366,15 @@ final class RemoteWindowController: NSWindowController, NSTableViewDataSource, N
         let cancel = NSButton(title: String(localized: "Cancel"), target: self, action: #selector(cancelPairing))
         let scanHint = NSTextField(
             wrappingLabelWithString: String(
-                localized: "Scan with AgentTerm on the device, or type the code. It works once, for five minutes."))
+                localized:
+                    "Scan with AgentTerm on the device, paste the link there, or type the code. It works once, for five minutes."
+            ))
         scanHint.preferredMaxLayoutWidth = 230
         scanHint.widthAnchor.constraint(equalToConstant: 230).isActive = true
-        let codeColumn = NSStackView(views: [scanHint, codeLabel, expiryLabel, cancel])
+        copyButton.target = self
+        copyButton.action = #selector(copyLink)
+        let buttons = NSStackView(views: [copyButton, cancel])
+        let codeColumn = NSStackView(views: [scanHint, codeLabel, expiryLabel, buttons])
         codeColumn.orientation = .vertical
         codeColumn.alignment = .leading
         pairingView.setViews([qrView, codeColumn], in: .leading)
@@ -364,6 +396,7 @@ final class RemoteWindowController: NSWindowController, NSTableViewDataSource, N
     }
 
     private func reload() {
+        pairIfAsked()
         let remote = RemoteHost.shared
         enabledBox.state = remote.isEnabled ? .on : .off
         switch remote.state {
@@ -409,6 +442,8 @@ final class RemoteWindowController: NSWindowController, NSTableViewDataSource, N
         devicesWhenPairingStarted = devices.count
         qrView.image = RemoteHost.qrCode(pairing.link, side: 180)
         codeLabel.stringValue = pairing.code
+        pairingLink = pairing.link
+        copyButton.title = String(localized: "Copy Pairing Link")
         pairingExpiry = Date().addingTimeInterval(Self.pairingLifetime)
         pairingView.isHidden = false
         updateExpiry()
@@ -431,6 +466,12 @@ final class RemoteWindowController: NSWindowController, NSTableViewDataSource, N
 
     @objc private func cancelPairing() { endPairing() }
 
+    @objc private func copyLink() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(pairingLink, forType: .string)
+        copyButton.title = String(localized: "Copied")
+    }
+
     /// Pairing closes with its screen (DESIGN section 9).
     private func endPairing() {
         guard pairingExpiry != nil else { return }
@@ -440,6 +481,7 @@ final class RemoteWindowController: NSWindowController, NSTableViewDataSource, N
         pairingExpiry = nil
         pairingView.isHidden = true
         qrView.image = nil
+        pairingLink = ""
         reload()
     }
 

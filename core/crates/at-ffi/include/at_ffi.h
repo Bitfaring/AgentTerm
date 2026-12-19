@@ -91,7 +91,37 @@
 
 #define AT_HOST_FAILED 4
 
+#define AT_CLIENT_CONNECTING 0
+
+#define AT_CLIENT_CONNECTED 1
+
+/**
+ * Dropped; it tries again by itself.
+ */
+#define AT_CLIENT_DISCONNECTED 2
+
+/**
+ * Refused for good: `at_client_status` gives the host's reason.
+ */
+#define AT_CLIENT_FAILED 3
+
+#define AT_CLIENT_EVENT_STATUS 0
+
+#define AT_CLIENT_EVENT_TABS 1
+
+/**
+ * `session` is the tab this client asked for with `at_client_open_tab`.
+ */
+#define AT_CLIENT_EVENT_TAB_OPENED 2
+
+typedef struct AtClient AtClient;
+
 typedef struct AtHost AtHost;
+
+/**
+ * A session seen through a client, with the frame its renderer reads.
+ */
+typedef struct AtRemoteView AtRemoteView;
 
 /**
  * A session and the frame its renderer reads.
@@ -255,6 +285,28 @@ typedef struct AtDevice {
   uint64_t paired_at;
   uint64_t last_seen;
 } AtDevice;
+
+typedef struct AtClientCallbacks {
+  void *userdata;
+  void (*on_event)(void *userdata, uint32_t event, uint64_t session);
+  /**
+   * Pairing worked: the token to keep (in the keychain) for next time, UTF-8, `len` bytes.
+   */
+  void (*on_paired)(void *userdata, const uint8_t *token, size_t len);
+} AtClientCallbacks;
+
+/**
+ * A tab of the host, as `at_client_tab` gives it.
+ */
+typedef struct AtRemoteTab {
+  uint64_t session;
+  /**
+   * Give back with `at_string_free`.
+   */
+  struct AtString title;
+  uint16_t cols;
+  uint16_t rows;
+} AtRemoteTab;
 
 #ifdef __cplusplus
 extern "C" {
@@ -432,6 +484,100 @@ bool at_host_device(struct AtHost *host, size_t index, struct AtDevice *out);
  * Forgets a device and closes its connections.
  */
 bool at_host_remove_device(struct AtHost *host, const char *id);
+
+/**
+ * Connects to `address` (a Tailscale name or address, with or without a port), signing in with
+ * `token`, or pairing with `code` when `token` is null. Never null unless an argument is.
+ */
+struct AtClient *at_client_connect(const char *address,
+                                   const char *token,
+                                   const char *code,
+                                   const char *device_name,
+                                   struct AtClientCallbacks callbacks);
+
+/**
+ * Disconnects. Views made from the client stay valid and show their last screen.
+ */
+void at_client_free(struct AtClient *client);
+
+/**
+ * One of `AT_CLIENT_*`; for `AT_CLIENT_FAILED`, `reason` (if not null) gets the host's words.
+ */
+int32_t at_client_status(struct AtClient *client, struct AtString *reason);
+
+struct AtString at_client_host_name(struct AtClient *client);
+
+struct AtString at_client_host_id(struct AtClient *client);
+
+size_t at_client_tab_count(struct AtClient *client);
+
+/**
+ * The host's tab at `index`; false past the end.
+ */
+bool at_client_tab(struct AtClient *client, size_t index, struct AtRemoteTab *out);
+
+void at_client_open_tab(struct AtClient *client, uint16_t cols, uint16_t rows);
+
+void at_client_close_tab(struct AtClient *client, uint64_t session);
+
+/**
+ * Starts viewing `session` in a view of `cols` x `rows`. `on_event` gets `AT_EVENT_*`.
+ */
+struct AtRemoteView *at_remote_view_new(struct AtClient *client,
+                                        uint64_t session,
+                                        uint16_t cols,
+                                        uint16_t rows,
+                                        AtEventFn on_event,
+                                        void *userdata);
+
+void at_remote_view_free(struct AtRemoteView *view);
+
+/**
+ * The theme's colours, as `at_session_set_colors`.
+ */
+void at_remote_view_set_colors(struct AtRemoteView *view,
+                               uint32_t foreground,
+                               uint32_t background,
+                               uint32_t cursor);
+
+/**
+ * As `at_session_frame`.
+ */
+bool at_remote_view_frame(struct AtRemoteView *view, struct AtFrame *out);
+
+void at_remote_view_frame_taken(struct AtRemoteView *view);
+
+/**
+ * As `at_session_key`; the host encodes it.
+ */
+void at_remote_view_key(struct AtRemoteView *view,
+                        uint16_t native_key,
+                        uint16_t mods,
+                        uint8_t action,
+                        const char *text,
+                        size_t text_len);
+
+void at_remote_view_text(struct AtRemoteView *view, const char *text, size_t len, bool paste);
+
+void at_remote_view_resize(struct AtRemoteView *view, uint16_t cols, uint16_t rows);
+
+/**
+ * As `at_session_title`.
+ */
+size_t at_remote_view_title(struct AtRemoteView *view, uint8_t *buf, size_t cap);
+
+/**
+ * The program's exit code once the session ended, -1 while it runs (and when the host did not
+ * say).
+ */
+int32_t at_remote_view_exit_code(struct AtRemoteView *view);
+
+bool at_remote_view_has_ended(struct AtRemoteView *view);
+
+/**
+ * Whether this view's typing sets the session's grid now.
+ */
+bool at_remote_view_is_driving(struct AtRemoteView *view);
 
 #ifdef __cplusplus
 }  // extern "C"
