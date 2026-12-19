@@ -45,6 +45,7 @@ fn main() {
         .default_enum_style(bindgen::EnumVariation::ModuleConsts)
         .prepend_enum_name(false)
         .layout_tests(true)
+        .derive_default(true)
         .generate()
         .expect("bindgen failed on vt.h");
     let out = PathBuf::from(env::var("OUT_DIR").expect("set by cargo")).join("bindings.rs");

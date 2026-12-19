@@ -85,173 +85,10 @@ pub fn create(name: &str, options: EmulatorOptions) -> Option<Box<dyn Emulator>>
 }
 
 #[cfg(feature = "ghostty")]
-pub mod ghostty {
-    //! libghostty-vt 1.1.0 through our own bindings (`at-ghostty-sys`).
+pub mod ghostty;
 
-    use super::{Compression, Emulator, EmulatorOptions, GridSize, MemoryUsage};
-    use at_ghostty_sys as ffi;
-    use std::ffi::c_void;
-
-    pub const NAME: &str = "ghostty";
-
-    /// One libghostty-vt terminal. Not thread-safe: the library says so for every call, so a
-    /// session keeps it on one thread at a time behind its lock.
-    pub struct Ghostty {
-        raw: ffi::GhosttyTerminal,
-    }
-
-    fn check(result: ffi::GhosttyResult::Type, what: &str) {
-        assert_eq!(
-            result,
-            ffi::GhosttyResult::GHOSTTY_SUCCESS,
-            "libghostty-vt: {what} failed ({result})"
-        );
-    }
-
-    impl Ghostty {
-        pub fn new(options: EmulatorOptions) -> Self {
-            let mut raw: ffi::GhosttyTerminal = std::ptr::null_mut();
-            // SAFETY: a null allocator selects the library's default; `raw` receives a new handle.
-            let result = unsafe {
-                ffi::ghostty_terminal_new(
-                    std::ptr::null(),
-                    &mut raw,
-                    options.size.cols,
-                    options.size.rows,
-                )
-            };
-            check(result, "terminal_new");
-            let terminal = Self { raw };
-            terminal.set_size_option(
-                ffi::GhosttyTerminalOption::GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES,
-                options.scrollback_lines,
-            );
-            // No byte limit: M0 limits by lines so the two emulators keep the same history.
-            terminal.set_size_option(
-                ffi::GhosttyTerminalOption::GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
-                usize::MAX,
-            );
-            terminal
-        }
-
-        fn set_size_option(&self, option: ffi::GhosttyTerminalOption::Type, value: usize) {
-            // SAFETY: both scrollback options take a `size_t*` that only has to live for the call.
-            let result = unsafe {
-                ffi::ghostty_terminal_set(self.raw, option, (&raw const value).cast::<c_void>())
-            };
-            check(result, "terminal_set");
-        }
-
-        fn get<T: Default>(&self, data: ffi::GhosttyTerminalData::Type) -> T {
-            let mut value = T::default();
-            // SAFETY: the caller picks `T` to match the output type the header gives for `data`.
-            let result = unsafe {
-                ffi::ghostty_terminal_get(self.raw, data, (&raw mut value).cast::<c_void>())
-            };
-            check(result, "terminal_get");
-            value
-        }
-    }
-
-    impl Drop for Ghostty {
-        fn drop(&mut self) {
-            // SAFETY: `raw` came from ghostty_terminal_new and is freed once.
-            unsafe { ffi::ghostty_terminal_free(self.raw) };
-        }
-    }
-
-    impl Emulator for Ghostty {
-        fn name(&self) -> &'static str {
-            NAME
-        }
-
-        fn feed(&mut self, bytes: &[u8]) {
-            // SAFETY: the library reads `len` bytes and keeps no pointer to them.
-            unsafe { ffi::ghostty_terminal_vt_write(self.raw, bytes.as_ptr(), bytes.len()) };
-        }
-
-        fn resize(&mut self, size: GridSize) {
-            let result =
-                unsafe { ffi::ghostty_terminal_resize(self.raw, size.cols, size.rows, 0, 0) };
-            check(result, "terminal_resize");
-        }
-
-        fn size(&self) -> GridSize {
-            GridSize {
-                cols: self.get::<u16>(ffi::GhosttyTerminalData::GHOSTTY_TERMINAL_DATA_COLS),
-                rows: self.get::<u16>(ffi::GhosttyTerminalData::GHOSTTY_TERMINAL_DATA_ROWS),
-            }
-        }
-
-        fn scrollback_len(&self) -> usize {
-            self.get::<usize>(ffi::GhosttyTerminalData::GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS)
-        }
-
-        fn screen_row_text(&self, row: u16) -> String {
-            let mut formatter: ffi::GhosttyFormatter = std::ptr::null_mut();
-            let result = unsafe {
-                ffi::ghostty_formatter_terminal_new(std::ptr::null(), &mut formatter, self.raw)
-            };
-            check(result, "formatter_terminal_new");
-            let mut ptr: *mut u8 = std::ptr::null_mut();
-            let mut len = 0usize;
-            let result = unsafe {
-                ffi::ghostty_formatter_format_alloc(formatter, std::ptr::null(), &mut ptr, &mut len)
-            };
-            check(result, "formatter_format_alloc");
-            // SAFETY: the library allocated `len` bytes at `ptr` with the default allocator.
-            let text = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len) })
-                .into_owned();
-            unsafe {
-                ffi::ghostty_free(std::ptr::null(), ptr, len);
-                ffi::ghostty_formatter_free(formatter);
-            }
-            // The plain formatter writes every scrollback row, then the screen, but leaves out blank
-            // rows at the very end even untrimmed: count from the top, not from the end.
-            let index = self.scrollback_len() + row as usize;
-            text.split('\n')
-                .nth(index)
-                .map(|l| l.trim_end().to_owned())
-                .unwrap_or_default()
-        }
-
-        fn compress_idle(&mut self) -> Compression {
-            let mut outcome = ffi::GhosttyTerminalCompressionResult::GHOSTTY_TERMINAL_COMPRESSION_RESULT_UNSUPPORTED;
-            let result = unsafe {
-                ffi::ghostty_terminal_compress(
-                    self.raw,
-                    ffi::GhosttyTerminalCompressionMode::GHOSTTY_TERMINAL_COMPRESSION_MODE_FULL,
-                    &mut outcome,
-                )
-            };
-            check(result, "terminal_compress");
-            match outcome {
-                ffi::GhosttyTerminalCompressionResult::GHOSTTY_TERMINAL_COMPRESSION_RESULT_COMPLETE => Compression::Complete,
-                ffi::GhosttyTerminalCompressionResult::GHOSTTY_TERMINAL_COMPRESSION_RESULT_PENDING => Compression::Pending,
-                _ => Compression::Unsupported,
-            }
-        }
-
-        fn memory_usage(&self) -> Option<MemoryUsage> {
-            // SAFETY: a sized struct: zeroed, then `size` set, as GHOSTTY_INIT_SIZED does.
-            let mut usage: ffi::GhosttyTerminalMemoryUsage = unsafe { std::mem::zeroed() };
-            usage.size = std::mem::size_of::<ffi::GhosttyTerminalMemoryUsage>();
-            let result = unsafe {
-                ffi::ghostty_terminal_get(
-                    self.raw,
-                    ffi::GhosttyTerminalData::GHOSTTY_TERMINAL_DATA_MEMORY_USAGE,
-                    (&raw mut usage).cast::<c_void>(),
-                )
-            };
-            check(result, "terminal_get memory usage");
-            Some(MemoryUsage {
-                resident_bytes: usage.primary_resident_bytes + usage.alternate_resident_bytes,
-                compressed_bytes: usage.primary_compressed_bytes + usage.alternate_compressed_bytes,
-                compression_supported: usage.compression_supported,
-            })
-        }
-    }
-}
+mod frame;
+pub use frame::*;
 
 #[cfg(test)]
 mod tests {
@@ -339,4 +176,29 @@ mod tests {
             );
         });
     }
+}
+
+mod keymap;
+
+/// Which platform's key codes a native key code is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeKeys {
+    /// `NSEvent.keyCode`.
+    MacOs,
+    /// Scan codes.
+    Windows,
+    Xkb,
+}
+
+/// The W3C key code (as libghostty-vt numbers it) for a native key code; 0 when unknown.
+pub fn key_from_native(platform: NativeKeys, code: u16) -> u32 {
+    let table = match platform {
+        NativeKeys::MacOs => keymap::MACOS,
+        NativeKeys::Windows => keymap::WINDOWS,
+        NativeKeys::Xkb => keymap::XKB,
+    };
+    table
+        .binary_search_by_key(&code, |(native, _)| *native)
+        .map(|i| table[i].1)
+        .unwrap_or(0)
 }
