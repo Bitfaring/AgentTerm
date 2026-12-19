@@ -79,9 +79,9 @@ private let shaderSource = """
     }
     """
 
-/// The Metal objects every terminal view shares.
-@MainActor
-final class MetalContext {
+/// The Metal objects every terminal view shares. Made once, on any thread: Metal's device, queue
+/// and pipeline states may be used from any thread, and nothing here changes after `init`.
+final class MetalContext: @unchecked Sendable {
     static let shared = MetalContext()
 
     let device: MTLDevice
@@ -303,8 +303,14 @@ final class TerminalRenderer {
     }
 
     /// Draws everything into the layer's next drawable.
-    func draw(into layer: CAMetalLayer, focused: Bool, markedText: String) {
+    func draw(
+        into layer: CAMetalLayer, focused: Bool, markedText: String,
+        onPresented: (@Sendable (CFTimeInterval) -> Void)? = nil
+    ) {
         guard let drawable = layer.nextDrawable(), let commands = context.queue.makeCommandBuffer() else { return }
+        if let onPresented {
+            drawable.addPresentedHandler { onPresented($0.presentedTime) }
+        }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .clear

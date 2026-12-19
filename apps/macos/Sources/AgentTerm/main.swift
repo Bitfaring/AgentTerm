@@ -22,6 +22,9 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
         window.contentMinSize = terminal.contentSize(cols: 20, rows: 5)
         window.appearance = Settings.shared.nsAppearance
         window.isReleasedWhenClosed = false
+        // A covered window draws nothing, and an app started from a script is not brought to the
+        // front: measured windows float so their frames are real.
+        if Perf.isEnabled { window.level = .floating }
         super.init(window: window)
         window.delegate = self
         window.initialFirstResponder = terminal
@@ -56,12 +59,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Perf.mark("did-finish-launching")
         NSApp.mainMenu = makeMainMenu()
         settingsObserver = NotificationCenter.default.addObserver(
             forName: Settings.didChange, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.settingsChanged() } }
         openWindow(tabbedWith: nil)
+        Perf.mark("window-ordered-front")
         NSApp.activate()
+        if Perf.isEnabled {
+            Perf.shared.onCommand = { [weak self] command in self?.perform(command) }
+            Perf.shared.start()
+        }
+    }
+
+    /// A command from the measurement script (see `Perf`).
+    private func perform(_ command: String) {
+        // The newest window, not the key one: the owner may click another app while it runs.
+        let newest = controllers.last
+        switch command {
+        case "window": newWindow(nil)
+        case "tab": openWindow(tabbedWith: newest?.window)
+        case "close": newest?.window?.performClose(nil)
+        case "key":
+            if let terminal = newest?.terminal { Perf.shared.injectKey(into: terminal) }
+        case let size where size.hasPrefix("size "):
+            // `size <columns> <rows>`: the newest window's grid.
+            let numbers = size.split(separator: " ").dropFirst().compactMap { Int($0) }
+            if numbers.count == 2, let newest, let window = newest.window {
+                window.setContentSize(newest.terminal.contentSize(cols: numbers[0], rows: numbers[1]))
+            }
+        case "quit": NSApp.terminate(nil)
+        default: Perf.report("error unknown command \(command)")
+        }
+        Perf.report("ok \(command)")
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -85,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.center()
         }
         window.makeKeyAndOrderFront(nil)
+        controller.terminal.drawFirstFrame()
         return controller
     }
 
@@ -194,6 +226,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+Perf.mark("main")
+TerminalView.prestartSession()
+// Compiling the shaders takes milliseconds: done while AppKit starts, not when the window draws.
+Thread { _ = MetalContext.shared }.start()
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

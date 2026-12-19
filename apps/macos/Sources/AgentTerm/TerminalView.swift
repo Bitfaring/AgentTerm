@@ -8,6 +8,8 @@ final class SessionEvents: @unchecked Sendable {
     private var isPending = false
     private var titleChanged = false
     private var exited = false
+    /// When the first output of the pending batch was read, for the measurement hooks.
+    private var firstOutputTime: CFTimeInterval = 0
     /// Read and written on the main thread only.
     weak var view: TerminalView?
 
@@ -15,6 +17,7 @@ final class SessionEvents: @unchecked Sendable {
         lock.lock()
         let wasPending = isPending
         isPending = true
+        if !wasPending, Perf.isEnabled { firstOutputTime = CACurrentMediaTime() }
         if event == AT_EVENT_TITLE_CHANGED { titleChanged = true }
         if event == AT_EVENT_EXITED { exited = true }
         lock.unlock()
@@ -23,14 +26,27 @@ final class SessionEvents: @unchecked Sendable {
         }
     }
 
+    /// Gives the events to `view` from now on, with any that came before it existed.
+    @MainActor func attach(_ view: TerminalView) {
+        self.view = view
+        post(UInt32(AT_EVENT_CHANGED))
+    }
+
     @MainActor private func deliver() {
         lock.lock()
         isPending = false
+        // Before a view exists (a prestarted session) a title or an exit waits for it.
+        if view == nil {
+            lock.unlock()
+            return
+        }
         let title = titleChanged
         let exit = exited
+        let outputTime = firstOutputTime
         titleChanged = false
         exited = false
         lock.unlock()
+        if Perf.isEnabled { Perf.shared.sessionOutput(at: outputTime) }
         view?.sessionChanged(titleChanged: title, exited: exit)
     }
 }
@@ -38,6 +54,34 @@ final class SessionEvents: @unchecked Sendable {
 private let onSessionEvent: AtEventFn = { userdata, event in
     guard let userdata else { return }
     Unmanaged<SessionEvents>.fromOpaque(userdata).takeUnretainedValue().post(event)
+}
+
+/// A session started on a thread of its own, handed to the first view that asks.
+final class PrestartedSession: @unchecked Sendable {
+    let events = SessionEvents()
+    private var session: OpaquePointer?
+    private let done = DispatchSemaphore(value: 0)
+
+    init(scrollbackBytes: Int) {
+        let thread = Thread { [self] in
+            let userdata = Unmanaged.passRetained(events).toOpaque()
+            session = at_session_new(80, 24, nil, scrollbackBytes, onSessionEvent, userdata)
+            if session == nil { Unmanaged<SessionEvents>.fromOpaque(userdata).release() }
+            done.signal()
+        }
+        thread.stackSize = 256 * 1024
+        // The shell and the session's threads take this thread's priority: a lower one than the
+        // main thread's made every echo slower (key to screen, median 3 ms became 6 to 7 ms).
+        thread.qualityOfService = .userInteractive
+        thread.start()
+    }
+
+    /// Waits for the session, which by the time a window exists is long started.
+    func take() -> (session: OpaquePointer, events: SessionEvents)? {
+        done.wait()
+        guard let session else { return nil }
+        return (session, events)
+    }
 }
 
 /// Colours used when a program asks for none.
@@ -67,10 +111,18 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     var onExit: (() -> Void)?
 
     private var session: OpaquePointer?
-    private let events = SessionEvents()
+    private let events: SessionEvents
     private var renderer: TerminalRenderer
     private var displayLinkHandle: CADisplayLink?
     private var needsRedraw = true
+    /// When the last frame was committed, to draw output at once unless frames are already coming
+    /// at the display's rate.
+    private var lastDrawTime: CFTimeInterval = 0
+    /// The session's content changed since the last frame drawn (the window may have been hidden).
+    private var hasUndrawnContent = false
+    /// Whether a frame was ever drawn: the first is drawn as soon as the window is ordered in,
+    /// before the window server reports it visible (about 25 ms later), so it shows with content.
+    private var hasDrawn = false
     private var font = Settings.shared.font
     private var settingsObserver: NSObjectProtocol?
     private var grid = (cols: 0, rows: 0)
@@ -93,18 +145,39 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     private var metalLayer: CAMetalLayer?
     private var occlusionObserver: NSObjectProtocol?
 
+    /// The first window's session, started before AppKit is (see `prestartSession`).
+    private static var prestarted: PrestartedSession?
+
+    /// Starts the first window's shell at once, on another thread, so starting it and the shell's
+    /// own startup run while AppKit starts (tens of milliseconds each) instead of after it: the
+    /// prompt is ready when the window first draws.
+    static func prestartSession() {
+        prestarted = PrestartedSession(scrollbackBytes: Settings.shared.scrollbackMegabytes * 1_000_000)
+    }
+
     init(cwd: String?) {
+        Perf.mark("renderer-start")
         renderer = TerminalRenderer(font: font, scale: NSScreen.main?.backingScaleFactor ?? 2)
+        Perf.mark("renderer-done")
+        if cwd == nil, let prestarted = TerminalView.prestarted?.take() {
+            TerminalView.prestarted = nil
+            events = prestarted.events
+            session = prestarted.session
+        } else {
+            events = SessionEvents()
+        }
         super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         wantsLayer = true
         layerContentsRedrawPolicy = .never
-        events.view = self
-        let userdata = Unmanaged.passRetained(events).toOpaque()
-        let scrollback = Settings.shared.scrollbackMegabytes * 1_000_000
-        session = cwd.withOptionalCString { at_session_new(80, 24, $0, scrollback, onSessionEvent, userdata) }
         if session == nil {
-            Unmanaged<SessionEvents>.fromOpaque(userdata).release()
+            let userdata = Unmanaged.passRetained(events).toOpaque()
+            let scrollback = Settings.shared.scrollbackMegabytes * 1_000_000
+            session = cwd.withOptionalCString { at_session_new(80, 24, $0, scrollback, onSessionEvent, userdata) }
+            if session == nil {
+                Unmanaged<SessionEvents>.fromOpaque(userdata).release()
+            }
         }
+        events.attach(self)
         applyColors()
         settingsObserver = NotificationCenter.default.addObserver(
             forName: Settings.didChange, object: nil, queue: .main
@@ -143,6 +216,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         metal.framebufferOnly = true
         // Two drawables instead of three: a terminal rarely draws two frames in a row.
         metal.maximumDrawableCount = 2
+        metal.displaySyncEnabled = false
         metal.delegate = self
         metal.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
         metal.anchorPoint = .zero
@@ -178,6 +252,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
 
     @objc private func occlusionChanged() {
         guard let window else { return }
+        if window.occlusionState.contains(.visible) { Perf.shared.windowBecameVisible() }
         if window.occlusionState.contains(.visible) {
             _ = ensureMetalLayer()
             requestFrame()
@@ -204,6 +279,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        Perf.mark("in-window")
         guard let window else { return }
         if occlusionObserver == nil {
             occlusionObserver = NotificationCenter.default.addObserver(
@@ -297,6 +373,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
 
     func sessionChanged(titleChanged: Bool, exited: Bool) {
         guard let session else { return }
+        Perf.mark("session-output")
         if titleChanged {
             var buffer = [UInt8](repeating: 0, count: 256)
             let length = at_session_title(session, &buffer, buffer.count)
@@ -307,28 +384,54 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
             onExit?()
             return
         }
-        displayLinkHandle?.isPaused = false
+        // Waiting for the display link costs a refresh before the frame is even drawn, and the
+        // frame is shown a refresh after that: an echo drawn now is on screen a refresh sooner.
+        // Output that keeps coming is left to the display link, so no more frames are drawn than
+        // the screen shows.
+        let refresh = 1.0 / Double(max(window?.screen?.maximumFramesPerSecond ?? 60, 1))
+        if displayLinkHandle?.isPaused == true, CACurrentMediaTime() - lastDrawTime >= refresh {
+            drawFrame()
+        } else {
+            displayLinkHandle?.isPaused = false
+        }
+    }
+
+    /// Draws at once after the window is ordered in, so its first appearance has content.
+    func drawFirstFrame() {
+        if !hasDrawn { drawFrame() }
     }
 
     @objc private func displayTick(_ link: CADisplayLink) {
-        guard let session else {
-            link.isPaused = true
-            return
-        }
+        if !drawFrame() { link.isPaused = true }
+    }
+
+    /// Takes the session's new frame, if any, and draws when something changed. Returns whether
+    /// a frame was drawn, so the display link stops once there is nothing left to draw.
+    @discardableResult
+    private func drawFrame() -> Bool {
+        guard let session else { return false }
         var frame = AtFrame()
         if at_session_frame(session, &frame) {
             renderer.update(from: frame)
             at_session_frame_taken(session)
             needsRedraw = true
+            hasUndrawnContent = true
         }
-        if needsRedraw, window?.occlusionState.contains(.visible) == true, let metal = ensureMetalLayer() {
+        guard let window else { return false }
+        let isShown = window.occlusionState.contains(.visible) || (window.isVisible && !hasDrawn)
+        if needsRedraw, isShown, let metal = ensureMetalLayer() {
+            Perf.mark("draw")
             needsRedraw = false
             renderer.draw(
-                into: metal, focused: window?.isKeyWindow == true && window?.firstResponder === self,
-                markedText: markedText)
-        } else {
-            link.isPaused = true
+                into: metal, focused: window.isKeyWindow && window.firstResponder === self,
+                markedText: markedText,
+                onPresented: hasUndrawnContent && Perf.isEnabled ? Perf.shared.framePresentedHandler() : nil)
+            hasUndrawnContent = false
+            hasDrawn = true
+            lastDrawTime = CACurrentMediaTime()
+            return true
         }
+        return false
     }
 
     override func becomeFirstResponder() -> Bool {
