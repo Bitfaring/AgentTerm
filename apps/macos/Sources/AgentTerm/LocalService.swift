@@ -76,10 +76,9 @@ final class LocalService {
     /// settings is only asked to run; one whose settings changed (the app moved, was renamed) is
     /// loaded again.
     private static func installAgent(program: URL) throws {
-        let agents = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
-        try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
-        let plist = agents.appendingPathComponent(label + ".plist")
+        let plist = agentURL
+        try FileManager.default.createDirectory(
+            at: plist.deletingLastPathComponent(), withIntermediateDirectories: true)
         let settings: [String: Any] = [
             "Label": label,
             "ProgramArguments": arguments(program: program),
@@ -103,6 +102,90 @@ final class LocalService {
         try data.write(to: plist, options: .atomic)
         let status = launchctl(["bootstrap", domain, plist.path])
         if status != 0 { NSLog("AgentTerm: launchctl bootstrap of \(label) said \(status)") }
+    }
+
+    // MARK: - What the Background Service window shows
+
+    /// What launchd says of the service.
+    struct State {
+        /// Has a LaunchAgent (a bundled app): launchd starts it at login and again after a crash.
+        var startsAtLogin = false
+        var processID: pid_t?
+        var startedAt: Date?
+        var agentPath = ""
+        var logPath = ""
+    }
+
+    var state: State {
+        var state = State(logPath: Self.folder.appendingPathComponent("agenttermd.log").path)
+        guard Bundle.main.bundleIdentifier != nil else { return state }
+        let plist = Self.agentURL
+        state.agentPath = plist.path
+        let settings = (try? Data(contentsOf: plist)).flatMap {
+            try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any]
+        }
+        let printed = Self.launchctlOutput(["print", "gui/\(getuid())/\(Self.label)"])
+        state.startsAtLogin = settings?["RunAtLoad"] as? Bool == true && printed != nil
+        if let printed,
+            let line = printed.split(separator: "\n").first(where: {
+                $0.trimmingCharacters(in: .whitespaces).hasPrefix("pid = ")
+            }),
+            let pid = pid_t(line.split(separator: "=").last?.trimmingCharacters(in: .whitespaces) ?? "")
+        {
+            state.processID = pid
+            state.startedAt = Self.startDate(of: pid)
+        }
+        return state
+    }
+
+    /// Whether this build's service is run by launchd, so it can be restarted from here. A build
+    /// without a bundle starts its own (`spawn`).
+    var canRestart: Bool { Bundle.main.bundleIdentifier != nil && Self.program() != nil }
+
+    /// Stops the service, which ends every tab, and has launchd start it again; the app's
+    /// connection finds it again by itself. Loads the agent first if it is not loaded.
+    func restart() {
+        guard let program = Self.program(), Bundle.main.bundleIdentifier != nil else { return }
+        if Self.launchctl(["kickstart", "-k", "gui/\(getuid())/\(Self.label)"]) != 0 {
+            do {
+                try Self.installAgent(program: program)
+            } catch {
+                NSLog("AgentTerm: the service could not be started again: \(error)")
+            }
+        }
+    }
+
+    private static var agentURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/\(label).plist")
+    }
+
+    private static func startDate(of pid: pid_t) -> Date? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&name, u_int(name.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        let start = info.kp_proc.p_un.__p_starttime
+        return Date(timeIntervalSince1970: TimeInterval(start.tv_sec) + TimeInterval(start.tv_usec) / 1_000_000)
+    }
+
+    /// What launchctl printed, or nil when it failed (the agent is not loaded).
+    private static func launchctlOutput(_ arguments: [String]) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            NSLog("AgentTerm: launchctl did not run: \(error)")
+            return nil
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
     }
 
     @discardableResult

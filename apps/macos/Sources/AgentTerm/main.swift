@@ -392,6 +392,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SettingsWindowController.shared.show()
     }
 
+    @objc func showService(_ sender: Any?) {
+        ServiceWindowController.shared.show()
+    }
+
     @objc func showRemote(_ sender: Any?) {
         RemoteWindowController.shared.showPairing()
     }
@@ -439,6 +443,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .separator(),
                 item("Pair Device…", #selector(showRemote(_:)), ""),
                 item("Pair with Another Computer…", #selector(showPairing(_:)), ""),
+                item("Background Service…", #selector(showService(_:)), ""),
                 .separator(),
                 item("Hide \(appName)", #selector(NSApplication.hide(_:)), "h"),
                 item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),

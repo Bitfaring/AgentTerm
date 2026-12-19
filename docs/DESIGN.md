@@ -381,7 +381,9 @@ themselves. There is no Remote menu.
 
 Quitting with tabs open asks first (owner, 2026-12-19): the tabs keep running in the background, with their
 programs, and opening the app brings them back; the question offers Quit, End All Tabs and Quit, and Cancel, with
-"Don't ask again", which Settings turns back on.
+"Don't ask again", which Settings turns back on. The app menu's Background Service window (owner, 2026-12-19) shows
+whether the service runs (its process and since when), whether it starts at login, its tabs, connected devices
+and remote access, opens its log, and restarts it after a question, since restarting ends every tab.
 
 AppKit throughout: no SwiftUI in the app, so its runtime is never loaded (M1 measures whether that
 matters; if it does not, Settings may use it). One `NSView` on a `CAMetalLayer` per window, implementing
