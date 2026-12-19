@@ -117,13 +117,15 @@ unsafe fn str_from<'a>(text: *const c_char, len: usize) -> &'a str {
     std::str::from_utf8(bytes).unwrap_or("")
 }
 
-/// Starts the user's login shell in `cwd` (NUL-terminated, or null for the home folder).
+/// Starts the user's login shell in `cwd` (NUL-terminated, or null for the home folder), keeping
+/// up to `scrollback_bytes` of scrollback (0 for the default, 10 MB).
 /// Returns null when it cannot start; the reason is written to standard error.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_new(
     cols: u16,
     rows: u16,
     cwd: *const c_char,
+    scrollback_bytes: usize,
     on_event: AtEventFn,
     userdata: *mut c_void,
 ) -> *mut AtSession {
@@ -136,7 +138,7 @@ pub unsafe extern "C" fn at_session_new(
         cols: cols.max(1),
         rows: rows.max(1),
     };
-    let options = match Options::login_shell(size, cwd) {
+    let options = match Options::login_shell(size, cwd, scrollback_bytes) {
         Ok(options) => options,
         Err(error) => {
             eprintln!("agentterm: could not prepare the shell: {error}");

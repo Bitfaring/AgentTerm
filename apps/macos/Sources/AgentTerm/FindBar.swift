@@ -28,10 +28,14 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         count.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         count.alignment = .right
 
-        let older = NSButton(image: NSImage(systemSymbolName: "chevron.up", accessibilityDescription: String(localized: "Previous match"))!,
-                             target: self, action: #selector(stepOlder))
-        let newer = NSButton(image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: String(localized: "Next match"))!,
-                             target: self, action: #selector(stepNewer))
+        let older = NSButton(
+            image: NSImage(
+                systemSymbolName: "chevron.up", accessibilityDescription: String(localized: "Previous match"))!,
+            target: self, action: #selector(stepOlder))
+        let newer = NSButton(
+            image: NSImage(
+                systemSymbolName: "chevron.down", accessibilityDescription: String(localized: "Next match"))!,
+            target: self, action: #selector(stepNewer))
         let done = NSButton(title: String(localized: "Done"), target: self, action: #selector(close))
         for button in [older, newer, done] {
             button.bezelStyle = .accessoryBarAction

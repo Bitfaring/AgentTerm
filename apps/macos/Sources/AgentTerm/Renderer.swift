@@ -20,64 +20,64 @@ struct GlyphInstance {
 }
 
 private let shaderSource = """
-#include <metal_stdlib>
-using namespace metal;
+    #include <metal_stdlib>
+    using namespace metal;
 
-struct Uniforms { float2 viewport; };
-struct RectInstance { float2 origin; float2 size; uchar4 color; };
-struct GlyphInstance { float2 origin; float2 size; float2 uv; uchar4 color; uint is_color; };
-struct VertexOut {
-    float4 position [[position]];
-    float2 uv;
-    float4 color;
-    uint is_color [[flat]];
-};
+    struct Uniforms { float2 viewport; };
+    struct RectInstance { float2 origin; float2 size; uchar4 color; };
+    struct GlyphInstance { float2 origin; float2 size; float2 uv; uchar4 color; uint is_color; };
+    struct VertexOut {
+        float4 position [[position]];
+        float2 uv;
+        float4 color;
+        uint is_color [[flat]];
+    };
 
-constant float2 corners[4] = { float2(0, 0), float2(1, 0), float2(0, 1), float2(1, 1) };
+    constant float2 corners[4] = { float2(0, 0), float2(1, 0), float2(0, 1), float2(1, 1) };
 
-static float4 to_clip(float2 pixel, float2 viewport) {
-    return float4(pixel.x / viewport.x * 2.0 - 1.0, 1.0 - pixel.y / viewport.y * 2.0, 0.0, 1.0);
-}
-
-vertex VertexOut rect_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
-                             constant Uniforms &u [[buffer(0)]],
-                             const device RectInstance *rects [[buffer(1)]]) {
-    RectInstance r = rects[iid];
-    VertexOut out;
-    out.position = to_clip(r.origin + corners[vid] * r.size, u.viewport);
-    out.color = float4(r.color) / 255.0;
-    out.uv = float2(0);
-    out.is_color = 0;
-    return out;
-}
-
-fragment float4 rect_fragment(VertexOut in [[stage_in]]) {
-    return float4(in.color.rgb * in.color.a, in.color.a);
-}
-
-vertex VertexOut glyph_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
-                              constant Uniforms &u [[buffer(0)]],
-                              const device GlyphInstance *glyphs [[buffer(1)]]) {
-    GlyphInstance g = glyphs[iid];
-    VertexOut out;
-    out.position = to_clip(g.origin + corners[vid] * g.size, u.viewport);
-    out.uv = g.uv + corners[vid] * g.size;
-    out.color = float4(g.color) / 255.0;
-    out.is_color = g.is_color;
-    return out;
-}
-
-fragment float4 glyph_fragment(VertexOut in [[stage_in]],
-                               texture2d<float> mask [[texture(0)]],
-                               texture2d<float> color [[texture(1)]]) {
-    constexpr sampler pixels(coord::pixel, filter::nearest);
-    if (in.is_color != 0) {
-        return color.sample(pixels, in.uv);
+    static float4 to_clip(float2 pixel, float2 viewport) {
+        return float4(pixel.x / viewport.x * 2.0 - 1.0, 1.0 - pixel.y / viewport.y * 2.0, 0.0, 1.0);
     }
-    float coverage = mask.sample(pixels, in.uv).r;
-    return float4(in.color.rgb * coverage, coverage);
-}
-"""
+
+    vertex VertexOut rect_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                                 constant Uniforms &u [[buffer(0)]],
+                                 const device RectInstance *rects [[buffer(1)]]) {
+        RectInstance r = rects[iid];
+        VertexOut out;
+        out.position = to_clip(r.origin + corners[vid] * r.size, u.viewport);
+        out.color = float4(r.color) / 255.0;
+        out.uv = float2(0);
+        out.is_color = 0;
+        return out;
+    }
+
+    fragment float4 rect_fragment(VertexOut in [[stage_in]]) {
+        return float4(in.color.rgb * in.color.a, in.color.a);
+    }
+
+    vertex VertexOut glyph_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                                  constant Uniforms &u [[buffer(0)]],
+                                  const device GlyphInstance *glyphs [[buffer(1)]]) {
+        GlyphInstance g = glyphs[iid];
+        VertexOut out;
+        out.position = to_clip(g.origin + corners[vid] * g.size, u.viewport);
+        out.uv = g.uv + corners[vid] * g.size;
+        out.color = float4(g.color) / 255.0;
+        out.is_color = g.is_color;
+        return out;
+    }
+
+    fragment float4 glyph_fragment(VertexOut in [[stage_in]],
+                                   texture2d<float> mask [[texture(0)]],
+                                   texture2d<float> color [[texture(1)]]) {
+        constexpr sampler pixels(coord::pixel, filter::nearest);
+        if (in.is_color != 0) {
+            return color.sample(pixels, in.uv);
+        }
+        float coverage = mask.sample(pixels, in.uv).r;
+        return float4(in.color.rgb * coverage, coverage);
+    }
+    """
 
 /// The Metal objects every terminal view shares.
 @MainActor
@@ -188,7 +188,8 @@ final class TerminalRenderer {
     func update(from frame: AtFrame) {
         let rowCount = Int(frame.rows)
         let colCount = Int(frame.cols)
-        let full = rowCount != rows.count || colCount != cols || frame.background != background
+        let full =
+            rowCount != rows.count || colCount != cols || frame.background != background
             || atlas.generation != atlasGeneration
         if full {
             rows = Array(repeating: RowInstances(), count: rowCount)
@@ -235,7 +236,8 @@ final class TerminalRenderer {
         SIMD2(Float(padding + col * metrics.width), Float(padding + row * metrics.height))
     }
 
-    private func glyph(text: String, style: UInt8, span: Int, at origin: SIMD2<Float>, color: UInt32) -> GlyphInstance? {
+    private func glyph(text: String, style: UInt8, span: Int, at origin: SIMD2<Float>, color: UInt32) -> GlyphInstance?
+    {
         let entry = atlas.entry(for: GlyphAtlas.Key(text: text, style: style, span: UInt8(span)))
         if entry.isEmpty { return nil }
         return GlyphInstance(
@@ -246,7 +248,9 @@ final class TerminalRenderer {
             isColor: entry.isColor ? 1 : 0)
     }
 
-    private func buildRow(_ y: Int, cells: UnsafeBufferPointer<AtCell>, extra: UnsafeBufferPointer<UInt32>) -> RowInstances {
+    private func buildRow(_ y: Int, cells: UnsafeBufferPointer<AtCell>, extra: UnsafeBufferPointer<UInt32>)
+        -> RowInstances
+    {
         var out = RowInstances()
         let cellWidth = Float(metrics.width)
         let cellHeight = Float(metrics.height)
@@ -257,11 +261,13 @@ final class TerminalRenderer {
             if cell.bg != background {
                 // Runs of one colour become one rectangle.
                 if var last = out.backgrounds.last, last.color == rgba(cell.bg),
-                    last.origin.x + last.size.x == origin.x {
+                    last.origin.x + last.size.x == origin.x
+                {
                     last.size.x += cellWidth
                     out.backgrounds[out.backgrounds.count - 1] = last
                 } else {
-                    out.backgrounds.append(RectInstance(origin: origin, size: SIMD2(cellWidth, cellHeight), color: rgba(cell.bg)))
+                    out.backgrounds.append(
+                        RectInstance(origin: origin, size: SIMD2(cellWidth, cellHeight), color: rgba(cell.bg)))
                 }
             }
             if cell.flags & UInt16(AT_CELL_WIDE_TAIL) != 0 { continue }
@@ -278,15 +284,19 @@ final class TerminalRenderer {
             let width = cellWidth * Float(span)
             if cell.flags & UInt16(AT_CELL_UNDERLINE) != 0 {
                 let top = origin.y + Float(metrics.underlineOffset)
-                out.decorations.append(RectInstance(origin: SIMD2(origin.x, top), size: SIMD2(width, thickness), color: rgba(cell.fg)))
+                out.decorations.append(
+                    RectInstance(origin: SIMD2(origin.x, top), size: SIMD2(width, thickness), color: rgba(cell.fg)))
                 if cell.flags & UInt16(AT_CELL_DOUBLE_UNDERLINE) != 0 {
-                    out.decorations.append(RectInstance(
-                        origin: SIMD2(origin.x, top - 2 * thickness), size: SIMD2(width, thickness), color: rgba(cell.fg)))
+                    out.decorations.append(
+                        RectInstance(
+                            origin: SIMD2(origin.x, top - 2 * thickness), size: SIMD2(width, thickness),
+                            color: rgba(cell.fg)))
                 }
             }
             if cell.flags & UInt16(AT_CELL_STRIKETHROUGH) != 0 {
                 let top = origin.y + (cellHeight / 2).rounded()
-                out.decorations.append(RectInstance(origin: SIMD2(origin.x, top), size: SIMD2(width, thickness), color: rgba(cell.fg)))
+                out.decorations.append(
+                    RectInstance(origin: SIMD2(origin.x, top), size: SIMD2(width, thickness), color: rgba(cell.fg)))
             }
         }
         return out
@@ -312,7 +322,8 @@ final class TerminalRenderer {
             glyphs += row.glyphs
             overlays += row.decorations
         }
-        addCursor(focused: focused, markedText: markedText, backgrounds: &backgrounds, glyphs: &glyphs, overlays: &overlays)
+        addCursor(
+            focused: focused, markedText: markedText, backgrounds: &backgrounds, glyphs: &glyphs, overlays: &overlays)
 
         var uniforms = SIMD2<Float>(Float(drawable.texture.width), Float(drawable.texture.height))
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<SIMD2<Float>>.stride, index: 0)
@@ -359,16 +370,22 @@ final class TerminalRenderer {
             for character in markedText {
                 let span = displayWidth(of: character)
                 let width = cellWidth * Float(span)
-                backgrounds.append(RectInstance(origin: SIMD2(x, origin.y), size: SIMD2(width, cellHeight), color: rgba(background)))
-                if let glyph = glyph(text: String(character), style: 0, span: span, at: SIMD2(x, origin.y), color: foreground) {
+                backgrounds.append(
+                    RectInstance(origin: SIMD2(x, origin.y), size: SIMD2(width, cellHeight), color: rgba(background)))
+                if let glyph = glyph(
+                    text: String(character), style: 0, span: span, at: SIMD2(x, origin.y), color: foreground)
+                {
                     glyphs.append(glyph)
                 }
                 x += width
             }
-            overlays.append(RectInstance(
-                origin: SIMD2(origin.x, origin.y + Float(metrics.underlineOffset)),
-                size: SIMD2(x - origin.x, thickness), color: rgba(foreground)))
-            overlays.append(RectInstance(origin: SIMD2(x, origin.y), size: SIMD2(2 * thickness, cellHeight), color: rgba(cursor.color)))
+            overlays.append(
+                RectInstance(
+                    origin: SIMD2(origin.x, origin.y + Float(metrics.underlineOffset)),
+                    size: SIMD2(x - origin.x, thickness), color: rgba(foreground)))
+            overlays.append(
+                RectInstance(
+                    origin: SIMD2(x, origin.y), size: SIMD2(2 * thickness, cellHeight), color: rgba(cursor.color)))
             return
         }
 
@@ -378,9 +395,11 @@ final class TerminalRenderer {
             let line = thickness
             overlays += [
                 RectInstance(origin: origin, size: SIMD2(width, line), color: color),
-                RectInstance(origin: SIMD2(origin.x, origin.y + cellHeight - line), size: SIMD2(width, line), color: color),
+                RectInstance(
+                    origin: SIMD2(origin.x, origin.y + cellHeight - line), size: SIMD2(width, line), color: color),
                 RectInstance(origin: origin, size: SIMD2(line, cellHeight), color: color),
-                RectInstance(origin: SIMD2(origin.x + width - line, origin.y), size: SIMD2(line, cellHeight), color: color),
+                RectInstance(
+                    origin: SIMD2(origin.x + width - line, origin.y), size: SIMD2(line, cellHeight), color: color),
             ]
             return
         }
@@ -388,8 +407,10 @@ final class TerminalRenderer {
         case 1:
             overlays.append(RectInstance(origin: origin, size: SIMD2(2 * thickness, cellHeight), color: color))
         case 2:
-            overlays.append(RectInstance(
-                origin: SIMD2(origin.x, origin.y + cellHeight - 2 * thickness), size: SIMD2(width, 2 * thickness), color: color))
+            overlays.append(
+                RectInstance(
+                    origin: SIMD2(origin.x, origin.y + cellHeight - 2 * thickness), size: SIMD2(width, 2 * thickness),
+                    color: color))
         default:
             backgrounds.append(RectInstance(origin: origin, size: SIMD2(width, cellHeight), color: color))
             if cursorCell.codepoint > 0x20 {
@@ -405,6 +426,7 @@ final class TerminalRenderer {
     /// The cursor's rectangle in drawable pixels, top-left origin.
     func cursorRect() -> CGRect {
         let origin = origin(col: cursor.col, row: cursor.row)
-        return CGRect(x: CGFloat(origin.x), y: CGFloat(origin.y), width: CGFloat(metrics.width), height: CGFloat(metrics.height))
+        return CGRect(
+            x: CGFloat(origin.x), y: CGFloat(origin.y), width: CGFloat(metrics.width), height: CGFloat(metrics.height))
     }
 }

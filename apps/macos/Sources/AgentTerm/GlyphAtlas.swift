@@ -89,12 +89,17 @@ final class GlyphAtlas {
         return atlas
     }
 
+    /// Drops atlases no view uses any more (after a font or screen change), so their textures go.
+    static func forget(keeping inUse: [GlyphAtlas]) {
+        shared = shared.filter { _, atlas in inUse.contains { $0 === atlas } }
+    }
+
     private init(device: MTLDevice, font: NSFont, scale: CGFloat) {
         self.device = device
         self.scale = scale
         let size = font.pointSize * scale
         let regular = CTFontCreateWithName(font.fontName as CFString, size, nil)
-        let bold = NSFont.monospacedSystemFont(ofSize: size, weight: .bold) as CTFont
+        let bold = CTFontCreateCopyWithSymbolicTraits(regular, size, nil, .traitBold, .traitBold) ?? regular
         let italic = CTFontCreateCopyWithSymbolicTraits(regular, size, nil, .traitItalic, .traitItalic) ?? regular
         let boldItalic = CTFontCreateCopyWithSymbolicTraits(bold, size, nil, .traitItalic, .traitItalic) ?? bold
         fonts = [regular, bold, italic, boldItalic]
@@ -114,7 +119,8 @@ final class GlyphAtlas {
             width: Int(advance.width.rounded()),
             height: height,
             baseline: baseline,
-            underlineOffset: min(height - thickness, baseline + max(1, Int(-CTFontGetUnderlinePosition(regular).rounded()))),
+            underlineOffset: min(
+                height - thickness, baseline + max(1, Int(-CTFontGetUnderlinePosition(regular).rounded()))),
             lineThickness: thickness
         )
         pad = max(2, height / 3)
@@ -207,14 +213,19 @@ final class GlyphAtlas {
         guard drew else { return GlyphEntry() }
 
         // Trim to the pixels that have ink, so the atlas holds only those.
-        var minX = width, minY = height, maxX = -1, maxY = -1
+        var minX = width
+        var minY = height
+        var maxX = -1
+        var maxY = -1
         for row in 0..<height {
             let base = row * bytesPerRow
             for column in 0..<width {
                 let ink = isColor ? pixels[base + column * 4 + 3] : pixels[base + column]
                 if ink != 0 {
-                    minX = min(minX, column); maxX = max(maxX, column)
-                    minY = min(minY, row); maxY = max(maxY, row)
+                    minX = min(minX, column)
+                    maxX = max(maxX, column)
+                    minY = min(minY, row)
+                    maxY = max(maxY, row)
                 }
             }
         }

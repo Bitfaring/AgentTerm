@@ -1,6 +1,6 @@
+import Foundation
 // swift-tools-version: 6.0
 import PackageDescription
-import Foundation
 
 // The Rust core, built by scripts/build-macos.sh (cargo build --release -p at-ffi).
 let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

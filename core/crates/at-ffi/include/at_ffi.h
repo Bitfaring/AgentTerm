@@ -200,12 +200,14 @@ extern "C" {
 #endif // __cplusplus
 
 /**
- * Starts the user's login shell in `cwd` (NUL-terminated, or null for the home folder).
+ * Starts the user's login shell in `cwd` (NUL-terminated, or null for the home folder), keeping
+ * up to `scrollback_bytes` of scrollback (0 for the default, 10 MB).
  * Returns null when it cannot start; the reason is written to standard error.
  */
 struct AtSession *at_session_new(uint16_t cols,
                                  uint16_t rows,
                                  const char *cwd,
+                                 size_t scrollback_bytes,
                                  AtEventFn on_event,
                                  void *userdata);
 

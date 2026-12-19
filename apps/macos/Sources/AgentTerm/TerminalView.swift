@@ -46,6 +46,10 @@ struct TerminalColors {
     var background: UInt32
     var cursor: UInt32
 
+    @MainActor static func current(for view: NSView) -> TerminalColors {
+        matching(Settings.shared.nsAppearance ?? view.effectiveAppearance)
+    }
+
     static func matching(_ appearance: NSAppearance) -> TerminalColors {
         if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
             return TerminalColors(foreground: 0xE5E5E5, background: 0x1E1E1E, cursor: 0xA6A6A6)
@@ -57,9 +61,9 @@ struct TerminalColors {
 /// One terminal: its session, its Metal layer, keyboard and input-method handling.
 @MainActor
 final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDelegate {
-    static let defaultFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-
     var onTitleChange: ((String) -> Void)?
+    /// The cell size changed (font or screen): the window updates its resize increments.
+    var onCellSizeChange: (() -> Void)?
     var onExit: (() -> Void)?
 
     private var session: OpaquePointer?
@@ -67,7 +71,8 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     private var renderer: TerminalRenderer
     private var displayLinkHandle: CADisplayLink?
     private var needsRedraw = true
-    private var font = TerminalView.defaultFont
+    private var font = Settings.shared.font
+    private var settingsObserver: NSObjectProtocol?
     private var grid = (cols: 0, rows: 0)
     private var scrollRemainder: CGFloat = 0
     private var findBar: FindBar?
@@ -95,11 +100,15 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         layerContentsRedrawPolicy = .never
         events.view = self
         let userdata = Unmanaged.passRetained(events).toOpaque()
-        session = cwd.withOptionalCString { at_session_new(80, 24, $0, onSessionEvent, userdata) }
+        let scrollback = Settings.shared.scrollbackMegabytes * 1_000_000
+        session = cwd.withOptionalCString { at_session_new(80, 24, $0, scrollback, onSessionEvent, userdata) }
         if session == nil {
             Unmanaged<SessionEvents>.fromOpaque(userdata).release()
         }
         applyColors()
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: Settings.didChange, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.settingsChanged() } }
     }
 
     @available(*, unavailable)
@@ -111,6 +120,8 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         displayLinkHandle = nil
         if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
         occlusionObserver = nil
+        if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+        settingsObserver = nil
         dropMetalLayer()
         if let session {
             at_session_free(session)
@@ -219,9 +230,23 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         applyColors()
     }
 
+    private func settingsChanged() {
+        let newFont = Settings.shared.font
+        if newFont != font {
+            font = newFont
+            renderer.setFont(font, scale: renderer.atlas.scale)
+            onCellSizeChange?()
+            updateGrid()
+        }
+        applyColors()
+        requestFrame()
+    }
+
+    var atlas: GlyphAtlas { renderer.atlas }
+
     private func applyColors() {
         guard let session else { return }
-        let colors = TerminalColors.matching(effectiveAppearance)
+        let colors = TerminalColors.current(for: self)
         at_session_set_colors(session, colors.foreground, colors.background, colors.cursor)
     }
 
@@ -229,6 +254,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         let scale = window?.backingScaleFactor ?? 2
         if scale != renderer.atlas.scale {
             renderer.setFont(font, scale: scale)
+            onCellSizeChange?()
         }
         updateGrid()
     }
@@ -248,10 +274,12 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         let cols = max(1, (width - 2 * renderer.padding) / metrics.width)
         let rows = max(1, (height - 2 * renderer.padding) / metrics.height)
         if let session {
-            at_session_set_geometry(session, AtGeometry(
-                cell_width: UInt32(metrics.width), cell_height: UInt32(metrics.height),
-                padding_x: UInt32(renderer.padding), padding_y: UInt32(renderer.padding),
-                width: UInt32(width), height: UInt32(height)))
+            at_session_set_geometry(
+                session,
+                AtGeometry(
+                    cell_width: UInt32(metrics.width), cell_height: UInt32(metrics.height),
+                    padding_x: UInt32(renderer.padding), padding_y: UInt32(renderer.padding),
+                    width: UInt32(width), height: UInt32(height)))
         }
         if (cols, rows) != grid, let session {
             grid = (cols, rows)
@@ -295,8 +323,9 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         }
         if needsRedraw, window?.occlusionState.contains(.visible) == true, let metal = ensureMetalLayer() {
             needsRedraw = false
-            renderer.draw(into: metal, focused: window?.isKeyWindow == true && window?.firstResponder === self,
-                          markedText: markedText)
+            renderer.draw(
+                into: metal, focused: window?.isKeyWindow == true && window?.firstResponder === self,
+                markedText: markedText)
         } else {
             link.isPaused = true
         }
@@ -437,19 +466,23 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     func selectedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
 
     func markedRange() -> NSRange {
-        markedText.isEmpty ? NSRange(location: NSNotFound, length: 0) : NSRange(location: 0, length: markedText.utf16.count)
+        markedText.isEmpty
+            ? NSRange(location: NSNotFound, length: 0) : NSRange(location: 0, length: markedText.utf16.count)
     }
 
     func hasMarkedText() -> Bool { !markedText.isEmpty }
 
-    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? { nil }
+    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+        nil
+    }
 
     func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
 
     func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
         let scale = renderer.atlas.scale
         let pixels = renderer.cursorRect()
-        let rect = NSRect(x: pixels.minX / scale, y: pixels.minY / scale, width: pixels.width / scale, height: pixels.height / scale)
+        let rect = NSRect(
+            x: pixels.minX / scale, y: pixels.minY / scale, width: pixels.width / scale, height: pixels.height / scale)
         guard let window else { return rect }
         return window.convertToScreen(convert(rect, to: nil))
     }
@@ -543,7 +576,8 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         autoscrollTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let session = self.session else { return }
-                let bits = at_session_autoscroll(session, self.lastDragPoint.x, self.lastDragPoint.y, self.dragIsRectangle)
+                let bits = at_session_autoscroll(
+                    session, self.lastDragPoint.x, self.lastDragPoint.y, self.dragIsRectangle)
                 if bits & UInt32(AT_POINTER_AUTOSCROLL_UP | AT_POINTER_AUTOSCROLL_DOWN) == 0 { self.stopAutoscroll() }
             }
         }

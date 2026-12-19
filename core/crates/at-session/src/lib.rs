@@ -30,8 +30,7 @@ use std::time::Duration;
 const COMPRESS_AFTER: Duration = Duration::from_secs(3);
 /// Scrollback is limited by memory, not by lines (DESIGN section 6): 10 MB a tab by default.
 pub const DEFAULT_SCROLLBACK_BYTES: usize = 10_000_000;
-/// Until settings exist, the byte limit can be set for measurements with this variable.
-const SCROLLBACK_BYTES_VARIABLE: &str = "AGENTTERM_SCROLLBACK_BYTES";
+
 const READ_CHUNK: usize = 64 * 1024;
 /// How often the reader checks whether a program that closed its terminal has exited.
 const EXIT_POLL: Duration = Duration::from_millis(20);
@@ -56,7 +55,12 @@ pub struct Options {
 
 impl Options {
     /// The user's login shell, as a terminal starts it.
-    pub fn login_shell(size: GridSize, cwd: Option<&str>) -> io::Result<Self> {
+    /// `scrollback_bytes` of 0 means the default.
+    pub fn login_shell(
+        size: GridSize,
+        cwd: Option<&str>,
+        scrollback_bytes: usize,
+    ) -> io::Result<Self> {
         let shell = std::env::var("SHELL")
             .ok()
             .filter(|s| !s.is_empty())
@@ -73,10 +77,11 @@ impl Options {
             size,
             command,
             scrollback_lines: usize::MAX,
-            scrollback_bytes: std::env::var(SCROLLBACK_BYTES_VARIABLE)
-                .ok()
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(DEFAULT_SCROLLBACK_BYTES),
+            scrollback_bytes: if scrollback_bytes == 0 {
+                DEFAULT_SCROLLBACK_BYTES
+            } else {
+                scrollback_bytes
+            },
         })
     }
 }
