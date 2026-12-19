@@ -15,7 +15,7 @@ final class LocalService {
 
     /// A release build and a development build keep separate folders, ports and agents, so both
     /// can run at once (DESIGN section 9, principle 7).
-    private static let identifier = Bundle.main.bundleIdentifier ?? "dev.agentterm.AgentTerm2.unbundled"
+    private static let identifier = Bundle.main.bundleIdentifier ?? "com.manhpham.agentterm.unbundled"
     private static let port = Bundle.main.bundleIdentifier != nil ? 7720 : 7721
     private static var label: String { identifier + ".agenttermd" }
 

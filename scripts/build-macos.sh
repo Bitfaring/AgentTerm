@@ -30,7 +30,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key><string>AgentTerm</string>
-  <key>CFBundleIdentifier</key><string>dev.agentterm.AgentTerm2</string>
+  <key>CFBundleIdentifier</key><string>com.manhpham.agentterm</string>
   <key>CFBundleName</key><string>AgentTerm</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>

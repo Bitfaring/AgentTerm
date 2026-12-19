@@ -384,7 +384,7 @@ enum TokenStore {
     private static let buildID = Bundle.main.bundleIdentifier ?? "agentterm.unbundled"
 
     #if os(macOS)
-        private static let releaseID = "dev.agentterm.AgentTerm2"
+        private static let releaseID = "com.manhpham.agentterm"
 
         /// `~/.agentterm` for the release, a folder of its own under it for any other build.
         private static var folder: URL {

@@ -30,5 +30,5 @@ xcodebuild -project "$ios/AgentTerm.xcodeproj" -scheme AgentTerm -destination "i
   -derivedDataPath "$derived" -quiet build
 xcrun simctl boot "$device" 2>/dev/null || true
 xcrun simctl install "$device" "$derived/Build/Products/Debug-iphonesimulator/AgentTerm.app"
-xcrun simctl launch --terminate-running-process "$device" dev.agentterm.AgentTerm2
+xcrun simctl launch --terminate-running-process "$device" com.manhpham.agentterm.dev
 echo "running on $name; open Device Hub (or Simulator) in Xcode to see it"
