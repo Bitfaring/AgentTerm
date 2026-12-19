@@ -106,6 +106,13 @@ mod tests {
         assert_eq!(super::key_from_w3c("NoSuchKey"), 0);
     }
 
+    #[test]
+    fn the_a_key_is_known_on_macos() {
+        // kVK_ANSI_A is 0, which the other platforms use for "no key".
+        let a = super::key_from_native(super::NativeKeys::MacOs, 0);
+        assert_eq!(super::w3c_name(a), Some("KeyA"));
+    }
+
     use super::*;
 
     fn each_emulator(test: impl Fn(Box<dyn Emulator>)) {

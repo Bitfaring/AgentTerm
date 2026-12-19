@@ -3,6 +3,7 @@
 
 /// macOS virtual key codes (`NSEvent.keyCode`) to GhosttyKey, sorted for binary search.
 pub const MACOS: &[(u16, u32)] = &[
+    (0x0000, 20),  // KeyA
     (0x0001, 38),  // KeyS
     (0x0002, 23),  // KeyD
     (0x0003, 25),  // KeyF

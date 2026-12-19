@@ -62,7 +62,9 @@ def main() -> None:
         entries.append((int(mac, 16), int(win, 16), int(xkb, 16), key, code))
 
     def table(name: str, column: int, doc: str) -> str:
-        pairs = sorted({(e[column], e[3]) for e in entries if e[column] not in (0, NO_KEY)})
+        # 0 means "no key" for Windows and xkb, but on macOS it is a real key: kVK_ANSI_A.
+        missing = (NO_KEY,) if column == 0 else (0, NO_KEY)
+        pairs = sorted({(e[column], e[3]) for e in entries if e[column] not in missing})
         body = "\n".join(f"    ({native:#06x}, {key}), // {next(e[4] for e in entries if e[column] == native)}" for native, key in pairs)
         return f"/// {doc}, sorted for binary search.\npub const {name}: &[(u16, u32)] = &[\n{body}\n];\n"
 
