@@ -185,6 +185,10 @@ final class ComputersPopover: NSViewController, NSPopoverDelegate {
 
     /// Opens a tab here showing a session of another computer.
     var openTab: ((RemoteConnection, UInt64) -> Void)?
+    /// The windows of this Mac's own tabs, so the list leads back to them from another computer's.
+    var localWindows: (() -> [NSWindow])?
+    /// Opens a new tab of this Mac.
+    var newLocalTab: (() -> Void)?
 
     private static let width: CGFloat = 340
     private let popover = NSPopover()
@@ -253,16 +257,18 @@ final class ComputersPopover: NSViewController, NSPopoverDelegate {
 
     private func reload() {
         let computers = PairedComputers.shared.all
-        let now = computers.map { computer -> String in
-            guard let connection = PairedComputers.shared.connection(to: computer) else { return computer.id }
-            let tabs = connection.status == .connected ? connection.tabs : []
-            return
-                ([computer.id, computer.name, Self.status(of: connection)]
-                + tabs.map { "\($0.session) \($0.title) \($0.cols)x\($0.rows)" }).joined(separator: "\n")
-        }.joined(separator: "\n\n")
+        let now =
+            computers.map { computer -> String in
+                guard let connection = PairedComputers.shared.connection(to: computer) else { return computer.id }
+                let tabs = connection.status == .connected ? connection.tabs : []
+                return
+                    ([computer.id, computer.name, Self.status(of: connection)]
+                    + tabs.map { "\($0.session) \($0.title) \($0.cols)x\($0.rows)" }).joined(separator: "\n")
+            }.joined(separator: "\n\n")
+            + "\n\n" + (localWindows?() ?? []).map { "\($0.windowNumber) \($0.title)" }.joined(separator: "\n")
         guard now != shown || list.arrangedSubviews.isEmpty else { return }
         shown = now
-        var rows: [NSView] = []
+        var rows = thisMacRows()
         if computers.isEmpty {
             let empty = NSTextField(
                 wrappingLabelWithString: String(
@@ -300,6 +306,49 @@ final class ComputersPopover: NSViewController, NSPopoverDelegate {
         for row in rows { row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true }
         view.layoutSubtreeIfNeeded()
         popover.contentSize = view.fittingSize
+    }
+
+    /// This Mac first, with its open tabs: the way back from another computer's tab.
+    private func thisMacRows() -> [NSView] {
+        let windows = localWindows?() ?? []
+        let detail =
+            switch windows.count {
+            case 0: String(localized: "This Mac · no tabs open")
+            case 1: String(localized: "This Mac · 1 tab")
+            case let count: String(localized: "This Mac · \(count) tabs")
+            }
+        var rows = [
+            row(
+                symbol: "laptopcomputer", title: Host.current().localizedName ?? String(localized: "This Mac"),
+                detail: detail, buttons: [button(String(localized: "New Tab"), #selector(newLocalTabClicked), "")])
+        ]
+        for window in windows {
+            rows.append(
+                row(
+                    symbol: "terminal", title: window.title.isEmpty ? String(localized: "Shell") : window.title,
+                    detail: "",
+                    buttons: [
+                        button(String(localized: "Open"), #selector(openLocalClicked(_:)), "\(window.windowNumber)")
+                    ],
+                    isTab: true))
+        }
+        let line = NSBox()
+        line.boxType = .separator
+        rows.append(line)
+        return rows
+    }
+
+    @objc private func newLocalTabClicked() {
+        popover.close()
+        newLocalTab?()
+    }
+
+    @objc private func openLocalClicked(_ sender: NSButton) {
+        guard let number = sender.identifier.flatMap({ Int($0.rawValue) }),
+            let window = localWindows?().first(where: { $0.windowNumber == number })
+        else { return }
+        popover.close()
+        window.makeKeyAndOrderFront(nil)
     }
 
     private static func status(of connection: RemoteConnection) -> String {

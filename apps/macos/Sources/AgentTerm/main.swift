@@ -129,6 +129,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ComputersPopover.shared.openTab = { [weak self] connection, session in
             self?.openRemoteTab(connection, session)
         }
+        ComputersPopover.shared.localWindows = { [weak self] in
+            (self?.controllers ?? []).filter { $0.connection?.isLocal ?? true }.compactMap(\.window)
+        }
+        ComputersPopover.shared.newLocalTab = { [weak self] in
+            guard let self else { return }
+            // Beside this Mac's tabs, not in the window of another computer's tab.
+            let local = self.controllers.first { $0.connection?.isLocal ?? true }?.window
+            local?.makeKeyAndOrderFront(nil)
+            self.newTab(nil)
+        }
         PairWindowController.shared.onPaired = { [weak self] computer in
             // A computer just paired: its first tab opens, so the pairing shows it worked.
             guard let self, let connection = PairedComputers.shared.connection(to: computer) else { return }
