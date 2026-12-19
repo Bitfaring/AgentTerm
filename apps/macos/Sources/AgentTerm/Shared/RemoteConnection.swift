@@ -78,7 +78,7 @@ final class RemoteConnection {
 
     /// Connects to a computer paired before.
     static func open(_ computer: PairedComputer) -> RemoteConnection? {
-        guard let token = Keychain.token(for: computer.id) else { return nil }
+        guard let token = TokenStore.token(for: computer.id) else { return nil }
         return RemoteConnection(address: computer.address, token: token, code: nil, computer: computer)
     }
 
@@ -250,7 +250,7 @@ final class RemoteConnection {
             guard let client else { return }
             let id = takeClientString(at_client_host_id(client))
             let saved = PairedComputer(id: id, name: hostName, address: pendingAddress)
-            Keychain.setToken(token, for: id)
+            TokenStore.setToken(token, for: id)
             PairedComputers.shared.save(saved)
             computer = saved
             self.onPaired = nil
@@ -327,7 +327,7 @@ final class PairedComputers {
 
     func forget(_ computer: PairedComputer) {
         UserDefaults.standard.set(try? JSONEncoder().encode(all.filter { $0.id != computer.id }), forKey: key)
-        Keychain.deleteToken(for: computer.id)
+        TokenStore.deleteToken(for: computer.id)
         connections.removeValue(forKey: computer.id)?.close()
     }
 
@@ -352,46 +352,114 @@ final class PairedComputers {
     }
 }
 
-/// Device tokens in the login keychain: they open a shell on another computer.
-enum Keychain {
+/// Device tokens: each opens a shell on another computer.
+///
+/// On a Mac they are in `~/.agentterm/tokens.json`, readable by the user alone (owner, 2026-12-19),
+/// as `~/.ssh` keeps keys: the keychain asks again for every new signature of a development build,
+/// and blocks the app while it asks. On iPhone and iPad they stay in the keychain, which never asks.
+enum TokenStore {
     /// Per build (bundle id), so a development build never reads the released one's tokens.
-    private static let service = (Bundle.main.bundleIdentifier ?? "agentterm.unbundled") + ".remote"
+    private static let buildID = Bundle.main.bundleIdentifier ?? "agentterm.unbundled"
 
-    static func setToken(_ token: String, for id: String) {
-        deleteToken(for: id)
-        let item: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: id,
-            kSecValueData as String: Data(token.utf8),
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        ]
-        let status = SecItemAdd(item as CFDictionary, nil)
-        if status != errSecSuccess { NSLog("AgentTerm: keeping a device token failed: \(status)") }
-    }
+    #if os(macOS)
+        private static let releaseID = "dev.agentterm.AgentTerm2"
 
-    static func token(for id: String) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: id,
-            kSecReturnData as String: true,
-        ]
-        var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else {
-            return nil
+        /// `~/.agentterm` for the release, a folder of its own under it for any other build.
+        private static var folder: URL {
+            let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agentterm")
+            return buildID == releaseID ? home : home.appendingPathComponent("builds/\(buildID)")
         }
-        return String(decoding: data, as: UTF8.self)
-    }
 
-    static func deleteToken(for id: String) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: id,
-        ]
-        SecItemDelete(query as CFDictionary)
-    }
+        private static var file: URL { folder.appendingPathComponent("tokens.json") }
+
+        private static func readAll() -> [String: String] {
+            guard let data = try? Data(contentsOf: file) else { return [:] }
+            do {
+                return try JSONDecoder().decode([String: String].self, from: data)
+            } catch {
+                NSLog("AgentTerm: \(file.path) could not be read: \(error)")
+                return [:]
+            }
+        }
+
+        private static func writeAll(_ tokens: [String: String]) {
+            let manager = FileManager.default
+            do {
+                try manager.createDirectory(
+                    at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                // Only the user can read it, from the moment it exists: written beside, then moved.
+                let partial = folder.appendingPathComponent(".tokens.json.partial")
+                try? manager.removeItem(at: partial)
+                guard
+                    manager.createFile(
+                        atPath: partial.path, contents: try JSONEncoder().encode(tokens),
+                        attributes: [.posixPermissions: 0o600])
+                else {
+                    NSLog("AgentTerm: \(partial.path) could not be written")
+                    return
+                }
+                guard rename(partial.path, file.path) == 0 else {
+                    NSLog("AgentTerm: \(file.path) could not be replaced: \(String(cString: strerror(errno)))")
+                    return
+                }
+            } catch {
+                NSLog("AgentTerm: keeping device tokens in \(file.path) failed: \(error)")
+            }
+        }
+
+        static func setToken(_ token: String, for id: String) {
+            var tokens = readAll()
+            tokens[id] = token
+            writeAll(tokens)
+        }
+
+        static func token(for id: String) -> String? { readAll()[id] }
+
+        static func deleteToken(for id: String) {
+            var tokens = readAll()
+            guard tokens.removeValue(forKey: id) != nil else { return }
+            writeAll(tokens)
+        }
+    #else
+        private static let service = buildID + ".remote"
+
+        static func setToken(_ token: String, for id: String) {
+            deleteToken(for: id)
+            let item: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: id,
+                kSecValueData as String: Data(token.utf8),
+                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            ]
+            let status = SecItemAdd(item as CFDictionary, nil)
+            if status != errSecSuccess { NSLog("AgentTerm: keeping a device token failed: \(status)") }
+        }
+
+        static func token(for id: String) -> String? {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: id,
+                kSecReturnData as String: true,
+            ]
+            var result: AnyObject?
+            guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data
+            else {
+                return nil
+            }
+            return String(decoding: data, as: UTF8.self)
+        }
+
+        static func deleteToken(for id: String) {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: id,
+            ]
+            SecItemDelete(query as CFDictionary)
+        }
+    #endif
 }
 
 /// What this device is called on the computers it pairs with.

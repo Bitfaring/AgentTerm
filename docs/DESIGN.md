@@ -275,7 +275,11 @@ Kept from v1 ([v1 DESIGN](https://github.com/Bitfaring/AgentTerm/blob/89e52e9/do
   and never on the local network.
 - A pairing code is shown as a QR code or a link, works once, for five minutes, and only while the pairing screen
   is open. It is never typed (owner, 2026-12-19): a phone scans the QR code; a computer, which has no camera
-  pointed at the other screen, pastes the link. Pairing gives the device a token of its own. The host keeps only the SHA-256 of device tokens, lists
+  pointed at the other screen, pastes the link.
+- A client keeps its device tokens where only the user can read them: on a Mac in `~/.agentterm/tokens.json`
+  (mode 0600, folder 0700; another build in `~/.agentterm/builds/<bundle id>/`), as `~/.ssh` keeps keys, since the
+  keychain asks again for every new signature of a development build (owner, 2026-12-19); on iPhone and iPad in
+  the keychain. Pairing gives the device a token of its own. The host keeps only the SHA-256 of device tokens, lists
   the devices with when each last connected, and removes one on request, closing its connections.
 - A token is required although Tailscale already encrypts: other devices of a tailnet can reach the port, and the
   port is shell access. Comparison is constant time. A connection that has not signed in within 10 seconds is
