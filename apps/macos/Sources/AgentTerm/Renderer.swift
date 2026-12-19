@@ -163,6 +163,20 @@ final class TerminalRenderer {
     private(set) var atlas: GlyphAtlas
     private var atlasGeneration = -1
     private var rows: [RowInstances] = []
+
+    /// A frame's instances, kept between frames with their capacity: building them anew for
+    /// every frame left the allocator fragmented (about 1 MiB after 10,000 lines).
+    private var frameBackgrounds: [RectInstance] = []
+    private var frameGlyphs: [GlyphInstance] = []
+    private var frameOverlays: [RectInstance] = []
+    /// Two instance buffers used in turn, replaced only when a frame outgrows them: a new buffer
+    /// for every frame left about 1 MiB with the GPU driver after 10,000 lines.
+    private var instanceBuffers: [MTLBuffer?] = [nil, nil]
+    private var nextBuffer = 0
+    /// A buffer is written again only once the GPU has finished the frame that read it.
+    private let buffersInFlight = DispatchSemaphore(value: 2)
+    /// Vertex buffer offsets on macOS must be multiples of 256 bytes.
+    private static let bufferOffsetAlignment = 256
     private var cols = 0
     private(set) var background: UInt32 = 0
     private var foreground: UInt32 = 0
@@ -320,44 +334,85 @@ final class TerminalRenderer {
             red: Double(bg.x) / 255, green: Double(bg.y) / 255, blue: Double(bg.z) / 255, alpha: 1)
         guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
 
-        var backgrounds: [RectInstance] = []
-        var glyphs: [GlyphInstance] = []
-        var overlays: [RectInstance] = []
+        frameBackgrounds.removeAll(keepingCapacity: true)
+        frameGlyphs.removeAll(keepingCapacity: true)
+        frameOverlays.removeAll(keepingCapacity: true)
         for row in rows {
-            backgrounds += row.backgrounds
-            glyphs += row.glyphs
-            overlays += row.decorations
+            frameBackgrounds += row.backgrounds
+            frameGlyphs += row.glyphs
+            frameOverlays += row.decorations
         }
         addCursor(
-            focused: focused, markedText: markedText, backgrounds: &backgrounds, glyphs: &glyphs, overlays: &overlays)
+            focused: focused, markedText: markedText, backgrounds: &frameBackgrounds, glyphs: &frameGlyphs,
+            overlays: &frameOverlays)
+
+        // One buffer holds the frame's three lists, each at an aligned offset.
+        let align = Self.bufferOffsetAlignment
+        func aligned(_ bytes: Int) -> Int { (bytes + align - 1) / align * align }
+        let glyphsOffset = aligned(frameBackgrounds.count * MemoryLayout<RectInstance>.stride)
+        let overlaysOffset = glyphsOffset + aligned(frameGlyphs.count * MemoryLayout<GlyphInstance>.stride)
+        let length = max(overlaysOffset + frameOverlays.count * MemoryLayout<RectInstance>.stride, align)
+
+        buffersInFlight.wait()
+        let semaphore = buffersInFlight
+        commands.addCompletedHandler { _ in semaphore.signal() }
+        guard let buffer = instanceBuffer(length: length) else {
+            encoder.endEncoding()
+            commands.commit()
+            return
+        }
+        copy(frameBackgrounds, into: buffer, at: 0)
+        copy(frameGlyphs, into: buffer, at: glyphsOffset)
+        copy(frameOverlays, into: buffer, at: overlaysOffset)
 
         var uniforms = SIMD2<Float>(Float(drawable.texture.width), Float(drawable.texture.height))
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<SIMD2<Float>>.stride, index: 0)
-        drawRects(backgrounds, encoder: encoder)
-        if !glyphs.isEmpty, let buffer = makeBuffer(glyphs) {
+        drawRects(count: frameBackgrounds.count, buffer: buffer, offset: 0, encoder: encoder)
+        if !frameGlyphs.isEmpty {
             encoder.setRenderPipelineState(context.glyphPipeline)
-            encoder.setVertexBuffer(buffer, offset: 0, index: 1)
+            encoder.setVertexBuffer(buffer, offset: glyphsOffset, index: 1)
             encoder.setFragmentTexture(atlas.mask, index: 0)
             encoder.setFragmentTexture(atlas.color ?? context.emptyTexture, index: 1)
-            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: glyphs.count)
+            encoder.drawPrimitives(
+                type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: frameGlyphs.count)
         }
-        drawRects(overlays, encoder: encoder)
+        drawRects(count: frameOverlays.count, buffer: buffer, offset: overlaysOffset, encoder: encoder)
         encoder.endEncoding()
         commands.present(drawable)
         commands.commit()
     }
 
-    private func makeBuffer<T>(_ items: [T]) -> MTLBuffer? {
+    /// Lets go of what only drawing needs, for a view that is hidden (a tab not shown).
+    func releaseDrawingMemory() {
+        frameBackgrounds = []
+        frameGlyphs = []
+        frameOverlays = []
+        instanceBuffers = [nil, nil]
+    }
+
+    /// The next of the two instance buffers, replaced by a larger one when `length` outgrows it.
+    private func instanceBuffer(length: Int) -> MTLBuffer? {
+        let index = nextBuffer
+        nextBuffer = (nextBuffer + 1) % instanceBuffers.count
+        if let buffer = instanceBuffers[index], buffer.length >= length { return buffer }
+        // Grown by half again, so a window being resized does not replace it every frame.
+        let buffer = context.device.makeBuffer(length: length + length / 2, options: .storageModeShared)
+        instanceBuffers[index] = buffer
+        return buffer
+    }
+
+    private func copy<T>(_ items: [T], into buffer: MTLBuffer, at offset: Int) {
         items.withUnsafeBytes { bytes in
-            context.device.makeBuffer(bytes: bytes.baseAddress!, length: bytes.count, options: .storageModeShared)
+            guard let base = bytes.baseAddress, !bytes.isEmpty else { return }
+            buffer.contents().advanced(by: offset).copyMemory(from: base, byteCount: bytes.count)
         }
     }
 
-    private func drawRects(_ rects: [RectInstance], encoder: MTLRenderCommandEncoder) {
-        guard !rects.isEmpty, let buffer = makeBuffer(rects) else { return }
+    private func drawRects(count: Int, buffer: MTLBuffer, offset: Int, encoder: MTLRenderCommandEncoder) {
+        guard count > 0 else { return }
         encoder.setRenderPipelineState(context.rectPipeline)
-        encoder.setVertexBuffer(buffer, offset: 0, index: 1)
-        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: rects.count)
+        encoder.setVertexBuffer(buffer, offset: offset, index: 1)
+        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
     }
 
     private func addCursor(

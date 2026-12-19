@@ -81,3 +81,45 @@ What the figures point at:
   it back. Where the transient allocations come from is not found yet.
 
 Not measured yet: key latency, launch time, Terminal.app's idle wake-ups (it was not running).
+
+## M1, the gate (2026-12-19)
+
+`perf/macos.py` against `perf/budgets.toml`: the release app driven through its measurement hooks
+(`AGENTTERM_PERF=1`), zsh with an empty `ZDOTDIR`, SF Mono 12 pt, the at-bench workload (the file Terminal.app
+was measured with). Memory is `phys_footprint` from `proc_pid_rusage`. Figures of the last full run; where runs
+differ, the range of several.
+
+| | Terminal.app | AgentTerm | Budget | |
+|---|---|---|---|---|
+| `cat` 100,000 lines, 120 columns | 0.61 s | 0.12–0.14 s | 0.15 s | ok |
+| One more window | +24.6 MiB | +7.5–7.9 MiB | 8 MiB | ok |
+| Memory a closed window leaves | all of it | 0.6–1.1 MiB | 2 MiB | ok |
+| Each further tab, hidden | not measured | +4.6 MiB | 0.5 MiB | over |
+| 10,000 lines, idle | +2.5 MiB | +2.4–3.1 MiB | 2.5 MiB | at the limit |
+| 100,000 lines, idle, scrollback not limited | +26.2 MiB | +21.8–22.2 MiB | 22 MiB | at the limit |
+| Wake-ups at rest | not measured | 0.4–0.8 a second | 0 | over |
+| Launch to the prompt on screen, warm | not measured | 125–135 ms (median of 9) | 150 ms | ok |
+| Key to the echo on screen, 99th percentile | not measured | 4–12 ms (median 2.2 ms) | 16.7 ms | ok |
+| The app's share of it, 99th percentile | | 0.2 ms | 4 ms | ok |
+| After 200 tabs opened and closed | | +6.8 % | 15 % | ok |
+
+What the figures showed, and what was done:
+
+- **Hidden tabs.** An empty AppKit window with five more empty system tabs, nothing of ours in it, grows by
+  2.6 MiB a tab: the system's window tabs alone are five times the budget. The rest of our 4.6 MiB is the session
+  and its view. DESIGN section 10 has the answer for this case: the tab strip drawn by us, one window per window.
+- **Wake-ups.** An empty AppKit window wakes about 0.05 times a second. Creating a Metal device and a command queue,
+  and nothing else, takes the same program to about 0.4 a second: the GPU driver's, not ours. AgentTerm is at that
+  floor. A budget of 0 cannot be met while the terminal draws with Metal.
+- **Key latency** was mostly the wait for the display: output that arrived while idle waited for the display
+  link, and its frame for the refresh after. Now an echo is drawn at once and presented without display sync
+  (median 12 ms to 2.2 ms). Frames drawn while output keeps coming still wait for the display: without sync,
+  `cat` took 0.17 s instead of 0.12 s.
+- **Launch.** AppKit alone takes about 50 ms to `applicationDidFinishLaunching` and an empty window is on screen
+  after about 95 ms. The first shell now starts on its own thread before AppKit, the shaders compile on another,
+  and the first frame is drawn as the window is ordered in: 163 ms to about 130 ms.
+- **Memory while drawing.** A new Metal buffer and new instance arrays for every frame left about 1 MiB with the
+  GPU driver and 1 MiB of fragmented malloc after 10,000 lines; two buffers are now reused. The glyph atlases start
+  at 256 x 256 and 128 x 128 and double when full (they were 1024 x 1024 and 512 x 512 from the start).
+- Of the 10,000-line figure, the emulator's own share (its pages and the compressed scrollback) is about 2.15 MiB;
+  libghostty-vt has no setting for its compression.

@@ -27,12 +27,16 @@ struct GlyphEntry {
 
 /// Rows of glyphs, filled left to right; a full shelf opens the next one below.
 private struct ShelfPacker {
-    let size: Int
+    private(set) var size: Int
     private var x = 0
     private var y = 0
     private var shelfHeight = 0
 
     init(size: Int) { self.size = size }
+
+    /// The texture doubled: what is placed stays where it is, and the room to the right and below
+    /// is free.
+    mutating func grow(to newSize: Int) { size = newSize }
 
     mutating func place(width: Int, height: Int) -> (Int, Int)? {
         guard width <= size, height <= size else { return nil }
@@ -63,8 +67,10 @@ final class GlyphAtlas {
     static let styleBold: UInt8 = 1
     static let styleItalic: UInt8 = 2
 
-    private static let maskSize = 1024
-    private static let colorSize = 512
+    /// Atlases start small and double when full, up to these: most sessions use a few hundred
+    /// glyphs, which fit in 256 x 256 (64 KiB) instead of the 1 MiB the largest takes.
+    private static let maskSizes = (first: 256, largest: 1024)
+    private static let colorSizes = (first: 128, largest: 512)
     private static var shared: [String: GlyphAtlas] = [:]
 
     let device: MTLDevice
@@ -78,8 +84,8 @@ final class GlyphAtlas {
     /// Bumped whenever cached entries become invalid; views then rebuild every row.
     private(set) var generation = 0
     private var entries: [Key: GlyphEntry] = [:]
-    private var maskPacker = ShelfPacker(size: GlyphAtlas.maskSize)
-    private var colorPacker = ShelfPacker(size: GlyphAtlas.colorSize)
+    private var maskPacker = ShelfPacker(size: GlyphAtlas.maskSizes.first)
+    private var colorPacker = ShelfPacker(size: GlyphAtlas.colorSizes.first)
 
     static func shared(device: MTLDevice, font: NSFont, scale: CGFloat) -> GlyphAtlas {
         let key = "\(font.fontName)-\(font.pointSize)-\(scale)"
@@ -124,7 +130,7 @@ final class GlyphAtlas {
             lineThickness: thickness
         )
         pad = max(2, height / 3)
-        mask = GlyphAtlas.makeTexture(device: device, format: .r8Unorm, size: GlyphAtlas.maskSize)
+        mask = GlyphAtlas.makeTexture(device: device, format: .r8Unorm, size: GlyphAtlas.maskSizes.first)
     }
 
     private static func makeTexture(device: MTLDevice, format: MTLPixelFormat, size: Int) -> MTLTexture {
@@ -138,14 +144,56 @@ final class GlyphAtlas {
         return texture
     }
 
+    /// Room for a bitmap in the mask or the colour atlas, doubling the atlas while it can.
+    private func place(width: Int, height: Int, isColor: Bool) -> (MTLTexture, (Int, Int))? {
+        if isColor, color == nil {
+            color = GlyphAtlas.makeTexture(device: device, format: .bgra8Unorm, size: GlyphAtlas.colorSizes.first)
+        }
+        while true {
+            let spot =
+                isColor
+                ? colorPacker.place(width: width, height: height) : maskPacker.place(width: width, height: height)
+            if let spot { return (isColor ? color! : mask, spot) }
+            let size = isColor ? colorPacker.size : maskPacker.size
+            let largest = isColor ? GlyphAtlas.colorSizes.largest : GlyphAtlas.maskSizes.largest
+            guard size < largest else { return nil }
+            let grown = GlyphAtlas.grow(isColor ? color! : mask, to: size * 2, device: device)
+            if isColor {
+                color = grown
+                colorPacker.grow(to: size * 2)
+            } else {
+                mask = grown
+                maskPacker.grow(to: size * 2)
+            }
+        }
+    }
+
+    /// A texture of `size` holding `texture`'s pixels at the same place, so entries stay valid:
+    /// their coordinates are in pixels.
+    private static func grow(_ texture: MTLTexture, to size: Int, device: MTLDevice) -> MTLTexture {
+        let grown = makeTexture(device: device, format: texture.pixelFormat, size: size)
+        let bytesPerPixel = texture.pixelFormat == .bgra8Unorm ? 4 : 1
+        let bytesPerRow = texture.width * bytesPerPixel
+        var pixels = [UInt8](repeating: 0, count: bytesPerRow * texture.height)
+        let region = MTLRegionMake2D(0, 0, texture.width, texture.height)
+        pixels.withUnsafeMutableBytes { buffer in
+            texture.getBytes(buffer.baseAddress!, bytesPerRow: bytesPerRow, from: region, mipmapLevel: 0)
+            grown.replace(region: region, mipmapLevel: 0, withBytes: buffer.baseAddress!, bytesPerRow: bytesPerRow)
+        }
+        return grown
+    }
+
     func entry(for key: Key) -> GlyphEntry {
         if let entry = entries[key] { return entry }
         var entry = rasterize(key)
         if entry == nil {
-            // The atlas is full: start over. Views notice the new generation and rebuild rows.
+            // The atlas is full at its largest: start over, at the first size. Views notice the new
+            // generation and rebuild rows.
             entries.removeAll(keepingCapacity: true)
-            maskPacker = ShelfPacker(size: GlyphAtlas.maskSize)
-            colorPacker = ShelfPacker(size: GlyphAtlas.colorSize)
+            maskPacker = ShelfPacker(size: GlyphAtlas.maskSizes.first)
+            colorPacker = ShelfPacker(size: GlyphAtlas.colorSizes.first)
+            mask = GlyphAtlas.makeTexture(device: device, format: .r8Unorm, size: GlyphAtlas.maskSizes.first)
+            color = nil
             generation += 1
             entry = rasterize(key)
         }
@@ -233,19 +281,7 @@ final class GlyphAtlas {
         let inkWidth = maxX - minX + 1
         let inkHeight = maxY - minY + 1
 
-        let texture: MTLTexture
-        let place: (Int, Int)?
-        if isColor {
-            if color == nil {
-                color = GlyphAtlas.makeTexture(device: device, format: .bgra8Unorm, size: GlyphAtlas.colorSize)
-            }
-            texture = color!
-            place = colorPacker.place(width: inkWidth, height: inkHeight)
-        } else {
-            texture = mask
-            place = maskPacker.place(width: inkWidth, height: inkHeight)
-        }
-        guard let (x, y) = place else { return nil }
+        guard let (texture, (x, y)) = place(width: inkWidth, height: inkHeight, isColor: isColor) else { return nil }
         pixels.withUnsafeBytes { buffer in
             let start = buffer.baseAddress!.advanced(by: minY * bytesPerRow + minX * bytesPerPixel)
             texture.replace(
