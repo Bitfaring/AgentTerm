@@ -29,7 +29,9 @@ final class RemoteConnection {
     }
 
     private(set) var computer: PairedComputer?
-    let client: OpaquePointer
+    /// Null once closed: views and menus may still hold the connection, and ask nothing of it.
+    private var client: OpaquePointer?
+    static let didClose = Notification.Name("AgentTerm.remoteConnectionDidClose")
     /// Set while pairing: called once with the computer saved, or with the reason it failed.
     var onPaired: ((Result<PairedComputer, PairingError>) -> Void)?
     private var pairedToken: String?
@@ -66,11 +68,25 @@ final class RemoteConnection {
     }
 
     func close() {
+        guard let client else { return }
         ConnectionBox.shared.connections[number] = nil
+        self.client = nil
         at_client_free(client)
+        NotificationCenter.default.post(name: RemoteConnection.didClose, object: self)
+    }
+
+    var isClosed: Bool { client == nil }
+
+    /// A view of one of the host's sessions; null once the connection is closed.
+    func makeView(
+        session: UInt64, cols: UInt16, rows: UInt16, onEvent: AtEventFn, userdata: UnsafeMutableRawPointer
+    ) -> OpaquePointer? {
+        guard let client else { return nil }
+        return at_remote_view_new(client, session, cols, rows, onEvent, userdata)
     }
 
     var status: Status {
+        guard let client else { return .disconnected }
         var reason = AtString(ptr: nil, len: 0)
         switch at_client_status(client, &reason) {
         case AT_CLIENT_CONNECTED: return .connected
@@ -80,10 +96,14 @@ final class RemoteConnection {
         }
     }
 
-    var hostName: String { takeClientString(at_client_host_name(client)) }
+    var hostName: String {
+        guard let client else { return computer?.name ?? "" }
+        return takeClientString(at_client_host_name(client))
+    }
 
     var tabs: [Tab] {
         var list: [Tab] = []
+        guard let client else { return list }
         var index = 0
         var tab = AtRemoteTab()
         while at_client_tab(client, index, &tab) {
@@ -95,13 +115,20 @@ final class RemoteConnection {
     }
 
     func openTab(cols: Int, rows: Int) {
+        guard let client else { return }
         at_client_open_tab(client, UInt16(clamping: cols), UInt16(clamping: rows))
     }
 
     /// Opens a window for a tab the host made at this Mac's request.
     var onTabOpened: ((UInt64) -> Void)?
 
+    /// Called when the host's tab list arrives or changes.
+    var onTabsListed: (() -> Void)?
+
     fileprivate func handle(event: UInt32, session: UInt64) {
+        if event == AT_CLIENT_EVENT_TABS {
+            onTabsListed?()
+        }
         if event == AT_CLIENT_EVENT_TAB_OPENED {
             onTabOpened?(session)
         }
@@ -121,6 +148,7 @@ final class RemoteConnection {
         switch status {
         case .connected:
             guard let token = pairedToken else { return }
+            guard let client else { return }
             let id = takeClientString(at_client_host_id(client))
             let saved = PairedComputer(id: id, name: hostName, address: pendingAddress)
             Keychain.setToken(token, for: id)
@@ -220,7 +248,8 @@ final class PairedComputers {
 
 /// Device tokens in the login keychain: they open a shell on another computer.
 enum Keychain {
-    private static let service = "dev.agentterm.AgentTerm2.remote"
+    /// Per build (bundle id), so a development build never reads the released one's tokens.
+    private static let service = (Bundle.main.bundleIdentifier ?? "agentterm.unbundled") + ".remote"
 
     static func setToken(_ token: String, for id: String) {
         deleteToken(for: id)
@@ -270,6 +299,7 @@ final class PairWindowController: NSWindowController, NSTextFieldDelegate {
     private let codeField = NSTextField()
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let connectButton = NSButton(title: String(localized: "Pair"), target: nil, action: nil)
+    private let pasteButton = NSButton(title: String(localized: "Paste Link and Pair"), target: nil, action: nil)
     private var pairing: RemoteConnection?
 
     private init() {
@@ -288,11 +318,13 @@ final class PairWindowController: NSWindowController, NSTextFieldDelegate {
     func show() {
         statusLabel.stringValue = String(
             localized:
-                "On the other computer, click the pairing button at the right of a window's titlebar and choose Copy Pairing Link. Paste the link here, or type its Tailscale name and the code."
+                "On the other computer, click the pairing button at the right of a window's titlebar and choose Copy Pairing Link. Then paste it here, or open the link on this Mac. Or type its Tailscale name and the code."
         )
         connectButton.isEnabled = true
+        pasteButton.isEnabled = true
         // A code works once: an old one in the field is never the right one.
         codeField.stringValue = ""
+        fitWindow()
         window?.center()
         showWindow(nil)
     }
@@ -304,6 +336,8 @@ final class PairWindowController: NSWindowController, NSTextFieldDelegate {
         connectButton.target = self
         connectButton.action = #selector(pairClicked)
         connectButton.keyEquivalent = "\r"
+        pasteButton.target = self
+        pasteButton.action = #selector(pasteClicked)
         statusLabel.textColor = .secondaryLabelColor
         let grid = NSGridView(views: [
             [NSTextField(labelWithString: String(localized: "Computer:")), addressField],
@@ -312,7 +346,8 @@ final class PairWindowController: NSWindowController, NSTextFieldDelegate {
         grid.column(at: 0).xPlacement = .trailing
         addressField.widthAnchor.constraint(equalToConstant: 300).isActive = true
         codeField.widthAnchor.constraint(equalToConstant: 100).isActive = true
-        let stack = NSStackView(views: [statusLabel, grid, connectButton])
+        let buttons = NSStackView(views: [pasteButton, connectButton])
+        let stack = NSStackView(views: [statusLabel, buttons, grid])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -321,14 +356,48 @@ final class PairWindowController: NSWindowController, NSTextFieldDelegate {
         window?.contentView = stack
     }
 
-    /// A pasted pairing link fills both fields.
+    /// The window is as tall as what it holds: a short status leaves no gap.
+    private func fitWindow() {
+        guard let window, let stack = window.contentView else { return }
+        stack.layoutSubtreeIfNeeded()
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: stack.fittingSize))
+        frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+        window.setFrame(frame, display: true)
+    }
+
+    /// A pairing link typed or pasted into the Computer field pairs at once.
     func controlTextDidChange(_ notification: Notification) {
-        guard let link = URLComponents(string: addressField.stringValue.trimmingCharacters(in: .whitespaces)),
-            link.scheme == "agentterm2", link.host == "pair"
-        else { return }
+        pair(link: addressField.stringValue)
+    }
+
+    /// Reads the clipboard only when asked to, by this button.
+    @objc private func pasteClicked() {
+        guard let text = NSPasteboard.general.string(forType: .string), pair(link: text) else {
+            statusLabel.stringValue = String(
+                localized: "The clipboard has no pairing link. On the other computer, choose Copy Pairing Link first.")
+            fitWindow()
+            return
+        }
+    }
+
+    /// Pairs with the computer an `agentterm://pair` link names: pasted, or opened from
+    /// anywhere on this Mac. Returns false when `text` is not such a link.
+    @discardableResult
+    func pair(link text: String) -> Bool {
+        guard let link = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+            link.scheme == "agentterm", link.host == "pair"
+        else { return false }
         let items = link.queryItems ?? []
-        if let address = items.first(where: { $0.name == "address" })?.value { addressField.stringValue = address }
-        if let code = items.first(where: { $0.name == "code" })?.value { codeField.stringValue = code }
+        guard let address = items.first(where: { $0.name == "address" })?.value,
+            let code = items.first(where: { $0.name == "code" })?.value
+        else { return false }
+        if window?.isVisible != true {
+            show()
+        }
+        addressField.stringValue = address
+        codeField.stringValue = code
+        pairClicked()
+        return true
     }
 
     @objc private func pairClicked() {
@@ -338,14 +407,18 @@ final class PairWindowController: NSWindowController, NSTextFieldDelegate {
         pairing?.close()
         guard let connection = RemoteConnection.pair(address: address, code: code) else {
             statusLabel.stringValue = String(localized: "That address cannot be used.")
+            fitWindow()
             return
         }
         pairing = connection
         connectButton.isEnabled = false
+        pasteButton.isEnabled = false
         statusLabel.stringValue = String(localized: "Connecting to \(address)…")
+        fitWindow()
         connection.onPaired = { [weak self] result in
             guard let self else { return }
             self.connectButton.isEnabled = true
+            self.pasteButton.isEnabled = true
             switch result {
             case .success(let computer):
                 PairedComputers.shared.adopt(connection)
@@ -356,6 +429,7 @@ final class PairWindowController: NSWindowController, NSTextFieldDelegate {
                 connection.close()
                 self.pairing = nil
                 self.statusLabel.stringValue = String(localized: "Pairing failed: \(error.reason)")
+                self.fitWindow()
             }
         }
     }

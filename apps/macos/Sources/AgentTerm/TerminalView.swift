@@ -184,7 +184,9 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         if let remote {
             remoteConnection = remote.connection
             let userdata = Unmanaged.passRetained(events).toOpaque()
-            remoteView = at_remote_view_new(remote.connection.client, remote.session, 80, 24, onSessionEvent, userdata)
+            remoteView = remote.connection.makeView(
+                session: remote.session, cols: 80, rows: 24, onEvent: onSessionEvent, userdata: userdata)
+            if remoteView == nil { Unmanaged.passUnretained(events).release() }
         } else if session == nil {
             let userdata = Unmanaged.passRetained(events).toOpaque()
             let scrollback = Settings.shared.scrollbackMegabytes * 1_000_000

@@ -173,7 +173,7 @@ final class RemoteHost {
         let text = takeString(code)
         let hostID = takeString(at_host_id(host))
         var link = URLComponents()
-        link.scheme = "agentterm2"
+        link.scheme = "agentterm"
         link.host = "pair"
         link.queryItems = [
             URLQueryItem(name: "address", value: address),

@@ -6,6 +6,11 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
     static let tabbingIdentifier = "AgentTerm.terminal"
     let terminal: TerminalView
     var onClose: ((TerminalWindowController) -> Void)?
+    private var closeObserver: NSObjectProtocol?
+
+    isolated deinit {
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+    }
 
     init(cwd: String? = nil, remote: (connection: RemoteConnection, session: UInt64)? = nil) {
         terminal = TerminalView(cwd: cwd, remote: remote)
@@ -36,6 +41,12 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
         }
         if !computer.isEmpty { window.title = "AgentTerm" + computer }
         terminal.onExit = { [weak window] in window?.close() }
+        // A forgotten computer's tabs close with it.
+        if let connection = remote?.connection {
+            closeObserver = NotificationCenter.default.addObserver(
+                forName: RemoteConnection.didClose, object: connection, queue: .main
+            ) { [weak window] _ in MainActor.assumeIsolated { window?.close() } }
+        }
         terminal.onCellSizeChange = { [weak window, weak terminal] in
             guard let window, let terminal else { return }
             window.contentResizeIncrements = terminal.cellSizeInPoints
@@ -82,7 +93,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PairWindowController.shared.onPaired = { [weak self] computer in
             // A computer just paired: its first tab opens, so the pairing shows it worked.
             guard let self, let connection = PairedComputers.shared.connection(to: computer) else { return }
-            if let first = connection.tabs.first { self.openRemoteTab(connection, first.session) }
+            if let first = connection.tabs.first {
+                self.openRemoteTab(connection, first.session)
+                return
+            }
+            // The tab list can come just after the sign-in: the first tab opens when it does.
+            connection.onTabsListed = { [weak self, weak connection] in
+                guard let self, let connection, let first = connection.tabs.first else { return }
+                connection.onTabsListed = nil
+                self.openRemoteTab(connection, first.session)
+            }
         }
         NSApp.activate()
         if Perf.isEnabled {
@@ -113,6 +133,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Perf.report("ok \(command)")
     }
 
+    /// A pairing link opened anywhere on this Mac (Messages, Notes, a browser) pairs with the
+    /// computer it names.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where url.scheme == "agentterm" {
+            PairWindowController.shared.pair(link: url.absoluteString)
+        }
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if !hasVisibleWindows { openWindow(tabbedWith: nil) }
         return true
@@ -140,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// A tab here showing a session of another computer.
     private func openRemoteTab(_ connection: RemoteConnection, _ session: UInt64) {
+        guard !connection.isClosed else { return }
         let controller = TerminalWindowController(remote: (connection, session))
         controller.onClose = { [weak self] closed in self?.controllers.removeAll { $0 === closed } }
         controllers.append(controller)

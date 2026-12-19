@@ -36,6 +36,13 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticTermination</key><false/>
   <key>NSSupportsSuddenTermination</key><false/>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>Pairing link</string>
+      <key>CFBundleURLSchemes</key><array><string>agentterm</string></array>
+    </dict>
+  </array>
 </dict>
 </plist>
 PLIST
