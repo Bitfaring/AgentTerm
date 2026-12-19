@@ -280,14 +280,24 @@ final class RemoteMenu: NSObject, NSMenuDelegate {
     }
 }
 
-/// Two buttons at the trailing end of every terminal window's titlebar, so remote work is not
-/// hidden in a menu: the computers to open a tab of, and pairing a device with this Mac.
+/// Two buttons at the trailing end of every terminal window's titlebar, as v1's header has them:
+/// which computer the tab is of, as a menu of every computer and its tabs, and pairing a device
+/// with this Mac. Labelled and filled, so they are found at a glance and easy to hit.
 @MainActor
 final class RemoteTitlebarButtons: NSTitlebarAccessoryViewController {
-    /// The titlebar sizes an accessory by its view's frame, not by constraints.
-    private static let buttonSide: CGFloat = 26
+    private static let gap: CGFloat = 6
+    private static let height: CGFloat = 20
+    /// The titlebar of a window with tabs or not: the buttons sit on its middle.
+    private static let barHeight: CGFloat = 28
+    /// The pairing blue of v1, and the orange of a tab of another computer.
+    static let blue = NSColor(red: 0.33, green: 0.52, blue: 0.96, alpha: 1)
+    static let orange = NSColor(red: 0.90, green: 0.50, blue: 0.12, alpha: 1)
 
-    init() {
+    /// Nil for a tab of this Mac.
+    private let computerName: String?
+
+    init(computerName: String?) {
+        self.computerName = computerName
         super.init(nibName: nil, bundle: nil)
         layoutAttribute = .trailing
     }
@@ -296,39 +306,104 @@ final class RemoteTitlebarButtons: NSTitlebarAccessoryViewController {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func loadView() {
-        let computers = button(
-            symbol: "desktopcomputer", label: String(localized: "Open a Tab of Another Computer"),
-            action: #selector(showComputers(_:)))
-        let pair = button(
-            symbol: "qrcode", label: String(localized: "Pair a Device with This Mac"), action: #selector(pairDevice))
-        let side = Self.buttonSide
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: side * 2 + 10, height: side))
-        computers.frame = NSRect(x: 0, y: 0, width: side, height: side)
-        pair.frame = NSRect(x: side, y: 0, width: side, height: side)
+        let isRemote = computerName != nil
+        let computers = PillButton(
+            title: computerName ?? String(localized: "This Mac"),
+            symbol: isRemote ? "network" : "desktopcomputer", trailingSymbol: "chevron.up.chevron.down",
+            color: isRemote ? Self.orange : Self.blue, target: self, action: #selector(showComputers(_:)))
+        computers.toolTip = String(localized: "Open a tab of this Mac or of another computer")
+        let pair = PillButton(
+            title: String(localized: "Pair Device"), symbol: "qrcode", trailingSymbol: nil, color: Self.blue,
+            target: self, action: #selector(pairDevice))
+        pair.toolTip = String(localized: "Pair an iPhone or another computer to use this Mac's tabs from it")
+        // The titlebar sizes an accessory by its view's frame, not by constraints.
+        let widths = [computers.fittingSize.width, pair.fittingSize.width]
+        let container = NSView(
+            frame: NSRect(x: 0, y: 0, width: widths[0] + widths[1] + Self.gap * 3, height: Self.barHeight))
+        let top = (Self.barHeight - Self.height) / 2
+        computers.frame = NSRect(x: 0, y: top, width: widths[0], height: Self.height)
+        pair.frame = NSRect(x: widths[0] + Self.gap, y: top, width: widths[1], height: Self.height)
         container.addSubview(computers)
         container.addSubview(pair)
         view = container
     }
 
-    private func button(symbol: String, label: String, action: Selector) -> NSButton {
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage()
-        let button = NSButton(image: image, target: self, action: action)
-        button.isBordered = false
-        // Typing goes to the terminal: a space never presses these.
-        button.refusesFirstResponder = true
-        button.bezelStyle = .accessoryBarAction
-        button.toolTip = label
-        button.contentTintColor = .secondaryLabelColor
-        return button
-    }
-
     @objc private func showComputers(_ sender: NSButton) {
         let menu = NSMenu()
         RemoteMenu.shared.menuNeedsUpdate(menu)
+        // This Mac first, as v1's switcher has it.
+        let thisMac = NSMenuItem(
+            title: String(localized: "New Tab on This Mac"), action: #selector(AppDelegate.newTab(_:)),
+            keyEquivalent: "")
+        thisMac.image = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil)
+        menu.insertItem(thisMac, at: 0)
+        menu.insertItem(.separator(), at: 1)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
     }
 
     @objc private func pairDevice() {
         RemoteWindowController.shared.showPairing()
+    }
+}
+
+/// A filled, rounded button with an icon and a word, as v1's header buttons are.
+@MainActor
+private final class PillButton: NSButton {
+    private let color: NSColor
+    private var isHovered = false { didSet { updateFill() } }
+
+    init(title: String, symbol: String, trailingSymbol: String?, color: NSColor, target: AnyObject, action: Selector) {
+        self.color = color
+        super.init(frame: .zero)
+        self.target = target
+        self.action = action
+        isBordered = false
+        // Typing goes to the terminal: a space never presses these.
+        refusesFirstResponder = true
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.cornerCurve = .continuous
+        let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        let label = NSMutableAttributedString()
+        let symbols = NSImage.SymbolConfiguration(pointSize: 10, weight: .bold)
+        func attach(_ name: String, configuration: NSImage.SymbolConfiguration) {
+            guard
+                let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(configuration.applying(.init(paletteColors: [.white])))
+            else { return }
+            let attachment = NSTextAttachment()
+            attachment.image = image
+            // On the text's middle rather than its baseline.
+            attachment.bounds = NSRect(
+                x: 0, y: (font.capHeight - image.size.height) / 2, width: image.size.width, height: image.size.height)
+            label.append(NSAttributedString(attachment: attachment))
+        }
+        attach(symbol, configuration: symbols)
+        label.append(
+            NSAttributedString(string: " " + title, attributes: [.font: font, .foregroundColor: NSColor.white]))
+        if let trailingSymbol {
+            label.append(NSAttributedString(string: " ", attributes: [.font: font]))
+            attach(trailingSymbol, configuration: NSImage.SymbolConfiguration(pointSize: 8, weight: .bold))
+        }
+        attributedTitle = label
+        setAccessibilityLabel(title)
+        updateFill()
+        addTrackingArea(
+            NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var fittingSize: NSSize {
+        let text = attributedTitle.size()
+        return NSSize(width: ceil(text.width) + 18, height: 20)
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    private func updateFill() {
+        layer?.backgroundColor = color.withAlphaComponent(isHovered ? 1 : 0.88).cgColor
     }
 }

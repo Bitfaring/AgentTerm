@@ -40,7 +40,11 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         window.initialFirstResponder = terminal
-        window.addTitlebarAccessoryViewController(RemoteTitlebarButtons())
+        window.addTitlebarAccessoryViewController(
+            RemoteTitlebarButtons(
+                computerName: remote.flatMap {
+                    $0.connection.isLocal ? nil : ($0.connection.computer?.name ?? $0.connection.hostName)
+                }))
         // Another computer's tab says whose it is.
         let computer =
             remote.flatMap {
