@@ -20,6 +20,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "at-client"
+version = "0.1.0"
+dependencies = [
+ "at-host",
+ "at-poll",
+ "at-proto",
+ "at-pty",
+ "at-session",
+ "at-vt",
+ "tungstenite",
+]
+
+[[package]]
 name = "at-ffi"
 version = "0.1.0"
 dependencies = [
@@ -40,12 +53,20 @@ dependencies = [
 name = "at-host"
 version = "0.1.0"
 dependencies = [
+ "at-poll",
  "at-proto",
  "at-pty",
  "at-session",
  "at-vt",
  "libc",
  "tungstenite",
+]
+
+[[package]]
+name = "at-poll"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

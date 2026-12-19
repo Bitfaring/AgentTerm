@@ -1,8 +1,13 @@
-//! Waking a thread that waits in `poll`: a non-blocking pipe. Unix only for now; the Windows host
-//! (M5) needs its own (a socket pair or an event), behind the same three calls.
+//! Waking a thread that waits in `poll`: a non-blocking pipe (DESIGN section 4: no async runtime;
+//! a thread waits on its socket and on this). Unix only for now; Windows (M5) needs its own (a
+//! socket pair or an event), behind the same calls.
 
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+
+/// `poll` events: data to read, room to write.
+pub const READABLE: i16 = libc::POLLIN;
+pub const WRITABLE: i16 = libc::POLLOUT;
 
 pub struct Waker {
     read: OwnedFd,

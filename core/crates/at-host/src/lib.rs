@@ -10,7 +10,6 @@ mod devices;
 mod frames;
 mod sha256;
 pub mod tailscale;
-mod wake;
 
 use std::collections::HashMap;
 use std::io;
@@ -28,9 +27,9 @@ use at_vt::{GridSize, KeyAction, KeyInput};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 
+use at_poll::{Waker, poll};
 pub use devices::Device;
 use devices::{DeviceStore, constant_time_eq};
-use wake::{Waker, poll};
 
 /// Not v1's 7717, so the two never answer each other (DESIGN section 9).
 pub const DEFAULT_PORT: u16 = 7720;

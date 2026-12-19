@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+at-poll = { version = "0.1.0", path = "../at-poll" }
 at-proto = { version = "0.1.0", path = "../at-proto" }
 at-session = { version = "0.1.0", path = "../at-session" }
 at-vt = { version = "0.1.0", path = "../at-vt" }

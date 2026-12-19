@@ -79,6 +79,8 @@ pub fn available() -> Vec<&'static str> {
 
 /// Creates the emulator called `name`, if it is compiled in.
 pub fn create(name: &str, options: EmulatorOptions) -> Option<Box<dyn Emulator>> {
+    // Unused when no emulator is compiled in (a remote client's build).
+    let _ = &options;
     match name {
         #[cfg(feature = "ghostty")]
         ghostty::NAME => Some(Box::new(ghostty::Ghostty::new(options))),
@@ -94,6 +96,16 @@ pub use frame::*;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn key_names_go_both_ways() {
+        let enter = super::key_from_w3c("Enter");
+        assert_ne!(enter, 0);
+        assert_eq!(super::w3c_name(enter), Some("Enter"));
+        let return_key = super::key_from_native(super::NativeKeys::MacOs, 0x24);
+        assert_eq!(super::w3c_name(return_key), Some("Enter"));
+        assert_eq!(super::key_from_w3c("NoSuchKey"), 0);
+    }
+
     use super::*;
 
     fn each_emulator(test: impl Fn(Box<dyn Emulator>)) {
@@ -200,6 +212,14 @@ pub fn key_from_w3c(name: &str) -> u32 {
         .binary_search_by_key(&name, |(code, _)| *code)
         .map(|i| keymap::W3C[i].1)
         .unwrap_or(0)
+}
+
+/// The W3C name of a key libghostty-vt numbers, for sending keys to a host; None when unknown.
+pub fn w3c_name(key: u32) -> Option<&'static str> {
+    keymap::W3C
+        .iter()
+        .find(|(_, number)| *number == key)
+        .map(|(name, _)| *name)
 }
 
 /// The W3C key code (as libghostty-vt numbers it) for a native key code; 0 when unknown.

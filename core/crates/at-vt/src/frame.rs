@@ -111,11 +111,13 @@ impl Frame {
     }
 }
 
+#[cfg(feature = "ghostty")]
 pub(crate) fn rgb(r: u8, g: u8, b: u8) -> u32 {
     (r as u32) << 16 | (g as u32) << 8 | b as u32
 }
 
 /// Halfway to the background: how faint text is drawn.
+#[cfg(feature = "ghostty")]
 pub(crate) fn faint(fg: u32, bg: u32) -> u32 {
     let mix = |shift: u32| (((fg >> shift) & 0xff) + ((bg >> shift) & 0xff)) / 2;
     mix(16) << 16 | mix(8) << 8 | mix(0)

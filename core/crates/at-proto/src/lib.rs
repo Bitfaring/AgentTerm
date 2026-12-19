@@ -199,9 +199,17 @@ pub struct Run<'a> {
     /// The core's `CELL_*` flags, without the width ones.
     pub flags: u16,
     pub wide: bool,
-    /// One character (or grapheme cluster) a cell; blank cells are spaces.
+    /// The whole text is one cell (a grapheme cluster: an emoji sequence, a letter with combining
+    /// marks). Otherwise every code point is a cell. The host decides; clients need no Unicode
+    /// tables (DESIGN section 9).
+    pub cluster: bool,
+    /// The cells' text; blank cells are spaces.
     pub text: &'a str,
 }
+
+/// Bits of a run's shape byte.
+const RUN_WIDE: u8 = 1;
+const RUN_CLUSTER: u8 = 2;
 
 /// A frame's header; its lines follow, read with `FrameLines`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -582,7 +590,7 @@ impl<'a> FrameWriter<'a> {
             w.color(run.foreground)
                 .color(run.background)
                 .varint(run.flags.into())
-                .bool(run.wide)
+                .u8(if run.wide { RUN_WIDE } else { 0 } | if run.cluster { RUN_CLUSTER } else { 0 })
                 .str(run.text);
         }
         self.count += 1;
@@ -835,7 +843,7 @@ impl<'a> Iterator for FrameLines<'a> {
                 r.color()?;
                 r.color()?;
                 r.varint()?;
-                r.bool()?;
+                r.u8()?;
                 r.str()?;
             }
             Ok((
@@ -866,11 +874,16 @@ impl<'a> Iterator for Runs<'a> {
         self.left -= 1;
         let r = &mut self.reader;
         Some((|| {
+            let foreground = r.color()?;
+            let background = r.color()?;
+            let flags = u16::try_from(r.varint()?).map_err(|_| DecodeError::TooLarge)?;
+            let shape = r.u8()?;
             Ok(Run {
-                foreground: r.color()?,
-                background: r.color()?,
-                flags: u16::try_from(r.varint()?).map_err(|_| DecodeError::TooLarge)?,
-                wide: r.bool()?,
+                foreground,
+                background,
+                flags,
+                wide: shape & RUN_WIDE != 0,
+                cluster: shape & RUN_CLUSTER != 0,
                 text: r.str()?,
             })
         })())
@@ -960,6 +973,7 @@ mod tests {
                     background: Color::Default,
                     flags: 1,
                     wide: false,
+                    cluster: false,
                     text: "lỗi: ",
                 },
                 Run {
@@ -967,6 +981,7 @@ mod tests {
                     background: Color::Default,
                     flags: 0,
                     wide: true,
+                    cluster: false,
                     text: "日本",
                 },
             ]

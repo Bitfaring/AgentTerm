@@ -17,6 +17,8 @@ struct Style {
     background: Color,
     flags: u16,
     wide: bool,
+    /// A cell of several code points: a run of its own.
+    cluster: bool,
 }
 
 /// Flags that are not style: width travels as `wide`, and the window's selection is its own.
@@ -36,6 +38,7 @@ fn style(cell: &Cell, frame: &Frame) -> Style {
         },
         flags: cell.flags & !NOT_STYLE,
         wide: cell.flags & CELL_WIDE != 0,
+        cluster: cell.extra != 0,
     }
 }
 
@@ -44,6 +47,7 @@ const BLANK: Style = Style {
     background: Color::Default,
     flags: 0,
     wide: false,
+    cluster: false,
 };
 
 fn push_cell_text(text: &mut String, cell: &Cell, frame: &Frame) {
@@ -118,7 +122,9 @@ pub fn encode(
             let start = scratch.text.len();
             push_cell_text(&mut scratch.text, cell, frame);
             match scratch.runs.last_mut() {
-                Some((_, end, last)) if *last == cell_style => *end = scratch.text.len(),
+                Some((_, end, last)) if *last == cell_style && !cell_style.cluster => {
+                    *end = scratch.text.len()
+                }
                 _ => scratch.runs.push((start, scratch.text.len(), cell_style)),
             }
         }
@@ -130,6 +136,7 @@ pub fn encode(
                 background: style.background,
                 flags: style.flags,
                 wide: style.wide,
+                cluster: style.cluster,
                 text: &text[*start..*end],
             }),
         );
