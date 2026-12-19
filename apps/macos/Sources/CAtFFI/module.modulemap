@@ -1,0 +1,4 @@
+module CAtFFI [system] {
+    header "../../../../core/crates/at-ffi/include/at_ffi.h"
+    export *
+}

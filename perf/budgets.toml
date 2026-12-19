@@ -1,0 +1,30 @@
+# The budgets of docs/DESIGN.md section 12. Each is a ceiling the release build must stay under on the
+# owner's MacBook Pro, and only ever gets tighter. A change that takes any figure over its budget is not done.
+#
+# Kept to `name = number` lines so the scripts read it without a TOML library (the Mac's Python is 3.9).
+
+[macos]
+# perf/macos.py: the release app, driven through its measurement hooks (AGENTTERM_PERF=1).
+
+# 100,000 lines of 120 columns (15.4 MiB) written to the shell's terminal. Terminal.app: 0.61 s.
+cat_100k_seconds = 0.15
+# One more window with one empty tab. Terminal.app: +24.6 MiB.
+window_mib = 8.0
+# Memory a closed window leaves behind. Terminal.app gives none back.
+window_kept_after_close_mib = 2.0
+# Each further tab in a window, hidden, empty. No GPU memory.
+hidden_tab_mib = 0.5
+# 10,000 lines of scrollback, session idle. Terminal.app: +2.5 MiB.
+idle_10k_mib = 2.5
+# 100,000 lines of scrollback, session idle, scrollback not limited. Terminal.app: +26.2 MiB.
+idle_100k_mib = 22.0
+# Wake-ups a second at rest, cursor not blinking.
+idle_wakeups_per_second = 0.0
+# Launch to the prompt's first frame on screen, warm, with a shell that reads no startup files.
+launch_ms = 150.0
+# Key to the echo's frame committed, the app's share, 99th percentile.
+key_app_share_p99_ms = 4.0
+# Key to the echo's frame on screen, 99th percentile: within one display frame at 60 Hz, shell included.
+key_present_p99_ms = 16.7
+# Footprint after 200 tabs opened and closed, against after the first 20, in percent.
+tabs_200_growth_percent = 15.0

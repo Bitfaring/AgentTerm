@@ -1,45 +1,34 @@
 #!/usr/bin/env bash
-# Builds the iPhone app and runs it in the iOS Simulator.
-#
-#   ./scripts/run-ios.sh                    # asks which simulator
-#   ./scripts/run-ios.sh "iPhone 17 Pro"    # a simulator by name, or by UDID
-#   ./scripts/run-ios.sh --list             # show the simulators and stop
-#   SIMULATOR="iPhone 17" ./scripts/run-ios.sh
-#
-# Without a name, and when not run from a terminal, it takes the booted
-# simulator, or "iPhone 17".
-#
-# Needs xcodegen (brew install xcodegen). To run on a real iPhone, open
-# iOS/AgentTerm.xcodeproj in Xcode and pick your team under Signing.
+# Builds the iPhone app and opens it on a simulator.
+#   scripts/run-ios.sh                    -> the first available iPhone simulator
+#   scripts/run-ios.sh "iPhone 18 Pro"    -> that simulator
+# The Xcode project is generated from apps/ios/project.yml (XcodeGen); open it to run the app
+# on a device, with your own team for signing.
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
-command -v xcodegen >/dev/null || { echo "run-ios.sh: xcodegen is not installed (brew install xcodegen)" >&2; exit 1; }
+root="$(cd "$(dirname "$0")/.." && pwd)"
+ios="$root/apps/ios"
+derived="$ios/build"
 
-source scripts/lib-simulator.sh
-if [ "${1:-}" = "--list" ] || [ "${1:-}" = "-l" ]; then print_simulators; exit 0; fi
-choose_simulator "${1:-}" "iPhone 17"
-DEVICE="$SIM_UDID"
-echo "Using $SIM_NAME ($SIM_UDID)."
-
-(cd iOS && xcodegen generate --quiet)
-# Boot the simulator if needed, wait until it is usable, and show its window.
-xcrun simctl bootstatus "$DEVICE" -b >/dev/null
-open "$(xcode-select -p)/Applications/Simulator.app" 2>/dev/null || true
-
-LOG="$(mktemp)"
-if ! xcodebuild -project iOS/AgentTerm.xcodeproj -scheme AgentTerm \
-    -destination "platform=iOS Simulator,id=$DEVICE" \
-    -derivedDataPath .build/ios -skipPackagePluginValidation \
-    CODE_SIGNING_ALLOWED=NO build > "$LOG" 2>&1; then
-    grep -E "error:|BUILD FAILED" "$LOG" | cut -c1-300 >&2
-    echo "run-ios.sh: build failed, full log in $LOG" >&2
-    exit 1
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  sed -n 2,6p "$0" | sed 's/^# \{0,1\}//'
+  exit 0
 fi
-rm -f "$LOG"
+for tool in xcodegen xcrun; do
+  command -v "$tool" >/dev/null || { echo "$tool is needed" >&2; exit 1; }
+done
 
-xcrun simctl install "$DEVICE" .build/ios/Build/Products/Debug-iphonesimulator/AgentTerm.app
-# A build made here is the development app, next to the one from TestFlight.
-xcrun simctl launch "$DEVICE" com.manhpham.agentterm.dev >/dev/null
-echo "AgentTerm is running on $SIM_NAME."
-echo "The simulator has no camera. With AgentTerm open on this Mac, pair it with: ./scripts/pair-ios.sh \"$SIM_NAME\""
+name="${1:-$(xcrun simctl list devices available | grep -m1 -o 'iPhone[^(]*' | sed 's/ *$//')}"
+device="$(xcrun simctl list devices available | grep -F "$name (" | grep -m1 -oE '[0-9A-F-]{36}')"
+if [[ -z "$device" ]]; then
+  echo "no simulator named \"$name\"" >&2
+  exit 1
+fi
+
+(cd "$ios" && xcodegen --quiet)
+xcodebuild -project "$ios/AgentTerm.xcodeproj" -scheme AgentTerm -destination "id=$device" \
+  -derivedDataPath "$derived" -quiet build
+xcrun simctl boot "$device" 2>/dev/null || true
+xcrun simctl install "$device" "$derived/Build/Products/Debug-iphonesimulator/AgentTerm.app"
+xcrun simctl launch --terminate-running-process "$device" com.manhpham.agentterm.dev
+echo "running on $name; open Device Hub (or Simulator) in Xcode to see it"

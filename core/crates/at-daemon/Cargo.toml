@@ -1,0 +1,21 @@
+[package]
+name = "at-daemon"
+version = "0.1.0"
+description = "agenttermd: the background service that holds a desktop's sessions and hosts them"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "agenttermd"
+path = "src/main.rs"
+
+[dependencies]
+at-host = { version = "0.1.0", path = "../at-host" }
+at-session = { version = "0.1.0", path = "../at-session" }
+at-vt = { version = "0.1.0", path = "../at-vt" }
+libc = "0.2"
+
+[dev-dependencies]
+at-client = { version = "0.1.0", path = "../at-client" }
+at-proto = { version = "0.1.0", path = "../at-proto" }

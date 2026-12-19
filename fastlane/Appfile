@@ -1,2 +1,0 @@
-app_identifier("com.manhpham.agentterm")
-team_id(ENV["APPLE_TEAM_ID"]) if ENV["APPLE_TEAM_ID"]

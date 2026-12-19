@@ -1,0 +1,18 @@
+[package]
+name = "at-client"
+version = "0.1.0"
+description = "Connects to an AgentTerm host and keeps a view of its sessions in step"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+at-poll = { version = "0.1.0", path = "../at-poll" }
+at-proto = { version = "0.1.0", path = "../at-proto" }
+at-vt = { version = "0.1.0", path = "../at-vt", default-features = false }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
+[dev-dependencies]
+at-host = { version = "0.1.0", path = "../at-host" }
+at-pty = { version = "0.1.0", path = "../at-pty" }
+at-session = { version = "0.1.0", path = "../at-session" }
