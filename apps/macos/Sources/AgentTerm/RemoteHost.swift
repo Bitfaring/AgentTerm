@@ -340,6 +340,8 @@ final class RemoteWindowController: NSWindowController, NSTableViewDataSource, N
         let scanHint = NSTextField(
             wrappingLabelWithString: String(
                 localized: "Scan with AgentTerm on the device, or type the code. It works once, for five minutes."))
+        scanHint.preferredMaxLayoutWidth = 230
+        scanHint.widthAnchor.constraint(equalToConstant: 230).isActive = true
         let codeColumn = NSStackView(views: [scanHint, codeLabel, expiryLabel, cancel])
         codeColumn.orientation = .vertical
         codeColumn.alignment = .leading
@@ -383,6 +385,17 @@ final class RemoteWindowController: NSWindowController, NSTableViewDataSource, N
         if pairingExpiry != nil, devices.count > devicesWhenPairingStarted || !isOn {
             endPairing()
         }
+        fitWindow()
+    }
+
+    /// The window takes the height of what it shows, keeping its top edge where it is.
+    private func fitWindow() {
+        guard let window, let content = window.contentView else { return }
+        content.layoutSubtreeIfNeeded()
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: content.fittingSize))
+        frame.size.width = window.frame.width
+        frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+        window.setFrame(frame, display: true)
     }
 
     @objc private func enabledToggled() {

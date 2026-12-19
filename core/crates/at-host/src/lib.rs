@@ -724,6 +724,11 @@ impl Connection<'_> {
                 Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
                     return Ok(false);
                 }
+                // A phone that sleeps or changes network drops the connection without a goodbye:
+                // an ordinary end, not an error.
+                Err(tungstenite::Error::Protocol(
+                    tungstenite::error::ProtocolError::ResetWithoutClosingHandshake,
+                )) => return Ok(false),
                 Err(error) => return Err(io_error(error)),
             }
         }

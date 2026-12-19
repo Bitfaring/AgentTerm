@@ -985,6 +985,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_window_sees_rows_another_viewer_read_first() {
+        let (session, _waiter) = session_running("read a; echo \"got $a\"; sleep 5");
+        let mut frame = Frame::default();
+        let mut seen = 0;
+        session.snapshot(&mut frame, &mut seen);
+        let handle = session.handle();
+        handle.text("one\r");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        // The other viewer (the remote host) reads the screen until the output is there...
+        while !handle
+            .with_screen(|screen| {
+                (0..screen.frame.rows).any(|r| screen.frame.row_text(r).contains("got one"))
+            })
+            .unwrap()
+        {
+            assert!(Instant::now() < deadline, "the output never came");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // ...and the window, reading after it, still gets those rows.
+        assert!(session.snapshot(&mut frame, &mut seen));
+        assert!((0..frame.rows).any(|r| frame.row_text(r).contains("got one")));
+        assert!(frame.row_dirty.iter().any(|dirty| *dirty != 0));
+        assert!(
+            !session.snapshot(&mut frame, &mut seen),
+            "nothing new the second time"
+        );
+    }
+
     fn at_ghostty_key_enter() -> u32 {
         const MACOS_RETURN: u16 = 0x24;
         at_vt::key_from_native(at_vt::NativeKeys::MacOs, MACOS_RETURN)
