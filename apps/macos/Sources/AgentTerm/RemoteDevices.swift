@@ -393,6 +393,7 @@ final class RemoteWindowController: NSWindowController {
         remove.toolTip = String(localized: "Take this device's access away. It has to be paired again to come back.")
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        text.setClippingResistancePriority(.defaultLow, for: .horizontal)
         let row = NSStackView(views: [icon, text, spacer, remove])
         row.spacing = 9
         row.edgeInsets = NSEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)

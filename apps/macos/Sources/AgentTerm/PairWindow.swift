@@ -190,7 +190,7 @@ final class ComputersPopover: NSViewController, NSPopoverDelegate {
     /// Opens a new tab of this Mac.
     var newLocalTab: (() -> Void)?
 
-    private static let width: CGFloat = 340
+    private static let width: CGFloat = 420
     private let popover = NSPopover()
     private let list = NSStackView()
     private var observer: NSObjectProtocol?
@@ -230,6 +230,7 @@ final class ComputersPopover: NSViewController, NSPopoverDelegate {
         for view in [detail, list] {
             view.widthAnchor.constraint(equalToConstant: Self.width - 28).isActive = true
         }
+        stack.widthAnchor.constraint(equalToConstant: Self.width).isActive = true
         view = stack
     }
 
@@ -305,7 +306,8 @@ final class ComputersPopover: NSViewController, NSPopoverDelegate {
         list.setViews(rows, in: .top)
         for row in rows { row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true }
         view.layoutSubtreeIfNeeded()
-        popover.contentSize = view.fittingSize
+        // The width is fixed; long titles are cut short instead of pushing buttons past the edge.
+        popover.contentSize = NSSize(width: Self.width, height: view.fittingSize.height)
     }
 
     /// This Mac first, with its open tabs: the way back from another computer's tab.
@@ -379,6 +381,7 @@ final class ComputersPopover: NSViewController, NSPopoverDelegate {
         words.font = .systemFont(ofSize: 10.5)
         words.textColor = .secondaryLabelColor
         words.lineBreakMode = .byTruncatingTail
+        words.isHidden = detail.isEmpty
         for label in [name, words] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         let text = NSStackView(views: [name, words])
         text.orientation = .vertical
@@ -387,7 +390,11 @@ final class ComputersPopover: NSViewController, NSPopoverDelegate {
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        // A stack view never shrinks below its views' natural width unless told it may, so a long
+        // title would otherwise push the buttons out of the popover.
+        text.setClippingResistancePriority(.defaultLow, for: .horizontal)
         let row = NSStackView(views: [icon, text, spacer] + buttons)
+        row.setClippingResistancePriority(.defaultLow, for: .horizontal)
         row.spacing = 8
         row.edgeInsets = NSEdgeInsets(top: 5, left: isTab ? 24 : 0, bottom: 5, right: 0)
         return row
