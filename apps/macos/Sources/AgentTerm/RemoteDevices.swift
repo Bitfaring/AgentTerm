@@ -32,167 +32,217 @@ enum PairingLink {
     }
 }
 
-/// Remote access, as the service does it (DESIGN section 9): the switch, pairing a device, the
-/// paired devices. Pairing and the switch live in the service, so they hold with the app closed.
+/// Pairs a device with this Mac and lists the devices already paired, as v1's Pair Device sheet
+/// (owner, 2026-12-19): a phone scans the QR code, another computer pastes the link under it; no
+/// code is typed. The code renews itself while the window is open and stops working when it closes
+/// (DESIGN section 9). Pairing needs remote access: opening the window turns it on, and it stays on
+/// with no switch (owner, 2026-12-19); a device without a pairing has no way in.
 @MainActor
-final class RemoteWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
+final class RemoteWindowController: NSWindowController {
     static let shared = RemoteWindowController()
 
-    private let enabledBox = NSButton(
-        checkboxWithTitle: String(localized: "Let devices on my tailnet use this Mac's terminals"), target: nil,
-        action: nil)
-    private let statusLabel = NSTextField(wrappingLabelWithString: "")
-    private let pairButton = NSButton(title: String(localized: "Pair a Device…"), target: nil, action: nil)
-    private let table = NSTableView()
-    private let removeButton = NSButton(title: String(localized: "Remove"), target: nil, action: nil)
-    private let pairingView = NSStackView()
+    private static let width: CGFloat = 400
+    private static let inset: CGFloat = 28
+    private static let qrSide: CGFloat = 220
+    private var columnWidth: CGFloat { Self.width - Self.inset * 2 }
+
+    private let problemLabel = RemoteWindowController.label("", size: 12)
+    // The code.
+    private let codeView = NSStackView()
     private let qrView = NSImageView()
-    private let codeLabel = NSTextField(labelWithString: "")
-    private let expiryLabel = NSTextField(labelWithString: "")
-    /// The pairing link, for a device without a camera: pasted into its Connect window.
-    private var pairingLink = ""
+    private let expiryLabel = RemoteWindowController.label("", size: 12, weight: .medium)
+    private let addressLabel = RemoteWindowController.label("", size: 11.5)
     private let copyButton = NSButton(title: String(localized: "Copy Pairing Link"), target: nil, action: nil)
+    private let waitingView = NSProgressIndicator()
+    // A device that just paired.
+    private let pairedView = NSStackView()
+    private let pairedTitle = NSTextField(labelWithString: "")
+    // The devices.
+    private let devicesHeader = RemoteWindowController.label("", size: 10.5, weight: .semibold)
+    private let devicesList = NSStackView()
+    private lazy var tailscale = TailscaleGuide(
+        width: columnWidth, other: String(localized: "the iPhone or the other computer"))
+
     private var devices: [RemoteConnection.Device] = []
-    private var observer: NSObjectProtocol?
+    private var shownDevices: [RemoteConnection.Device]?
+    private var pairingLink = ""
     private var pairingExpiry: Date?
-    private var pairingTimer: Timer?
-    private var devicesWhenPairingStarted = 0
-    /// Pairing was asked for here, and its code is not up yet.
-    private var isWaitingForCode = false
+    private var clock: Timer?
+    /// The devices before this code went up: one more means it was used.
+    private var devicesBeforePairing: Set<String>?
+    /// A code was asked for and has not come yet.
+    private var isRequesting = false
+    private var justPaired: RemoteConnection.Device?
     private var service: RemoteConnection? { LocalService.shared.connection }
 
     private init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 440),
+            contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 560),
             styleMask: [.titled, .closable], backing: .buffered, defer: true)
-        window.title = String(localized: "Remote Devices")
+        window.title = String(localized: "Pair a Device")
         window.isReleasedWhenClosed = false
         super.init(window: window)
         build()
-        observer = NotificationCenter.default.addObserver(
+        NotificationCenter.default.addObserver(
             forName: RemoteConnection.didChange, object: LocalService.shared.connection, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.reload() } }
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.window?.isVisible == true else { return }
+                self.reload()
+            }
+        }
         NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.endPairing() } }
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.windowClosed() } }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func show() {
-        reload()
-        window?.center()
+    /// Opens the window with a code on show.
+    func showPairing() {
+        justPaired = nil
+        if service?.service.remote != .on { service?.setRemote(true) }
+        if window?.isVisible != true { window?.center() }
         showWindow(nil)
+        NSApp.activate()
+        tailscale.onChange = { [weak self] state in self?.tailscaleChecked(state) }
+        tailscale.start()
+        reload()
+        clock?.invalidate()
+        clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
     }
 
-    /// Shows the window with a pairing code already up, as the titlebar's pair button asks.
-    /// Pairing needs remote access on: it is turned on first.
-    func showPairing() {
-        show()
-        if service?.service.remote != .on { service?.setRemote(true) }
-        pairClicked()
+    // MARK: - Layout
+
+    private static func label(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular) -> NSTextField {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .systemFont(ofSize: size, weight: weight)
+        label.textColor = .secondaryLabelColor
+        return label
     }
 
     private func build() {
-        enabledBox.target = self
-        enabledBox.action = #selector(enabledToggled)
-        pairButton.target = self
-        pairButton.action = #selector(pairClicked)
-        removeButton.target = self
-        removeButton.action = #selector(removeClicked)
-        statusLabel.textColor = .secondaryLabelColor
+        let title = NSTextField(labelWithString: String(localized: "Pair a Device"))
+        title.font = .systemFont(ofSize: 18, weight: .semibold)
+        problemLabel.textColor = .systemOrange
 
-        for (identifier, title, width) in [
-            ("name", String(localized: "Device"), 200.0), ("kind", String(localized: "Kind"), 80.0),
-            ("seen", String(localized: "Last connected"), 140.0),
-        ] {
-            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(identifier))
-            column.title = title
-            column.width = width
-            table.addTableColumn(column)
-        }
-        table.dataSource = self
-        table.delegate = self
-        table.usesAlternatingRowBackgroundColors = true
-        let scroll = NSScrollView()
-        scroll.documentView = table
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        scroll.heightAnchor.constraint(equalToConstant: 150).isActive = true
-
+        // The code: white around it, so it scans on a dark screen.
         qrView.imageScaling = .scaleProportionallyUpOrDown
-        qrView.widthAnchor.constraint(equalToConstant: 180).isActive = true
-        qrView.heightAnchor.constraint(equalToConstant: 180).isActive = true
-        codeLabel.font = .monospacedDigitSystemFont(ofSize: 28, weight: .medium)
-        codeLabel.isSelectable = true
-        expiryLabel.textColor = .secondaryLabelColor
-        let cancel = NSButton(title: String(localized: "Cancel"), target: self, action: #selector(cancelPairing))
-        let scanHint = NSTextField(
-            wrappingLabelWithString: String(
-                localized:
-                    "Scan with AgentTerm on the device, paste the link there, or type the code. It works once, for five minutes."
-            ))
-        scanHint.preferredMaxLayoutWidth = 230
-        scanHint.widthAnchor.constraint(equalToConstant: 230).isActive = true
+        qrView.wantsLayer = true
+        qrView.layer?.backgroundColor = NSColor.white.cgColor
+        qrView.layer?.cornerRadius = 14
+        qrView.widthAnchor.constraint(equalToConstant: Self.qrSide + 28).isActive = true
+        qrView.heightAnchor.constraint(equalToConstant: Self.qrSide + 28).isActive = true
+        expiryLabel.textColor = .labelColor
+        expiryLabel.alignment = .center
+        addressLabel.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
+        addressLabel.isSelectable = true
         copyButton.target = self
         copyButton.action = #selector(copyLink)
-        let buttons = NSStackView(views: [copyButton, cancel])
-        let codeColumn = NSStackView(views: [scanHint, codeLabel, expiryLabel, buttons])
-        codeColumn.orientation = .vertical
-        codeColumn.alignment = .leading
-        pairingView.setViews([qrView, codeColumn], in: .leading)
-        pairingView.spacing = 16
-        pairingView.isHidden = true
+        copyButton.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
+        copyButton.imagePosition = .imageLeading
+        copyButton.toolTip = String(
+            localized: "Copy the link to paste on another computer, or into Enter a pairing link on the iPhone")
+        let newCode = NSButton(title: String(localized: "New Code"), target: self, action: #selector(newCode))
+        newCode.toolTip = String(localized: "Replace this code. The old one stops working at once.")
+        let lock = Self.label(
+            String(
+                localized:
+                    "The code stops working when this window closes. Until then, whoever has it can pair a device with this Mac."
+            ), size: 11.5)
+        let steps = NSStackView(views: [
+            step(
+                1,
+                String(
+                    localized:
+                        "Install Tailscale on the iPhone or the other computer and sign in to the same account as this Mac."
+                )),
+            step(
+                2,
+                String(
+                    localized:
+                        "On an iPhone, open AgentTerm and scan this code. On another computer, copy the link below and paste it under Pair with Another Computer."
+                )),
+        ])
+        steps.orientation = .vertical
+        steps.alignment = .leading
+        steps.spacing = 10
+        codeView.setViews(
+            [qrView, expiryLabel, steps, addressLabel, NSStackView(views: [copyButton, newCode]), lock], in: .top)
+        codeView.orientation = .vertical
+        codeView.alignment = .centerX
+        codeView.spacing = 14
+        for view in [expiryLabel, steps, lock] {
+            view.widthAnchor.constraint(equalToConstant: columnWidth).isActive = true
+        }
+        waitingView.style = .spinning
+        waitingView.controlSize = .small
+        waitingView.heightAnchor.constraint(equalToConstant: 60).isActive = true
 
-        let deviceButtons = NSStackView(views: [pairButton, removeButton])
+        let check = NSImageView(
+            image: NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil) ?? NSImage())
+        check.symbolConfiguration = .init(pointSize: 44, weight: .regular)
+        check.contentTintColor = .systemGreen
+        pairedTitle.font = .systemFont(ofSize: 13, weight: .semibold)
+        let pairedDetail = Self.label(
+            String(localized: "It can now open this Mac's tabs. The code it used no longer works."), size: 12)
+        pairedDetail.alignment = .center
+        pairedDetail.widthAnchor.constraint(equalToConstant: columnWidth).isActive = true
+        let another = NSButton(
+            title: String(localized: "Pair Another Device"), target: self, action: #selector(pairAnother))
+        pairedView.setViews([check, pairedTitle, pairedDetail, another], in: .top)
+        pairedView.orientation = .vertical
+        pairedView.alignment = .centerX
+        pairedView.spacing = 10
+
+        devicesList.orientation = .vertical
+        devicesList.alignment = .leading
+        devicesList.spacing = 0
+        let devices = NSStackView(views: [devicesHeader, devicesList])
+        devices.orientation = .vertical
+        devices.alignment = .leading
+        devices.spacing = 6
+        devicesList.widthAnchor.constraint(equalToConstant: columnWidth).isActive = true
+
+        let done = NSButton(title: String(localized: "Done"), target: self, action: #selector(done))
+        done.keyEquivalent = "\r"
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let bottom = NSStackView(views: [spacer, done])
+        bottom.widthAnchor.constraint(equalToConstant: columnWidth).isActive = true
+
         let stack = NSStackView(views: [
-            enabledBox, statusLabel, pairingView,
-            NSTextField(labelWithString: String(localized: "Paired devices:")), scroll, deviceButtons,
+            title, problemLabel, tailscale, waitingView, codeView, pairedView, devices, bottom,
         ])
         stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
-        scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
-        statusLabel.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
+        stack.alignment = .centerX
+        stack.spacing = 18
+        stack.edgeInsets = NSEdgeInsets(top: 24, left: Self.inset, bottom: 22, right: Self.inset)
+        problemLabel.widthAnchor.constraint(equalToConstant: columnWidth).isActive = true
         window?.contentView = stack
     }
 
-    private func reload() {
-        let state = service?.service ?? RemoteConnection.Service()
-        let isConnected = service?.status == .connected
-        enabledBox.isEnabled = isConnected
-        enabledBox.state = state.remote == .off ? .off : .on
-        if !isConnected {
-            statusLabel.stringValue =
-                service == nil
-                ? String(localized: "The background service is not installed with this copy of AgentTerm.")
-                : String(localized: "Waiting for the background service…")
-        } else {
-            switch state.remote {
-            case .off:
-                statusLabel.stringValue = String(localized: "Off.")
-            case .on:
-                statusLabel.stringValue = String(
-                    localized: "On at \(state.address) (Tailscale). Connected now: \(state.clients).")
-            case .failed:
-                statusLabel.stringValue = state.words.isEmpty ? String(localized: "Could not start.") : state.words
-            }
-        }
-        let isOn = isConnected && state.remote == .on
-        devices = service?.devices ?? []
-        table.reloadData()
-        removeButton.isEnabled = isOn && table.selectedRow >= 0
-        if !state.pairingCode.isEmpty, isOn {
-            if isWaitingForCode || pairingExpiry != nil { showCode(state) }
-        } else if pairingExpiry != nil {
-            // Pairing closed in the service: used, expired, or remote access turned off.
-            closePairingView()
-        }
-        if pairingExpiry != nil, devices.count > devicesWhenPairingStarted { endPairing() }
-        pairButton.isEnabled = isOn && pairingExpiry == nil && !isWaitingForCode
-        fitWindow()
+    private func step(_ number: Int, _ text: String) -> NSView {
+        let badge = NSTextField(labelWithString: "\(number)")
+        badge.font = .systemFont(ofSize: 11, weight: .bold)
+        badge.alignment = .center
+        badge.textColor = .controlAccentColor
+        badge.wantsLayer = true
+        badge.layer?.cornerRadius = 9
+        badge.layer?.borderWidth = 1
+        badge.layer?.borderColor = NSColor.controlAccentColor.cgColor
+        badge.widthAnchor.constraint(equalToConstant: 18).isActive = true
+        badge.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        let words = NSTextField(wrappingLabelWithString: text)
+        words.font = .systemFont(ofSize: 12)
+        words.widthAnchor.constraint(equalToConstant: columnWidth - 28).isActive = true
+        let row = NSStackView(views: [badge, words])
+        row.alignment = .top
+        row.spacing = 10
+        return row
     }
 
     /// The window takes the height of what it shows, keeping its top edge where it is.
@@ -205,51 +255,152 @@ final class RemoteWindowController: NSWindowController, NSTableViewDataSource, N
         window.setFrame(frame, display: true)
     }
 
-    @objc private func enabledToggled() {
-        if enabledBox.state == .off { endPairing() }
-        service?.setRemote(enabledBox.state == .on)
+    // MARK: - State
+
+    private func reload() {
+        let state = service?.service ?? RemoteConnection.Service()
+        let isConnected = service?.status == .connected
+        let isOn = isConnected && state.remote == .on
+        devices = service?.devices ?? []
+
+        if let before = devicesBeforePairing, let new = devices.first(where: { !before.contains($0.id) }) {
+            // The code was used: it closed in the service.
+            justPaired = new
+            devicesBeforePairing = nil
+            pairingExpiry = nil
+        }
+        if isOn, !state.pairingCode.isEmpty, devicesBeforePairing != nil || isRequesting {
+            showCode(state)
+        } else if state.pairingCode.isEmpty {
+            pairingExpiry = nil
+        }
+
+        var problem = ""
+        if !isConnected {
+            problem =
+                service == nil
+                ? String(localized: "The background service is not installed with this copy of AgentTerm.")
+                : String(localized: "Waiting for the background service…")
+        } else if state.remote == .failed {
+            problem = state.words.isEmpty ? String(localized: "Remote access could not start.") : state.words
+        }
+        problemLabel.stringValue = problem
+        problemLabel.isHidden = problem.isEmpty
+
+        // Until Tailscale is ready, its guide takes the code's place (as v1).
+        let isTailscaleReady = tailscale.state?.isReady ?? true
+        tailscale.isHidden = isTailscaleReady
+        if !tailscale.isHidden {
+            problemLabel.isHidden = true
+            pairedView.isHidden = true
+            codeView.isHidden = true
+            waitingView.isHidden = true
+            waitingView.stopAnimation(nil)
+            reloadDevices()
+            return
+        }
+        let showsPaired = justPaired != nil
+        let showsCode = isOn && !showsPaired && pairingExpiry != nil
+        pairedTitle.stringValue = justPaired.map { String(localized: "\($0.name) is paired") } ?? ""
+        pairedView.isHidden = !showsPaired
+        codeView.isHidden = !showsCode
+        waitingView.isHidden = !(isConnected && state.remote != .failed && !showsPaired && !showsCode)
+        if waitingView.isHidden { waitingView.stopAnimation(nil) } else { waitingView.startAnimation(nil) }
+        if isOn, !showsPaired, pairingExpiry == nil { requestCode() }
+
+        reloadDevices()
     }
 
-    @objc private func pairClicked() {
-        guard let service else { return }
-        devicesWhenPairingStarted = devices.count
-        isWaitingForCode = true
+    private func reloadDevices() {
+        devicesHeader.stringValue = String(localized: "PAIRED DEVICES (\(devices.count))")
+        devicesHeader.superview?.isHidden = devices.isEmpty
+        // Rows are made again only when the list changed: a row replaced under the pointer loses
+        // the click on its button.
+        if devices != shownDevices {
+            shownDevices = devices
+            devicesList.setViews(devices.map(deviceRow), in: .top)
+        }
+        fitWindow()
+    }
+
+    /// Tailscale became ready while remote access had failed for want of it: it starts again.
+    private func tailscaleChecked(_ state: TailscaleState) {
+        if state.isReady, service?.service.remote == .failed { service?.setRemote(true) }
+        reload()
+    }
+
+    private func requestCode() {
+        guard let service, !isRequesting else { return }
+        isRequesting = true
+        devicesBeforePairing = Set(devices.map(\.id))
         service.startPairing()
     }
 
-    /// The service's code is up: shown with its QR code until it is used or expires.
+    /// The service's code is up: its QR code and link.
     private func showCode(_ state: RemoteConnection.Service) {
-        isWaitingForCode = false
-        guard codeLabel.stringValue != state.pairingCode || pairingExpiry == nil else {
-            pairingExpiry = state.pairingExpires
+        isRequesting = false
+        pairingExpiry = state.pairingExpires
+        let link = PairingLink.make(address: state.address, code: state.pairingCode, hostID: service?.hostID ?? "")
+        guard link != pairingLink else { return }
+        pairingLink = link
+        qrView.image = PairingLink.qrCode(link, side: Self.qrSide)
+        addressLabel.stringValue = state.address
+        copyButton.title = String(localized: "Copy Pairing Link")
+        updateExpiry()
+    }
+
+    /// Once a second: the time left, and a new code when the old one runs out.
+    private func tick() {
+        guard window?.isVisible == true else { return }
+        if let pairingExpiry, pairingExpiry.timeIntervalSinceNow <= 0 {
+            self.pairingExpiry = nil
+            pairingLink = ""
+            reload()
             return
         }
-        let link = PairingLink.make(address: state.address, code: state.pairingCode, hostID: service?.hostID ?? "")
-        qrView.image = PairingLink.qrCode(link, side: 180)
-        codeLabel.stringValue = state.pairingCode
-        pairingLink = link
-        copyButton.title = String(localized: "Copy Pairing Link")
-        pairingExpiry = state.pairingExpires
-        pairingView.isHidden = false
         updateExpiry()
-        // Counts down only while the pairing screen is open.
-        pairingTimer?.invalidate()
-        pairingTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateExpiry() }
-        }
     }
 
     private func updateExpiry() {
         guard let pairingExpiry else { return }
-        let left = Int(pairingExpiry.timeIntervalSinceNow.rounded(.up))
-        if left <= 0 {
-            endPairing()
-            return
-        }
-        expiryLabel.stringValue = String(localized: "Expires in \(left / 60):\(String(format: "%02d", left % 60))")
+        let left = max(0, Int(pairingExpiry.timeIntervalSinceNow.rounded(.up)))
+        expiryLabel.stringValue = String(
+            localized: "This code works once and expires in \(left / 60):\(String(format: "%02d", left % 60)).")
     }
 
-    @objc private func cancelPairing() { endPairing() }
+    private func deviceRow(_ device: RemoteConnection.Device) -> NSView {
+        let symbol =
+            device.kind.lowercased().contains("iphone") || device.kind.lowercased().contains("ipad")
+            ? "iphone" : "desktopcomputer"
+        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
+        icon.contentTintColor = .secondaryLabelColor
+        icon.widthAnchor.constraint(equalToConstant: 18).isActive = true
+        let name = NSTextField(labelWithString: device.name)
+        name.font = .systemFont(ofSize: 12.5)
+        name.lineBreakMode = .byTruncatingTail
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let seen = Self.label(
+            device.lastSeen.map {
+                String(localized: "Last used \($0.formatted(date: .abbreviated, time: .shortened))")
+            } ?? String(localized: "Not used yet"), size: 10.5)
+        let text = NSStackView(views: [name, seen])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 1
+        let remove = NSButton(title: String(localized: "Remove…"), target: self, action: #selector(removeClicked(_:)))
+        remove.controlSize = .small
+        remove.identifier = NSUserInterfaceItemIdentifier(device.id)
+        remove.toolTip = String(localized: "Take this device's access away. It has to be paired again to come back.")
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let row = NSStackView(views: [icon, text, spacer, remove])
+        row.spacing = 9
+        row.edgeInsets = NSEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)
+        row.widthAnchor.constraint(equalToConstant: columnWidth).isActive = true
+        return row
+    }
+
+    // MARK: - Actions
 
     @objc private func copyLink() {
         NSPasteboard.general.clearContents()
@@ -257,47 +408,47 @@ final class RemoteWindowController: NSWindowController, NSTableViewDataSource, N
         copyButton.title = String(localized: "Copied")
     }
 
-    /// Pairing closes with its screen (DESIGN section 9).
-    private func endPairing() {
-        isWaitingForCode = false
-        guard pairingExpiry != nil else { return }
+    @objc private func newCode() {
         service?.stopPairing()
-        closePairingView()
-    }
-
-    private func closePairingView() {
-        pairingTimer?.invalidate()
-        pairingTimer = nil
         pairingExpiry = nil
-        pairingView.isHidden = true
-        qrView.image = nil
-        codeLabel.stringValue = ""
         pairingLink = ""
+        isRequesting = false
         reload()
     }
 
-    @objc private func removeClicked() {
-        let row = table.selectedRow
-        guard devices.indices.contains(row) else { return }
-        service?.removeDevice(devices[row].id)
+    @objc private func pairAnother() {
+        justPaired = nil
+        reload()
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { devices.count }
+    @objc private func done() { window?.close() }
 
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let device = devices[row]
-        let text: String
-        switch tableColumn?.identifier.rawValue {
-        case "name": text = device.name
-        case "kind": text = device.kind
-        default: text = device.lastSeen?.formatted(date: .abbreviated, time: .shortened) ?? "—"
+    /// Pairing closes with its window (DESIGN section 9).
+    private func windowClosed() {
+        tailscale.stop()
+        clock?.invalidate()
+        clock = nil
+        if pairingExpiry != nil || isRequesting { service?.stopPairing() }
+        pairingExpiry = nil
+        pairingLink = ""
+        qrView.image = nil
+        isRequesting = false
+        devicesBeforePairing = nil
+        justPaired = nil
+    }
+
+    @objc private func removeClicked(_ sender: NSButton) {
+        guard let window, let id = sender.identifier?.rawValue,
+            let device = devices.first(where: { $0.id == id })
+        else { return }
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Remove \(device.name)?")
+        alert.informativeText = String(localized: "It can no longer use this Mac until it is paired again.")
+        alert.addButton(withTitle: String(localized: "Remove")).hasDestructiveAction = true
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            MainActor.assumeIsolated { self?.service?.removeDevice(id) }
         }
-        let label = NSTextField(labelWithString: text)
-        label.lineBreakMode = .byTruncatingTail
-        return label
-    }
-
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        removeButton.isEnabled = service?.service.remote == .on && table.selectedRow >= 0
     }
 }

@@ -274,7 +274,8 @@ Kept from v1 ([v1 DESIGN](https://github.com/Bitfaring/AgentTerm/blob/89e52e9/do
   v1 chooses it (the interface Tailscale says is its own; another VPN's tunnel in the same range is never taken),
   and never on the local network.
 - A pairing code is shown as a QR code or a link, works once, for five minutes, and only while the pairing screen
-  is open. Pairing gives the device a token of its own. The host keeps only the SHA-256 of device tokens, lists
+  is open. It is never typed (owner, 2026-12-19): a phone scans the QR code; a computer, which has no camera
+  pointed at the other screen, pastes the link. Pairing gives the device a token of its own. The host keeps only the SHA-256 of device tokens, lists
   the devices with when each last connected, and removes one on request, closing its connections.
 - A token is required although Tailscale already encrypts: other devices of a tailnet can reach the port, and the
   port is shell access. Comparison is constant time. A connection that has not signed in within 10 seconds is
@@ -366,7 +367,15 @@ rasterizer and a GPU backend.
 | Android | Kotlin, Views | OpenGL ES 3.0 | `android.graphics` | no |
 | Browser | TypeScript + the core as wasm | WebGL 2 | 2D canvas | no |
 
-**macOS.** AppKit throughout: no SwiftUI in the app, so its runtime is never loaded (M1 measures whether that
+**macOS.** Remote work has two buttons at the trailing end of every window's titlebar, one per side, as v1's
+header (owner, 2026-12-19). *Computers*, the client: a popover lists the paired computers (Mac, Linux, Windows) with
+their state and tabs, opens one or a new one, forgets one, and pairs another by its link. A tab of another computer
+names that computer there, in orange. *Pair Device*, the host: the QR code and the pairing link, renewed while the
+window is open, and the devices paired with this Mac. Opening it turns remote access on, and it stays on, with no
+switch. Both explain what to do while Tailscale is not installed, signed in or connected, and check again by
+themselves. There is no Remote menu.
+
+AppKit throughout: no SwiftUI in the app, so its runtime is never loaded (M1 measures whether that
 matters; if it does not, Settings may use it). One `NSView` on a `CAMetalLayer` per window, implementing
 `NSTextInputClient`. Tabs are the system's window tabs, which give dragging a tab out, merging windows and the
 tab overview for nothing; if M1 shows a hidden system tab cannot be brought under its budget, the tab strip is

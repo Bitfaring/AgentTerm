@@ -109,7 +109,7 @@ final class RemoteConnection {
         var pairingExpires: Date?
     }
 
-    struct Device {
+    struct Device: Equatable {
         let id: String
         let name: String
         let kind: String

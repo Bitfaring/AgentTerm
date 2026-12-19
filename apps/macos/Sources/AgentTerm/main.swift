@@ -103,7 +103,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controllers: [TerminalWindowController] = []
     private var settingsObserver: NSObjectProtocol?
-    private let remoteMenu = RemoteMenu.shared
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Perf.mark("did-finish-launching")
@@ -127,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openWindow(tabbedWith: nil)
             Perf.mark("window-ordered-front")
         }
-        remoteMenu.openTab = { [weak self] connection, session in
+        ComputersPopover.shared.openTab = { [weak self] connection, session in
             self?.openRemoteTab(connection, session)
         }
         PairWindowController.shared.onPaired = { [weak self] computer in
@@ -319,7 +318,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showRemote(_ sender: Any?) {
-        RemoteWindowController.shared.show()
+        RemoteWindowController.shared.showPairing()
     }
 
     @objc func biggerFont(_ sender: Any?) { Settings.shared.fontSize += 1 }
@@ -363,6 +362,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .separator(),
                 item("Settings…", #selector(showSettings(_:)), ","),
                 .separator(),
+                item("Pair Device…", #selector(showRemote(_:)), ""),
+                item("Pair with Another Computer…", #selector(showPairing(_:)), ""),
+                .separator(),
                 item("Hide \(appName)", #selector(NSApplication.hide(_:)), "h"),
                 item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
                 item("Show All", #selector(NSApplication.unhideAllApplications(_:)), ""),
@@ -395,11 +397,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 item("Smaller", #selector(smallerFont(_:)), "-"),
                 item("Default Size", #selector(defaultFontSize(_:)), "0"),
             ])
-        let remote = NSMenuItem(title: "Remote", action: nil, keyEquivalent: "")
-        let remoteSubmenu = NSMenu(title: "Remote")
-        remoteSubmenu.delegate = remoteMenu
-        remote.submenu = remoteSubmenu
-        main.addItem(remote)
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
         windowMenu.addItem(item("Zoom", #selector(NSWindow.performZoom(_:)), ""))

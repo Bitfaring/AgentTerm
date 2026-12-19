@@ -1,25 +1,28 @@
 import AppKit
 import CAtFFI
 
-/// "Connect to Another Computer…": its address and the code it shows, or the pairing link.
+/// Pairs with another computer by the link its Pair a Device window shows, as v1 pairs two Macs: a
+/// computer has no camera pointed at the other one's screen, so the link is pasted, never a code
+/// typed (owner, 2026-12-19).
 @MainActor
 final class PairWindowController: NSWindowController, NSTextFieldDelegate {
     static let shared = PairWindowController()
     /// Called with a computer once it is paired.
     var onPaired: ((PairedComputer) -> Void)?
 
-    private let addressField = NSTextField()
-    private let codeField = NSTextField()
-    private let statusLabel = NSTextField(wrappingLabelWithString: "")
-    private let connectButton = NSButton(title: String(localized: "Pair"), target: nil, action: nil)
-    private let pasteButton = NSButton(title: String(localized: "Paste Link and Pair"), target: nil, action: nil)
+    private static let width: CGFloat = 460
+    private let linkField = NSTextField()
+    private let problemLabel = NSTextField(wrappingLabelWithString: "")
+    private let progress = NSProgressIndicator()
+    private let pairButton = NSButton(title: String(localized: "Pair"), target: nil, action: nil)
     private var pairing: RemoteConnection?
+    private lazy var tailscale = TailscaleGuide(width: Self.width - 44, other: String(localized: "the other computer"))
 
     private init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 440, height: 200),
+            contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 200),
             styleMask: [.titled, .closable], backing: .buffered, defer: true)
-        window.title = String(localized: "Connect to Another Computer")
+        window.title = String(localized: "Pair with Another Computer")
         window.isReleasedWhenClosed = false
         super.init(window: window)
         build()
@@ -29,47 +32,71 @@ final class PairWindowController: NSWindowController, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func show() {
-        statusLabel.stringValue = String(
-            localized:
-                "On the other computer, click the pairing button at the right of a window's titlebar and choose Copy Pairing Link. Then paste it here, or open the link on this Mac. Or type its Tailscale name and the code."
-        )
-        connectButton.isEnabled = true
-        pasteButton.isEnabled = true
-        // A code works once: an old one in the field is never the right one.
-        codeField.stringValue = ""
-        fitWindow()
-        window?.center()
+        showProblem("")
+        // A link works once: an old one in the field is never the right one.
+        if pairing == nil { linkField.stringValue = "" }
+        updateButton()
+        if window?.isVisible != true { window?.center() }
         showWindow(nil)
+        NSApp.activate()
+        window?.makeFirstResponder(linkField)
+        tailscale.onChange = { [weak self] state in
+            self?.tailscale.isHidden = state.isReady
+            self?.fitWindow()
+        }
+        tailscale.isHidden = true
+        tailscale.start()
     }
 
     private func build() {
-        addressField.placeholderString = String(localized: "Tailscale name or address, or the pairing link")
-        codeField.placeholderString = "123456"
-        addressField.delegate = self
-        connectButton.target = self
-        connectButton.action = #selector(pairClicked)
-        connectButton.keyEquivalent = "\r"
-        pasteButton.target = self
-        pasteButton.action = #selector(pasteClicked)
-        statusLabel.textColor = .secondaryLabelColor
-        let grid = NSGridView(views: [
-            [NSTextField(labelWithString: String(localized: "Computer:")), addressField],
-            [NSTextField(labelWithString: String(localized: "Code:")), codeField],
-        ])
-        grid.column(at: 0).xPlacement = .trailing
-        addressField.widthAnchor.constraint(equalToConstant: 300).isActive = true
-        codeField.widthAnchor.constraint(equalToConstant: 100).isActive = true
-        let buttons = NSStackView(views: [pasteButton, connectButton])
-        let stack = NSStackView(views: [statusLabel, buttons, grid])
+        let column = Self.width - 44
+        let title = NSTextField(labelWithString: String(localized: "Pair with Another Computer"))
+        title.font = .systemFont(ofSize: 17, weight: .semibold)
+        let detail = NSTextField(
+            wrappingLabelWithString: String(
+                localized:
+                    "On the other computer, open AgentTerm and click Pair Device. Copy the link shown under the code and paste it here. This Mac then opens that computer's tabs."
+            ))
+        detail.font = .systemFont(ofSize: 12)
+        detail.textColor = .secondaryLabelColor
+        linkField.placeholderString = "agentterm://pair?…"
+        linkField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        linkField.delegate = self
+        linkField.setAccessibilityLabel(String(localized: "Pairing link"))
+        problemLabel.font = .systemFont(ofSize: 12)
+        problemLabel.textColor = .systemOrange
+        let note = NSTextField(
+            wrappingLabelWithString: String(
+                localized: "Both computers have to reach each other: on the same Tailscale network, as for the iPhone.")
+        )
+        note.font = .systemFont(ofSize: 11)
+        note.textColor = .tertiaryLabelColor
+        progress.style = .spinning
+        progress.controlSize = .small
+        progress.isDisplayedWhenStopped = false
+        let cancel = NSButton(title: String(localized: "Cancel"), target: self, action: #selector(cancelClicked))
+        cancel.keyEquivalent = "\u{1b}"
+        pairButton.target = self
+        pairButton.action = #selector(pairClicked)
+        pairButton.keyEquivalent = "\r"
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let buttons = NSStackView(views: [progress, spacer, cancel, pairButton])
+        let stack = NSStackView(views: [title, detail, tailscale, linkField, problemLabel, note, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 12
-        stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
-        statusLabel.widthAnchor.constraint(equalToConstant: 400).isActive = true
+        stack.spacing = 14
+        stack.edgeInsets = NSEdgeInsets(top: 22, left: 22, bottom: 22, right: 22)
+        for view in [detail, linkField, problemLabel, note, buttons] {
+            view.widthAnchor.constraint(equalToConstant: column).isActive = true
+        }
         window?.contentView = stack
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.tailscale.stop() } }
     }
 
-    /// The window is as tall as what it holds: a short status leaves no gap.
+    /// The window is as tall as what it holds.
     private func fitWindow() {
         guard let window, let stack = window.contentView else { return }
         stack.layoutSubtreeIfNeeded()
@@ -78,211 +105,300 @@ final class PairWindowController: NSWindowController, NSTextFieldDelegate {
         window.setFrame(frame, display: true)
     }
 
-    /// A pairing link typed or pasted into the Computer field pairs at once.
+    private func showProblem(_ text: String) {
+        problemLabel.stringValue = text
+        problemLabel.isHidden = text.isEmpty
+        fitWindow()
+    }
+
+    private func updateButton() {
+        pairButton.isEnabled =
+            pairing == nil && !linkField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     func controlTextDidChange(_ notification: Notification) {
-        pair(link: addressField.stringValue)
+        showProblem("")
+        updateButton()
     }
 
-    /// Reads the clipboard only when asked to, by this button.
-    @objc private func pasteClicked() {
-        guard let text = NSPasteboard.general.string(forType: .string), pair(link: text) else {
-            statusLabel.stringValue = String(
-                localized: "The clipboard has no pairing link. On the other computer, choose Copy Pairing Link first.")
-            fitWindow()
-            return
-        }
-    }
-
-    /// Pairs with the computer an `agentterm://pair` link names: pasted, or opened from
-    /// anywhere on this Mac. Returns false when `text` is not such a link.
-    @discardableResult
-    func pair(link text: String) -> Bool {
-        guard let request = PairingRequest(link: text) else { return false }
-        if window?.isVisible != true {
-            show()
-        }
-        addressField.stringValue = request.address
-        codeField.stringValue = request.code
+    /// Pairs with the computer an `agentterm://pair` link names: pasted here, or opened from
+    /// anywhere on this Mac.
+    func pair(link text: String) {
+        if window?.isVisible != true { show() }
+        linkField.stringValue = text
         pairClicked()
-        return true
+    }
+
+    @objc private func cancelClicked() {
+        pairing?.close()
+        pairing = nil
+        progress.stopAnimation(nil)
+        window?.close()
     }
 
     @objc private func pairClicked() {
-        let address = addressField.stringValue.trimmingCharacters(in: .whitespaces)
-        let code = codeField.stringValue.trimmingCharacters(in: .whitespaces)
-        guard !address.isEmpty, !code.isEmpty else { return }
-        pairing?.close()
-        guard let connection = RemoteConnection.pair(address: address, code: code) else {
-            statusLabel.stringValue = String(localized: "That address cannot be used.")
-            fitWindow()
+        let text = linkField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard pairing == nil, !text.isEmpty else { return }
+        guard let request = PairingRequest(link: text) else {
+            showProblem(
+                String(
+                    localized:
+                        "That is not a pairing link. On the other computer, click Pair Device and copy the link under the code."
+                ))
+            return
+        }
+        guard let connection = RemoteConnection.pair(address: request.address, code: request.code) else {
+            showProblem(String(localized: "The address in that link cannot be used."))
             return
         }
         pairing = connection
-        connectButton.isEnabled = false
-        pasteButton.isEnabled = false
-        statusLabel.stringValue = String(localized: "Connecting to \(address)…")
-        fitWindow()
+        updateButton()
+        linkField.isEnabled = false
+        progress.startAnimation(nil)
+        showProblem("")
         connection.onPaired = { [weak self] result in
             guard let self else { return }
-            self.connectButton.isEnabled = true
-            self.pasteButton.isEnabled = true
+            self.pairing = nil
+            self.linkField.isEnabled = true
+            self.progress.stopAnimation(nil)
+            self.updateButton()
             switch result {
             case .success(let computer):
                 PairedComputers.shared.adopt(connection)
-                self.pairing = nil
+                self.linkField.stringValue = ""
                 self.window?.close()
                 self.onPaired?(computer)
             case .failure(let error):
                 connection.close()
-                self.pairing = nil
-                self.statusLabel.stringValue = String(localized: "Pairing failed: \(error.reason)")
-                self.fitWindow()
+                self.showProblem(String(localized: "Pairing failed: \(error.reason)"))
             }
         }
     }
 }
 
-/// The Remote menu: each paired computer with its tabs, pairing, and this Mac's host.
+/// The client side: the computers this Mac is paired with (a Mac, Linux or Windows host), their
+/// state and their tabs, in a popover under the titlebar's Computers button. One list, no nested
+/// menus (owner, 2026-12-19).
 @MainActor
-final class RemoteMenu: NSObject, NSMenuDelegate {
-    static let shared = RemoteMenu()
+final class ComputersPopover: NSViewController, NSPopoverDelegate {
+    static let shared = ComputersPopover()
 
-    /// Opens a window for a session of a computer.
+    /// Opens a tab here showing a session of another computer.
     var openTab: ((RemoteConnection, UInt64) -> Void)?
+
+    private static let width: CGFloat = 340
+    private let popover = NSPopover()
+    private let list = NSStackView()
     private var observer: NSObjectProtocol?
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        liveMenus.removeAll()
-        for computer in PairedComputers.shared.all {
-            let item = NSMenuItem(title: computer.name, action: nil, keyEquivalent: "")
-            let submenu = NSMenu(title: computer.name)
-            fill(submenu, for: computer)
-            item.submenu = submenu
-            menu.addItem(item)
-        }
-        if !PairedComputers.shared.all.isEmpty { menu.addItem(.separator()) }
-        menu.addItem(
-            NSMenuItem(
-                title: String(localized: "Connect to Another Computer…"),
-                action: #selector(AppDelegate.showPairing(_:)), keyEquivalent: ""))
-        menu.addItem(
-            NSMenuItem(
-                title: String(localized: "This Mac's Remote Devices…"), action: #selector(AppDelegate.showRemote(_:)),
-                keyEquivalent: ""))
+    private init() {
+        super.init(nibName: nil, bundle: nil)
+        popover.contentViewController = self
+        popover.behavior = .transient
+        popover.delegate = self
     }
 
-    private func fill(_ menu: NSMenu, for computer: PairedComputer) {
-        guard let connection = PairedComputers.shared.connection(to: computer) else {
-            menu.addItem(disabled(String(localized: "No token for this computer: pair it again.")))
-            addForget(to: menu, computer: computer)
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func loadView() {
+        let title = NSTextField(labelWithString: String(localized: "Computers"))
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        let detail = NSTextField(
+            wrappingLabelWithString: String(
+                localized: "Open tabs of a Mac, Linux or Windows computer paired with this Mac."))
+        detail.font = .systemFont(ofSize: 11)
+        detail.textColor = .secondaryLabelColor
+        list.orientation = .vertical
+        list.alignment = .leading
+        list.spacing = 2
+        let pair = NSButton(
+            title: String(localized: "Pair with Another Computer…"), target: self, action: #selector(pairClicked))
+        pair.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
+        pair.imagePosition = .imageLeading
+        let stack = NSStackView(views: [title, detail, list, pair])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.setCustomSpacing(12, after: detail)
+        stack.setCustomSpacing(12, after: list)
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
+        for view in [detail, list] {
+            view.widthAnchor.constraint(equalToConstant: Self.width - 28).isActive = true
+        }
+        view = stack
+    }
+
+    func show(from button: NSView) {
+        if popover.isShown {
+            popover.close()
             return
         }
-        // The menu is filled again when the tabs arrive.
-        liveMenus.append(LiveMenu(menu: menu, computer: computer, connection: connection))
-        if observer == nil {
-            observer = NotificationCenter.default.addObserver(
-                forName: RemoteConnection.didChange, object: nil, queue: .main
-            ) { [weak self] _ in MainActor.assumeIsolated { self?.refreshLiveMenus() } }
+        _ = view
+        reload()
+        observer = NotificationCenter.default.addObserver(
+            forName: RemoteConnection.didChange, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.reload() } }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+    }
+
+    /// What the list showed last: rows are made again only when it changes, since a row replaced
+    /// under the pointer loses the click on its button.
+    private var shown = ""
+
+    private func reload() {
+        let computers = PairedComputers.shared.all
+        let now = computers.map { computer -> String in
+            guard let connection = PairedComputers.shared.connection(to: computer) else { return computer.id }
+            let tabs = connection.status == .connected ? connection.tabs : []
+            return
+                ([computer.id, computer.name, Self.status(of: connection)]
+                + tabs.map { "\($0.session) \($0.title) \($0.cols)x\($0.rows)" }).joined(separator: "\n")
+        }.joined(separator: "\n\n")
+        guard now != shown || list.arrangedSubviews.isEmpty else { return }
+        shown = now
+        var rows: [NSView] = []
+        if computers.isEmpty {
+            let empty = NSTextField(
+                wrappingLabelWithString: String(
+                    localized: "No computer is paired yet. Pair one to open its tabs here."))
+            empty.font = .systemFont(ofSize: 12)
+            empty.textColor = .secondaryLabelColor
+            rows.append(empty)
         }
-        fillItems(menu, connection: connection, computer: computer)
-    }
-
-    /// A computer's submenu built since the Remote menu last opened.
-    private struct LiveMenu {
-        weak var menu: NSMenu?
-        let computer: PairedComputer
-        let connection: RemoteConnection
-    }
-
-    private var liveMenus: [LiveMenu] = []
-
-    private func refreshLiveMenus() {
-        liveMenus.removeAll { $0.menu == nil }
-        for live in liveMenus {
-            guard let menu = live.menu else { continue }
-            menu.removeAllItems()
-            fillItems(menu, connection: live.connection, computer: live.computer)
+        for computer in computers {
+            guard let connection = PairedComputers.shared.connection(to: computer) else {
+                rows.append(
+                    row(
+                        symbol: "desktopcomputer", title: computer.name,
+                        detail: String(localized: "Its key is missing: pair it again."),
+                        buttons: [button(String(localized: "Forget…"), #selector(forgetClicked(_:)), computer.id)]))
+                continue
+            }
+            let isConnected = connection.status == .connected
+            let newTab = button(String(localized: "New Tab"), #selector(newTabClicked(_:)), computer.id)
+            newTab.isEnabled = isConnected
+            rows.append(
+                row(
+                    symbol: "desktopcomputer", title: computer.name, detail: Self.status(of: connection),
+                    buttons: [newTab, button(String(localized: "Forget…"), #selector(forgetClicked(_:)), computer.id)]))
+            for tab in isConnected ? connection.tabs : [] {
+                let open = button(
+                    String(localized: "Open"), #selector(openTabClicked(_:)), "\(computer.id) \(tab.session)")
+                rows.append(
+                    row(
+                        symbol: "terminal", title: tab.title.isEmpty ? String(localized: "Shell") : tab.title,
+                        detail: "\(tab.cols) × \(tab.rows)", buttons: [open], isTab: true))
+            }
         }
+        list.setViews(rows, in: .top)
+        for row in rows { row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true }
+        view.layoutSubtreeIfNeeded()
+        popover.contentSize = view.fittingSize
     }
 
-    private func fillItems(_ menu: NSMenu, connection: RemoteConnection, computer: PairedComputer) {
+    private static func status(of connection: RemoteConnection) -> String {
         switch connection.status {
         case .connected:
-            for tab in connection.tabs {
-                let item = NSMenuItem(
-                    title:
-                        "\(tab.title.isEmpty ? String(localized: "Terminal") : tab.title)  (\(tab.cols)×\(tab.rows))",
-                    action: #selector(tabChosen(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = TabChoice(connection: connection, session: tab.session)
-                menu.addItem(item)
+            switch connection.tabs.count {
+            case 0: return String(localized: "Connected · no tabs open")
+            case 1: return String(localized: "Connected · 1 tab")
+            case let count: return String(localized: "Connected · \(count) tabs")
             }
-            menu.addItem(.separator())
-            let new = NSMenuItem(
-                title: String(localized: "New Tab"), action: #selector(newTabChosen(_:)), keyEquivalent: "")
-            new.target = self
-            new.representedObject = TabChoice(connection: connection, session: 0)
-            menu.addItem(new)
-        case .connecting:
-            menu.addItem(disabled(String(localized: "Connecting…")))
-        case .disconnected:
-            menu.addItem(disabled(String(localized: "Not reachable now: trying again…")))
-        case .failed(let reason):
-            menu.addItem(disabled(reason))
-        }
-        addForget(to: menu, computer: computer)
-    }
-
-    private func disabled(_ title: String) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.isEnabled = false
-        return item
-    }
-
-    private func addForget(to menu: NSMenu, computer: PairedComputer) {
-        menu.addItem(.separator())
-        let forget = NSMenuItem(
-            title: String(localized: "Forget This Computer"), action: #selector(forgetChosen(_:)), keyEquivalent: "")
-        forget.target = self
-        forget.representedObject = computer.id
-        menu.addItem(forget)
-    }
-
-    private final class TabChoice: NSObject {
-        let connection: RemoteConnection
-        let session: UInt64
-        init(connection: RemoteConnection, session: UInt64) {
-            self.connection = connection
-            self.session = session
+        case .connecting: return String(localized: "Connecting…")
+        case .disconnected: return String(localized: "Not reachable right now: trying again…")
+        case .failed(let reason): return reason
         }
     }
 
-    @objc private func tabChosen(_ sender: NSMenuItem) {
-        guard let choice = sender.representedObject as? TabChoice else { return }
-        openTab?(choice.connection, choice.session)
+    private func row(symbol: String, title: String, detail: String, buttons: [NSButton], isTab: Bool = false)
+        -> NSView
+    {
+        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
+        icon.symbolConfiguration = .init(pointSize: isTab ? 11 : 15, weight: .regular)
+        icon.contentTintColor = isTab ? .secondaryLabelColor : .controlAccentColor
+        icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        let name = NSTextField(labelWithString: title)
+        name.font = .systemFont(ofSize: isTab ? 12 : 13, weight: isTab ? .regular : .medium)
+        name.lineBreakMode = .byTruncatingTail
+        let words = NSTextField(labelWithString: detail)
+        words.font = .systemFont(ofSize: 10.5)
+        words.textColor = .secondaryLabelColor
+        words.lineBreakMode = .byTruncatingTail
+        for label in [name, words] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        let text = NSStackView(views: [name, words])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 1
+        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let row = NSStackView(views: [icon, text, spacer] + buttons)
+        row.spacing = 8
+        row.edgeInsets = NSEdgeInsets(top: 5, left: isTab ? 24 : 0, bottom: 5, right: 0)
+        return row
     }
 
-    @objc private func newTabChosen(_ sender: NSMenuItem) {
-        guard let choice = sender.representedObject as? TabChoice else { return }
-        let connection = choice.connection
+    private func button(_ title: String, _ action: Selector, _ id: String) -> NSButton {
+        let button = NSButton(title: title, target: self, action: action)
+        button.controlSize = .small
+        button.identifier = NSUserInterfaceItemIdentifier(id)
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        return button
+    }
+
+    private func computer(of sender: NSButton) -> PairedComputer? {
+        guard let id = sender.identifier?.rawValue.split(separator: " ").first else { return nil }
+        return PairedComputers.shared.all.first { $0.id == id }
+    }
+
+    @objc private func newTabClicked(_ sender: NSButton) {
+        guard let computer = computer(of: sender), let connection = PairedComputers.shared.connection(to: computer)
+        else { return }
+        popover.close()
         connection.openTab(cols: 80, rows: 24) { [weak self, weak connection] session in
             guard let self, let connection else { return }
             self.openTab?(connection, session)
         }
     }
 
-    @objc private func forgetChosen(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String,
-            let computer = PairedComputers.shared.all.first(where: { $0.id == id })
+    @objc private func openTabClicked(_ sender: NSButton) {
+        guard let computer = computer(of: sender),
+            let session = sender.identifier?.rawValue.split(separator: " ").last.flatMap({ UInt64($0) }),
+            let connection = PairedComputers.shared.connection(to: computer)
         else { return }
+        popover.close()
+        openTab?(connection, session)
+    }
+
+    @objc private func forgetClicked(_ sender: NSButton) {
+        guard let computer = computer(of: sender) else { return }
+        popover.close()
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Forget \(computer.name)?")
+        alert.informativeText = String(
+            localized: "Its tabs keep running there. To open them here again, pair with a new link from it.")
+        alert.addButton(withTitle: String(localized: "Forget")).hasDestructiveAction = true
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
         PairedComputers.shared.forget(computer)
+    }
+
+    @objc private func pairClicked() {
+        popover.close()
+        PairWindowController.shared.show()
     }
 }
 
-/// Two buttons at the trailing end of every terminal window's titlebar, as v1's header has them:
-/// which computer the tab is of, as a menu of every computer and its tabs, and pairing a device
-/// with this Mac. Labelled and filled, so they are found at a glance and easy to hit.
+/// Two buttons at the trailing end of every terminal window's titlebar, one per side of remote
+/// work (owner, 2026-12-19): Computers, this Mac as a client of other computers; Pair Device, this
+/// Mac as a host other devices use. A tab of another computer names that computer instead, in
+/// orange, so whose tab it is shows at a glance.
 @MainActor
 final class RemoteTitlebarButtons: NSTitlebarAccessoryViewController {
     private static let gap: CGFloat = 6
@@ -308,14 +424,15 @@ final class RemoteTitlebarButtons: NSTitlebarAccessoryViewController {
     override func loadView() {
         let isRemote = computerName != nil
         let computers = PillButton(
-            title: computerName ?? String(localized: "This Mac"),
-            symbol: isRemote ? "network" : "desktopcomputer", trailingSymbol: "chevron.up.chevron.down",
+            title: computerName ?? String(localized: "Computers"),
+            symbol: isRemote ? "network" : "desktopcomputer", trailingSymbol: "chevron.down",
             color: isRemote ? Self.orange : Self.blue, target: self, action: #selector(showComputers(_:)))
-        computers.toolTip = String(localized: "Open a tab of this Mac or of another computer")
+        computers.toolTip = String(localized: "Open tabs of a computer paired with this Mac")
         let pair = PillButton(
             title: String(localized: "Pair Device"), symbol: "qrcode", trailingSymbol: nil, color: Self.blue,
             target: self, action: #selector(pairDevice))
-        pair.toolTip = String(localized: "Pair an iPhone or another computer to use this Mac's tabs from it")
+        pair.toolTip = String(
+            localized: "Let an iPhone or another computer use this Mac: it scans the code or pastes the link")
         // The titlebar sizes an accessory by its view's frame, not by constraints.
         let widths = [computers.fittingSize.width, pair.fittingSize.width]
         let container = NSView(
@@ -329,16 +446,7 @@ final class RemoteTitlebarButtons: NSTitlebarAccessoryViewController {
     }
 
     @objc private func showComputers(_ sender: NSButton) {
-        let menu = NSMenu()
-        RemoteMenu.shared.menuNeedsUpdate(menu)
-        // This Mac first, as v1's switcher has it.
-        let thisMac = NSMenuItem(
-            title: String(localized: "New Tab on This Mac"), action: #selector(AppDelegate.newTab(_:)),
-            keyEquivalent: "")
-        thisMac.image = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil)
-        menu.insertItem(thisMac, at: 0)
-        menu.insertItem(.separator(), at: 1)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
+        ComputersPopover.shared.show(from: sender)
     }
 
     @objc private func pairDevice() {
