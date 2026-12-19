@@ -233,6 +233,235 @@ pub unsafe extern "C" fn at_session_paste(
     session.session.paste(unsafe { str_from(text, len) });
 }
 
+pub const AT_POINTER_PRESS: u8 = 0;
+pub const AT_POINTER_RELEASE: u8 = 1;
+pub const AT_POINTER_MOTION: u8 = 2;
+
+pub const AT_BUTTON_NONE: u8 = 0;
+pub const AT_BUTTON_LEFT: u8 = 1;
+pub const AT_BUTTON_RIGHT: u8 = 2;
+pub const AT_BUTTON_MIDDLE: u8 = 3;
+
+/// `at_session_pointer` result bits.
+pub const AT_POINTER_TO_PROGRAM: u32 = 1 << 0;
+pub const AT_POINTER_SELECTION_CHANGED: u32 = 1 << 1;
+pub const AT_POINTER_AUTOSCROLL_UP: u32 = 1 << 2;
+pub const AT_POINTER_AUTOSCROLL_DOWN: u32 = 1 << 3;
+
+/// Where the grid sits in the view, in drawable pixels.
+#[repr(C)]
+pub struct AtGeometry {
+    pub cell_width: u32,
+    pub cell_height: u32,
+    pub padding_x: u32,
+    pub padding_y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A mouse event, positions in drawable pixels from the top-left corner.
+#[repr(C)]
+pub struct AtPointer {
+    /// `AT_POINTER_*`.
+    pub action: u8,
+    /// `AT_BUTTON_*`.
+    pub button: u8,
+    pub left_held: bool,
+    /// Select a block instead of following the text.
+    pub rectangle: bool,
+    pub mods: u16,
+    pub x: f64,
+    pub y: f64,
+    pub time_ns: u64,
+    pub repeat_interval_ns: u64,
+    pub repeat_distance: f64,
+}
+
+/// UTF-8 text the core allocated; give it back with `at_string_free`.
+#[repr(C)]
+pub struct AtString {
+    pub ptr: *mut u8,
+    pub len: usize,
+}
+
+/// A find bar's "index + 1 of total"; `index` is -1 when nothing is selected.
+#[repr(C)]
+pub struct AtSearch {
+    pub total: usize,
+    pub index: i64,
+}
+
+fn outcome_bits(outcome: at_session::PointerOutcome) -> u32 {
+    let mut bits = 0;
+    if outcome.to_program {
+        bits |= AT_POINTER_TO_PROGRAM;
+    }
+    if outcome.selection_changed {
+        bits |= AT_POINTER_SELECTION_CHANGED;
+    }
+    match outcome.autoscroll {
+        -1 => bits |= AT_POINTER_AUTOSCROLL_UP,
+        1 => bits |= AT_POINTER_AUTOSCROLL_DOWN,
+        _ => {}
+    }
+    bits
+}
+
+fn string_out(text: Option<String>, out: *mut AtString) -> bool {
+    let Some(text) = text else { return false };
+    let mut bytes = text.into_bytes().into_boxed_slice();
+    let string = AtString {
+        ptr: bytes.as_mut_ptr(),
+        len: bytes.len(),
+    };
+    std::mem::forget(bytes);
+    unsafe { *out = string };
+    true
+}
+
+fn search_out(state: at_session::SearchState) -> AtSearch {
+    AtSearch {
+        total: state.total,
+        index: state.index.map_or(-1, |i| i as i64),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_string_free(string: AtString) {
+    if !string.ptr.is_null() {
+        // SAFETY: made by `string_out` from a boxed slice of exactly `len` bytes.
+        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(string.ptr, string.len)) });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_session_set_geometry(session: *mut AtSession, geometry: AtGeometry) {
+    let session = unsafe { &*session };
+    session.session.set_geometry(at_session::Geometry {
+        cell_width: geometry.cell_width,
+        cell_height: geometry.cell_height,
+        padding_x: geometry.padding_x,
+        padding_y: geometry.padding_y,
+        width: geometry.width,
+        height: geometry.height,
+    });
+}
+
+/// A mouse button or move. Returns `AT_POINTER_*` bits.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_session_pointer(
+    session: *mut AtSession,
+    pointer: *const AtPointer,
+) -> u32 {
+    use at_vt::ghostty::{PointerAction, PointerButton};
+    let session = unsafe { &*session };
+    let p = unsafe { &*pointer };
+    let input = at_session::PointerInput {
+        action: match p.action {
+            AT_POINTER_PRESS => PointerAction::Press,
+            AT_POINTER_RELEASE => PointerAction::Release,
+            _ => PointerAction::Motion,
+        },
+        button: match p.button {
+            AT_BUTTON_LEFT => PointerButton::Left,
+            AT_BUTTON_RIGHT => PointerButton::Right,
+            AT_BUTTON_MIDDLE => PointerButton::Middle,
+            _ => PointerButton::None,
+        },
+        left_held: p.left_held,
+        mods: p.mods,
+        x: p.x,
+        y: p.y,
+        time_ns: p.time_ns,
+        repeat_interval_ns: p.repeat_interval_ns,
+        repeat_distance: p.repeat_distance,
+        rectangle: p.rectangle,
+    };
+    outcome_bits(session.session.pointer(&input))
+}
+
+/// One step of a selection drag held past the top or bottom edge. Returns `AT_POINTER_*` bits.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_session_autoscroll(
+    session: *mut AtSession,
+    x: f64,
+    y: f64,
+    rectangle: bool,
+) -> u32 {
+    let session = unsafe { &*session };
+    outcome_bits(session.session.autoscroll(x, y, rectangle))
+}
+
+/// The wheel, in rows (negative is up), at a position.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_session_wheel(
+    session: *mut AtSession,
+    rows: i32,
+    x: f64,
+    y: f64,
+    mods: u16,
+) {
+    let session = unsafe { &*session };
+    session.session.wheel(rows, x, y, mods);
+}
+
+/// The selected text, as copied. Returns false when nothing is selected.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_session_selection_text(
+    session: *mut AtSession,
+    out: *mut AtString,
+) -> bool {
+    let session = unsafe { &*session };
+    string_out(session.session.selection_text(), out)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_session_select_all(session: *mut AtSession) {
+    let session = unsafe { &*session };
+    session.session.select_all();
+}
+
+/// The link under a position, if any.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_session_link_at(
+    session: *mut AtSession,
+    x: f64,
+    y: f64,
+    out: *mut AtString,
+) -> bool {
+    let session = unsafe { &*session };
+    string_out(session.session.link_at(x, y), out)
+}
+
+/// Searches the screen and scrollback for `needle` (UTF-8) and selects the newest match.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_session_search(
+    session: *mut AtSession,
+    needle: *const c_char,
+    len: usize,
+) -> AtSearch {
+    let session = unsafe { &*session };
+    search_out(session.session.search(unsafe { str_from(needle, len) }))
+}
+
+/// Moves to the next match toward older output, or toward newer output when `older` is false.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_session_search_step(session: *mut AtSession, older: bool) -> AtSearch {
+    let session = unsafe { &*session };
+    let step = if older {
+        at_session::SearchStep::Older
+    } else {
+        at_session::SearchStep::Newer
+    };
+    search_out(session.session.search_step(step))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_session_search_end(session: *mut AtSession) {
+    let session = unsafe { &*session };
+    session.session.end_search();
+}
+
 /// The colours used when a program asks for none, 0x00RRGGBB.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_set_colors(
@@ -247,7 +476,8 @@ pub unsafe extern "C" fn at_session_set_colors(
         .set_default_colors(foreground, background, cursor);
 }
 
-/// Scrolls the view by `rows`; negative goes back into the scrollback.
+/// Scrolls the view by `rows`; negative goes back into the scrollback. For the wheel, use
+/// `at_session_wheel`, which also serves programs that take the mouse.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_scroll(session: *mut AtSession, rows: i32) {
     let session = unsafe { &mut *session };

@@ -47,12 +47,90 @@
 
 #define AT_KEY_REPEAT 2
 
+#define AT_POINTER_PRESS 0
+
+#define AT_POINTER_RELEASE 1
+
+#define AT_POINTER_MOTION 2
+
+#define AT_BUTTON_NONE 0
+
+#define AT_BUTTON_LEFT 1
+
+#define AT_BUTTON_RIGHT 2
+
+#define AT_BUTTON_MIDDLE 3
+
+/**
+ * `at_session_pointer` result bits.
+ */
+#define AT_POINTER_TO_PROGRAM (1 << 0)
+
+#define AT_POINTER_SELECTION_CHANGED (1 << 1)
+
+#define AT_POINTER_AUTOSCROLL_UP (1 << 2)
+
+#define AT_POINTER_AUTOSCROLL_DOWN (1 << 3)
+
 /**
  * A session and the frame its renderer reads.
  */
 typedef struct AtSession AtSession;
 
 typedef void (*AtEventFn)(void *userdata, uint32_t event);
+
+/**
+ * UTF-8 text the core allocated; give it back with `at_string_free`.
+ */
+typedef struct AtString {
+  uint8_t *ptr;
+  size_t len;
+} AtString;
+
+/**
+ * Where the grid sits in the view, in drawable pixels.
+ */
+typedef struct AtGeometry {
+  uint32_t cell_width;
+  uint32_t cell_height;
+  uint32_t padding_x;
+  uint32_t padding_y;
+  uint32_t width;
+  uint32_t height;
+} AtGeometry;
+
+/**
+ * A mouse event, positions in drawable pixels from the top-left corner.
+ */
+typedef struct AtPointer {
+  /**
+   * `AT_POINTER_*`.
+   */
+  uint8_t action;
+  /**
+   * `AT_BUTTON_*`.
+   */
+  uint8_t button;
+  bool left_held;
+  /**
+   * Select a block instead of following the text.
+   */
+  bool rectangle;
+  uint16_t mods;
+  double x;
+  double y;
+  uint64_t time_ns;
+  uint64_t repeat_interval_ns;
+  double repeat_distance;
+} AtPointer;
+
+/**
+ * A find bar's "index + 1 of total"; `index` is -1 when nothing is selected.
+ */
+typedef struct AtSearch {
+  size_t total;
+  int64_t index;
+} AtSearch;
 
 /**
  * One cell, 16 bytes, laid out for a C or Swift reader.
@@ -158,6 +236,49 @@ void at_session_text(struct AtSession *session, const char *text, size_t len);
 
 void at_session_paste(struct AtSession *session, const char *text, size_t len);
 
+void at_string_free(struct AtString string);
+
+void at_session_set_geometry(struct AtSession *session, struct AtGeometry geometry);
+
+/**
+ * A mouse button or move. Returns `AT_POINTER_*` bits.
+ */
+uint32_t at_session_pointer(struct AtSession *session, const struct AtPointer *pointer);
+
+/**
+ * One step of a selection drag held past the top or bottom edge. Returns `AT_POINTER_*` bits.
+ */
+uint32_t at_session_autoscroll(struct AtSession *session, double x, double y, bool rectangle);
+
+/**
+ * The wheel, in rows (negative is up), at a position.
+ */
+void at_session_wheel(struct AtSession *session, int32_t rows, double x, double y, uint16_t mods);
+
+/**
+ * The selected text, as copied. Returns false when nothing is selected.
+ */
+bool at_session_selection_text(struct AtSession *session, struct AtString *out);
+
+void at_session_select_all(struct AtSession *session);
+
+/**
+ * The link under a position, if any.
+ */
+bool at_session_link_at(struct AtSession *session, double x, double y, struct AtString *out);
+
+/**
+ * Searches the screen and scrollback for `needle` (UTF-8) and selects the newest match.
+ */
+struct AtSearch at_session_search(struct AtSession *session, const char *needle, size_t len);
+
+/**
+ * Moves to the next match toward older output, or toward newer output when `older` is false.
+ */
+struct AtSearch at_session_search_step(struct AtSession *session, bool older);
+
+void at_session_search_end(struct AtSession *session);
+
 /**
  * The colours used when a program asks for none, 0x00RRGGBB.
  */
@@ -167,7 +288,8 @@ void at_session_set_colors(struct AtSession *session,
                            uint32_t cursor);
 
 /**
- * Scrolls the view by `rows`; negative goes back into the scrollback.
+ * Scrolls the view by `rows`; negative goes back into the scrollback. For the wheel, use
+ * `at_session_wheel`, which also serves programs that take the mouse.
  */
 void at_session_scroll(struct AtSession *session, int32_t rows);
 

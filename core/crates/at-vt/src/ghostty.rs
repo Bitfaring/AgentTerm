@@ -9,6 +9,13 @@ use crate::{Compression, Emulator, EmulatorOptions, GridSize, MemoryUsage};
 use at_ghostty_sys as ffi;
 use std::ffi::c_void;
 
+#[path = "ghostty_pointer.rs"]
+mod pointer;
+pub use pointer::{Geometry, PointerAction, PointerButton, PointerInput, PointerOutcome};
+#[path = "ghostty_search.rs"]
+mod search;
+pub use search::{SearchState, SearchStep};
+
 pub const NAME: &str = "ghostty";
 
 const STYLE_BOLD: u16 = 1 << 0;
@@ -42,6 +49,8 @@ pub struct Ghostty {
     cells: ffi::GhosttyRenderStateRowCells,
     encoder: ffi::GhosttyKeyEncoder,
     event: ffi::GhosttyKeyEvent,
+    pointer: pointer::Pointer,
+    search: Option<ffi::GhosttySearch>,
     /// Boxed twice so the pointer the library keeps stays put while `Ghostty` moves.
     pty_writer: Option<Box<PtyWriter>>,
 }
@@ -105,6 +114,8 @@ impl Ghostty {
             cells,
             encoder,
             event,
+            pointer: pointer::Pointer::new(),
+            search: None,
             pty_writer: None,
         };
         terminal.set_size_option(
@@ -652,6 +663,8 @@ impl Drop for Ghostty {
         // SAFETY: every handle came from its `_new` and is freed once; the terminal last, after
         // the render state that reads it.
         unsafe {
+            self.end_search();
+            self.pointer.free(self.raw);
             ffi::ghostty_key_event_free(self.event);
             ffi::ghostty_key_encoder_free(self.encoder);
             ffi::ghostty_render_state_row_cells_free(self.cells);
@@ -873,6 +886,190 @@ mod tests {
         out.clear();
         t.encode_paste("a\nb", &mut out);
         assert_eq!(out, b"\x1b[200~a\nb\x1b[201~");
+    }
+
+    const CELL: u32 = 10;
+
+    fn pointed(cols: u16, rows: u16) -> Ghostty {
+        let mut t = terminal(cols, rows);
+        t.set_geometry(Geometry {
+            cell_width: CELL,
+            cell_height: 2 * CELL,
+            padding_x: 0,
+            padding_y: 0,
+            width: cols as u32 * CELL,
+            height: rows as u32 * 2 * CELL,
+        });
+        t
+    }
+
+    fn at(
+        action: PointerAction,
+        button: PointerButton,
+        col: u16,
+        row: u16,
+        time_ms: u64,
+    ) -> PointerInput {
+        PointerInput {
+            action,
+            button,
+            left_held: action == PointerAction::Motion,
+            mods: 0,
+            x: col as f64 * CELL as f64 + 2.0,
+            y: row as f64 * 2.0 * CELL as f64 + 2.0,
+            time_ns: time_ms * 1_000_000,
+            repeat_interval_ns: 500_000_000,
+            repeat_distance: 6.0,
+            rectangle: false,
+        }
+    }
+
+    #[test]
+    fn dragging_selects_text_and_a_click_clears_it() {
+        let mut t = pointed(20, 3);
+        t.feed(b"hello world\r\nsecond line");
+        let mut out = Vec::new();
+        t.pointer(
+            &at(PointerAction::Press, PointerButton::Left, 6, 0, 0),
+            &mut out,
+        );
+        let moved = t.pointer(
+            &at(PointerAction::Motion, PointerButton::None, 6, 1, 50),
+            &mut out,
+        );
+        assert!(moved.selection_changed);
+        t.pointer(
+            &at(PointerAction::Release, PointerButton::Left, 6, 1, 60),
+            &mut out,
+        );
+        assert_eq!(t.selection_text().as_deref(), Some("world\nsecond"));
+        let mut frame = Frame::default();
+        t.snapshot(&mut frame);
+        assert!(frame.cells[6].flags & CELL_SELECTED != 0);
+        assert!(
+            out.is_empty(),
+            "nothing goes to a program that did not ask for the mouse"
+        );
+
+        t.pointer(
+            &at(PointerAction::Press, PointerButton::Left, 1, 2, 2000),
+            &mut out,
+        );
+        t.pointer(
+            &at(PointerAction::Release, PointerButton::Left, 1, 2, 2010),
+            &mut out,
+        );
+        assert_eq!(t.selection_text(), None);
+    }
+
+    #[test]
+    fn a_double_click_selects_a_word() {
+        let mut t = pointed(30, 2);
+        t.feed("xin chào Việt Nam".as_bytes());
+        let mut out = Vec::new();
+        for time in [0, 100] {
+            t.pointer(
+                &at(PointerAction::Press, PointerButton::Left, 10, 0, time),
+                &mut out,
+            );
+            t.pointer(
+                &at(
+                    PointerAction::Release,
+                    PointerButton::Left,
+                    10,
+                    0,
+                    time + 10,
+                ),
+                &mut out,
+            );
+        }
+        assert_eq!(t.selection_text().as_deref(), Some("Việt"));
+        t.select_all();
+        assert!(t.selection_text().unwrap().contains("xin chào"));
+    }
+
+    #[test]
+    fn a_program_that_asks_for_the_mouse_gets_it() {
+        let mut t = pointed(20, 5);
+        t.feed(b"\x1b[?1000h\x1b[?1006h");
+        let mut out = Vec::new();
+        let outcome = t.pointer(
+            &at(PointerAction::Press, PointerButton::Left, 3, 2, 0),
+            &mut out,
+        );
+        assert!(outcome.to_program);
+        assert_eq!(out, b"\x1b[<0;4;3M");
+        out.clear();
+        assert!(!t.wheel(-1, 15.0, 5.0, 0, &mut out));
+        assert_eq!(out, b"\x1b[<64;2;1M");
+    }
+
+    #[test]
+    fn the_wheel_sends_arrows_to_full_screen_programs_and_scrolls_otherwise() {
+        let mut t = pointed(10, 3);
+        for i in 0..10 {
+            t.feed(format!("r{i}\r\n").as_bytes());
+        }
+        let mut out = Vec::new();
+        assert!(t.wheel(-2, 0.0, 0.0, 0, &mut out));
+        assert!(out.is_empty());
+        let mut frame = Frame::default();
+        t.snapshot(&mut frame);
+        assert_eq!(frame.scrolled_back, 2);
+
+        t.feed(b"\x1b[?1049h\x1b[?1007h");
+        assert!(!t.wheel(1, 0.0, 0.0, 0, &mut out));
+        assert_eq!(out, b"\x1b[B");
+    }
+
+    #[test]
+    fn find_goes_from_the_newest_match_back_and_wraps() {
+        let mut t = terminal(30, 3);
+        for i in 0..20 {
+            t.feed(format!("line {i} {}\r\n", if i % 5 == 0 { "lỗi" } else { "ok" }).as_bytes());
+        }
+        let state = t.search("lỗi");
+        assert_eq!(
+            state,
+            SearchState {
+                total: 4,
+                index: Some(0)
+            }
+        );
+        assert_eq!(t.selection_text().as_deref(), Some("lỗi"));
+        let mut frame = Frame::default();
+        t.snapshot(&mut frame);
+        assert!(
+            frame.scrolled_back > 0,
+            "the match in the scrollback was scrolled into view"
+        );
+        assert_eq!(t.search_step(SearchStep::Older).index, Some(1));
+        assert_eq!(t.search_step(SearchStep::Newer).index, Some(0));
+        assert_eq!(
+            t.search_step(SearchStep::Newer).index,
+            Some(3),
+            "wraps to the oldest"
+        );
+        assert_eq!(t.search("nothing here").total, 0);
+        t.end_search();
+    }
+
+    #[test]
+    fn links_are_found_in_text_and_in_osc_8() {
+        let mut t = pointed(60, 3);
+        t.feed(b"see https://example.com/a?b=1, then\r\n\x1b]8;;https://ghostty.org\x1b\\docs\x1b]8;;\x1b\\ here");
+        let x = |col: u16| col as f64 * CELL as f64 + 2.0;
+        let row = |r: u16| r as f64 * 2.0 * CELL as f64 + 2.0;
+        assert_eq!(
+            t.link_at(x(10), row(0)).as_deref(),
+            Some("https://example.com/a?b=1")
+        );
+        assert_eq!(t.link_at(x(1), row(0)), None);
+        assert_eq!(
+            t.link_at(x(1), row(1)).as_deref(),
+            Some("https://ghostty.org")
+        );
+        assert_eq!(t.link_at(x(6), row(1)), None);
     }
 
     #[test]

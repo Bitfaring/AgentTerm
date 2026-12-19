@@ -124,7 +124,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Close", #selector(NSWindow.performClose(_:)), "w"),
         ])
         submenu("Edit", [
+            item("Copy", #selector(TerminalView.copy(_:)), "c"),
             item("Paste", #selector(TerminalView.paste(_:)), "v"),
+            item("Select All", #selector(TerminalView.selectAll(_:)), "a"),
+            .separator(),
+            item("Find…", #selector(TerminalView.showFind(_:)), "f"),
+            item("Find Next", #selector(TerminalView.findNext(_:)), "g"),
+            item("Find Previous", #selector(TerminalView.findPrevious(_:)), "g", [.command, .shift]),
         ])
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))

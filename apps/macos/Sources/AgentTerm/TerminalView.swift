@@ -70,6 +70,11 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
     private var font = TerminalView.defaultFont
     private var grid = (cols: 0, rows: 0)
     private var scrollRemainder: CGFloat = 0
+    private var findBar: FindBar?
+    /// Repeats while a selection drag is held past the top or bottom edge.
+    private var autoscrollTimer: Timer?
+    private var lastDragPoint = CGPoint.zero
+    private var dragIsRectangle = false
 
     private var markedText = ""
     /// Text the input method committed during the current `keyDown`, or nil outside one.
@@ -137,7 +142,8 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         if let metalLayer { return metalLayer }
         guard let layer else { return nil }
         let metal = makeMetalLayer()
-        layer.addSublayer(metal)
+        // Below the find bar's layer.
+        layer.insertSublayer(metal, at: 0)
         metalLayer = metal
         layoutMetalLayer()
         return metal
@@ -241,6 +247,12 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         let metrics = renderer.metrics
         let cols = max(1, (width - 2 * renderer.padding) / metrics.width)
         let rows = max(1, (height - 2 * renderer.padding) / metrics.height)
+        if let session {
+            at_session_set_geometry(session, AtGeometry(
+                cell_width: UInt32(metrics.width), cell_height: UInt32(metrics.height),
+                padding_x: UInt32(renderer.padding), padding_y: UInt32(renderer.padding),
+                width: UInt32(width), height: UInt32(height)))
+        }
         if (cols, rows) != grid, let session {
             grid = (cols, rows)
             at_session_resize(session, UInt16(clamping: cols), UInt16(clamping: rows))
@@ -451,8 +463,95 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
 
     // MARK: - Mouse
 
+    /// A point in drawable pixels from the top-left corner.
+    private func pixelPoint(_ event: NSEvent) -> CGPoint {
+        let point = convert(event.locationInWindow, from: nil)
+        let scale = renderer.atlas.scale
+        return CGPoint(x: point.x * scale, y: point.y * scale)
+    }
+
+    @discardableResult
+    private func sendPointer(_ event: NSEvent, action: UInt8, button: UInt8, leftHeld: Bool = false) -> UInt32 {
+        guard let session else { return 0 }
+        let point = pixelPoint(event)
+        var pointer = AtPointer(
+            action: action, button: button, left_held: leftHeld,
+            rectangle: event.modifierFlags.contains(.option), mods: modifiers(event.modifierFlags),
+            x: point.x, y: point.y,
+            time_ns: UInt64(event.timestamp * 1_000_000_000),
+            repeat_interval_ns: UInt64(NSEvent.doubleClickInterval * 1_000_000_000),
+            repeat_distance: 4 * renderer.atlas.scale)
+        return at_session_pointer(session, &pointer)
+    }
+
+    private func link(at event: NSEvent) -> URL? {
+        guard let session else { return nil }
+        let point = pixelPoint(event)
+        var text = AtString()
+        guard at_session_link_at(session, point.x, point.y, &text) else { return nil }
+        defer { at_string_free(text) }
+        let link = String(decoding: UnsafeBufferPointer(start: text.ptr, count: text.len), as: UTF8.self)
+        return URL(string: link)
+    }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        if event.modifierFlags.contains(.command), let url = link(at: event) {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        sendPointer(event, action: UInt8(AT_POINTER_PRESS), button: UInt8(AT_BUTTON_LEFT))
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let bits = sendPointer(event, action: UInt8(AT_POINTER_MOTION), button: UInt8(AT_BUTTON_NONE), leftHeld: true)
+        lastDragPoint = pixelPoint(event)
+        dragIsRectangle = event.modifierFlags.contains(.option)
+        updateAutoscroll(bits)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        stopAutoscroll()
+        sendPointer(event, action: UInt8(AT_POINTER_RELEASE), button: UInt8(AT_BUTTON_LEFT))
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        sendPointer(event, action: UInt8(AT_POINTER_PRESS), button: UInt8(AT_BUTTON_RIGHT))
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        sendPointer(event, action: UInt8(AT_POINTER_RELEASE), button: UInt8(AT_BUTTON_RIGHT))
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        sendPointer(event, action: UInt8(AT_POINTER_PRESS), button: UInt8(AT_BUTTON_MIDDLE))
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        sendPointer(event, action: UInt8(AT_POINTER_RELEASE), button: UInt8(AT_BUTTON_MIDDLE))
+    }
+
+    /// Autoscroll needs a timer: the library scrolls one row a tick. It runs only while a drag is
+    /// held past an edge, never at rest.
+    private func updateAutoscroll(_ bits: UInt32) {
+        let wanted = bits & UInt32(AT_POINTER_AUTOSCROLL_UP | AT_POINTER_AUTOSCROLL_DOWN) != 0
+        if !wanted {
+            stopAutoscroll()
+            return
+        }
+        guard autoscrollTimer == nil else { return }
+        autoscrollTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let session = self.session else { return }
+                let bits = at_session_autoscroll(session, self.lastDragPoint.x, self.lastDragPoint.y, self.dragIsRectangle)
+                if bits & UInt32(AT_POINTER_AUTOSCROLL_UP | AT_POINTER_AUTOSCROLL_DOWN) == 0 { self.stopAutoscroll() }
+            }
+        }
+    }
+
+    private func stopAutoscroll() {
+        autoscrollTimer?.invalidate()
+        autoscrollTimer = nil
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -465,8 +564,78 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient, CALayerDele
         let rows = Int(scrollRemainder)
         guard rows != 0 else { return }
         scrollRemainder -= CGFloat(rows)
+        let point = pixelPoint(event)
         // Content moving down means looking further back.
-        at_session_scroll(session, Int32(-rows))
+        at_session_wheel(session, Int32(-rows), point.x, point.y, modifiers(event.modifierFlags))
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .iBeam)
+    }
+
+    // MARK: - Copy, select all, find
+
+    @objc func copy(_ sender: Any?) {
+        guard let session else { return }
+        var text = AtString()
+        guard at_session_selection_text(session, &text) else { return }
+        defer { at_string_free(text) }
+        let string = String(decoding: UnsafeBufferPointer(start: text.ptr, count: text.len), as: UTF8.self)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(string, forType: .string)
+    }
+
+    @objc override func selectAll(_ sender: Any?) {
+        guard let session else { return }
+        at_session_select_all(session)
+    }
+
+    @objc func showFind(_ sender: Any?) {
+        let bar = findBar ?? makeFindBar()
+        window?.makeFirstResponder(bar.field)
+        bar.field.selectText(nil)
+    }
+
+    @objc func findNext(_ sender: Any?) { stepFind(older: true) }
+    @objc func findPrevious(_ sender: Any?) { stepFind(older: false) }
+
+    private func makeFindBar() -> FindBar {
+        let bar = FindBar()
+        bar.frame.origin = NSPoint(x: bounds.width - bar.frame.width - 10, y: 8)
+        bar.autoresizingMask = [.minXMargin, .maxYMargin]
+        bar.onSearch = { [weak self] needle in self?.search(needle) }
+        bar.onStep = { [weak self] older in self?.stepFind(older: older) }
+        bar.onClose = { [weak self] in self?.closeFind() }
+        addSubview(bar)
+        findBar = bar
+        return bar
+    }
+
+    private func search(_ needle: String) {
+        guard let session, let findBar else { return }
+        var utf8 = Array(needle.utf8)
+        let result = utf8.withUnsafeMutableBufferPointer { bytes in
+            bytes.withMemoryRebound(to: CChar.self) { at_session_search(session, $0.baseAddress, $0.count) }
+        }
+        findBar.show(total: result.total, index: Int(result.index))
+    }
+
+    private func stepFind(older: Bool) {
+        guard let session else { return }
+        if findBar == nil {
+            showFind(nil)
+            return
+        }
+        let result = at_session_search_step(session, older)
+        findBar?.show(total: result.total, index: Int(result.index))
+    }
+
+    private func closeFind() {
+        guard let findBar else { return }
+        findBar.removeFromSuperview()
+        self.findBar = nil
+        if let session { at_session_search_end(session) }
+        window?.makeFirstResponder(self)
     }
 }
 

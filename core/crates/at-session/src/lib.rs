@@ -16,6 +16,7 @@
 pub use at_pty::{Command, ExitStatus};
 use at_pty::{GridSize as PtySize, Pty};
 use at_vt::ghostty::Ghostty;
+pub use at_vt::ghostty::{Geometry, PointerInput, PointerOutcome, SearchState, SearchStep};
 use at_vt::{Compression, Emulator, EmulatorOptions, Frame, GridSize, KeyAction, KeyInput};
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -217,7 +218,8 @@ impl Session {
         }
     }
 
-    /// A key from the keyboard. Typing brings the viewport back to the bottom.
+    /// A key from the keyboard. Typing brings the viewport back to the bottom and ends a
+    /// selection, as in other terminals.
     pub fn key(&mut self, key: &KeyInput<'_>) {
         let mut bytes = std::mem::take(&mut self.scratch);
         bytes.clear();
@@ -226,6 +228,7 @@ impl Session {
             state.terminal.encode_key(key, &mut bytes);
             if !bytes.is_empty() && key.action != KeyAction::Release {
                 state.terminal.scroll_to_bottom();
+                state.terminal.clear_selection();
             }
         }
         if !bytes.is_empty() {
@@ -237,7 +240,12 @@ impl Session {
 
     /// Text an input method committed: sent as it is.
     pub fn text(&mut self, text: &str) {
-        self.state().terminal.scroll_to_bottom();
+        {
+            let mut state = self.state();
+            state.terminal.scroll_to_bottom();
+            state.terminal.clear_selection();
+        }
+        (self.shared().events)(Event::Changed);
         self.send(text.as_bytes().to_vec());
     }
 
@@ -258,6 +266,71 @@ impl Session {
 
     pub fn scroll(&self, rows: isize) {
         self.state().terminal.scroll(rows);
+        (self.shared().events)(Event::Changed);
+    }
+
+    /// Where the grid sits in the view, in the pixels pointer positions are given in.
+    pub fn set_geometry(&self, geometry: Geometry) {
+        self.state().terminal.set_geometry(geometry);
+    }
+
+    /// A mouse button or move: to the program when it asked for the mouse, else selection.
+    pub fn pointer(&self, input: &PointerInput) -> PointerOutcome {
+        let mut bytes = Vec::new();
+        let outcome = self.state().terminal.pointer(input, &mut bytes);
+        self.send(bytes);
+        if outcome.selection_changed {
+            (self.shared().events)(Event::Changed);
+        }
+        outcome
+    }
+
+    pub fn autoscroll(&self, x: f64, y: f64, rectangle: bool) -> PointerOutcome {
+        let outcome = self.state().terminal.autoscroll(x, y, rectangle);
+        (self.shared().events)(Event::Changed);
+        outcome
+    }
+
+    /// The wheel, in rows (negative is up).
+    pub fn wheel(&self, rows: i32, x: f64, y: f64, mods: u16) {
+        let mut bytes = Vec::new();
+        let scrolled = self.state().terminal.wheel(rows, x, y, mods, &mut bytes);
+        self.send(bytes);
+        if scrolled {
+            (self.shared().events)(Event::Changed);
+        }
+    }
+
+    pub fn selection_text(&self) -> Option<String> {
+        self.state().terminal.selection_text()
+    }
+
+    pub fn select_all(&self) {
+        self.state().terminal.select_all();
+        (self.shared().events)(Event::Changed);
+    }
+
+    pub fn link_at(&self, x: f64, y: f64) -> Option<String> {
+        self.state().terminal.link_at(x, y)
+    }
+
+    pub fn search(&self, needle: &str) -> SearchState {
+        let state = self.state().terminal.search(needle);
+        (self.shared().events)(Event::Changed);
+        state
+    }
+
+    pub fn search_step(&self, step: SearchStep) -> SearchState {
+        let state = self.state().terminal.search_step(step);
+        (self.shared().events)(Event::Changed);
+        state
+    }
+
+    pub fn end_search(&self) {
+        let mut state = self.state();
+        state.terminal.end_search();
+        state.terminal.clear_selection();
+        drop(state);
         (self.shared().events)(Event::Changed);
     }
 
