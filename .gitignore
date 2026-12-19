@@ -32,3 +32,6 @@ Thumbs.db
 # Claude Code
 .claude/settings.local.json
 .claude/worktrees/
+
+# Third-party sources and builds (scripts/build-libghostty-vt.sh)
+/core/third_party/
