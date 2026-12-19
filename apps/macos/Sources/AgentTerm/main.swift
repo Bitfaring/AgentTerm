@@ -201,12 +201,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hasListedLocalTabs = false
     /// Sessions closed here that the service may still list for a moment.
     private var closingSessions: Set<UInt64> = []
+    /// Every tab is being ended to quit: an empty list must not open a fresh tab.
+    private var isEndingEveryTab = false
 
     /// The service's tabs arrived or changed. At launch, each gets its window again, or a first
     /// tab opens; later, a tab opened from a device shows here too, and a window whose session
     /// is gone closes.
     private func localTabsListed() {
-        guard let local = LocalService.shared.connection else { return }
+        guard !isEndingEveryTab, let local = LocalService.shared.connection else { return }
         let sessions = local.tabs.map(\.session)
         closingSessions.formIntersection(sessions)
         if !hasListedLocalTabs {
@@ -294,6 +296,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         window.makeKeyAndOrderFront(nil)
         controller.terminal.drawFirstFrame()
+    }
+
+    /// How long ending every tab may take before the app quits anyway.
+    private static let endTabsWait: TimeInterval = 2
+
+    /// Quitting leaves this Mac's tabs running in the service (DESIGN section 3): the app says so
+    /// first, and offers to end them (owner, 2026-12-19).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !Perf.isEnabled, Settings.shared.asksBeforeQuitting, let local = LocalService.shared.connection,
+            local.status == .connected
+        else { return .terminateNow }
+        let tabs = local.tabs
+        guard !tabs.isEmpty else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Quit AgentTerm?")
+        alert.informativeText =
+            tabs.count == 1
+            ? String(
+                localized:
+                    "1 tab keeps running in the background, with its programs. Opening AgentTerm again brings it back."
+            )
+            : String(
+                localized:
+                    "\(tabs.count) tabs keep running in the background, with their programs. Opening AgentTerm again brings them back."
+            )
+        alert.addButton(withTitle: String(localized: "Quit"))
+        alert.addButton(
+            withTitle: tabs.count == 1
+                ? String(localized: "End the Tab and Quit") : String(localized: "End All Tabs and Quit")
+        )
+        .hasDestructiveAction = true
+        alert.addButton(withTitle: String(localized: "Cancel")).keyEquivalent = "\u{1b}"
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = String(localized: "Don't ask again")
+        let answer = alert.runModal()
+        if alert.suppressionButton?.state == .on, answer != .alertThirdButtonReturn {
+            Settings.shared.asksBeforeQuitting = false
+        }
+        switch answer {
+        case .alertFirstButtonReturn:
+            return .terminateNow
+        case .alertSecondButtonReturn:
+            endEveryTab(of: local)
+            return .terminateLater
+        default:
+            return .terminateCancel
+        }
+    }
+
+    /// Ends every tab's shell, then quits once the service's list is empty, or after a short wait.
+    private func endEveryTab(of local: RemoteConnection) {
+        isEndingEveryTab = true
+        for tab in local.tabs { local.closeTab(tab.session) }
+        let deadline = Date().addingTimeInterval(Self.endTabsWait)
+        func check() {
+            if local.tabs.isEmpty || Date() >= deadline {
+                if !local.tabs.isEmpty { NSLog("AgentTerm: \(local.tabs.count) tabs had not ended when the app quit") }
+                NSApp.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { MainActor.assumeIsolated { check() } }
+        }
+        check()
     }
 
     @objc func showPairing(_ sender: Any?) {

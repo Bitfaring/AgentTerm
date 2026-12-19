@@ -379,6 +379,10 @@ window is open, and the devices paired with this Mac. Opening it turns remote ac
 switch. Both explain what to do while Tailscale is not installed, signed in or connected, and check again by
 themselves. There is no Remote menu.
 
+Quitting with tabs open asks first (owner, 2026-12-19): the tabs keep running in the background, with their
+programs, and opening the app brings them back; the question offers Quit, End All Tabs and Quit, and Cancel, with
+"Don't ask again", which Settings turns back on.
+
 AppKit throughout: no SwiftUI in the app, so its runtime is never loaded (M1 measures whether that
 matters; if it does not, Settings may use it). One `NSView` on a `CAMetalLayer` per window, implementing
 `NSTextInputClient`. Tabs are the system's window tabs, which give dragging a tab out, merging windows and the

@@ -19,6 +19,7 @@ final class Settings {
         static let fontSize = "fontSize"
         static let appearance = "appearance"
         static let scrollbackMegabytes = "scrollbackMegabytes"
+        static let asksBeforeQuitting = "asksBeforeQuitting"
     }
 
     private let defaults = UserDefaults.standard
@@ -63,6 +64,16 @@ final class Settings {
         }
     }
 
+    /// Quitting with tabs open says they keep running in the background, and offers to end them
+    /// (owner, 2026-12-19). On until "Don't ask again" in that question, or this switch, turns it off.
+    var asksBeforeQuitting: Bool {
+        get { defaults.object(forKey: Key.asksBeforeQuitting) as? Bool ?? true }
+        set {
+            defaults.set(newValue, forKey: Key.asksBeforeQuitting)
+            changed()
+        }
+    }
+
     var font: NSFont {
         if !fontName.isEmpty, let font = NSFont(name: fontName, size: fontSize) { return font }
         return NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
@@ -96,11 +107,14 @@ final class SettingsWindowController: NSWindowController {
     private let sizeStepper = NSStepper()
     private let appearancePopup = NSPopUpButton()
     private let scrollbackField = NSTextField()
+    private let asksBeforeQuittingBox = NSButton(
+        checkboxWithTitle: String(localized: "Ask before quitting while tabs run in the background"), target: nil,
+        action: nil)
     private static let systemFontTitle = String(localized: "SF Mono (system)")
 
     private init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 170),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 200),
             styleMask: [.titled, .closable], backing: .buffered, defer: true)
         window.title = String(localized: "Settings")
         window.isReleasedWhenClosed = false
@@ -168,7 +182,10 @@ final class SettingsWindowController: NSWindowController {
             [NSTextField(labelWithString: String(localized: "Size:")), sizeRow],
             [NSTextField(labelWithString: String(localized: "Colours:")), appearancePopup],
             [NSTextField(labelWithString: String(localized: "Scrollback:")), scrollbackRow],
+            [NSTextField(labelWithString: String(localized: "Quitting:")), asksBeforeQuittingBox],
         ])
+        asksBeforeQuittingBox.target = self
+        asksBeforeQuittingBox.action = #selector(asksBeforeQuittingToggled)
         grid.column(at: 0).xPlacement = .trailing
         grid.rowSpacing = 10
         grid.translatesAutoresizingMaskIntoConstraints = false
@@ -193,6 +210,7 @@ final class SettingsWindowController: NSWindowController {
         sizeStepper.doubleValue = Double(settings.fontSize)
         appearancePopup.selectItem(at: Settings.Appearance.allCases.firstIndex(of: settings.appearance) ?? 0)
         scrollbackField.integerValue = settings.scrollbackMegabytes
+        asksBeforeQuittingBox.state = settings.asksBeforeQuitting ? .on : .off
     }
 
     func show() {
@@ -218,6 +236,10 @@ final class SettingsWindowController: NSWindowController {
 
     @objc private func appearanceChosen() {
         Settings.shared.appearance = Settings.Appearance.allCases[max(0, appearancePopup.indexOfSelectedItem)]
+    }
+
+    @objc private func asksBeforeQuittingToggled() {
+        Settings.shared.asksBeforeQuitting = asksBeforeQuittingBox.state == .on
     }
 
     @objc private func scrollbackTyped() {
