@@ -5,7 +5,7 @@
 //! The trait grows as later milestones need more of the emulator.
 
 /// A grid size in cells.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GridSize {
     pub cols: u16,
     pub rows: u16,
@@ -191,6 +191,15 @@ pub enum NativeKeys {
     /// Scan codes.
     Windows,
     Xkb,
+}
+
+/// The key libghostty-vt numbers for a W3C key code name ("Enter", "ArrowUp", "KeyC"), as remote
+/// clients send keys; 0 when unknown.
+pub fn key_from_w3c(name: &str) -> u32 {
+    keymap::W3C
+        .binary_search_by_key(&name, |(code, _)| *code)
+        .map(|i| keymap::W3C[i].1)
+        .unwrap_or(0)
 }
 
 /// The W3C key code (as libghostty-vt numbers it) for a native key code; 0 when unknown.

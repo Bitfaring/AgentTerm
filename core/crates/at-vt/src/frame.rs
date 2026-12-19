@@ -73,7 +73,7 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub(crate) fn reshape(&mut self, cols: u16, rows: u16) -> bool {
+    pub fn reshape(&mut self, cols: u16, rows: u16) -> bool {
         if self.cols == cols && self.rows == rows {
             return false;
         }

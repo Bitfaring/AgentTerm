@@ -22,7 +22,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -32,6 +32,8 @@ const COMPRESS_AFTER: Duration = Duration::from_secs(3);
 pub const DEFAULT_SCROLLBACK_BYTES: usize = 10_000_000;
 
 const READ_CHUNK: usize = 64 * 1024;
+/// How many milliseconds a closing session waits for a handle's holder to let go.
+const DROP_WAIT_ATTEMPTS: u32 = 1000;
 /// How often the reader checks whether a program that closed its terminal has exited.
 const EXIT_POLL: Duration = Duration::from_millis(20);
 
@@ -45,6 +47,8 @@ pub enum Event {
 }
 
 pub type EventSink = Box<dyn Fn(Event) + Send + Sync>;
+/// Another party that wants a session's events (the remote host), beside its owner.
+pub type Watcher = Arc<dyn Fn(Event) + Send + Sync>;
 
 pub struct Options {
     pub size: GridSize,
@@ -91,11 +95,122 @@ struct State {
     pty: Pty,
     title: String,
     exit: Option<ExitStatus>,
+    /// Made when a view first asks for the screen (DESIGN section 7: a session nobody views has
+    /// no screen copy).
+    screen: Option<Screen>,
+}
+
+/// The screen every view reads, the local window and remote clients alike (DESIGN section 7).
+/// The emulator says which rows changed only once, so its answer is kept here as numbers: each
+/// row carries the generation it last changed in, and each view remembers the generation it has.
+pub struct Screen {
+    pub frame: Frame,
+    /// The generation each row last changed in.
+    pub row_generation: Vec<u64>,
+    /// Counts up whenever something changed.
+    pub generation: u64,
+    /// Counts up whenever the grid's size changes: a view's rows from before mean nothing then.
+    pub epoch: u32,
+}
+
+impl Screen {
+    fn new() -> Self {
+        Self {
+            frame: Frame::default(),
+            row_generation: Vec::new(),
+            generation: 0,
+            epoch: 0,
+        }
+    }
+
+    /// Takes what changed in the emulator.
+    fn refresh(&mut self, terminal: &mut Ghostty) {
+        let shape = (self.frame.cols, self.frame.rows);
+        if !terminal.snapshot(&mut self.frame) {
+            return;
+        }
+        self.generation += 1;
+        let generation = self.generation;
+        if shape != (self.frame.cols, self.frame.rows) {
+            self.epoch += 1;
+            self.row_generation = vec![generation; self.frame.rows as usize];
+        } else {
+            for (row, dirty) in self.frame.row_dirty.iter().enumerate() {
+                if *dirty != 0 {
+                    self.row_generation[row] = generation;
+                }
+            }
+        }
+        self.frame.row_dirty.iter_mut().for_each(|dirty| *dirty = 0);
+    }
 }
 
 struct Shared {
     state: Mutex<State>,
     events: EventSink,
+    watchers: Mutex<Vec<(u64, Watcher)>>,
+}
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, State> {
+        // A panic on the reader thread poisons the lock; the state is still a terminal, so go on.
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn notify(&self, event: Event) {
+        (self.events)(event);
+        let watchers: Vec<Watcher> = self
+            .watchers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .map(|(_, watcher)| watcher.clone())
+            .collect();
+        for watcher in watchers {
+            watcher(event);
+        }
+    }
+
+    /// Encodes a key and moves the viewport back to the bottom, as typing does.
+    fn encode_key(&self, key: &KeyInput<'_>, bytes: &mut Vec<u8>) {
+        let mut state = self.state();
+        state.terminal.encode_key(key, bytes);
+        if !bytes.is_empty() && key.action != KeyAction::Release {
+            state.terminal.scroll_to_bottom();
+            state.terminal.clear_selection();
+        }
+    }
+
+    fn prepare_text(&self) {
+        let mut state = self.state();
+        state.terminal.scroll_to_bottom();
+        state.terminal.clear_selection();
+    }
+
+    fn encode_paste(&self, text: &str) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(text.len() + 12);
+        let mut state = self.state();
+        state.terminal.encode_paste(text, &mut bytes);
+        state.terminal.scroll_to_bottom();
+        bytes
+    }
+
+    fn resize(&self, size: GridSize) -> io::Result<()> {
+        let mut state = self.state();
+        if state.terminal.size() == size {
+            return Ok(());
+        }
+        state.terminal.resize(size);
+        let result = state.pty.resize(PtySize {
+            cols: size.cols,
+            rows: size.rows,
+        });
+        drop(state);
+        self.notify(Event::Changed);
+        result
+    }
 }
 
 /// A pipe whose read end becomes readable, for good, when the session closes.
@@ -172,8 +287,10 @@ impl Session {
                 pty,
                 title: String::new(),
                 exit: None,
+                screen: None,
             }),
             events,
+            watchers: Mutex::new(Vec::new()),
         });
 
         let writer = std::thread::Builder::new()
@@ -207,11 +324,15 @@ impl Session {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        // A panic on the reader thread poisons the lock; the state is still a terminal, so go on.
-        self.shared()
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.shared().state()
+    }
+
+    /// A handle another thread (the remote host) can keep: it does not keep the session alive.
+    pub fn handle(&self) -> SessionHandle {
+        SessionHandle {
+            shared: Arc::downgrade(self.shared.as_ref().expect("present until drop")),
+            input: self.input.clone().expect("present until drop"),
+        }
     }
 
     fn send(&self, bytes: Vec<u8>) {
@@ -228,16 +349,9 @@ impl Session {
     pub fn key(&mut self, key: &KeyInput<'_>) {
         let mut bytes = std::mem::take(&mut self.scratch);
         bytes.clear();
-        {
-            let mut state = self.state();
-            state.terminal.encode_key(key, &mut bytes);
-            if !bytes.is_empty() && key.action != KeyAction::Release {
-                state.terminal.scroll_to_bottom();
-                state.terminal.clear_selection();
-            }
-        }
+        self.shared().encode_key(key, &mut bytes);
         if !bytes.is_empty() {
-            (self.shared().events)(Event::Changed);
+            self.shared().notify(Event::Changed);
         }
         self.send(bytes.clone());
         self.scratch = bytes;
@@ -245,22 +359,13 @@ impl Session {
 
     /// Text an input method committed: sent as it is.
     pub fn text(&mut self, text: &str) {
-        {
-            let mut state = self.state();
-            state.terminal.scroll_to_bottom();
-            state.terminal.clear_selection();
-        }
-        (self.shared().events)(Event::Changed);
+        self.shared().prepare_text();
+        self.shared().notify(Event::Changed);
         self.send(text.as_bytes().to_vec());
     }
 
     pub fn paste(&mut self, text: &str) {
-        let mut bytes = Vec::with_capacity(text.len() + 12);
-        {
-            let mut state = self.state();
-            state.terminal.encode_paste(text, &mut bytes);
-            state.terminal.scroll_to_bottom();
-        }
+        let bytes = self.shared().encode_paste(text);
         self.send(bytes);
     }
 
@@ -271,7 +376,7 @@ impl Session {
 
     pub fn scroll(&self, rows: isize) {
         self.state().terminal.scroll(rows);
-        (self.shared().events)(Event::Changed);
+        self.shared().notify(Event::Changed);
     }
 
     /// Where the grid sits in the view, in the pixels pointer positions are given in.
@@ -285,14 +390,14 @@ impl Session {
         let outcome = self.state().terminal.pointer(input, &mut bytes);
         self.send(bytes);
         if outcome.selection_changed {
-            (self.shared().events)(Event::Changed);
+            self.shared().notify(Event::Changed);
         }
         outcome
     }
 
     pub fn autoscroll(&self, x: f64, y: f64, rectangle: bool) -> PointerOutcome {
         let outcome = self.state().terminal.autoscroll(x, y, rectangle);
-        (self.shared().events)(Event::Changed);
+        self.shared().notify(Event::Changed);
         outcome
     }
 
@@ -302,7 +407,7 @@ impl Session {
         let scrolled = self.state().terminal.wheel(rows, x, y, mods, &mut bytes);
         self.send(bytes);
         if scrolled {
-            (self.shared().events)(Event::Changed);
+            self.shared().notify(Event::Changed);
         }
     }
 
@@ -312,7 +417,7 @@ impl Session {
 
     pub fn select_all(&self) {
         self.state().terminal.select_all();
-        (self.shared().events)(Event::Changed);
+        self.shared().notify(Event::Changed);
     }
 
     pub fn link_at(&self, x: f64, y: f64) -> Option<String> {
@@ -321,13 +426,13 @@ impl Session {
 
     pub fn search(&self, needle: &str) -> SearchState {
         let state = self.state().terminal.search(needle);
-        (self.shared().events)(Event::Changed);
+        self.shared().notify(Event::Changed);
         state
     }
 
     pub fn search_step(&self, step: SearchStep) -> SearchState {
         let state = self.state().terminal.search_step(step);
-        (self.shared().events)(Event::Changed);
+        self.shared().notify(Event::Changed);
         state
     }
 
@@ -336,35 +441,56 @@ impl Session {
         state.terminal.end_search();
         state.terminal.clear_selection();
         drop(state);
-        (self.shared().events)(Event::Changed);
+        self.shared().notify(Event::Changed);
     }
 
     pub fn resize(&self, size: GridSize) -> io::Result<()> {
-        let mut state = self.state();
-        if state.terminal.size() == size {
-            return Ok(());
-        }
-        state.terminal.resize(size);
-        state.pty.resize(PtySize {
-            cols: size.cols,
-            rows: size.rows,
-        })
+        self.shared().resize(size)
     }
 
     pub fn set_default_colors(&self, foreground: u32, background: u32, cursor: u32) {
         self.state()
             .terminal
             .set_default_colors(foreground, background, cursor);
-        (self.shared().events)(Event::Changed);
+        self.shared().notify(Event::Changed);
     }
 
     pub fn size(&self) -> GridSize {
         self.state().terminal.size()
     }
 
-    /// Brings `frame` up to date; false when nothing changed.
-    pub fn snapshot(&self, frame: &mut Frame) -> bool {
-        self.state().terminal.snapshot(frame)
+    /// Brings `frame` up to date from the screen, marking in `frame.row_dirty` the rows that
+    /// changed after generation `seen`, which it then advances; false when nothing changed.
+    pub fn snapshot(&self, frame: &mut Frame, seen: &mut u64) -> bool {
+        let mut state = self.state();
+        let State {
+            terminal, screen, ..
+        } = &mut *state;
+        let screen = screen.get_or_insert_with(Screen::new);
+        screen.refresh(terminal);
+        if screen.generation == *seen {
+            return false;
+        }
+        let source = &screen.frame;
+        let reshaped = frame.reshape(source.cols, source.rows);
+        let cols = source.cols as usize;
+        for (row, generation) in screen.row_generation.iter().enumerate() {
+            if reshaped || *generation > *seen {
+                let span = row * cols..(row + 1) * cols;
+                frame.cells[span.clone()].copy_from_slice(&source.cells[span]);
+                frame.row_dirty[row] = 1;
+            }
+        }
+        // Rows refer into `extra`, which only grows between full redraws (and a full redraw
+        // changes every row): the whole of it is valid for every row copied.
+        frame.extra.clone_from(&source.extra);
+        frame.cursor = source.cursor;
+        frame.background = source.background;
+        frame.foreground = source.foreground;
+        frame.scrolled_back = source.scrolled_back;
+        frame.scrollback_rows = source.scrollback_rows;
+        *seen = screen.generation;
+        true
     }
 
     pub fn title(&self) -> String {
@@ -377,6 +503,113 @@ impl Session {
 
     pub fn memory_usage(&self) -> Option<at_vt::MemoryUsage> {
         self.state().terminal.memory_usage()
+    }
+}
+
+/// What the remote host keeps of a session. It does not keep the session alive: once its tab
+/// closes, every call does nothing and `is_open` is false.
+#[derive(Clone)]
+pub struct SessionHandle {
+    shared: Weak<Shared>,
+    input: Sender<Vec<u8>>,
+}
+
+impl SessionHandle {
+    pub fn is_open(&self) -> bool {
+        self.shared.strong_count() > 0
+    }
+
+    fn send(&self, bytes: Vec<u8>) {
+        if !bytes.is_empty() {
+            let _ = self.input.send(bytes);
+        }
+    }
+
+    /// A key a remote client pressed.
+    pub fn key(&self, key: &KeyInput<'_>) {
+        let Some(shared) = self.shared.upgrade() else {
+            return;
+        };
+        let mut bytes = Vec::new();
+        shared.encode_key(key, &mut bytes);
+        if !bytes.is_empty() {
+            shared.notify(Event::Changed);
+        }
+        drop(shared);
+        self.send(bytes);
+    }
+
+    pub fn text(&self, text: &str) {
+        let Some(shared) = self.shared.upgrade() else {
+            return;
+        };
+        shared.prepare_text();
+        shared.notify(Event::Changed);
+        drop(shared);
+        self.send(text.as_bytes().to_vec());
+    }
+
+    pub fn paste(&self, text: &str) {
+        let Some(shared) = self.shared.upgrade() else {
+            return;
+        };
+        let bytes = shared.encode_paste(text);
+        drop(shared);
+        self.send(bytes);
+    }
+
+    pub fn resize(&self, size: GridSize) -> io::Result<()> {
+        match self.shared.upgrade() {
+            Some(shared) => shared.resize(size),
+            None => Ok(()),
+        }
+    }
+
+    pub fn size(&self) -> Option<GridSize> {
+        Some(self.shared.upgrade()?.state().terminal.size())
+    }
+
+    pub fn title(&self) -> Option<String> {
+        Some(self.shared.upgrade()?.state().title.clone())
+    }
+
+    pub fn exit_status(&self) -> Option<ExitStatus> {
+        self.shared.upgrade()?.state().exit
+    }
+
+    /// Calls `read` with the screen brought up to date, under the session's lock: keep it short.
+    pub fn with_screen<T>(&self, read: impl FnOnce(&Screen) -> T) -> Option<T> {
+        let shared = self.shared.upgrade()?;
+        let mut state = shared.state();
+        let State {
+            terminal, screen, ..
+        } = &mut *state;
+        let screen = screen.get_or_insert_with(Screen::new);
+        screen.refresh(terminal);
+        Some(read(screen))
+    }
+
+    /// Calls `watcher` with every event from now on, until `unwatch` with the returned number.
+    pub fn watch(&self, watcher: Watcher) -> Option<u64> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let shared = self.shared.upgrade()?;
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        shared
+            .watchers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((id, watcher));
+        Some(id)
+    }
+
+    pub fn unwatch(&self, id: u64) {
+        if let Some(shared) = self.shared.upgrade() {
+            shared
+                .watchers
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .retain(|(watcher, _)| *watcher != id);
+        }
     }
 }
 
@@ -397,8 +630,24 @@ impl Drop for Session {
         let Some(shared) = self.shared.take() else {
             return;
         };
-        let Ok(shared) = Arc::try_unwrap(shared) else {
-            return;
+        // A handle's holder (the remote host) may hold the session for a moment; it lets go
+        // within one message. Waiting for that keeps the program's hang-up and the memory's
+        // return here, where they belong.
+        let mut shared = shared;
+        let mut attempts = 0;
+        let shared = loop {
+            match Arc::try_unwrap(shared) {
+                Ok(shared) => break shared,
+                Err(still_shared) if attempts < DROP_WAIT_ATTEMPTS => {
+                    shared = still_shared;
+                    attempts += 1;
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(_) => {
+                    eprintln!("at-session: a handle still held the session when it closed");
+                    return;
+                }
+            }
         };
         let state = shared
             .state
@@ -586,9 +835,9 @@ fn read_loop(mut pty: File, shared: Arc<Shared>, stop: &StopPipe) {
             }
         };
         needs_compress = true;
-        (shared.events)(Event::Changed);
+        shared.notify(Event::Changed);
         if title_changed {
-            (shared.events)(Event::TitleChanged);
+            shared.notify(Event::TitleChanged);
         }
     }
     // The terminal closed; the program has usually exited too. Never block on it holding the lock.
@@ -616,7 +865,7 @@ fn read_loop(mut pty: File, shared: Arc<Shared>, stop: &StopPipe) {
             return;
         }
     }
-    (shared.events)(Event::Exited);
+    shared.notify(Event::Exited);
 }
 
 #[cfg(test)]
@@ -669,7 +918,7 @@ mod tests {
 
     fn screen_contains(session: &Session, text: &str) -> bool {
         let mut frame = Frame::default();
-        session.snapshot(&mut frame);
+        session.snapshot(&mut frame, &mut 0);
         (0..frame.rows).any(|r| frame.row_text(r).contains(text))
     }
 

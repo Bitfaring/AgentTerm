@@ -60,6 +60,8 @@ pub type AtEventFn = Option<unsafe extern "C" fn(userdata: *mut c_void, event: u
 pub struct AtSession {
     session: Session,
     frame: Frame,
+    /// The screen generation `frame` is up to date with.
+    seen: u64,
 }
 
 /// What `at_session_frame` gives: pointers into the session's frame, valid until the next call
@@ -161,6 +163,7 @@ pub unsafe extern "C" fn at_session_new(
         Ok(session) => Box::into_raw(Box::new(AtSession {
             session,
             frame: Frame::default(),
+            seen: 0,
         })),
         Err(error) => {
             eprintln!("agentterm: could not start the shell: {error}");
@@ -491,7 +494,10 @@ pub unsafe extern "C" fn at_session_scroll(session: *mut AtSession, rows: i32) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_session_frame(session: *mut AtSession, out: *mut AtFrame) -> bool {
     let session = unsafe { &mut *session };
-    if !session.session.snapshot(&mut session.frame) {
+    if !session
+        .session
+        .snapshot(&mut session.frame, &mut session.seen)
+    {
         return false;
     }
     let frame = &session.frame;

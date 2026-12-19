@@ -1,0 +1,9 @@
+[package]
+name = "at-proto"
+version = "0.1.0"
+description = "The screen sync protocol between an AgentTerm host and its remote clients"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
