@@ -1,0 +1,13 @@
+# AgentTerm 2
+
+A small, fast terminal: tabs of shells on macOS, Windows and Linux, which an iPhone, an Android phone or a browser
+can watch and type into over [Tailscale](https://tailscale.com). Nothing else.
+
+**Status: design.** No code yet. What is planned and why: [`docs/DESIGN.md`](docs/DESIGN.md).
+
+- Core in Rust; native shells: AppKit + Metal (macOS), UIKit + Metal (iOS), C++ Win32 + Direct3D 11 (Windows),
+  GTK 4 + OpenGL (Linux, proposed), Kotlin + OpenGL ES (Android), WebGL 2 (browser).
+- Performance and memory come first, kept by a performance gate.
+
+AgentTerm 1, the Mac terminal for coding agents with an iPhone remote, is a separate project:
+[Bitfaring/AgentTerm](https://github.com/Bitfaring/AgentTerm).
