@@ -1,15 +1,14 @@
 //! `agenttermd`: the AgentTerm host, and the few commands to look after it from a terminal.
 
 use std::{
-    env, fs,
+    env,
     io::{self, ErrorKind},
-    path::PathBuf,
     process::ExitCode,
     sync::mpsc::Receiver,
     time::{Duration, Instant},
 };
 
-use agentterm_client::{Connection, Credential, Event, Identity};
+use agentterm_client::{Connection, Credential, Event, Identity, address_for_others, local};
 use agentterm_host::{Config, Host, Network, Plugin, Shell};
 use agentterm_plugin_agents::Agents;
 use agentterm_protocol::{
@@ -65,11 +64,11 @@ fn main() -> ExitCode {
 
 fn run() -> io::Result<()> {
     let config = Config {
-        folder: folder()?,
-        port: port()?,
-        name: computer_name(),
+        folder: local::folder(CHANNEL)?,
+        port: local::port(CHANNEL)?,
+        name: local::computer_name(),
         release: env!("CARGO_PKG_VERSION").into(),
-        home: home()?,
+        home: local::home()?,
         shell: Shell::of_the_user(),
     };
     let port = config.port;
@@ -87,10 +86,12 @@ fn run() -> io::Result<()> {
 
 fn pair() -> io::Result<()> {
     let mut host = Local::connect()?;
-    let url = host.ask(None, |message| match message {
-        HostMessage::Other { name, body } if name == "networks" => reachable_at(body),
-        _ => None,
-    })??;
+    let url = host
+        .ask(None, |message| match message {
+            HostMessage::Other { name, body } if name == "networks" => address_for_others(body),
+            _ => None,
+        })?
+        .map_err(io::Error::other)?;
     let code = host.ask(Some(ClientMessage::CreatePairingCode), |message| match message {
         HostMessage::Core(ServerMessage::PairingCode { code, .. }) => Some(code.clone()),
         _ => None,
@@ -98,25 +99,12 @@ fn pair() -> io::Result<()> {
     let link = PairingLink {
         url,
         code,
-        name: computer_name(),
+        name: local::computer_name(),
     }
     .to_url(CHANNEL);
     let code = QrCode::encode_text(&link, QrCodeEcc::Low).map_err(io::Error::other)?;
     println!("{}\n{link}\n\nGood once, for five minutes.", drawn(&code));
     Ok(())
-}
-
-/// `None` while no network has said anything yet.
-fn reachable_at(networks: &serde_json::Value) -> Option<io::Result<String>> {
-    let said: Vec<_> = networks["networks"].as_object()?.iter().collect();
-    if let Some(url) = said.iter().find_map(|(_, reach)| reach["ready"]["url"].as_str()) {
-        return Some(Ok(url.to_owned()));
-    }
-    let reasons: Vec<&str> = said
-        .iter()
-        .filter_map(|(_, reach)| reach["unavailable"]["reason"].as_str())
-        .collect();
-    (!reasons.is_empty()).then(|| Err(io::Error::other(reasons.join(" "))))
 }
 
 /// Two rows of the code in one line of text. The light parts are drawn, for terminals are dark.
@@ -183,7 +171,7 @@ impl Local {
                 "it is not running: start it with `agenttermd run`",
             )
         };
-        let token = fs::read_to_string(folder()?.join("token")).map_err(not_running)?;
+        let (url, token) = local::access(CHANNEL).map_err(not_running)?;
         let identity = Identity {
             name: "agenttermd".into(),
             kind: if cfg!(windows) {
@@ -193,9 +181,8 @@ impl Local {
             },
             features: Features::new([TERMINAL]),
         };
-        let url = format!("ws://127.0.0.1:{}", port()?);
         let (connection, events) =
-            Connection::open(&url, Credential::Token(token.trim().into()), identity).map_err(not_running)?;
+            Connection::open(&url, Credential::Token(token), identity).map_err(not_running)?;
         let mut local = Self { connection, events };
         // What the host says by itself comes first, the devices last of the core's.
         local.ask(None, |message| {
@@ -238,56 +225,4 @@ impl Local {
             }
         }
     }
-}
-
-fn folder() -> io::Result<PathBuf> {
-    if let Some(folder) = env::var_os("AGENTTERM_STATE_DIR") {
-        return Ok(folder.into());
-    }
-    let base = if cfg!(windows) {
-        env::var_os("LOCALAPPDATA").map(PathBuf::from)
-    } else {
-        data_folder()
-    };
-    let base =
-        base.ok_or_else(|| io::Error::new(ErrorKind::NotFound, "this account has no folder for data"))?;
-    Ok(base.join(CHANNEL.app_name()))
-}
-
-fn data_folder() -> Option<PathBuf> {
-    if cfg!(target_os = "macos") {
-        return Some(home().ok()?.join("Library/Application Support"));
-    }
-    env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| Some(home().ok()?.join(".local/share")))
-}
-
-fn port() -> io::Result<u16> {
-    match env::var("AGENTTERM_PORT") {
-        Ok(port) => port
-            .parse()
-            .map_err(|_| io::Error::new(ErrorKind::InvalidInput, "AGENTTERM_PORT is not a port")),
-        Err(_) => Ok(CHANNEL.default_port()),
-    }
-}
-
-fn home() -> io::Result<PathBuf> {
-    let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    env::var_os(variable)
-        .map(PathBuf::from)
-        .ok_or_else(|| io::Error::new(ErrorKind::NotFound, format!("{variable} is not set")))
-}
-
-fn computer_name() -> String {
-    let named = env::var(if cfg!(windows) { "COMPUTERNAME" } else { "HOSTNAME" }).ok();
-    let kernel = || {
-        fs::read_to_string("/proc/sys/kernel/hostname")
-            .ok()
-            .map(|name| name.trim().to_owned())
-    };
-    named
-        .or_else(kernel)
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "This computer".into())
 }

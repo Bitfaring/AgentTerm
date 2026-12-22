@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 /// A computer this device is paired with.
 #[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Computer {
     pub id: String,
     pub name: String,
@@ -15,7 +16,13 @@ pub struct Computer {
     /// Never said to the window.
     #[serde(skip)]
     pub token: String,
+    /// The computer the window is on. It needs no pairing, and is not kept.
+    pub is_here: bool,
 }
+
+/// How this computer's own host is reached: its address and secret. It may have to be started
+/// first, so it is asked on a thread, and again before every try.
+pub type Here = Box<dyn Fn() -> io::Result<(String, String)> + Send + Sync>;
 
 impl fmt::Debug for Computer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -44,7 +51,7 @@ pub struct Computers {
 }
 
 impl Computers {
-    pub fn load(file: PathBuf) -> (Self, Option<String>) {
+    pub fn load(file: PathBuf, here: Option<Computer>) -> (Self, Option<String>) {
         let read = fs::read(&file).and_then(|json| Ok(serde_json::from_slice::<Vec<Kept>>(&json)?));
         let (list, problem) = match read {
             Ok(kept) => (kept, None),
@@ -59,8 +66,9 @@ impl Computers {
             name: kept.name,
             url: kept.url,
             token: kept.token,
+            is_here: false,
         };
-        let list = list.into_iter().map(computer).collect();
+        let list = here.into_iter().chain(list.into_iter().map(computer)).collect();
         (
             Self {
                 file,
@@ -77,13 +85,14 @@ impl Computers {
 
     /// In the place of an earlier pairing with the same computer.
     pub fn add(&mut self, computer: Computer) -> io::Result<()> {
-        self.list.retain(|known| known.url != computer.url);
+        self.list
+            .retain(|known| known.is_here || known.url != computer.url);
         self.list.push(computer);
         self.save()
     }
 
     pub fn remove(&mut self, id: &str) -> io::Result<()> {
-        self.list.retain(|known| known.id != id);
+        self.list.retain(|known| known.is_here || known.id != id);
         self.save()
     }
 
@@ -105,7 +114,14 @@ impl Computers {
         let part = self.file.with_extension("part");
         fs::write(
             &part,
-            serde_json::to_vec(&self.list.iter().map(kept).collect::<Vec<_>>())?,
+            serde_json::to_vec(
+                &self
+                    .list
+                    .iter()
+                    .filter(|c| !c.is_here)
+                    .map(kept)
+                    .collect::<Vec<_>>(),
+            )?,
         )?;
         #[cfg(unix)]
         {

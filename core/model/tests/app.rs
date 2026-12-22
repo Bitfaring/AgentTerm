@@ -14,8 +14,8 @@ use std::{
 };
 
 use agentterm_client::{Connection, Credential, Event, Identity};
-use agentterm_host::{Config, Host, Shell};
-use agentterm_model::{App, Key, Modifiers, Screen, State, Status};
+use agentterm_host::{Config, Door, Host, Network, Reach, Shell};
+use agentterm_model::{Action, App, Button, Key, Modifiers, Place, Screen, State, Status};
 use agentterm_plugin_agents::Agents;
 use agentterm_protocol::{
     ClientMessage, DeviceKind, Features, HostMessage, PairingLink, ServerMessage, TERMINAL,
@@ -42,6 +42,10 @@ impl Test {
     }
 
     fn host(&self) -> Host {
+        self.host_on(vec![])
+    }
+
+    fn host_on(&self, networks: Vec<Box<dyn Network>>) -> Host {
         let shell = Shell {
             program: "C:\\Windows\\System32\\cmd.exe".into(),
             interactive: vec!["/k".into(), "prompt $G".into()],
@@ -55,7 +59,7 @@ impl Test {
             home: "C:\\Windows".into(),
             shell,
         };
-        Host::start(config, vec![Box::new(Agents::default())], vec![]).unwrap()
+        Host::start(config, vec![Box::new(Agents::default())], networks).unwrap()
     }
 
     fn app(&self) -> App {
@@ -65,6 +69,22 @@ impl Test {
             DeviceKind::Android,
             |_| {},
         )
+    }
+
+    /// The app of the computer the host is on.
+    fn app_here(&self) -> App {
+        let (url, token) = (self.url(), self.folder.join("host/token"));
+        let here = move || Ok((url.clone(), fs::read_to_string(&token)?));
+        let folder = self.folder.join("window");
+        let app = App::on_a_host(
+            folder,
+            "Test PC".into(),
+            DeviceKind::Windows,
+            Some(Box::new(here)),
+            |_| {},
+        );
+        app.connect(App::HERE);
+        app
     }
 
     fn url(&self) -> String {
@@ -292,4 +312,100 @@ fn what_does_not_work_is_said() {
 
     app.forget(&app.state().computers[0].id);
     assert!(test.app().state().computers.is_empty());
+}
+
+/// Says the host is reached where it is anyway.
+struct Loopback;
+
+impl Network for Loopback {
+    fn name(&self) -> &str {
+        "loopback"
+    }
+
+    fn run(self: Box<Self>, door: Door) {
+        let url = format!("ws://127.0.0.1:{}", door.port());
+        _ = door.report(Reach::Ready { url });
+    }
+}
+
+#[test]
+fn the_app_of_the_computer_itself_pairs_another_device() {
+    let test = Test::new();
+    // The window may be there before its host is.
+    let window = test.app_here();
+    wait(&window, "word of the missing host", |state| {
+        state.message.is_some()
+    });
+    let _host = test.host_on(vec![Box::new(Loopback)]);
+    let state = wait(&window, "the host", |state| state.status == Status::Connected);
+    assert!(state.message.is_none() && state.computers[0].is_here);
+
+    let link = loop {
+        window.start_pairing();
+        let state = wait(&window, "a code", |state| {
+            state.pairing.is_some() || state.unreachable.is_some()
+        });
+        if let Some(pairing) = state.pairing {
+            assert!(!format!("{pairing:?}").contains(&pairing.link.code));
+            break pairing.link;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let phone = test.app();
+    phone.pair(&link.to_url(agentterm_protocol::Channel::Dev));
+    let state = wait(&window, "the phone", |state| state.paired.is_some());
+    assert_eq!(state.paired.as_deref(), Some("Pixel"));
+    assert!(state.pairing.is_none());
+
+    wait(&phone, "the connection", |state| {
+        state.status == Status::Connected
+    });
+    window.remove_device(&state.devices[0].id);
+    wait(&window, "the empty list", |state| state.devices.is_empty());
+    wait(&phone, "word of it", |state| {
+        state
+            .message
+            .as_deref()
+            .is_some_and(|text| text.contains("Pair it again"))
+    });
+}
+
+#[test]
+fn text_is_selected_until_something_is_typed() {
+    let test = Test::new();
+    let _host = test.host();
+    let app = test.app_here();
+    app.resize(60, 20);
+    wait(&app, "the host", |state| state.status == Status::Connected);
+    app.create(None, None, None);
+    let mut screen = Screen::new().unwrap();
+    wait_shown(&app, &mut screen, ">");
+    app.text("echo one two", Modifiers::default());
+    app.key(Key::Enter, Modifiers::default());
+    wait_shown(&app, &mut screen, "one two  ");
+    let line: String = screen
+        .cells
+        .iter()
+        .map(|c| char::from_u32(c.codepoint.max(32)).unwrap())
+        .collect();
+    let row = line
+        .as_bytes()
+        .chunks(60)
+        .position(|row| row.starts_with(b"one two"))
+        .unwrap();
+    let place = |x: f64| Place {
+        x: x * 8.0,
+        y: (row as f64 + 0.5) * 16.0,
+        cell_width: 8.0,
+        cell_height: 16.0,
+    };
+    let at = Duration::from_secs(60);
+    let none = Modifiers::default();
+    app.mouse(Action::Press, Some(Button::Left), place(0.1), none, at);
+    app.mouse(Action::Move, None, place(6.9), none, at);
+    app.mouse(Action::Release, Some(Button::Left), place(6.9), none, at);
+    app.mouse(Action::Move, None, place(1.0), none, at);
+    assert_eq!(app.selected_text().as_deref(), Some("one two"));
+    app.text("x", none);
+    assert_eq!(app.selected_text(), None);
 }

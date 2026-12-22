@@ -23,6 +23,7 @@ pub fn pair(app: &App, link: PairingLink) {
                     name,
                     url,
                     token: token.clone(),
+                    is_here: false,
                 };
                 computer = Some(paired.clone());
                 app.update(|inner| {
@@ -69,8 +70,13 @@ fn is_current(app: &App, attempt: u64) -> bool {
 fn stay(app: &App, attempt: u64, computer: &Computer) {
     let mut failures = 0;
     while is_current(app, attempt) {
-        let credential = Credential::Token(computer.token.clone());
-        match Connection::open(&computer.url, credential, app.identity()) {
+        let access = match &app.0.here {
+            Some(here) if computer.is_here => here(),
+            _ => Ok((computer.url.clone(), computer.token.clone())),
+        };
+        let opened =
+            access.and_then(|(url, token)| Connection::open(&url, Credential::Token(token), app.identity()));
+        match opened {
             Ok((connection, events)) => {
                 if !keep(app, attempt, connection) {
                     return;
@@ -78,6 +84,7 @@ fn stay(app: &App, attempt: u64, computer: &Computer) {
                 for event in events {
                     if let Event::Message(HostMessage::Core(ServerMessage::Error { text, .. })) = &event
                         && text == "invalid token"
+                        && !computer.is_here
                     {
                         let name = &computer.name;
                         return fail(
@@ -139,7 +146,11 @@ fn take(app: &App, attempt: u64, event: Event) -> bool {
         Event::Message(message) => {
             let is_seen = matches!(
                 message,
-                HostMessage::Core(ServerMessage::Attached { .. } | ServerMessage::Resized { .. })
+                HostMessage::Core(
+                    ServerMessage::Attached { .. }
+                        | ServerMessage::Resized { .. }
+                        | ServerMessage::Replayed { .. }
+                )
             );
             let is_wanted = change(app, attempt, |inner| inner.received(message));
             if is_wanted && is_seen {

@@ -1,5 +1,7 @@
 //! A connection to an AgentTerm host, on this computer or another.
 
+pub mod local;
+
 use std::{
     io,
     net::{TcpStream, ToSocketAddrs},
@@ -237,4 +239,18 @@ fn read_all(stream: Box<dyn Stream>, out: &Sender<Vec<u8>>, events: &Sender<Even
             return;
         }
     }
+}
+
+/// Where other devices reach a host, from what its networks say: the address, or why there is
+/// none. `None` while no network has said anything yet.
+pub fn address_for_others(networks: &serde_json::Value) -> Option<Result<String, String>> {
+    let said: Vec<_> = networks["networks"].as_object()?.values().collect();
+    if let Some(url) = said.iter().find_map(|reach| reach["ready"]["url"].as_str()) {
+        return Some(Ok(url.to_owned()));
+    }
+    let reasons: Vec<&str> = said
+        .iter()
+        .filter_map(|reach| reach["unavailable"]["reason"].as_str())
+        .collect();
+    (!reasons.is_empty()).then(|| Err(reasons.join(" ")))
 }

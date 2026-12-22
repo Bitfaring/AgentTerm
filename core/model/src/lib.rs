@@ -6,23 +6,24 @@ mod link;
 mod session;
 
 use std::{
+    fmt,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
     thread,
     time::Duration,
 };
 
-use agentterm_client::{Connection, Credential, Event, Identity};
+use agentterm_client::{Connection, Credential, Event, Identity, address_for_others};
 use agentterm_protocol::{
-    ClientMessage, CreateRequest, DeviceKind, DirectoryListing, Features, HostMessage, PairingLink,
-    ServerMessage, SessionId, SessionInfo, TERMINAL, TermSize,
+    ClientMessage, CreateRequest, DeviceInfo, DeviceKind, DirectoryListing, Features, HostMessage,
+    PairingLink, ServerMessage, SessionId, SessionInfo, TERMINAL, TermSize,
 };
-pub use agentterm_vt::{Cell, Cursor, Key, Modifiers, Screen, flags};
+pub use agentterm_vt::{Action, Button, Cell, Cursor, Key, Modifiers, Place, Screen, Scroll, flags};
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
 
-pub use computers::Computer;
 use computers::Computers;
+pub use computers::{Computer, Here};
 use session::OpenSession;
 
 /// Between tries to reach a computer that went away.
@@ -59,6 +60,24 @@ pub struct Agent {
     pub path: Option<String>,
 }
 
+/// What another device scans to be paired with this computer. It is good once.
+#[derive(Clone, PartialEq)]
+pub struct Pairing {
+    pub link: PairingLink,
+    /// Seconds since 1970.
+    pub expires_at: f64,
+}
+
+impl fmt::Debug for Pairing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Without the code, which must reach no log.
+        f.debug_struct("Pairing")
+            .field("url", &self.link.url)
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Everything a window shows but the terminal itself.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,9 +95,27 @@ pub struct State {
     pub directory: Option<DirectoryListing>,
     /// The session on screen.
     pub open: Option<SessionId>,
+    /// The one asked for, until it is there.
+    pub opening: Option<SessionId>,
     /// Whether it has this window's size; else who it is used by.
     pub is_ours: bool,
     pub used_by: Option<String>,
+    /// The devices paired with this computer. Only its owner is told.
+    pub devices: Vec<DeviceInfo>,
+    /// Why no other device can reach the computer in use.
+    pub unreachable: Option<String>,
+    /// Shown to another device, while that is asked for.
+    #[serde(skip)]
+    pub pairing: Option<Pairing>,
+    /// The device that was paired with it.
+    pub paired: Option<String>,
+}
+
+/// Who a held mouse button belongs to, from the press to the release.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Held {
+    Selection,
+    Program(Button),
 }
 
 struct Inner {
@@ -95,12 +132,19 @@ struct Inner {
     wants_size: bool,
     /// This device's name.
     device: String,
+    /// The computer's name, and where other devices reach it.
+    host: String,
+    address: Option<String>,
+    held: Option<Held>,
+    /// The cell a program was last told the mouse is in.
+    pointed: Option<(i64, i64)>,
 }
 
 struct Shared {
     inner: Mutex<Inner>,
     device: String,
     kind: DeviceKind,
+    here: Option<Here>,
     changed: Box<dyn Fn(Change) + Send + Sync>,
 }
 
@@ -108,6 +152,9 @@ struct Shared {
 pub struct App(Arc<Shared>);
 
 impl App {
+    /// The id of the computer the window is on, when it has a host.
+    pub const HERE: &str = "here";
+
     /// `changed` is called on any thread, and must not call back into this.
     pub fn new(
         folder: PathBuf,
@@ -115,7 +162,25 @@ impl App {
         kind: DeviceKind,
         changed: impl Fn(Change) + Send + Sync + 'static,
     ) -> Self {
-        let (computers, problem) = Computers::load(folder.join("computers.json"));
+        Self::on_a_host(folder, device, kind, None, changed)
+    }
+
+    /// On a computer that has a host itself, reached with `here`.
+    pub fn on_a_host(
+        folder: PathBuf,
+        device: String,
+        kind: DeviceKind,
+        here: Option<Here>,
+        changed: impl Fn(Change) + Send + Sync + 'static,
+    ) -> Self {
+        let this_computer = here.is_some().then(|| Computer {
+            id: Self::HERE.into(),
+            name: device.clone(),
+            url: String::new(),
+            token: String::new(),
+            is_here: true,
+        });
+        let (computers, problem) = Computers::load(folder.join("computers.json"), this_computer);
         let state = State {
             computers: computers.list().to_vec(),
             message: problem,
@@ -131,11 +196,16 @@ impl App {
             next_request: 1,
             wants_size: false,
             device: device.clone(),
+            host: String::new(),
+            address: None,
+            held: None,
+            pointed: None,
         };
         Self(Arc::new(Shared {
             inner: Mutex::new(inner),
             device,
             kind,
+            here,
             changed: Box::new(changed),
         }))
     }
@@ -188,6 +258,29 @@ impl App {
         self.update(|inner| inner.state.message = None);
     }
 
+    /// Asks for what pairs another device with this computer.
+    pub fn start_pairing(&self) {
+        self.update(|inner| {
+            inner.state.paired = None;
+            inner.send(&ClientMessage::CreatePairingCode);
+        });
+    }
+
+    pub fn end_pairing(&self) {
+        self.update(|inner| {
+            inner.state.paired = None;
+            if inner.state.pairing.take().is_some() {
+                inner.send(&ClientMessage::CancelPairingCode);
+            }
+        });
+    }
+
+    /// Ends the pairing with a device, which is cut off at once.
+    pub fn remove_device(&self, device: &str) {
+        self.lock()
+            .send(&ClientMessage::RevokeDevice { id: device.into() });
+    }
+
     /// Starts a session, a shell without a command, and puts it on screen.
     pub fn create(&self, command: Option<&str>, title: Option<&str>, cwd: Option<&str>) {
         self.update(|inner| {
@@ -210,6 +303,7 @@ impl App {
             inner.close();
             let size = inner.size;
             inner.wants_size = true;
+            inner.state.opening = Some(session);
             inner.send(&ClientMessage::Attach {
                 session,
                 size,
@@ -288,6 +382,7 @@ impl App {
         let mut inner = self.lock();
         let Some(session) = &mut inner.session else { return };
         let (id, encoded) = (session.id, encode(session));
+        session.terminal.clear_selection();
         session.terminal.scroll_to_bottom();
         let Ok(bytes) = encoded else { return };
         // The size of whoever types: asked for first, so that the program answers at that size.
@@ -299,6 +394,112 @@ impl App {
         }
     }
 
+    /// A mouse button went down or up, or the mouse moved with `button` held or none. It is for
+    /// the program when that asks for the mouse, and selects text when not, or when Shift is held.
+    /// `at` is the time of any clock that only goes forward.
+    pub fn mouse(
+        &self,
+        action: Action,
+        button: Option<Button>,
+        place: Place,
+        modifiers: Modifiers,
+        at: Duration,
+    ) {
+        let mut inner = self.lock();
+        let is_ours = inner.state.is_ours;
+        let (held, pointed) = (inner.held, inner.pointed);
+        let Some(session) = &mut inner.session else { return };
+        let terminal = &mut session.terminal;
+        let is_for_program = match held {
+            Some(held) => matches!(held, Held::Program(_)),
+            // A window that only looks on does not point.
+            None => terminal.wants_mouse() && !modifiers.shift && (is_ours || action != Action::Move),
+        };
+        if is_for_program {
+            let cell = (
+                (place.x / place.cell_width).floor() as i64,
+                (place.y / place.cell_height).floor() as i64,
+            );
+            if action == Action::Move && pointed == Some(cell) {
+                return;
+            }
+            let button = match (action, held) {
+                (Action::Move, Some(Held::Program(button))) => Some(button),
+                _ => button,
+            };
+            inner.pointed = Some(cell);
+            inner.held = match (action, button) {
+                (Action::Press, Some(button)) => Some(Held::Program(button)),
+                (Action::Release, _) => None,
+                _ => held,
+            };
+            drop(inner);
+            return self.tell(|terminal| terminal.encode_mouse(action, button, place, modifiers));
+        }
+        // It fails for a place that is gone, and then nothing is selected.
+        match (action, button) {
+            (Action::Press, Some(Button::Left)) => {
+                _ = terminal.select_from(place, at);
+                inner.held = Some(Held::Selection);
+            }
+            (Action::Move, _) if held.is_some() => _ = terminal.select_to(place, modifiers.alt),
+            (Action::Release, _) if held.is_some() => {
+                _ = terminal.end_select();
+                inner.held = None;
+            }
+            _ => return,
+        }
+        drop(inner);
+        (self.0.changed)(Change::Screen);
+    }
+
+    /// The wheel, up for a negative number of lines: for a program that asks for it, for one that
+    /// fills the screen as arrow keys, and else through the lines above.
+    pub fn wheel(&self, lines: isize, place: Place, modifiers: Modifiers) {
+        let (wants_mouse, is_full_screen) = match &self.lock().session {
+            Some(session) => (
+                session.terminal.wants_mouse(),
+                session.terminal.is_alternate_screen(),
+            ),
+            None => return,
+        };
+        let count = lines.unsigned_abs();
+        if wants_mouse && !modifiers.shift {
+            let button = Some(if lines < 0 {
+                Button::WheelUp
+            } else {
+                Button::WheelDown
+            });
+            self.tell(|terminal| {
+                let turn = terminal.encode_mouse(Action::Press, button, place, modifiers)?;
+                Ok(turn.repeat(count))
+            });
+        } else if is_full_screen {
+            let key = if lines < 0 { Key::Up } else { Key::Down };
+            self.tell(|terminal| Ok(terminal.encode_key(key, Modifiers::default())?.repeat(count)));
+        } else {
+            self.scroll(lines);
+        }
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        self.lock().session.as_ref()?.terminal.selected_text()
+    }
+
+    pub fn select_all(&self) {
+        if let Some(session) = &mut self.lock().session {
+            _ = session.terminal.select_all();
+        }
+        (self.0.changed)(Change::Screen);
+    }
+
+    pub fn clear_selection(&self) {
+        if let Some(session) = &mut self.lock().session {
+            session.terminal.clear_selection();
+        }
+        (self.0.changed)(Change::Screen);
+    }
+
     /// Up into the lines above for a negative number.
     pub fn scroll(&self, lines: isize) {
         if let Some(session) = &mut self.lock().session {
@@ -308,15 +509,33 @@ impl App {
     }
 
     /// Reads what is in view into `screen`. False when nothing changed since it last did, or when
-    /// no session is open.
+    /// no session is open. What a session wrote before is not shown running past.
     pub fn draw(&self, screen: &mut Screen) -> bool {
         match &mut self.lock().session {
-            Some(session) => screen.update(&mut session.terminal).unwrap_or(false),
-            None => false,
+            Some(session) if !session.is_replaying => screen.update(&mut session.terminal).unwrap_or(false),
+            _ => false,
         }
     }
 
     // Inside
+
+    /// Sends the program what is not typed: what is selected stays, and what is in view.
+    fn tell(&self, encode: impl FnOnce(&agentterm_vt::Terminal) -> Result<Vec<u8>, agentterm_vt::Error>) {
+        let mut inner = self.lock();
+        let Some(session) = &inner.session else { return };
+        let (id, Ok(bytes)) = (session.id, encode(&session.terminal)) else {
+            return;
+        };
+        if bytes.is_empty() {
+            return;
+        }
+        if !inner.state.is_ours {
+            inner.take_control();
+        }
+        if let Some(connection) = &inner.connection {
+            connection.input(id, &bytes);
+        }
+    }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.0.inner.lock().unwrap()
@@ -360,6 +579,9 @@ impl Inner {
             self.send(&ClientMessage::Detach { session });
         }
         self.session = None;
+        self.held = None;
+        self.pointed = None;
+        self.state.opening = None;
         self.state.is_ours = false;
         self.state.used_by = None;
     }
@@ -381,12 +603,17 @@ impl Inner {
             HostMessage::Other { name, mut body } => {
                 if name == "agents" {
                     self.state.agents = serde_json::from_value(body["agents"].take()).unwrap_or_default();
+                } else if name == "networks" {
+                    let said = address_for_others(&body);
+                    self.address = said.clone().and_then(Result::ok);
+                    self.state.unreachable = said.and_then(Result::err);
                 }
                 return;
             }
         };
         match message {
-            ServerMessage::Welcome { .. } => {
+            ServerMessage::Welcome { host, .. } => {
+                self.host = host;
                 self.state.status = Status::Connected;
                 self.state.message = None;
                 // What was on screen when the connection was lost goes on where it stopped.
@@ -403,6 +630,28 @@ impl Inner {
             }
             ServerMessage::Sessions { sessions } => self.state.sessions = sessions,
             ServerMessage::Folders { folders } => self.state.folders = folders,
+            ServerMessage::Devices { devices } => {
+                let is_new = |device: &&DeviceInfo| !self.state.devices.iter().any(|old| old.id == device.id);
+                if self.state.pairing.is_some()
+                    && let Some(device) = devices.iter().find(is_new)
+                {
+                    self.state.paired = Some(device.name.clone());
+                    self.state.pairing = None;
+                }
+                self.state.devices = devices;
+            }
+            ServerMessage::PairingCode { code, expires_at } => match &self.address {
+                Some(url) => {
+                    let (url, name) = (url.clone(), self.host.clone());
+                    let link = PairingLink { url, code, name };
+                    self.state.pairing = Some(Pairing { link, expires_at });
+                }
+                None => {
+                    self.send(&ClientMessage::CancelPairingCode);
+                    let reason = "No network that other devices can reach is ready yet.";
+                    self.state.unreachable.get_or_insert_with(|| reason.into());
+                }
+            },
             ServerMessage::Directory { listing } => self.state.directory = Some(listing),
             ServerMessage::Attached { session, .. } => match &mut self.session {
                 Some(open) if open.id == session.id => open.resize(session.size),
