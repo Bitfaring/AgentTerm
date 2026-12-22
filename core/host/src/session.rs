@@ -14,7 +14,7 @@ use agentterm_protocol::{SessionId, SessionInfo, TermSize};
 use agentterm_pty::{Launch, Process, Started};
 use agentterm_vt::Terminal;
 
-use crate::{arbiter::SizeArbiter, hub::Event};
+use crate::{arbiter::SizeArbiter, hub::Event, rang::Ringing};
 
 /// Raw output kept for a client that was away for a moment.
 const OUTPUT_KEPT: usize = 1024 * 1024;
@@ -54,6 +54,7 @@ pub struct Session {
     input: Sender<Vec<u8>>,
     terminal: Terminal,
     flow: Arc<Flow>,
+    ringing: Ringing,
     output: VecDeque<u8>,
     /// How much it has written in all.
     written: i64,
@@ -92,6 +93,7 @@ impl Session {
             input: sender,
             terminal,
             flow,
+            ringing: Ringing::default(),
             output: VecDeque::new(),
             written: 0,
         })
@@ -128,8 +130,8 @@ impl Session {
         }
     }
 
-    /// Takes what the program wrote.
-    pub fn record(&mut self, bytes: &[u8]) {
+    /// Takes what the program wrote, and says what it has the user told.
+    pub fn record(&mut self, bytes: &[u8]) -> Vec<String> {
         self.flow.take(bytes.len());
         self.terminal.feed(bytes);
         let replies = self.terminal.take_replies();
@@ -141,6 +143,7 @@ impl Session {
         self.output.extend(bytes);
         let excess = self.output.len().saturating_sub(OUTPUT_KEPT);
         self.output.drain(..excess);
+        self.ringing.hear(bytes)
     }
 
     pub fn written(&self) -> i64 {

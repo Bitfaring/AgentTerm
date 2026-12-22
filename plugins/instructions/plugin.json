@@ -1,0 +1,7 @@
+{
+  "id": "instructions",
+  "name": "Instructions",
+  "version": "0.1.0",
+  "description": "What Claude Code, Codex and Copilot CLI are told whenever they start here, in every folder.",
+  "views": [{ "id": "text", "title": "Instructions", "icon": "book", "area": "right" }]
+}

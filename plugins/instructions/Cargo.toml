@@ -1,0 +1,20 @@
+[package]
+name = "agentterm-instructions"
+description = "What every agent is told"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+
+[dependencies]
+agentterm-agent-kit.workspace = true
+agentterm-plugin.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -11,15 +11,21 @@ mod clipboard;
 #[cfg(windows)]
 mod draw;
 #[cfg(windows)]
+mod fields;
+#[cfg(windows)]
 mod grid;
 #[cfg(windows)]
 mod host;
 #[cfg(windows)]
 mod keys;
 #[cfg(windows)]
+mod manager;
+#[cfg(windows)]
 mod settings;
 #[cfg(windows)]
 mod theme;
+#[cfg(windows)]
+mod views;
 #[cfg(windows)]
 mod window;
 #[cfg(windows)]

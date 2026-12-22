@@ -1,0 +1,16 @@
+[package]
+name = "agentterm-agent-kit"
+description = "What the plugins of coding agents have in common: starting one, and saying what it does"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+agentterm-plugin.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -15,8 +15,9 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+agentterm-agent-kit.workspace = true
 agentterm-host.workspace = true
-agentterm-plugin-agents.workspace = true
+agentterm-plugin.workspace = true
 
 [lints]
 workspace = true

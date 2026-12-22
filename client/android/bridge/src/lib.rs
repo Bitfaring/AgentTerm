@@ -3,7 +3,7 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use agentterm_model::{App, Change, Key, Modifiers, Reply, Screen, flags};
+use agentterm_model::{App, Change, Key, Modifiers, Screen, flags};
 use agentterm_protocol::DeviceKind;
 use jni::{
     JNIEnv, JavaVM,
@@ -11,6 +11,7 @@ use jni::{
     sys::{jboolean, jint, jintArray, jstring},
 };
 use serde::Deserialize;
+use serde_json::{Map, Value};
 
 /// Cells follow this many numbers: columns, rows, and the cursor's column, row and style, or -1.
 const HEADER: usize = 5;
@@ -22,9 +23,19 @@ static SCREEN: Mutex<Option<Screen>> = Mutex::new(None);
 /// What the user answers from a notification.
 #[derive(Deserialize)]
 struct Answer {
-    session: u32,
-    since: f64,
-    reply: Reply,
+    notice: String,
+    action: Option<String>,
+    text: Option<String>,
+}
+
+/// What the user did in a view.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Act {
+    view: String,
+    action: String,
+    is_on: Option<bool>,
+    inputs: Map<String, Value>,
 }
 
 fn app() -> Option<&'static App> {
@@ -118,14 +129,19 @@ pub extern "system" fn Java_com_manhpham_agentterm_Core_act(
         "paste" => app.paste(given),
         "takeControl" => app.take_control(),
         "inFront" => app.set_in_front(given == "true"),
-        "reply" => {
-            if let Ok(Answer {
-                session,
-                since,
-                reply,
-            }) = serde_json::from_str(given)
-            {
-                app.reply(session, since, &reply);
+        "showViews" => {
+            if let Ok(views) = serde_json::from_str::<Vec<String>>(given) {
+                app.show_views(&views);
+            }
+        }
+        "inView" => {
+            if let Ok(act) = serde_json::from_str::<Act>(given) {
+                app.act(&act.view, &act.action, act.is_on, act.inputs);
+            }
+        }
+        "answer" => {
+            if let Ok(answer) = serde_json::from_str::<Answer>(given) {
+                app.answer(&answer.notice, answer.action.as_deref(), answer.text.as_deref());
             }
         }
         _ => debug_assert!(false, "no such action: {action}"),

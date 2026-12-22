@@ -1,7 +1,7 @@
 # Everything but client/apple, which is the released Swift app: see docs/ARCHITECTURE.md.
 [workspace]
 resolver = "3"
-members = ["core/*", "networks/*", "plugins/*", "daemon", "client/android/bridge", "client/windows"]
+members = ["core/*", "core/plugin/example", "plugins/*", "daemon", "client/android/bridge", "client/windows"]
 
 [workspace.package]
 edition = "2024"
@@ -14,11 +14,11 @@ agentterm-protocol = { path = "core/protocol" }
 agentterm-websocket = { path = "core/websocket" }
 agentterm-vt = { path = "core/vt" }
 agentterm-pty = { path = "core/pty" }
+agentterm-plugin = { path = "core/plugin" }
 agentterm-host = { path = "core/host" }
 agentterm-model = { path = "core/model" }
 agentterm-client = { path = "core/client" }
-agentterm-tailscale = { path = "networks/tailscale" }
-agentterm-plugin-agents = { path = "plugins/agents" }
+agentterm-agent-kit = { path = "plugins/agent-kit" }
 base64 = "0.22"
 getrandom = "0.3"
 qrcodegen = "1.8"
@@ -26,6 +26,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.10"
 sha2 = "0.10"
+wasmi = { version = "2.0", default-features = false, features = ["stable", "std", "validate", "auto-dispatch"] }
 windows-sys = "0.61"
 
 [workspace.lints.cargo]
@@ -37,3 +38,11 @@ unsafe_op_in_unsafe_fn = "deny"
 [profile.release]
 lto = "thin"
 panic = "unwind"
+
+# For what runs in WebAssembly: small rather than fast.
+[profile.plugin]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true

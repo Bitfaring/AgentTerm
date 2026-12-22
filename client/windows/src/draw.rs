@@ -46,6 +46,13 @@ impl Rect {
     }
 
     /// Smaller by `x` and `y` on each side.
+    /// The part of it that is in `other` too.
+    pub fn within(self, other: Self) -> Self {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        let (right, bottom) = (self.right().min(other.right()), self.bottom().min(other.bottom()));
+        Self::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0))
+    }
+
     pub fn inset(self, x: f32, y: f32) -> Self {
         Self::new(self.x + x, self.y + y, self.w - 2.0 * x, self.h - 2.0 * y)
     }
@@ -73,6 +80,7 @@ pub struct Style {
     size: u32,
     is_strong: bool,
     is_icon: bool,
+    is_code: bool,
     pub align: Align,
     pub wraps: bool,
 }
@@ -83,6 +91,7 @@ impl Style {
             size: (size * 10.0).round() as u32,
             is_strong: false,
             is_icon: false,
+            is_code: false,
             align: Align::Start,
             wraps: false,
         }
@@ -92,6 +101,14 @@ impl Style {
         Self {
             is_icon: true,
             align: Align::Middle,
+            ..Self::text(size)
+        }
+    }
+
+    /// In the terminal's font.
+    pub fn code(size: f32) -> Self {
+        Self {
+            is_code: true,
             ..Self::text(size)
         }
     }
@@ -120,8 +137,8 @@ pub struct Renderer {
     brush: ID2D1SolidColorBrush,
     target: Option<ID2D1Bitmap1>,
     formats: RefCell<HashMap<Style, IDWriteTextFormat>>,
-    /// The families of this Windows for the window's text and its icons.
-    families: (HSTRING, HSTRING),
+    /// The families of this Windows for the window's text, its icons and code.
+    families: (HSTRING, HSTRING, HSTRING),
 }
 
 impl Renderer {
@@ -157,6 +174,7 @@ impl Renderer {
             let families = (
                 installed(&write, &["Segoe UI Variable Text", "Segoe UI"])?,
                 installed(&write, &["Segoe Fluent Icons", "Segoe MDL2 Assets"])?,
+                installed(&write, &crate::grid::FAMILIES)?,
             );
             let mut renderer = Self {
                 write,
@@ -376,7 +394,9 @@ impl Renderer {
         if let Some(format) = self.formats.borrow().get(&style) {
             return Ok(format.clone());
         }
-        let family = if style.is_icon {
+        let family = if style.is_code {
+            &self.families.2
+        } else if style.is_icon {
             &self.families.1
         } else {
             &self.families.0

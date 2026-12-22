@@ -1,0 +1,8 @@
+{
+  "id": "claude",
+  "name": "Claude Code",
+  "version": "0.1.0",
+  "description": "Starts Claude Code, says what it is doing, and brings it your answers from any device.",
+  "needs": { "commands": ["claude"], "run": ["claude"] },
+  "hears": ["agents.instructions", "agents.servers"]
+}

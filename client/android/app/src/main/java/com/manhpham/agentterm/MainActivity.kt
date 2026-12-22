@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 
@@ -49,7 +50,9 @@ class MainActivity : ComponentActivity() {
     /** What a notification was about. */
     private fun openFrom(intent: Intent) {
         val session = intent.getIntExtra(SESSION, -1)
-        if (session >= 0 && Core.current.open != session) Core.open(session)
+        if (session < 0) return
+        Pages.close()
+        if (Core.current.open != session) Core.open(session)
     }
 
     private fun pairFrom(intent: Intent): Boolean {
@@ -89,7 +92,13 @@ private fun AgentTermTheme(content: @Composable () -> Unit) {
 @Composable
 private fun Root() {
     val state = Core.current
+    LaunchedEffect(state.revealed) { Pages.follow(state) }
+    val page = Pages.shown(state)
     when {
+        page != null -> {
+            BackHandler { Pages.back() }
+            ViewScreen(state, page)
+        }
         state.open != null -> {
             BackHandler { Core.act("close", null) }
             TerminalScreen(state)

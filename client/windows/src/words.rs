@@ -34,6 +34,41 @@ pub const NEW_TERMINAL_KEYS: &str = "Ctrl+Shift+T";
 pub const NO_LINK: &str =
     "Copy a pairing link on the other computer first: “Pair a device” there, then “Copy the link”.";
 
+pub const PLUGINS: &str = "Plugins";
+pub const MARKET: &str = "Can be installed";
+pub const MARKET_WAIT: &str = "Looking…";
+pub const MARKET_EMPTY: &str = "Everything there is, is installed.";
+pub const INSTALL: &str = "Install";
+pub const UPDATE: &str = "Update";
+pub const INSTALL_FILE: &str = "Install from a file…";
+pub const PLUGIN_FILES: &str = "AgentTerm plugins";
+pub const DONE: &str = "Done";
+pub const REMOVE: &str = "Remove";
+pub const REMOVE_PLUGIN_WARNING: &str = "What it kept stays, for when it is installed again.";
+pub const MAY: &str = "It will be able to:";
+pub const MAY_NOTHING: &str = "It can only show things here, and keep notes of its own.";
+pub const HIDE: &str = "Hide";
+pub const MOVE_LEFT: &str = "Move to the left";
+pub const MOVE_RIGHT: &str = "Move to the right";
+pub const MOVE_TOP: &str = "Move to the top";
+pub const MOVE_BOTTOM: &str = "Move to the bottom";
+pub const MOVE_CENTER: &str = "Move to the center";
+
+pub fn remove_plugin_question(name: &str) -> String {
+    format!("Remove “{name}”?")
+}
+
+pub fn install_question(name: &str) -> String {
+    format!("Install “{name}”?")
+}
+
+pub fn version(version: &str, old: Option<&str>) -> String {
+    match old {
+        Some(old) => format!("Version {version}, in the place of {old}"),
+        None => format!("Version {version}"),
+    }
+}
+
 pub fn end_question(title: &str) -> String {
     format!("End “{title}”?")
 }

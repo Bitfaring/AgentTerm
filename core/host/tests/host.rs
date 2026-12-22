@@ -4,8 +4,9 @@
 use std::{
     fs,
     io::Write,
-    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
-    path::PathBuf,
+    net::{SocketAddr, TcpStream},
+    path::{Path, PathBuf},
+    process::Command,
     sync::{
         atomic::{AtomicU32, Ordering},
         mpsc::Receiver,
@@ -14,7 +15,8 @@ use std::{
 };
 
 use agentterm_client::{Connection, Credential, Event, Identity};
-use agentterm_host::{Area, ClientId, Config, Core, Door, Host, Network, Plugin, Reach, Shell, View};
+use agentterm_host::{Config, Host, Included, Shell};
+use agentterm_plugin::{Event as Told, Plugin, Prepare, Prepared, ui};
 use agentterm_protocol::{
     ClientMessage, CreateRequest, DeviceKind, Features, Frame, FrameKind, HostMessage, ServerMessage,
     SessionId, TERMINAL, TermSize,
@@ -29,69 +31,131 @@ const PHONE: TermSize = TermSize { cols: 50, rows: 20 };
 struct TestHost {
     folder: PathBuf,
     port: u16,
-    /// Where a tunnel lets devices in.
-    tunnel: SocketAddr,
     host: Option<Host>,
 }
 
 /// Lets devices in on another port of this computer, as a tunnel's program does.
-struct Tunnel(SocketAddr);
+struct Tunnel;
 
-impl Network for Tunnel {
-    fn name(&self) -> &str {
-        "tunnel"
+const TUNNEL: &str = r#"{ "id": "tunnel", "name": "Tunnel", "version": "1", "needs": { "network": true } }"#;
+
+impl Plugin for Tunnel {
+    fn start(host: agentterm_plugin::Host) -> Self {
+        let reach = host.listen("127.0.0.1:0");
+        host.set_reach(reach.map(|port| format!("ws://127.0.0.1:{port}")));
+        Self
     }
-    fn run(self: Box<Self>, door: Door) {
-        let reach = match door.listen(self.0) {
-            Ok(_) => Reach::Ready {
-                url: "wss://pc.example.com".into(),
-            },
-            Err(error) => Reach::Unavailable {
-                reason: error.to_string(),
-            },
-        };
-        _ = door.report(reach);
+    fn on_event(&mut self, _event: Told) {}
+}
+
+/// Does a little of everything, for the tests to see it.
+struct Echo {
+    host: agentterm_plugin::Host,
+    heard: Vec<String>,
+}
+
+const ECHO: &str = r#"{
+    "id": "echo", "name": "Echo", "version": "1", "hears": ["weather"],
+    "needs": { "commands": ["parrot"] },
+    "views": [{ "id": "list", "title": "Echo", "icon": "star", "area": "left" }]
+}"#;
+
+impl Echo {
+    fn text(&self, pane: u64, text: String) {
+        self.host
+            .show(pane, ui::Content(vec![ui::Part::Text { text, color: None }]));
     }
 }
 
-/// Says what it is sent, and marks the sessions it sees start.
-struct Echo;
-
 impl Plugin for Echo {
-    fn features(&self) -> Vec<String> {
-        vec!["echo".into()]
+    fn start(host: agentterm_plugin::Host) -> Self {
+        host.set_launchers(vec![ui::Launcher {
+            id: "parrot".into(),
+            title: "Parrot".into(),
+            icon: "agent".into(),
+            color: ui::Color::Green,
+            command: "parrot".into(),
+        }]);
+        Self {
+            host,
+            heard: Vec::new(),
+        }
     }
-    fn messages(&self) -> Vec<String> {
-        vec!["echo".into()]
+
+    fn on_event(&mut self, event: Told) {
+        match event {
+            Told::Shown(shown) => {
+                let beside = shown.session.map(|session| session.title);
+                self.text(shown.pane, format!("{} beside {beside:?}", shown.view));
+            }
+            Told::Action(action) => match action.action.as_str() {
+                // Nothing in its manifest allows these.
+                "overstep" => {
+                    let run = agentterm_plugin::Run {
+                        program: "cmd".into(),
+                        ..Default::default()
+                    };
+                    let tried = [
+                        self.host.run(run).is_err(),
+                        self.host.read_file("C:/Windows/win.ini").is_err(),
+                        self.host.listen("127.0.0.1:0").is_err(),
+                        self.host.type_in(1, "del *\r").is_err(),
+                        self.host.keep("../token", Some("mine")).is_err(),
+                        self.host
+                            .start_session(None, Some("format c:"), None, None)
+                            .is_err(),
+                    ];
+                    self.text(action.pane, format!("{tried:?}"));
+                }
+                "heard" => self.text(action.pane, self.heard.join(", ")),
+                "notify" => self.host.notify(ui::Notice {
+                    id: "n".into(),
+                    title: "Well?".into(),
+                    is_question: true,
+                    ..Default::default()
+                }),
+                other => self.text(action.pane, format!("{other} {}", action.input("name"))),
+            },
+            Told::Answered { notice, text, .. } => {
+                self.host.end_notice(&notice);
+                self.heard.push(text.unwrap_or_default());
+            }
+            Told::Typed { text, .. } => self.heard.push(text),
+            Told::Hook(hook) => self
+                .host
+                .answer_hook(hook.hook, Some(format!("{:?} {}", hook.args, hook.input))),
+            _ => {}
+        }
     }
-    fn views(&self) -> Vec<View> {
-        vec![View {
-            id: "echo.list".into(),
-            title: "Echo".into(),
-            area: Area::Left,
-        }]
-    }
-    fn on_message(&mut self, core: &mut Core, client: ClientId, name: &str, body: Value) {
-        let name = name.to_owned();
-        core.background(
-            move || body,
-            move |core, body| core.send_named(client, &name, body),
-        );
-    }
-    fn on_session_start(&mut self, core: &mut Core, session: SessionId) {
-        core.describe(session, "echo", Some(json!("seen")));
+
+    fn prepare(&mut self, prepare: Prepare) -> Option<Prepared> {
+        Some(Prepared {
+            command: Some(format!("echo {} %PARROT%& set /p x=", prepare.command)),
+            env: vec![("PARROT".into(), "pretty bird".into())],
+            look: ui::Look {
+                icon: "agent".into(),
+                ..Default::default()
+            },
+        })
     }
 }
 
 impl TestHost {
     fn start() -> Self {
+        Self::with(vec![
+            Included::native::<Echo>(ECHO),
+            Included::native::<Tunnel>(TUNNEL),
+        ])
+    }
+
+    fn with(plugins: Vec<Included>) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let folder = std::env::temp_dir().join(format!("agentterm-test-{}-{number}", std::process::id()));
-        let tunnel = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .unwrap()
-            .local_addr()
-            .unwrap();
+        Self::in_folder(folder, plugins)
+    }
+
+    fn in_folder(folder: PathBuf, plugins: Vec<Included>) -> Self {
         let config = Config {
             folder: folder.clone(),
             port: 0,
@@ -103,13 +167,26 @@ impl TestHost {
                 interactive: vec!["/k".into(), "prompt $G".into()],
                 command: vec!["/c".into()],
             },
+            plugins,
+            market: Some(folder.join("market.json").to_str().unwrap().into()),
+            hook: None,
         };
-        let host = Host::start(config, vec![Box::new(Echo)], vec![Box::new(Tunnel(tunnel))]).unwrap();
+        let host = Host::start(config).unwrap();
         Self {
             folder,
             port: host.port(),
-            tunnel,
             host: Some(host),
+        }
+    }
+
+    /// Where the tunnel lets devices in.
+    fn tunnel(&self) -> SocketAddr {
+        let mut window = self.owner();
+        loop {
+            let networks = window.wait_named("networks");
+            if let Some(url) = networks["networks"]["tunnel"]["ready"]["url"].as_str() {
+                return url.trim_start_matches("ws://").parse().unwrap();
+            }
         }
     }
 
@@ -126,7 +203,7 @@ impl TestHost {
     }
 
     fn through_tunnel(&self, credential: Credential) -> Client {
-        Client::open(&format!("ws://{}", self.tunnel), credential, "Phone")
+        Client::open(&format!("ws://{}", self.tunnel()), credential, "Phone")
     }
 
     fn pair_phone(&self, owner: &mut Client) -> (Client, String, String) {
@@ -159,7 +236,7 @@ struct Client {
 
 impl Client {
     fn open(url: &str, credential: Credential, name: &str) -> Self {
-        let features = Features::new([TERMINAL, "echo"]);
+        let features = Features::new([TERMINAL, ui::PLUGINS]);
         let identity = Identity {
             name: name.into(),
             kind: DeviceKind::Windows,
@@ -207,6 +284,71 @@ impl Client {
                 _ => {}
             }
         }
+    }
+
+    fn say(&mut self, message: ui::FromClient) {
+        let (name, body) = message.into_named();
+        self.connection.send(&ClientMessage::Other { name, body });
+    }
+
+    /// Waits for a message of the plugins' feature that `wanted` finds something in.
+    fn hear<T>(&mut self, wanted: impl Fn(ui::FromHost) -> Option<T>) -> T {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            match self.next(deadline) {
+                Some(HostMessage::Other { name, body }) => {
+                    if let Some(found) = ui::FromHost::read(&name, body).and_then(&wanted) {
+                        return found;
+                    }
+                }
+                Some(HostMessage::Core(ServerMessage::Error { text, .. })) => panic!("{text}"),
+                _ => {}
+            }
+        }
+    }
+
+    fn wait_error(&mut self) -> String {
+        self.wait(|message| match message {
+            ServerMessage::Error { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+    }
+
+    fn open_view(&mut self, pane: u32, view: &str, session: Option<SessionId>) -> String {
+        self.say(ui::FromClient::ViewOpen {
+            pane,
+            view: view.into(),
+            session,
+        });
+        self.view_text(pane)
+    }
+
+    fn act(&mut self, pane: u32, action: &str) {
+        self.say(ui::FromClient::ViewAction {
+            pane,
+            action: action.into(),
+            is_on: None,
+            inputs: Map::from_iter([("name".into(), json!("Polly"))]),
+        });
+    }
+
+    fn view_text(&mut self, wanted: u32) -> String {
+        self.hear(|message| match message {
+            ui::FromHost::ViewContent { pane, content } if pane == wanted => {
+                content.0.into_iter().find_map(|part| match part {
+                    ui::Part::Text { text, .. } => Some(text),
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+    }
+
+    fn plugins(&mut self) -> Vec<ui::PluginInfo> {
+        self.hear(|message| match message {
+            ui::FromHost::Plugins { plugins } => Some(plugins),
+            _ => None,
+        })
     }
 
     fn wait_text(&mut self, text: &str) {
@@ -402,32 +544,51 @@ fn said_when_refused(mut client: Client) -> String {
 }
 
 #[test]
-fn plugins_and_networks_are_told_to_clients_that_know_them() {
+fn a_plugin_shows_starts_asks_and_is_answered() {
     let host = TestHost::start();
     let mut window = host.owner();
-    let features = window.wait(|message| match message {
-        ServerMessage::Welcome { features, .. } => Some(features.clone()),
+    let view = window.hear(|message| match message {
+        ui::FromHost::Views { views } => views.into_iter().next(),
         _ => None,
     });
-    assert_eq!(features, Features::new([TERMINAL, "echo"]));
-    assert_eq!(
-        window.wait_named("views")["views"],
-        json!([{ "id": "echo.list", "title": "Echo", "area": "left" }])
-    );
-    let mut networks = window.wait_named("networks");
-    if networks["networks"] == json!({}) {
-        networks = window.wait_named("networks");
-    }
-    assert_eq!(
-        networks["networks"],
-        json!({ "tunnel": { "ready": { "url": "wss://pc.example.com" } } })
-    );
-
-    window.connection.send(&ClientMessage::Other {
-        name: "echo".into(),
-        body: json!({ "a": 1 }),
+    assert_eq!((view.id.as_str(), view.area), ("echo/list", ui::Area::Left));
+    let command = window.hear(|message| match message {
+        ui::FromHost::Launchers { launchers } => Some(launchers.into_iter().next()?.command),
+        _ => None,
     });
-    assert_eq!(window.wait_named("echo"), json!({ "a": 1 }));
+
+    // Its own session starts as it says, and what is typed there it sees.
+    let session = window.create(Some(&command), None);
+    window.wait_text("parrot pretty bird");
+    window.connection.input(session, b"hi");
+    assert_eq!(
+        window.open_view(1, "echo/list", Some(session)),
+        "list beside Some(\"parrot\")"
+    );
+    window.act(1, "greet");
+    assert_eq!(window.view_text(1), "greet Polly");
+
+    // A notice goes to every device, and one of them answers.
+    let mut phone = host.owner();
+    window.act(1, "notify");
+    let notice = |message| match message {
+        ui::FromHost::Notices { notices } => notices.into_iter().next(),
+        _ => None,
+    };
+    let asked = phone.hear(notice);
+    assert_eq!((asked.id.as_str(), asked.title.as_str()), ("echo/n", "Well?"));
+    phone.say(ui::FromClient::NoticeAnswer {
+        notice: asked.id,
+        action: None,
+        text: Some("fine".into()),
+    });
+    window.hear(|message| match message {
+        ui::FromHost::Notices { notices } if notices.is_empty() => Some(()),
+        _ => None,
+    });
+    window.act(1, "heard");
+    assert_eq!(window.view_text(1), "hi, fine");
+
     window.connection.send(&ClientMessage::Other {
         name: "teleport".into(),
         body: json!({}),
@@ -437,13 +598,186 @@ fn plugins_and_networks_are_told_to_clients_that_know_them() {
         _ => None,
     });
     assert_eq!(refused, "teleport");
+}
+
+#[test]
+fn a_plugin_does_only_what_its_manifest_asks_for() {
+    let host = TestHost::start();
+    let mut window = host.owner();
     window.create(None, None);
-    window.wait(|message| match message {
-        ServerMessage::Sessions { sessions } => {
-            (sessions.first()?.extra.get("echo")? == "seen").then_some(())
-        }
+    window.open_view(1, "echo/list", None);
+    window.act(1, "overstep");
+    assert_eq!(window.view_text(1), format!("{:?}", [true; 6]));
+}
+
+#[test]
+fn a_hook_is_answered_and_only_the_owners_programs_run_one() {
+    let host = TestHost::start();
+    let hook = ui::FromClient::PluginHook {
+        plugin: "echo".into(),
+        session: None,
+        args: vec!["asks".into()],
+        input: "{}".into(),
+    };
+    let mut window = host.owner();
+    window.say(hook.clone());
+    let answer = window.hear(|message| match message {
+        ui::FromHost::HookAnswer { output } => output,
         _ => None,
     });
+    assert_eq!(answer, r#"["asks"] {}"#);
+
+    let (mut phone, ..) = host.pair_phone(&mut window);
+    let forbidden = [
+        hook,
+        ui::FromClient::PluginRemove { id: "echo".into() },
+        ui::FromClient::PluginLook {
+            file: Some("C:/x.wasm".into()),
+            id: None,
+        },
+    ];
+    for message in forbidden {
+        phone.say(message);
+        assert_eq!(phone.wait_error(), "Plugins are changed on the computer itself.");
+    }
+}
+
+/// The devices it let in are let go, and none comes in after that.
+#[test]
+fn removing_a_network_closes_it_until_it_is_put_back() {
+    let host = TestHost::start();
+    let mut window = host.owner();
+    let tunnel = host.tunnel();
+    let (mut phone, _, token) = host.pair_phone(&mut window);
+    window.say(ui::FromClient::PluginRemove { id: "tunnel".into() });
+    phone.wait_closed();
+    loop {
+        let known = window.plugins();
+        if !known.iter().any(|plugin| plugin.id == "tunnel") {
+            break;
+        }
+    }
+    let deadline = Instant::now() + PATIENCE;
+    while TcpStream::connect_timeout(&tunnel, Duration::from_millis(200)).is_ok() {
+        assert!(Instant::now() < deadline, "it still lets devices in");
+    }
+
+    window.say(ui::FromClient::PluginMarket {});
+    let removed = window.hear(|message| match message {
+        ui::FromHost::PluginMarket { plugins, .. } => plugins.into_iter().find(|one| one.is_included),
+        _ => None,
+    });
+    assert_eq!(removed.id, "tunnel");
+    let sha256 = look_at(&mut window, None, Some("tunnel")).sha256;
+    window.say(ui::FromClient::PluginInstall { sha256 });
+    host.through_tunnel(Credential::Token(token))
+        .wait(|message| matches!(message, ServerMessage::Welcome { .. }).then_some(()));
+}
+
+fn look_at(window: &mut Client, file: Option<&Path>, id: Option<&str>) -> ui::PluginInfo {
+    window.say(ui::FromClient::PluginLook {
+        file: file.map(|file| file.to_str().unwrap().into()),
+        id: id.map(Into::into),
+    });
+    window.hear(|message| match message {
+        ui::FromHost::PluginLook { plugin } => Some(plugin),
+        _ => None,
+    })
+}
+
+/// The example as its author would build it.
+fn example() -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let target = root.join("target/plugins");
+    let built = Command::new(env!("CARGO"))
+        .args([
+            "build",
+            "--package=agentterm-example",
+            "--profile=plugin",
+            "--target=wasm32-unknown-unknown",
+        ])
+        .arg("--target-dir")
+        .arg(&target)
+        .current_dir(&root)
+        .status()
+        .unwrap();
+    assert!(
+        built.success(),
+        "is the target there? `rustup target add wasm32-unknown-unknown`"
+    );
+    target.join("wasm32-unknown-unknown/plugin/agentterm_example.wasm")
+}
+
+#[test]
+fn a_plugin_is_installed_from_a_file_and_from_the_market() {
+    let file = example();
+    let host = TestHost::with(Vec::new());
+    let mut window = host.owner();
+    assert_eq!(window.plugins(), []);
+
+    // Nothing is installed that nobody was asked about.
+    window.say(ui::FromClient::PluginInstall { sha256: "abc".into() });
+    assert_eq!(window.wait_error(), "Nobody was asked about this plugin.");
+    let offered = look_at(&mut window, Some(&file), None);
+    assert_eq!((offered.name.as_str(), offered.replaces), ("Example", None));
+    assert!(offered.may[0].contains("example"), "{:?}", offered.may);
+    window.say(ui::FromClient::PluginInstall {
+        sha256: offered.sha256.clone(),
+    });
+    assert_eq!(window.plugins()[0].id, "example");
+    assert_eq!(window.open_view(1, "example/counter", None), "Pressed 0 times.");
+    window.act(1, "press");
+    assert_eq!(window.view_text(1), "Pressed 1 times.");
+    window.create(Some("example"), None);
+    window.wait_text("counted 1");
+
+    // One that breaks is stopped, with what went wrong, and holds up nobody.
+    window.act(1, "break");
+    let broken = window.plugins().remove(0);
+    let problem = broken.problem.clone().unwrap_or_default();
+    assert!(
+        problem.starts_with("the example was broken on purpose"),
+        "{broken:?}"
+    );
+    window.create(None, Some("still here"));
+    window.wait_text("still here");
+    for is_on in [false, true] {
+        let id = "example".into();
+        window.say(ui::FromClient::PluginSwitch { id, is_on });
+        let known = window.plugins().remove(0);
+        assert_eq!((known.is_on, known.problem), (is_on, None));
+    }
+    // It kept its count.
+    assert_eq!(window.open_view(1, "example/counter", None), "Pressed 1 times.");
+    window.say(ui::FromClient::PluginRemove { id: "example".into() });
+    assert_eq!(window.plugins(), []);
+
+    fs::copy(&file, host.folder.join("example.wasm")).unwrap();
+    let market = |sha256: &str| {
+        let one = json!({
+            "id": "example", "name": "Example", "version": "0.1.0", "file": "example.wasm", "sha256": sha256,
+        });
+        let list = json!({ "plugins": [one, { "of": "another release" }] });
+        fs::write(host.folder.join("market.json"), list.to_string()).unwrap();
+    };
+    market("0000");
+    window.say(ui::FromClient::PluginMarket {});
+    let listed = window.hear(|message| match message {
+        ui::FromHost::PluginMarket { plugins, .. } => Some(plugins),
+        _ => None,
+    });
+    assert_eq!(listed.len(), 1);
+    window.say(ui::FromClient::PluginLook {
+        file: None,
+        id: Some("example".into()),
+    });
+    assert!(window.wait_error().contains("not what the market lists"));
+    market(&offered.sha256);
+    let offered = look_at(&mut window, None, Some("example"));
+    window.say(ui::FromClient::PluginInstall {
+        sha256: offered.sha256,
+    });
+    assert_eq!(window.plugins()[0].id, "example");
 }
 
 /// A client that reads only when it is told to.

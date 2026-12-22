@@ -4,20 +4,21 @@ mod hook;
 
 use std::{
     env,
-    io::{self, ErrorKind},
+    io::{self, ErrorKind, Write},
+    path::Path,
     process::ExitCode,
     sync::mpsc::Receiver,
     time::{Duration, Instant},
 };
 
 use agentterm_client::{Connection, Credential, Event, Identity, address_for_others, local};
-use agentterm_host::{Config, Host, Network, Plugin, Shell};
-use agentterm_plugin_agents::{Agents, Hooks};
+use agentterm_host::{Config, Host, Included, Shell, market_entry, to_wire};
+use agentterm_plugin::HookCommand;
 use agentterm_protocol::{
     Channel, ClientMessage, DeviceInfo, DeviceKind, Features, HostMessage, PairingLink, ServerMessage,
     TERMINAL,
+    ui::{FromClient, FromHost, PLUGINS as PLUGINS_FEATURE, PluginInfo},
 };
-use agentterm_tailscale::Tailscale;
 use qrcodegen::{QrCode, QrCodeEcc};
 
 const CHANNEL: Channel = if cfg!(feature = "release-channel") {
@@ -32,27 +33,22 @@ Usage: agenttermd [command]
   run            Run the host (this is what no command does)
   pair           Show a code that pairs a phone or another computer
   devices        List the paired devices
-  remove <id>    Remove a paired device";
+  remove <id>    Remove a paired device
 
-/// What this build is made of. Another agent, plugin or network is one more line.
-fn plugins(config: &Config) -> Vec<Box<dyn Plugin>> {
-    let hooks = env::current_exe().map(|program| Hooks {
-        program,
-        port: config.port,
-        folder: config.folder.clone(),
-    });
-    let agents = hooks
-        .and_then(|hooks| Agents::default().with_hooks(&hooks))
-        .unwrap_or_else(|error| {
-            eprintln!("agenttermd: what agents are doing will not be known: {error}");
-            Agents::default()
-        });
-    vec![Box::new(agents)]
-}
+  plugins                List the plugins
+  plugins market         List those that can be installed
+  plugins add <what>     Install one, from a file or by its id from the market
+  plugins remove <id>    Remove one
+  plugins on|off <id>    Let one run, or stop it
+  plugins entry <file> [address]
+                         Say what a market lists for a plugin's file";
 
-fn networks() -> Vec<Box<dyn Network>> {
-    vec![Box::new(Tailscale)]
-}
+/// Every plugin this build comes with, as a file that could as well be installed. `build.rs` makes
+/// them.
+const PLUGINS: &[&[u8]] = include!(concat!(env!("OUT_DIR"), "/plugins.rs"));
+
+/// The list of plugins that can be installed. `plugins.json` in the host's folder names another.
+const MARKET: &str = "https://raw.githubusercontent.com/Bitfaring/AgentTerm/main/market/plugins.json";
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -61,9 +57,20 @@ fn main() -> ExitCode {
         ["pair"] => pair(),
         ["devices"] => devices(),
         ["remove", id] => remove(id),
-        // For the agents, which run it themselves. It must never stop one, whatever happens to it.
-        ["hook", agent, port, folder] => {
-            hook::run(agent, port, folder);
+        ["plugins"] => list_plugins(),
+        ["plugins", "market"] => market(),
+        ["plugins", "add", what] => add_plugin(what),
+        ["plugins", "entry", file] => entry(file, None),
+        ["plugins", "entry", file, address] => entry(file, Some(address)),
+        ["plugins", "remove", id] => change_plugin(id, FromClient::PluginRemove { id: id.into() }),
+        ["plugins", how @ ("on" | "off"), id] => {
+            let is_on = how == "on";
+            change_plugin(id, FromClient::PluginSwitch { id: id.into(), is_on })
+        }
+        // For other programs, such as agents, which run it themselves. It must never stop one,
+        // whatever happens to it.
+        ["hook", port, folder, plugin, ..] => {
+            hook::run(port, folder, plugin, &args[4..]);
             Ok(())
         }
         _ => {
@@ -80,18 +87,32 @@ fn main() -> ExitCode {
     }
 }
 
+fn entry(file: &str, address: Option<&str>) -> io::Result<()> {
+    let file = Path::new(file);
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let entry = market_entry(file, address.unwrap_or(&name)).map_err(io::Error::other)?;
+    println!("{entry:#}");
+    Ok(())
+}
+
 fn run() -> io::Result<()> {
+    let (folder, port) = (local::folder(CHANNEL)?, local::port(CHANNEL)?);
+    let hook = HookCommand {
+        program: to_wire(&env::current_exe()?),
+        args: vec!["hook".into(), port.to_string(), to_wire(&folder)],
+    };
     let config = Config {
-        folder: local::folder(CHANNEL)?,
-        port: local::port(CHANNEL)?,
+        folder,
+        port,
         name: local::computer_name(),
         release: env!("CARGO_PKG_VERSION").into(),
         home: local::home()?,
         shell: Shell::of_the_user(),
+        plugins: PLUGINS.iter().map(|file| Included::File(file)).collect(),
+        market: Some(MARKET.into()),
+        hook: Some(hook),
     };
-    let port = config.port;
-    let plugins = plugins(&config);
-    let host = Host::start(config, plugins, networks()).map_err(|error| match error.kind() {
+    let host = Host::start(config).map_err(|error| match error.kind() {
         ErrorKind::AddrInUse => io::Error::new(
             error.kind(),
             format!("port {port} is taken: is it running already?"),
@@ -176,10 +197,101 @@ fn remove(id: &str) -> io::Result<()> {
     Ok(())
 }
 
+// Plugins
+
+fn list_plugins() -> io::Result<()> {
+    let plugins = Local::connect()?.plugins(None)?;
+    if plugins.is_empty() {
+        println!("There is no plugin.");
+    }
+    for plugin in plugins {
+        let state = match plugin.problem {
+            Some(problem) => format!("stopped: {problem}"),
+            None if plugin.is_on => "on".into(),
+            None => "off".into(),
+        };
+        println!("{}  {} {} ({state})", plugin.id, plugin.name, plugin.version);
+    }
+    Ok(())
+}
+
+fn market() -> io::Result<()> {
+    let mut host = Local::connect()?;
+    let (plugins, problem) = host.ask_plugins(FromClient::PluginMarket {}, |message| match message {
+        FromHost::PluginMarket { plugins, problem } => Some((plugins, problem)),
+        _ => None,
+    })?;
+    for plugin in &plugins {
+        println!(
+            "{}  {} {}: {}",
+            plugin.id, plugin.name, plugin.version, plugin.description
+        );
+    }
+    match problem {
+        Some(problem) => Err(io::Error::other(problem)),
+        None if plugins.is_empty() => {
+            println!("There is nothing that is not installed.");
+            Ok(())
+        }
+        None => Ok(()),
+    }
+}
+
+fn add_plugin(what: &str) -> io::Result<()> {
+    let mut host = Local::connect()?;
+    let file = std::path::absolute(what).ok().filter(|file| file.is_file());
+    let look = FromClient::PluginLook {
+        file: file.as_deref().map(to_wire),
+        id: file.is_none().then(|| what.to_owned()),
+    };
+    let offered = host.ask_plugins(look, |message| match message {
+        FromHost::PluginLook { plugin } => Some(plugin),
+        _ => None,
+    })?;
+    println!("{} {}: {}", offered.name, offered.version, offered.description);
+    if let Some(old) = &offered.replaces {
+        println!("It takes the place of version {old}.");
+    }
+    if !offered.may.is_empty() {
+        println!("It may:");
+        offered.may.iter().for_each(|what| println!("  - {what}"));
+    }
+    print!("Install it? [y/N] ");
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    if !matches!(answer.trim(), "y" | "Y" | "yes") {
+        println!("Not installed.");
+        return Ok(());
+    }
+    let plugins = host.plugins(Some(FromClient::PluginInstall {
+        sha256: offered.sha256,
+    }))?;
+    let installed = plugins.into_iter().find(|plugin| plugin.id == offered.id);
+    match installed.map(|plugin| plugin.problem) {
+        Some(None) => println!("Installed."),
+        Some(Some(problem)) => return Err(io::Error::other(problem)),
+        None => return Err(io::Error::other("it could not be installed")),
+    }
+    Ok(())
+}
+
+fn change_plugin(id: &str, how: FromClient) -> io::Result<()> {
+    let mut host = Local::connect()?;
+    if !host.plugins(None)?.iter().any(|plugin| plugin.id == id) {
+        return Err(io::Error::new(ErrorKind::NotFound, "no plugin has that id"));
+    }
+    host.plugins(Some(how))?;
+    println!("Done.");
+    Ok(())
+}
+
 /// This computer's own host, as its owner.
 struct Local {
     connection: Connection,
     events: Receiver<Event>,
+    /// As it was when this came.
+    plugins: Vec<PluginInfo>,
 }
 
 impl Local {
@@ -198,16 +310,41 @@ impl Local {
             } else {
                 DeviceKind::Other
             },
-            features: Features::new([TERMINAL]),
+            features: Features::new([TERMINAL, PLUGINS_FEATURE]),
         };
         let (connection, events) =
             Connection::open(&url, Credential::Token(token), identity).map_err(not_running)?;
-        let mut local = Self { connection, events };
-        // What the host says by itself comes first, the devices last of the core's.
-        local.ask(None, |message| {
-            matches!(message, HostMessage::Core(ServerMessage::Devices { .. })).then_some(())
-        })?;
+        let mut local = Self {
+            connection,
+            events,
+            plugins: Vec::new(),
+        };
+        // What the host says by itself comes first, the plugins last of it.
+        local.plugins = local.plugins_said(None)?;
         Ok(local)
+    }
+
+    /// Those there are, after a change if one is asked for.
+    fn plugins(&mut self, change: Option<FromClient>) -> io::Result<Vec<PluginInfo>> {
+        if let Some(change) = change {
+            self.plugins = self.plugins_said(Some(change))?;
+        }
+        Ok(self.plugins.clone())
+    }
+
+    fn plugins_said(&mut self, change: Option<FromClient>) -> io::Result<Vec<PluginInfo>> {
+        self.ask(change.map(other), |message| match read(message)? {
+            FromHost::Plugins { plugins } => Some(plugins),
+            _ => None,
+        })
+    }
+
+    fn ask_plugins<T>(
+        &mut self,
+        message: FromClient,
+        answer: impl Fn(FromHost) -> Option<T>,
+    ) -> io::Result<T> {
+        self.ask(Some(other(message)), |message| answer(read(message)?))
     }
 
     fn devices(&mut self, message: ClientMessage) -> io::Result<Vec<DeviceInfo>> {
@@ -243,5 +380,17 @@ impl Local {
                 }
             }
         }
+    }
+}
+
+fn other(message: FromClient) -> ClientMessage {
+    let (name, body) = message.into_named();
+    ClientMessage::Other { name, body }
+}
+
+fn read(message: &HostMessage) -> Option<FromHost> {
+    match message {
+        HostMessage::Other { name, body } => FromHost::read(name, body.clone()),
+        HostMessage::Core(_) => None,
     }
 }

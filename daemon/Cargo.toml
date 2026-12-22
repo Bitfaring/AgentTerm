@@ -1,6 +1,6 @@
 [package]
 name = "agenttermd"
-description = "The AgentTerm host, with the plugins and networks it is built with"
+description = "The AgentTerm host, with the plugins it comes with"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -14,11 +14,9 @@ release-channel = []
 [dependencies]
 agentterm-client.workspace = true
 agentterm-host.workspace = true
-agentterm-plugin-agents.workspace = true
+agentterm-plugin.workspace = true
 agentterm-protocol.workspace = true
-agentterm-tailscale.workspace = true
 qrcodegen.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true

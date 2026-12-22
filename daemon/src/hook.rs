@@ -1,5 +1,5 @@
-//! What an agent runs to say what it does. It tells the host, and when the agent asks something it
-//! waits for the user's answer from any device and hands it over.
+//! What another program runs to tell a plugin something. All it was given to read goes to the
+//! plugin, and what the plugin answers is written out.
 
 use std::{
     env, fs,
@@ -9,49 +9,44 @@ use std::{
 };
 
 use agentterm_client::{Connection, Credential, Event, Identity};
-use agentterm_plugin_agents::{ANSWER, EVENT, Event as Happened, Said, claude, state::Reply};
-use agentterm_protocol::{ClientMessage, DeviceKind, Features, HostMessage};
-use serde_json::{Value, json};
+use agentterm_protocol::{
+    ClientMessage, DeviceKind, Features, HostMessage,
+    ui::{FromClient, FromHost, PLUGINS},
+};
 
-/// An agent goes on without us after this.
+/// The program goes on without us after this. A plugin that has heard it may take its time: it may
+/// be asking the user.
 const PATIENCE: Duration = Duration::from_secs(2);
 
-/// Without a host, or in a terminal that is not one of its sessions, there is nobody to tell.
-pub fn run(agent: &str, port: &str, folder: &str) {
-    let session = env::var("AGENTTERM_SESSION").ok().and_then(|id| id.parse().ok());
-    let (Some(session), "claude") = (session, agent) else {
-        return;
-    };
+/// Without a host there is nobody to tell.
+pub fn run(port: &str, folder: &str, plugin: &str, args: &[String]) {
     let mut input = Vec::new();
     if io::stdin().read_to_end(&mut input).is_err() {
         return;
     }
-    let Ok(input) = serde_json::from_slice::<Value>(&input) else {
-        return;
+    let hook = FromClient::PluginHook {
+        plugin: plugin.into(),
+        session: env::var("AGENTTERM_SESSION").ok().and_then(|id| id.parse().ok()),
+        args: args.to_vec(),
+        input: String::from_utf8_lossy(&input).into_owned(),
     };
-    let Some(event) = claude::read(&input) else { return };
-    if let Some(reply) = tell(port, folder, Said { session, event })
-        && let Some(answer) = claude::answer(&input, &reply)
-    {
-        println!("{answer}");
+    if let Some(output) = tell(port, folder, hook) {
+        println!("{output}");
     }
 }
 
-fn tell(port: &str, folder: &str, said: Said) -> Option<Reply> {
-    let waits = matches!(said.event, Happened::Asks { .. });
+fn tell(port: &str, folder: &str, hook: FromClient) -> Option<String> {
     let token = fs::read_to_string(Path::new(folder).join("token")).ok()?;
     let identity = Identity {
-        name: "agent".into(),
+        name: "hook".into(),
         kind: DeviceKind::Other,
-        features: Features::new([""; 0]),
+        features: Features::new([PLUGINS]),
     };
     let credential = Credential::Token(token.trim().to_owned());
     let (mut connection, events) =
         Connection::open(&format!("ws://127.0.0.1:{port}"), credential, identity).ok()?;
-    connection.send(&ClientMessage::Other {
-        name: EVENT.into(),
-        body: json!(said),
-    });
+    let (name, body) = hook.into_named();
+    connection.send(&ClientMessage::Other { name, body });
     let mut is_heard = false;
     loop {
         let event = if is_heard {
@@ -60,15 +55,11 @@ fn tell(port: &str, folder: &str, said: Said) -> Option<Reply> {
             events.recv_timeout(PATIENCE).ok()?
         };
         match event {
-            Event::Message(HostMessage::Other { name, .. }) if name == EVENT => {
-                if !waits {
-                    return None;
-                }
-                is_heard = true;
-            }
-            Event::Message(HostMessage::Other { name, mut body }) if name == ANSWER => {
-                return serde_json::from_value(body["reply"].take()).ok();
-            }
+            Event::Message(HostMessage::Other { name, body }) => match FromHost::read(&name, body) {
+                Some(FromHost::HookHeard {}) => is_heard = true,
+                Some(FromHost::HookAnswer { output }) => return output,
+                _ => {}
+            },
             Event::Closed => return None,
             _ => {}
         }

@@ -1,0 +1,14 @@
+{
+  "id": "tailscale",
+  "name": "Tailscale",
+  "version": "0.1.0",
+  "description": "Lets your phone and other computers of your tailnet reach this one. Nothing leaves the tailnet.",
+  "needs": {
+    "network": true,
+    "run": [
+      "tailscale",
+      "C:\\Program Files\\Tailscale\\tailscale.exe",
+      "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+    ]
+  }
+}

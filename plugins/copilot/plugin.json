@@ -1,0 +1,8 @@
+{
+  "id": "copilot",
+  "name": "Copilot CLI",
+  "version": "0.1.0",
+  "description": "Starts GitHub Copilot CLI, and says when it waits for you or is done.",
+  "needs": { "commands": ["copilot"], "run": ["copilot"] },
+  "hears": ["agents.instructions", "agents.servers"]
+}

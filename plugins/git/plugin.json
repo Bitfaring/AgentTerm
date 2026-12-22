@@ -1,0 +1,12 @@
+{
+  "id": "git",
+  "name": "Git",
+  "version": "0.1.0",
+  "description": "Shows what changed in the folder of the open terminal, and commits, pushes and pulls.",
+  "needs": { "run": ["git"] },
+  "views": [
+    { "id": "changes", "title": "Changes", "icon": "branch", "area": "right" },
+    { "id": "history", "title": "History", "icon": "history", "area": "right" },
+    { "id": "diff", "title": "Diff", "icon": "file", "area": "center" }
+  ]
+}

@@ -16,7 +16,7 @@ use crate::{
     theme::{self, Color},
 };
 
-const FAMILIES: [&str; 4] = ["Cascadia Mono", "Cascadia Code", "Consolas", "Courier New"];
+pub const FAMILIES: [&str; 4] = ["Cascadia Mono", "Cascadia Code", "Consolas", "Courier New"];
 /// More characters of other fonts than are on a few full screens.
 const LAYOUTS_KEPT: usize = 4096;
 /// How the bold and italic bits of a cell, taken together, number the four faces.

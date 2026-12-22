@@ -1,0 +1,11 @@
+{
+  "id": "files",
+  "name": "Files",
+  "version": "0.1.0",
+  "description": "Shows the files of the open terminal's folder, and lets you read and edit them.",
+  "needs": { "files": "write", "sessions": true },
+  "views": [
+    { "id": "tree", "title": "Files", "icon": "folder", "area": "left" },
+    { "id": "file", "title": "File", "icon": "file", "area": "center" }
+  ]
+}

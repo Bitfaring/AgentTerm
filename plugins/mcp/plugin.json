@@ -1,0 +1,7 @@
+{
+  "id": "mcp",
+  "name": "MCP servers",
+  "version": "0.1.0",
+  "description": "One list of MCP servers, which Claude Code, Codex and Copilot CLI are given when they start here.",
+  "views": [{ "id": "servers", "title": "MCP", "icon": "server", "area": "right" }]
+}

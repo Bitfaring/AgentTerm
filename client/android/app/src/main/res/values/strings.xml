@@ -37,15 +37,7 @@
     <string name="connection">Connection</string>
     <string name="connected_to">Connected to %1$s</string>
     <string name="connection_reason">So that you are told when an agent needs you.</string>
-    <string name="wants_permission">Asks for permission</string>
-    <string name="wants_answer">Asks you something</string>
-    <string name="is_done">Done</string>
     <string name="is_working">Working</string>
-    <string name="allow">Allow</string>
-    <string name="deny">Deny</string>
-    <string name="say_instead">Say something else</string>
-    <string name="answer">Answer</string>
-    <string name="reply">Reply</string>
     <string name="not_sent">Your answer was not sent</string>
     <string name="not_sent_reason">The computer is not connected. Open the app to try again.</string>
     <string name="ok">OK</string>

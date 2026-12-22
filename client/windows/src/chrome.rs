@@ -3,8 +3,11 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agentterm_model::{App, Attention, State, Status, Wants};
-use agentterm_protocol::{SessionId, SessionInfo};
+use agentterm_model::{App, State, Status};
+use agentterm_protocol::{
+    SessionId, SessionInfo,
+    ui::{Area, Notice, View},
+};
 use qrcodegen::{QrCode, QrCodeEcc};
 
 use crate::{
@@ -12,6 +15,7 @@ use crate::{
     host::CHANNEL,
     settings::Settings,
     theme::{self, Color},
+    views::{self, Field},
     words,
 };
 
@@ -23,14 +27,16 @@ pub enum Action {
     Terminal,
     Scrollbar,
     SidebarEdge,
+    RightEdge,
+    BottomEdge,
     ToggleSidebar,
     Open(SessionId),
     AskEnd(SessionId),
     End(SessionId),
     ShowStartMenu,
     Start {
-        /// The command and name of an agent, or none for a shell.
-        agent: Option<(String, String)>,
+        /// The command and title of what a plugin starts, or none for a shell.
+        launcher: Option<(String, String)>,
         folder: Option<String>,
     },
     ShowFolderMenu(String),
@@ -47,6 +53,36 @@ pub enum Action {
     RemoveDevice(String),
     TakeControl,
     DismissMessage,
+    // Of plugins
+    /// Opens or closes one in the side bar.
+    FoldView(String),
+    ShowView(String),
+    HideView(String),
+    ShowViewMenu(String),
+    MoveView(String, Area),
+    InView {
+        view: String,
+        action: String,
+        /// What a switch is turned to.
+        is_on: Option<bool>,
+    },
+    /// Done only once the user has said yes.
+    Ask {
+        title: String,
+        yes: String,
+        action: Box<Action>,
+    },
+    Answer {
+        notice: String,
+        action: String,
+    },
+    HideNotice(String),
+    ShowPlugins,
+    SwitchPlugin(String, bool),
+    RemovePlugin(String),
+    LookAtPlugin(String),
+    ChoosePluginFile,
+    TakeOffer,
     ClosePopup,
     Minimize,
     Maximize,
@@ -58,6 +94,7 @@ pub enum Pointer {
     Arrow,
     Text,
     Resize,
+    ResizeHeight,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,10 +120,13 @@ pub enum Popup {
     },
     Pair,
     Folder,
+    Plugins,
+    /// The plugin is in the state.
+    Offer,
     Ask {
         title: String,
         text: &'static str,
-        yes: &'static str,
+        yes: String,
         action: Action,
     },
 }
@@ -109,6 +149,45 @@ pub mod icons {
     pub const CLOSE_WINDOW: char = '\u{E8BB}';
     pub const DONE: char = '\u{E73E}';
     pub const HOME: char = '\u{E80F}';
+    pub const RIGHT: char = '\u{E76C}';
+    pub const PLUGIN: char = '\u{EA86}';
+    /// Windows has none: it is drawn.
+    pub const BRANCH: char = '\u{F0000}';
+
+    /// By the names plugins use, which docs/PLUGINS.md lists. Another is shown as a plugin's.
+    pub fn named(name: &str) -> char {
+        match name {
+            "agent" => AGENT,
+            "terminal" => TERMINAL,
+            "computer" => COMPUTER,
+            "folder" => FOLDER,
+            "phone" => PHONE,
+            "add" => ADD,
+            "remove" => REMOVE,
+            "close" => CLOSE,
+            "check" => DONE,
+            "up" => UP,
+            "home" => HOME,
+            "file" => '\u{E8A5}',
+            "refresh" => '\u{E72C}',
+            "undo" => '\u{E7A7}',
+            "edit" => '\u{E70F}',
+            "search" => '\u{E721}',
+            "settings" => '\u{E713}',
+            "book" => '\u{E82D}',
+            "server" => '\u{E968}',
+            "link" => '\u{E71B}',
+            "history" => '\u{E81C}',
+            "star" => '\u{E734}',
+            "warning" => '\u{E7BA}',
+            "bolt" => '\u{E945}',
+            "branch" => BRANCH,
+            "download" => '\u{E896}',
+            "upload" => '\u{E898}',
+            "open" => '\u{E8A7}',
+            _ => PLUGIN,
+        }
+    }
 }
 
 const TITLE: f32 = 40.0;
@@ -126,12 +205,32 @@ const SMALL: f32 = 12.0;
 pub struct Layout {
     pub sidebar: Rect,
     pub title: Rect,
+    /// Where the terminal is, or a view in its place.
     pub terminal: Rect,
     pub status: Rect,
+    pub top: Rect,
+    pub right: Rect,
+    pub bottom: Rect,
+}
+
+/// How large the areas for views are, before the window's scale. 0 for one that is not there.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Areas {
+    /// In pixels already: as high as what is in it.
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
 }
 
 impl Layout {
-    pub fn new(width: f32, height: f32, scale: f32, settings: &Settings, is_bare: bool) -> Self {
+    pub fn new(
+        width: f32,
+        height: f32,
+        scale: f32,
+        settings: &Settings,
+        areas: Areas,
+        is_bare: bool,
+    ) -> Self {
         let px = |size: f32| (size * scale).round();
         if is_bare {
             return Self {
@@ -145,11 +244,20 @@ impl Layout {
             0.0
         };
         let (title, status) = (px(TITLE), px(STATUS));
+        // The terminal keeps a part of the window, however large the others were made.
+        let (room_x, room_y) = (width - side, (height - title - status).max(0.0));
+        let right = px(areas.right).min((room_x * 0.6).round());
+        let bottom = px(areas.bottom).min((room_y * 0.7).round());
+        let top = areas.top.min((room_y * 0.3).round());
+        let middle = room_x - right;
         Self {
             sidebar: Rect::new(0.0, 0.0, side, height),
-            title: Rect::new(side, 0.0, width - side, title),
-            terminal: Rect::new(side, title, width - side, (height - title - status).max(0.0)),
-            status: Rect::new(side, height - status, width - side, status),
+            title: Rect::new(side, 0.0, room_x, title),
+            top: Rect::new(side, title, middle, top),
+            terminal: Rect::new(side, title + top, middle, (room_y - top - bottom).max(0.0)),
+            bottom: Rect::new(side, title + room_y - bottom, middle, bottom),
+            right: Rect::new(side + middle, title, right, room_y),
+            status: Rect::new(side, height - status, room_x, status),
         }
     }
 }
@@ -161,6 +269,10 @@ pub struct Painter<'a> {
     pub scale: f32,
     /// Whether what is drawn now can be used, and is not behind a dialog.
     pub is_live: bool,
+    /// Where the user can write.
+    pub fields: Vec<Field>,
+    /// What is said of the part under the pointer, and where that is.
+    pub tip: Option<(Rect, String)>,
 }
 
 impl Painter<'_> {
@@ -168,24 +280,55 @@ impl Painter<'_> {
         (size * self.scale).round()
     }
 
-    fn style(&self, size: f32) -> Style {
+    pub fn style(&self, size: f32) -> Style {
         Style::text(size * self.scale)
     }
 
-    fn icon(&self, icon: char, rect: Rect, size: f32, color: Color) {
+    pub fn icon(&self, icon: char, rect: Rect, size: f32, color: Color) {
+        if icon == icons::BRANCH {
+            return self.branch(rect, size * self.scale, color);
+        }
         let style = Style::icon(size * self.scale);
         self.to.text(icon.encode_utf8(&mut [0; 4]), rect, style, color);
+    }
+
+    fn branch(&self, rect: Rect, size: f32, color: Color) {
+        let place = |x: f32, y: f32| {
+            (
+                rect.x + (rect.w - size) / 2.0 + x * size,
+                rect.y + (rect.h - size) / 2.0 + y * size,
+            )
+        };
+        let (width, dot) = (self.scale * 1.1, size * 0.26);
+        let circle = |x: f32, y: f32| {
+            let (x, y) = place(x, y);
+            let around = Rect::new(x - dot / 2.0, y - dot / 2.0, dot, dot);
+            self.to.outline(around, dot / 2.0, width, color);
+        };
+        circle(0.25, 0.14);
+        circle(0.25, 0.86);
+        circle(0.78, 0.26);
+        self.to.line(place(0.25, 0.27), place(0.25, 0.73), width, color);
+        self.to.line(place(0.78, 0.39), place(0.72, 0.52), width, color);
+        self.to.line(place(0.72, 0.52), place(0.25, 0.62), width, color);
     }
 
     pub fn hit(&mut self, rect: Rect, action: Action) {
         self.hits.push(Hit { rect, action });
     }
 
-    fn is_under(&self, rect: Rect) -> bool {
+    pub fn is_under(&self, rect: Rect) -> bool {
         self.is_live && self.pointer.is_some_and(|pointer| rect.contains(pointer))
     }
 
-    fn icon_button(&mut self, icon: char, rect: Rect, size: f32, action: Action) {
+    /// Has it said what an icon stands for, while the pointer is on it.
+    pub fn explain(&mut self, rect: Rect, text: &str) {
+        if self.is_under(rect) && !text.is_empty() {
+            self.tip = Some((rect, text.into()));
+        }
+    }
+
+    pub fn icon_button(&mut self, icon: char, rect: Rect, size: f32, action: Action) {
         let is_under = self.is_under(rect);
         if is_under {
             self.to.round(rect, self.px(4.0), theme::HOVER);
@@ -194,11 +337,58 @@ impl Painter<'_> {
         self.hit(rect, action);
     }
 
+    /// What was drawn since `first` was, but is outside of `area`, cannot be clicked there.
+    pub fn keep_hits_within(&mut self, first: usize, area: Rect) {
+        let mut index = 0;
+        self.hits.retain_mut(|hit| {
+            index += 1;
+            if index <= first {
+                return true;
+            }
+            hit.rect = hit.rect.within(area);
+            hit.rect.w > 0.0 && hit.rect.h > 0.0
+        });
+    }
+
+    pub fn word_button(&mut self, label: &str, rect: Rect, action: Action) {
+        let is_under = self.is_under(rect);
+        if is_under {
+            self.to.round(rect, self.px(4.0), theme::HOVER);
+        }
+        let color = if is_under { theme::TEXT } else { theme::DIM };
+        self.to
+            .text(label, rect, self.style(SMALL).aligned(Align::Middle), color);
+        self.hit(rect, action);
+    }
+
+    pub fn switch(&self, rect: Rect, is_on: bool) {
+        let back = if is_on { theme::BLUE } else { theme::EDGE };
+        self.to.round(rect, rect.h / 2.0, back);
+        let size = rect.h - self.px(6.0);
+        let x = if is_on {
+            rect.right() - size - self.px(3.0)
+        } else {
+            rect.x + self.px(3.0)
+        };
+        let color = if is_on { theme::TERMINAL } else { theme::DIM };
+        self.to
+            .round(Rect::new(x, rect.y + self.px(3.0), size, size), size / 2.0, color);
+    }
+
+    pub fn push_button_width(&self, label: &str) -> f32 {
+        self.to.measure(label, self.style(TEXT), f32::MAX).0 + self.px(28.0)
+    }
+
     /// Returns where the button to its left ends.
-    fn button(&mut self, label: &str, right: f32, y: f32, is_main: bool, action: Action) -> f32 {
-        let style = self.style(TEXT).aligned(Align::Middle);
-        let width = self.to.measure(label, style, f32::MAX).0 + self.px(28.0);
+    pub fn button(&mut self, label: &str, right: f32, y: f32, is_main: bool, action: Action) -> f32 {
+        let width = self.push_button_width(label);
         let rect = Rect::new(right - width, y, width, self.px(32.0));
+        self.push_button(label, rect, is_main, action);
+        rect.x - self.px(8.0)
+    }
+
+    pub fn push_button(&mut self, label: &str, rect: Rect, is_main: bool, action: Action) {
+        let style = self.style(TEXT).aligned(Align::Middle);
         let (back, text) = if is_main {
             (theme::BLUE, theme::TERMINAL)
         } else {
@@ -210,23 +400,12 @@ impl Painter<'_> {
         }
         self.to.text(label, rect, style, text);
         self.hit(rect, action);
-        rect.x - self.px(8.0)
-    }
-}
-
-pub fn agent_color(id: &str) -> Color {
-    match id {
-        "claude" => theme::ORANGE,
-        "codex" => theme::GREEN,
-        "agy" => theme::BLUE,
-        "copilot" => theme::PURPLE,
-        _ => theme::DIM,
     }
 }
 
 fn look_of(session: &SessionInfo) -> (char, Color) {
-    match session.extra.get("agent").and_then(|agent| agent.as_str()) {
-        Some(agent) => (icons::AGENT, agent_color(agent)),
+    match session.look() {
+        Some(look) => (icons::named(&look.icon), views::color(look.color)),
         None => (icons::TERMINAL, theme::DIM),
     }
 }
@@ -239,15 +418,15 @@ pub fn folder_name(path: &str) -> &str {
     }
 }
 
-/// A shell and every agent that is installed, started in `folder`.
+/// A shell and all that plugins start, in `folder`.
 pub fn start_items(state: &State, folder: Option<&str>) -> Vec<Item> {
-    let item = |icon, color, label: &str, keys, agent| Item {
+    let item = |icon, color, label: &str, keys, launcher| Item {
         icon,
         color,
         label: label.into(),
         keys,
         action: Action::Start {
-            agent,
+            launcher,
             folder: folder.map(Into::into),
         },
     };
@@ -257,16 +436,16 @@ pub fn start_items(state: &State, folder: Option<&str>) -> Vec<Item> {
         ""
     };
     let shell = item(icons::TERMINAL, theme::TEXT, words::TERMINAL, keys, None);
-    let installed = state.agents.iter().filter(|agent| agent.path.is_some());
-    let agents = installed.map(|agent| {
-        let named = Some((agent.id.clone(), agent.name.clone()));
-        item(icons::AGENT, agent_color(&agent.id), &agent.name, "", named)
+    let launchers = state.launchers.iter().map(|launcher| {
+        let started = Some((launcher.command.clone(), launcher.title.clone()));
+        let (icon, color) = (icons::named(&launcher.icon), views::color(launcher.color));
+        item(icon, color, &launcher.title, "", started)
     });
-    [shell].into_iter().chain(agents).collect()
+    [shell].into_iter().chain(launchers).collect()
 }
 
 /// Returns how much taller its list is than the room for it.
-pub fn sidebar(p: &mut Painter, state: &State, area: Rect, scrolled: f32) -> f32 {
+pub fn sidebar(p: &mut Painter, state: &State, settings: &Settings, area: Rect, scrolled: f32) -> f32 {
     p.to.fill(area, theme::CHROME);
     p.hit(area, Action::Nothing);
     let title = p.px(TITLE);
@@ -331,16 +510,16 @@ pub fn sidebar(p: &mut Painter, state: &State, area: Rect, scrolled: f32) -> f32
             row.draw(p, area, &mut y);
         }
         add_row(p, words::ADD_FOLDER, area, &mut y, Action::ChooseFolder);
+        for view in views::views_in(state, settings, Area::Left) {
+            let is_open = settings.unfolded.contains(&view.id);
+            fold(p, view, is_open, area, &mut y);
+            if let Some(content) = state.contents.get(&view.id).filter(|_| is_open) {
+                y = views::draw(p, &view.id, content, list, y);
+            }
+        }
     }
     p.to.unclip();
-    // What is scrolled out of the list cannot be clicked there.
-    p.hits.retain({
-        let mut index = 0;
-        move |hit| {
-            index += 1;
-            index <= first_hit || hit.rect.y >= list.y && hit.rect.bottom() <= list.bottom()
-        }
-    });
+    p.keep_hits_within(first_hit, list);
 
     if is_here {
         let edge = Rect::new(area.x, list.bottom(), area.w, p.px(1.0));
@@ -366,6 +545,26 @@ pub fn sidebar(p: &mut Painter, state: &State, area: Rect, scrolled: f32) -> f32
     let edge = Rect::new(area.right() - p.px(4.0), title, p.px(6.0), area.h);
     p.hit(edge, Action::SidebarEdge);
     (y + scrolled + p.px(8.0) - list.bottom()).max(0.0)
+}
+
+/// The heading of a view in the side bar, which opens and closes it.
+fn fold(p: &mut Painter, view: &View, is_open: bool, area: Rect, y: &mut f32) {
+    *y += p.px(8.0);
+    let rect = Rect::new(area.x + p.px(8.0), *y, area.w - p.px(16.0), p.px(26.0));
+    if p.is_under(rect) {
+        p.to.round(rect, p.px(4.0), theme::HOVER);
+    }
+    let label = Rect::new(area.x + p.px(16.0), *y, area.w - p.px(56.0), rect.h);
+    p.to.text(&view.title, label, p.style(11.5).strong(), theme::FAINT);
+    let mark = Rect::new(rect.right() - p.px(26.0), *y, p.px(22.0), rect.h);
+    p.icon(
+        if is_open { icons::DOWN } else { icons::RIGHT },
+        mark,
+        9.0,
+        theme::FAINT,
+    );
+    p.hit(rect, Action::FoldView(view.id.clone()));
+    *y += rect.h;
 }
 
 fn heading(p: &mut Painter, text: &str, area: Rect, y: &mut f32) {
@@ -441,7 +640,20 @@ pub fn window_buttons(title: Rect, scale: f32) -> [Rect; 3] {
     [3.0, 2.0, 1.0].map(|place| Rect::new(title.right() - place * width, 0.0, width, title.h))
 }
 
-pub fn title_bar(p: &mut Painter, state: &State, area: Rect, has_sidebar: bool, is_maximized: bool) {
+/// The views that were opened in the place of the terminal, and the one that is there now.
+pub struct Center<'a> {
+    pub views: Vec<&'a View>,
+    pub shown: Option<&'a str>,
+}
+
+pub fn title_bar(
+    p: &mut Painter,
+    state: &State,
+    area: Rect,
+    center: &Center,
+    has_sidebar: bool,
+    is_maximized: bool,
+) {
     p.to.fill(area, theme::CHROME);
     let [minimize, maximize, close] = window_buttons(area, p.scale);
     let size = if is_maximized {
@@ -476,21 +688,50 @@ pub fn title_bar(p: &mut Painter, state: &State, area: Rect, has_sidebar: bool, 
     }
     let small = p.px(30.0);
     let room = minimize.x - p.px(GRIP) - 2.0 * small - x;
-    let count = state.sessions.len().max(1) as f32;
+    let count = (state.sessions.len() + center.views.len()).max(1) as f32;
     let width = (room / count).clamp(p.px(*TAB.start()), p.px(*TAB.end())).floor();
-    let shown = state.opening.or(state.open);
+    let shown = state.opening.or(state.open).filter(|_| center.shown.is_none());
     for session in &state.sessions {
         if x + width > minimize.x - 2.0 * small {
             break;
         }
         let rect = Rect::new(x, p.px(6.0), width, area.h - p.px(6.0));
-        let attention = state.attention.iter().find(|asks| asks.session == session.id);
-        tab(p, session, rect, shown == Some(session.id), attention);
+        let notice = state
+            .notices
+            .iter()
+            .find(|notice| notice.session == Some(session.id));
+        let (icon, color) = look_of(session);
+        let label = Tab {
+            icon,
+            color,
+            title: &session.title,
+            is_open: shown == Some(session.id),
+            dot: notice.map(dot_of),
+            open: Action::Open(session.id),
+            close: Action::AskEnd(session.id),
+        };
+        label.draw(p, rect);
+        x += width;
+    }
+    for view in &center.views {
+        if x + width > minimize.x - 2.0 * small {
+            break;
+        }
+        let label = Tab {
+            icon: icons::named(&view.icon),
+            color: theme::BLUE,
+            title: &view.title,
+            is_open: center.shown == Some(view.id.as_str()),
+            dot: None,
+            open: Action::ShowView(view.id.clone()),
+            close: Action::HideView(view.id.clone()),
+        };
+        label.draw(p, Rect::new(x, p.px(6.0), width, area.h - p.px(6.0)));
         x += width;
     }
     let y = (area.h - small) / 2.0 + p.px(2.0);
     let start = Action::Start {
-        agent: None,
+        launcher: None,
         folder: None,
     };
     let add = Rect::new(x + p.px(4.0), y, small, small);
@@ -499,54 +740,78 @@ pub fn title_bar(p: &mut Painter, state: &State, area: Rect, has_sidebar: bool, 
     p.icon_button(icons::DOWN, more, 9.0, Action::ShowStartMenu);
 }
 
-fn tab(p: &mut Painter, session: &SessionInfo, rect: Rect, is_open: bool, attention: Option<&Attention>) {
-    let is_under = p.is_under(rect);
-    if is_open {
-        // Round above only: it goes over into the terminal.
-        p.to.clip(rect);
-        let round = Rect::new(rect.x, rect.y, rect.w, rect.h + p.px(8.0));
-        p.to.round(round, p.px(7.0), theme::TERMINAL);
-        p.to.unclip();
-    } else if is_under {
-        let inner = Rect::new(rect.x, rect.y, rect.w, rect.h - p.px(4.0));
-        p.to.round(inner, p.px(6.0), theme::HOVER);
-    }
-    p.hit(rect, Action::Open(session.id));
-    let (icon, color) = look_of(session);
-    let mark = Rect::new(rect.x + p.px(8.0), rect.y, p.px(20.0), rect.h);
-    p.icon(icon, mark, 13.0, color);
-    if let Some(attention) = attention {
-        let color = match attention.wants {
-            Wants::Nothing => theme::GREEN,
-            Wants::Permission | Wants::Answer => theme::YELLOW,
-        };
-        let size = p.px(7.0);
-        let middle = rect.y + rect.h / 2.0;
-        let dot = Rect::new(mark.right() - size, middle - p.px(10.0), size, size);
-        p.to.round(dot, size / 2.0, color);
-    }
-    let mut end = rect.right() - p.px(10.0);
-    let is_wide = rect.w > p.px(90.0);
-    if (is_open || is_under) && is_wide {
-        let size = p.px(22.0);
-        let y = rect.y + (rect.h - size) / 2.0;
-        let button = Rect::new(rect.right() - size - p.px(6.0), y, size, size);
-        p.icon_button(icons::CLOSE, button, 9.0, Action::AskEnd(session.id));
-        end = button.x - p.px(2.0);
-    }
-    let label = Rect::new(
-        mark.right() + p.px(6.0),
-        rect.y,
-        end - mark.right() - p.px(6.0),
-        rect.h,
-    );
-    if label.w > p.px(12.0) {
-        let color = if is_open { theme::TEXT } else { theme::DIM };
-        p.to.text(&session.title, label, p.style(12.5), color);
+fn dot_of(notice: &Notice) -> Color {
+    if notice.is_question {
+        theme::YELLOW
+    } else {
+        theme::GREEN
     }
 }
 
-pub fn status_bar(p: &mut Painter, state: &State, area: Rect, size: Option<(u16, usize)>) {
+struct Tab<'a> {
+    icon: char,
+    color: Color,
+    title: &'a str,
+    is_open: bool,
+    /// Something in it is for the user.
+    dot: Option<Color>,
+    open: Action,
+    close: Action,
+}
+
+impl Tab<'_> {
+    fn draw(self, p: &mut Painter, rect: Rect) {
+        let is_open = self.is_open;
+        let is_under = p.is_under(rect);
+        if is_open {
+            // Round above only: it goes over into the terminal.
+            p.to.clip(rect);
+            let round = Rect::new(rect.x, rect.y, rect.w, rect.h + p.px(8.0));
+            p.to.round(round, p.px(7.0), theme::TERMINAL);
+            p.to.unclip();
+        } else if is_under {
+            let inner = Rect::new(rect.x, rect.y, rect.w, rect.h - p.px(4.0));
+            p.to.round(inner, p.px(6.0), theme::HOVER);
+        }
+        p.hit(rect, self.open);
+        let mark = Rect::new(rect.x + p.px(8.0), rect.y, p.px(20.0), rect.h);
+        p.icon(self.icon, mark, 13.0, self.color);
+        if let Some(color) = self.dot {
+            let size = p.px(7.0);
+            let middle = rect.y + rect.h / 2.0;
+            let dot = Rect::new(mark.right() - size, middle - p.px(10.0), size, size);
+            p.to.round(dot, size / 2.0, color);
+        }
+        let mut end = rect.right() - p.px(10.0);
+        let is_wide = rect.w > p.px(90.0);
+        if (is_open || is_under) && is_wide {
+            let size = p.px(22.0);
+            let y = rect.y + (rect.h - size) / 2.0;
+            let button = Rect::new(rect.right() - size - p.px(6.0), y, size, size);
+            p.icon_button(icons::CLOSE, button, 9.0, self.close);
+            end = button.x - p.px(2.0);
+        }
+        let label = Rect::new(
+            mark.right() + p.px(6.0),
+            rect.y,
+            end - mark.right() - p.px(6.0),
+            rect.h,
+        );
+        if label.w > p.px(12.0) {
+            let color = if is_open { theme::TEXT } else { theme::DIM };
+            p.to.text(self.title, label, p.style(12.5), color);
+        }
+    }
+}
+
+pub fn status_bar(
+    p: &mut Painter,
+    state: &State,
+    settings: &Settings,
+    area: Rect,
+    center: &Center,
+    size: Option<(u16, usize)>,
+) {
     p.to.fill(area, theme::CHROME);
     p.to.fill(Rect::new(area.x, area.y, area.w, p.px(1.0)), theme::EDGE);
     p.hit(area, Action::Nothing);
@@ -556,10 +821,45 @@ pub fn status_bar(p: &mut Painter, state: &State, area: Rect, size: Option<(u16,
         .find(|computer| state.current.as_deref() == Some(computer.id.as_str()));
     let inner = area.inset(p.px(12.0), 0.0);
     let mut right = inner.right();
+    // Plugins are the business of the computer they are on.
+    if state.current.as_deref() == Some(App::HERE) && state.status == Status::Connected {
+        right = status_button(
+            p,
+            icons::PLUGIN,
+            words::PLUGINS,
+            right,
+            area,
+            false,
+            Action::ShowPlugins,
+        );
+    }
+    for view in state.views.iter().rev() {
+        let place = views::area_of(view, settings);
+        let is_shown = match place {
+            Area::Left => continue,
+            Area::Center => center.shown == Some(view.id.as_str()),
+            _ => settings.shown.get(&place) == Some(&view.id),
+        };
+        let action = if is_shown {
+            Action::HideView(view.id.clone())
+        } else {
+            Action::ShowView(view.id.clone())
+        };
+        right = status_button(
+            p,
+            icons::named(&view.icon),
+            &view.title,
+            right,
+            area,
+            is_shown,
+            action,
+        );
+    }
     if let Some((cols, rows)) = size {
         let text = format!("{cols} × {rows}");
         let style = p.style(SMALL).aligned(Align::End);
-        p.to.text(&text, inner, style, theme::FAINT);
+        let place = Rect::new(inner.x, inner.y, (right - inner.x).max(0.0), inner.h);
+        p.to.text(&text, place, style, theme::FAINT);
         right -= p.px(90.0);
     }
     let Some(computer) = current else { return };
@@ -581,6 +881,54 @@ pub fn status_bar(p: &mut Painter, state: &State, area: Rect, size: Option<(u16,
     let left = place.right() + p.px(8.0);
     let rect = Rect::new(left, area.y, right - left, area.h);
     p.to.text(&text, rect, p.style(SMALL), theme::DIM);
+}
+
+/// Returns where the one to its left ends.
+fn status_button(
+    p: &mut Painter,
+    icon: char,
+    label: &str,
+    right: f32,
+    area: Rect,
+    is_chosen: bool,
+    action: Action,
+) -> f32 {
+    let width = p.px(30.0);
+    let rect = Rect::new(right - width, area.y + p.px(1.0), width, area.h - p.px(1.0));
+    let is_under = p.is_under(rect);
+    if is_chosen || is_under {
+        let back = if is_chosen { theme::CHOSEN } else { theme::HOVER };
+        p.to.fill(rect, back);
+    }
+    let color = if is_chosen || is_under {
+        theme::TEXT
+    } else {
+        theme::DIM
+    };
+    p.icon(icon, rect, 13.0, color);
+    p.explain(rect, label);
+    p.hit(rect, action);
+    rect.x - p.px(2.0)
+}
+
+/// Says what is under the pointer, over everything else.
+pub fn tip(p: &mut Painter, window: Rect) {
+    let Some((under, text)) = p.tip.take() else {
+        return;
+    };
+    let style = p.style(SMALL).aligned(Align::Middle);
+    let (width, height) = (p.to.measure(&text, style, f32::MAX).0 + p.px(18.0), p.px(26.0));
+    let x = (under.x + (under.w - width) / 2.0).clamp(0.0, (window.w - width - p.px(4.0)).max(0.0));
+    let above = under.y - height - p.px(4.0);
+    let y = if above < 0.0 {
+        under.bottom() + p.px(4.0)
+    } else {
+        above
+    };
+    let rect = Rect::new(x.round(), y.round(), width, height);
+    p.to.round(rect, p.px(5.0), theme::PANEL);
+    p.to.outline(rect, p.px(5.0), p.px(1.0), theme::EDGE);
+    p.to.text(&text, rect, style, theme::TEXT);
 }
 
 /// Shown where a terminal would be when none is open.
@@ -687,7 +1035,7 @@ pub fn message(p: &mut Painter, text: &str, area: Rect) {
     p.icon_button(icons::CLOSE, close, 10.0, Action::DismissMessage);
 }
 
-fn panel(p: &mut Painter, rect: Rect) {
+pub fn panel(p: &mut Painter, rect: Rect) {
     let radius = p.px(8.0);
     // A shadow of a few soft edges, which is enough to lift it.
     for (grow, part) in [(6.0, 0.10), (3.0, 0.16), (1.0, 0.24)] {
@@ -730,7 +1078,7 @@ pub fn menu(p: &mut Painter, at: (f32, f32), items: &[Item], window: Rect) {
 }
 
 /// A dialog in the middle of the window, and the window dimmed behind it.
-fn dialog(p: &mut Painter, window: Rect, width: f32, height: f32) -> Rect {
+pub fn dialog(p: &mut Painter, window: Rect, width: f32, height: f32) -> Rect {
     p.to.fill(window, theme::SHADE);
     p.hit(window, Action::ClosePopup);
     // The window can still be closed and moved.
@@ -937,11 +1285,7 @@ pub fn folder(p: &mut Painter, window: Rect, state: &State, scrolled: f32) -> f3
         p.to.text(words::NO_FOLDERS, rect, p.style(TEXT), theme::FAINT);
     }
     p.to.unclip();
-    let mut index = 0;
-    p.hits.retain(|hit| {
-        index += 1;
-        index <= first_hit || hit.rect.bottom() > list.y && hit.rect.y < list.bottom()
-    });
+    p.keep_hits_within(first_hit, list);
     let next = p.button(
         words::USE_FOLDER,
         area.right(),
@@ -967,14 +1311,33 @@ mod tests {
     #[test]
     fn the_parts_fill_the_window() {
         let mut settings = Settings::default();
-        let layout = Layout::new(1000.0, 700.0, 1.0, &settings, false);
+        let layout = Layout::new(1000.0, 700.0, 1.0, &settings, Areas::default(), false);
         assert_eq!(layout.sidebar.right(), layout.terminal.x);
         assert_eq!(layout.title.bottom(), layout.terminal.y);
         assert_eq!(layout.terminal.bottom(), layout.status.y);
         assert_eq!((layout.status.right(), layout.status.bottom()), (1000.0, 700.0));
+        let areas = Areas {
+            top: 40.0,
+            right: 300.0,
+            bottom: 200.0,
+        };
+        let layout = Layout::new(1200.0, 900.0, 1.0, &settings, areas, false);
+        assert_eq!(layout.top.bottom(), layout.terminal.y);
+        assert_eq!(layout.terminal.bottom(), layout.bottom.y);
+        assert_eq!(layout.bottom.bottom(), layout.status.y);
+        assert_eq!(layout.terminal.right(), layout.right.x);
+        assert_eq!(
+            (layout.right.right(), layout.right.bottom()),
+            (1200.0, layout.status.y)
+        );
         settings.has_sidebar = false;
-        assert_eq!(Layout::new(1000.0, 700.0, 1.0, &settings, false).terminal.x, 0.0);
-        let bare = Layout::new(1000.0, 700.0, 1.5, &settings, true);
+        assert_eq!(
+            Layout::new(1000.0, 700.0, 1.0, &settings, Areas::default(), false)
+                .terminal
+                .x,
+            0.0
+        );
+        let bare = Layout::new(1000.0, 700.0, 1.5, &settings, Areas::default(), true);
         assert_eq!(bare.terminal, Rect::new(0.0, 0.0, 1000.0, 700.0));
     }
 }

@@ -63,26 +63,22 @@ object Core {
 }
 
 data class Computer(val id: String, val name: String)
-data class Session(val id: Int, val title: String, val cwd: String, val agent: String?, val isWorking: Boolean)
-
-/** A session an agent wants the user in: for a "permission", an "answer", or "nothing" when it is done. */
-data class Attention(
-    val session: Int,
-    val title: String,
-    val wants: String,
-    val text: String,
-    val choices: List<String>,
-    val canAllow: Boolean,
-    val since: Double,
-) {
-    val label
-        get() = when (wants) {
-            "permission" -> R.string.wants_permission
-            "answer" -> R.string.wants_answer
-            else -> R.string.is_done
-        }
+data class Session(val id: Int, val title: String, val cwd: String, val isBusy: Boolean) {
+    val folder get() = cwd.trimEnd('/').substringAfterLast('/')
 }
-data class Agent(val id: String, val name: String, val isInstalled: Boolean)
+
+/** What a plugin has to tell, about a session or not. */
+data class Notice(
+    val id: String,
+    val session: Int?,
+    val title: String,
+    val text: String,
+    val isQuestion: Boolean,
+    val buttons: List<Pair<String, String>>,
+    val input: String?,
+    val since: Double,
+)
+data class Launcher(val title: String, val command: String)
 data class Directory(val path: String, val parent: String?, val folders: List<String>) {
     fun child(name: String) = if (path.endsWith("/")) path + name else "$path/$name"
 }
@@ -93,9 +89,13 @@ data class State(
     val status: String = "idle",
     val message: String? = null,
     val sessions: List<Session> = emptyList(),
-    val attention: List<Attention> = emptyList(),
+    val notices: List<Notice> = emptyList(),
     val folders: List<String> = emptyList(),
-    val agents: List<Agent> = emptyList(),
+    val launchers: List<Launcher> = emptyList(),
+    val views: List<View> = emptyList(),
+    val contents: Map<String, List<Part>> = emptyMap(),
+    /** The view a plugin wants seen, and which time that is. */
+    val revealed: Pair<Int, String>? = null,
     val directory: Directory? = null,
     val open: Int? = null,
     val isOurs: Boolean = false,
@@ -111,21 +111,27 @@ data class State(
             status = json.getString("status"),
             message = json.text("message"),
             sessions = json.list("sessions") {
-                Session(it.getInt("id"), it.getString("title"), it.getString("cwd"), it.text("agent"), it.optJSONObject("agentState")?.has("working") == true)
+                Session(it.getInt("id"), it.getString("title"), it.getString("cwd"), it.optJSONObject("look")?.optBoolean("isBusy") == true)
             },
-            attention = json.list("attention") {
-                Attention(
-                    session = it.getInt("session"),
+            notices = json.list("notices") {
+                Notice(
+                    id = it.getString("id"),
+                    session = if (it.has("session")) it.getInt("session") else null,
                     title = it.getString("title"),
-                    wants = it.getString("wants"),
                     text = it.getString("text"),
-                    choices = it.getJSONArray("choices").let { all -> List(all.length()) { n -> all.getString(n) } },
-                    canAllow = it.getBoolean("canAllow"),
+                    isQuestion = it.getBoolean("isQuestion"),
+                    buttons = it.list("buttons") { button -> button.getString("title") to button.getString("action") },
+                    input = it.text("input"),
                     since = it.getDouble("since"),
                 )
             },
             folders = json.getJSONArray("folders").let { all -> List(all.length()) { all.getString(it) } },
-            agents = json.list("agents") { Agent(it.getString("id"), it.getString("name"), it.text("path") != null) },
+            launchers = json.list("launchers") { Launcher(it.getString("title"), it.getString("command")) },
+            views = json.list("views") { View(it.getString("id"), it.getString("title"), it.getString("area") == "center") },
+            contents = json.getJSONObject("contents").let { all ->
+                all.keys().asSequence().associateWith { view -> readParts(all.getJSONArray(view)) }
+            },
+            revealed = json.optJSONArray("revealed")?.let { it.getInt(0) to it.getString(1) },
             directory = json.optJSONObject("directory")?.let {
                 val folders = it.getJSONArray("folders")
                 Directory(it.getString("path"), it.text("parent"), List(folders.length()) { n -> folders.getString(n) })
@@ -135,8 +141,9 @@ data class State(
             usedBy = json.text("usedBy"),
         )
 
-        private fun JSONObject.text(name: String) = if (isNull(name)) null else getString(name)
-        private fun <T> JSONObject.list(name: String, read: (JSONObject) -> T): List<T> =
-            getJSONArray(name).let { all: JSONArray -> List(all.length()) { read(all.getJSONObject(it)) } }
     }
 }
+
+fun JSONObject.text(name: String): String? = if (isNull(name)) null else getString(name)
+fun <T> JSONObject.list(name: String, read: (JSONObject) -> T): List<T> = getJSONArray(name).list(read)
+fun <T> JSONArray.list(read: (JSONObject) -> T): List<T> = List(length()) { read(getJSONObject(it)) }

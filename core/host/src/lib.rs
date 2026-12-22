@@ -1,13 +1,13 @@
-//! Keeps terminal sessions and lets devices use them. Plugins extend it, and networks bring
-//! devices to it; it knows none of either.
+//! Keeps terminal sessions and lets devices use them. Plugins do everything else, and let the
+//! devices in; it knows none of them.
 
 mod arbiter;
 mod connection;
 mod devices;
 mod files;
 mod hub;
-mod network;
-mod plugin;
+mod plugins;
+mod rang;
 mod reply;
 mod session;
 mod shell;
@@ -16,20 +16,18 @@ use std::{
     io,
     net::{Ipv4Addr, TcpListener, TcpStream},
     path::PathBuf,
-    sync::mpsc,
+    sync::{Arc, atomic::AtomicBool, mpsc},
     thread::{self, JoinHandle},
 };
 
-pub use agentterm_pty::Launch;
-pub use agentterm_websocket::Stream;
 pub use arbiter::ClientId;
 pub use files::{from_wire, to_wire};
-pub use hub::Core;
-pub use network::{Door, Network, Reach, Stopped};
-pub use plugin::{Area, Plugin, View};
+pub use plugins::{Included, market_entry};
 pub use shell::{Shell, find_program};
 
+use agentterm_plugin::HookCommand;
 use hub::{Event, Hub};
+use serde::Serialize;
 
 pub struct Config {
     /// Where the token, the paired devices and the folders are kept.
@@ -41,6 +39,23 @@ pub struct Config {
     pub release: String,
     pub home: PathBuf,
     pub shell: Shell,
+    /// Those it comes with. The user can remove any of them, and install others.
+    pub plugins: Vec<Included>,
+    /// The list of plugins that can be installed: an address, or a file.
+    pub market: Option<String>,
+    /// The program that carries what a plugin's hook is told to this host. Its arguments are
+    /// followed by the plugin's id, and by those the plugin adds.
+    pub hook: Option<HookCommand>,
+}
+
+/// Whether devices can reach the computer some way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Reach {
+    /// `url` is all a device needs to connect: `ws://name:port`, or a scheme of the network's own.
+    Ready { url: String },
+    /// Why not, in words for the user.
+    Unavailable { reason: String },
 }
 
 /// A host that is running. It stops, and its sessions with it, when this is dropped.
@@ -53,30 +68,17 @@ pub struct Host {
 
 impl Host {
     /// Fails when another host has the port: there is one for each computer and build. Without a
-    /// network, only programs on this computer reach it.
-    pub fn start(
-        config: Config,
-        plugins: Vec<Box<dyn Plugin>>,
-        networks: Vec<Box<dyn Network>>,
-    ) -> io::Result<Self> {
+    /// plugin that lets devices in, only programs on this computer reach it.
+    pub fn start(config: Config) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, config.port))?;
         let port = listener.local_addr()?.port();
         let (events, received) = mpsc::channel();
-        let hub = Hub::new(config, plugins, events.clone())?;
+        let hub = Hub::new(config, port, events.clone())?;
         let thread = thread::Builder::new()
             .name("host".into())
             .spawn(move || hub.run(received))?;
-        let listener = Some(network::listen(listener, true, events.clone())?);
-        for network in networks {
-            let door = Door {
-                name: network.name().to_owned(),
-                port,
-                events: events.clone(),
-            };
-            thread::Builder::new()
-                .name(door.name.clone())
-                .spawn(move || network.run(door))?;
-        }
+        let is_over = Arc::new(AtomicBool::new(false));
+        let listener = Some(connection::listen(listener, None, is_over, events.clone())?);
         Ok(Self {
             port,
             events,

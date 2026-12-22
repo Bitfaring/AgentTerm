@@ -1,8 +1,8 @@
 //! What an AgentTerm host and its clients say to each other: JSON messages in WebSocket text
 //! frames, and terminal bytes in binary ones.
 //!
-//! The core knows terminals and remote access only. Every other message (Git, files, agents...)
-//! belongs to a plugin and passes through here unread, as [`ClientMessage::Other`].
+//! The core knows terminals and remote access only. Everything else (Git, files, agents...) is a
+//! plugin's, which says what it shows in the words of [`ui`].
 //!
 //! Both sides keep working when they are of different releases, by three rules (docs/ARCHITECTURE.md):
 //! what is not known is ignored, what exists is never changed, and what is new is a named feature
@@ -12,6 +12,7 @@ mod features;
 mod frame;
 mod messages;
 mod pairing;
+pub mod ui;
 
 pub use features::{Features, TERMINAL};
 pub use frame::{Frame, FrameKind, HEADER_LEN, Joiner, MAX_FRAME, SessionId, split_message};

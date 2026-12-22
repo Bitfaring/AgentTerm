@@ -1,0 +1,8 @@
+{
+  "id": "codex",
+  "name": "Codex",
+  "version": "0.1.0",
+  "description": "Starts Codex, and says when it waits for you or is done.",
+  "needs": { "commands": ["codex"], "run": ["codex"] },
+  "hears": ["agents.instructions", "agents.servers"]
+}

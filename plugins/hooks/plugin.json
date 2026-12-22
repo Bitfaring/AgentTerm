@@ -1,0 +1,9 @@
+{
+  "id": "hooks",
+  "name": "Hooks",
+  "version": "0.1.0",
+  "description": "Runs commands of yours when an agent asks something or is done.",
+  "needs": { "run": ["powershell", "sh"] },
+  "views": [{ "id": "commands", "title": "Hooks", "icon": "bolt", "area": "right" }],
+  "hears": ["agents.happened"]
+}

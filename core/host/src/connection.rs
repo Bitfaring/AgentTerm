@@ -3,18 +3,19 @@
 
 use std::{
     io::{self, BufReader, Write},
+    net::TcpListener,
     sync::{
         Arc,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
-    thread,
+    thread::{self, JoinHandle},
     time::Duration,
 };
 
 use agentterm_websocket::{self as websocket, Message, Reader, Role, Stream};
 
-use crate::{ClientId, hub::Event, network::Stopped};
+use crate::{ClientId, hub::Event};
 
 /// Someone who has not signed in is given this long, and one message.
 const SIGN_IN: Duration = Duration::from_secs(10);
@@ -90,7 +91,32 @@ impl Drop for Line {
 static OPEN: AtomicUsize = AtomicUsize::new(0);
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
-pub fn open(stream: Box<dyn Stream>, is_local: bool, events: Sender<Event>) -> Result<(), Stopped> {
+/// The host has stopped.
+pub struct Stopped;
+
+/// Takes the connections that come to `listener`, until `is_over` or the host stops. Whoever comes
+/// in through a network is another device, wherever the bytes come from: a tunnel's come from this
+/// computer itself, and must not count as its owner's.
+pub fn listen(
+    listener: TcpListener,
+    network: Option<String>,
+    is_over: Arc<AtomicBool>,
+    events: Sender<Event>,
+) -> io::Result<JoinHandle<()>> {
+    thread::Builder::new().name("listener".into()).spawn(move || {
+        while let Ok((stream, _)) = listener.accept() {
+            // Keys and their echo are small, and each is wanted at once.
+            _ = stream.set_nodelay(true);
+            if is_over.load(Ordering::Acquire)
+                || open(Box::new(stream), network.clone(), events.clone()).is_err()
+            {
+                break;
+            }
+        }
+    })
+}
+
+fn open(stream: Box<dyn Stream>, network: Option<String>, events: Sender<Event>) -> Result<(), Stopped> {
     if OPEN.fetch_add(1, Ordering::Relaxed) >= MOST_CONNECTIONS {
         OPEN.fetch_sub(1, Ordering::Relaxed);
         return Ok(());
@@ -101,7 +127,7 @@ pub fn open(stream: Box<dyn Stream>, is_local: bool, events: Sender<Event>) -> R
         .name("client reader".into())
         .spawn(move || {
             let client = NEXT.fetch_add(1, Ordering::Relaxed);
-            _ = serve(stream, client, is_local, &events);
+            _ = serve(stream, client, network, &events);
             _ = events.send(Event::Closed(client));
             OPEN.fetch_sub(1, Ordering::Relaxed);
         });
@@ -111,7 +137,7 @@ pub fn open(stream: Box<dyn Stream>, is_local: bool, events: Sender<Event>) -> R
 fn serve(
     mut stream: Box<dyn Stream>,
     client: ClientId,
-    is_local: bool,
+    network: Option<String>,
     events: &Sender<Event>,
 ) -> io::Result<()> {
     stream.set_read_timeout(Some(SIGN_IN))?;
@@ -133,7 +159,7 @@ fn serve(
         .send(Event::Opened {
             client,
             line,
-            is_local,
+            network,
         })
         .map_err(|_| gone())?;
 

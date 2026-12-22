@@ -122,6 +122,7 @@ fn change(app: &App, attempt: u64, change: impl FnOnce(&mut Inner)) -> bool {
             return false;
         }
         change(&mut inner);
+        inner.follow_views();
     }
     (app.0.changed)(Change::State);
     true

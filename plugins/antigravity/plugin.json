@@ -1,0 +1,7 @@
+{
+  "id": "antigravity",
+  "name": "Antigravity",
+  "version": "0.1.0",
+  "description": "Starts the Antigravity CLI.",
+  "needs": { "commands": ["agy"], "run": ["agy"] }
+}

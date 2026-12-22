@@ -1,13 +1,12 @@
 //! What an AgentTerm window shows and does, without the window. Each platform's app draws
 //! [`State`] and [`Screen`] with its own controls, and tells this what the user did.
 
-mod attention;
 mod computers;
 mod link;
+mod plugins;
 mod session;
 
 use std::{
-    collections::HashMap,
     fmt,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
@@ -19,14 +18,16 @@ use agentterm_client::{Connection, Credential, Event, Identity, address_for_othe
 use agentterm_protocol::{
     ClientMessage, CreateRequest, DeviceInfo, DeviceKind, DirectoryListing, Features, HostMessage,
     PairingLink, ServerMessage, SessionId, SessionInfo, TERMINAL, TermSize,
+    ui::{Launcher, Notice, PLUGINS, PluginInfo, View},
 };
 pub use agentterm_vt::{Action, Button, Cell, Cursor, Key, Modifiers, Place, Screen, Scroll, flags};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Map;
 
-pub use attention::{Attention, Reply, Wants};
 use computers::Computers;
 pub use computers::{Computer, Here};
+pub use plugins::Market;
+use plugins::{Contents, Panes};
 use session::OpenSession;
 
 /// Between tries to reach a computer that went away.
@@ -52,15 +53,6 @@ pub enum Status {
     Idle,
     Connecting,
     Connected,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Agent {
-    pub id: String,
-    pub name: String,
-    /// Where it is on the computer; `None` when it is not installed there.
-    #[serde(default)]
-    pub path: Option<String>,
 }
 
 /// What another device scans to be paired with this computer. It is good once.
@@ -92,10 +84,21 @@ pub struct State {
     /// Why it is not connected, or what the computer refused, in words.
     pub message: Option<String>,
     pub sessions: Vec<SessionInfo>,
-    /// Those of them an agent wants the user in.
-    pub attention: Vec<Attention>,
     pub folders: Vec<String>,
-    pub agents: Vec<Agent>,
+    /// What plugins start, beside a shell.
+    pub launchers: Vec<Launcher>,
+    /// Those there are. [`App::show_views`] says which the window shows.
+    pub views: Vec<View>,
+    pub contents: Contents,
+    /// The view a plugin wants seen, and which time that is.
+    pub revealed: Option<(u32, String)>,
+    /// What the user has not seen, or answered.
+    pub notices: Vec<Notice>,
+    pub plugins: Vec<PluginInfo>,
+    /// `None` until it was asked for and heard of.
+    pub market: Option<Market>,
+    /// The plugin the user is asked about.
+    pub offered: Option<PluginInfo>,
     /// The folder being looked at, when one is being chosen.
     pub directory: Option<DirectoryListing>,
     /// The session on screen.
@@ -143,9 +146,7 @@ struct Inner {
     held: Option<Held>,
     /// The cell a program was last told the mouse is in.
     pointed: Option<(i64, i64)>,
-    is_in_front: bool,
-    /// When the turns ended whose end was seen.
-    seen: HashMap<SessionId, f64>,
+    panes: Panes,
 }
 
 struct Shared {
@@ -208,8 +209,7 @@ impl App {
             address: None,
             held: None,
             pointed: None,
-            is_in_front: false,
-            seen: HashMap::new(),
+            panes: Panes::default(),
         };
         Self(Arc::new(Shared {
             inner: Mutex::new(inner),
@@ -565,13 +565,17 @@ impl App {
     }
 
     fn update(&self, change: impl FnOnce(&mut Inner)) {
-        change(&mut self.lock());
+        {
+            let mut inner = self.lock();
+            change(&mut inner);
+            inner.follow_views();
+        }
         (self.0.changed)(Change::State);
     }
 
     fn identity(&self) -> Identity {
         // What this app has a use for. A computer sends nothing of a feature that is not here.
-        let features = Features::new([TERMINAL, "agents", "agentState"]);
+        let features = Features::new([TERMINAL, PLUGINS]);
         Identity {
             name: self.0.device.clone(),
             kind: self.0.kind,
@@ -613,7 +617,7 @@ impl Inner {
         self.attempt += 1;
         self.close();
         self.connection = None;
-        self.seen.clear();
+        self.panes.forget();
         let computers = std::mem::take(&mut self.state.computers);
         self.state = State {
             computers,
@@ -624,13 +628,13 @@ impl Inner {
     fn received(&mut self, message: HostMessage) {
         let message = match message {
             HostMessage::Core(message) => message,
-            HostMessage::Other { name, mut body } => {
-                if name == "agents" {
-                    self.state.agents = serde_json::from_value(body["agents"].take()).unwrap_or_default();
-                } else if name == "networks" {
+            HostMessage::Other { name, body } => {
+                if name == "networks" {
                     let said = address_for_others(&body);
                     self.address = said.clone().and_then(Result::ok);
                     self.state.unreachable = said.and_then(Result::err);
+                } else {
+                    self.heard(&name, body);
                 }
                 return;
             }
@@ -638,6 +642,7 @@ impl Inner {
         match message {
             ServerMessage::Welcome { host, .. } => {
                 self.host = host;
+                self.panes.forget();
                 self.state.message = None;
                 // What was on screen when the connection was lost goes on where it stopped.
                 if let Some(session) = &self.session {
@@ -655,7 +660,6 @@ impl Inner {
                 self.state.sessions = sessions;
                 // They follow the welcome: whoever sees a connection sees what runs there too.
                 self.state.status = Status::Connected;
-                self.pay_attention();
             }
             ServerMessage::Folders { folders } => self.state.folders = folders,
             ServerMessage::Devices { devices } => {
@@ -688,7 +692,7 @@ impl Inner {
                         self.close();
                         self.state.open = Some(session.id);
                         self.session = Some(open);
-                        self.pay_attention();
+                        self.look_at_notices();
                     }
                     Err(error) => self.state.message = Some(error.to_string()),
                 },

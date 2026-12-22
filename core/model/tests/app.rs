@@ -13,16 +13,80 @@ use std::{
     time::{Duration, Instant},
 };
 
+use agentterm_agent_kit::{Agent, AgentPlugin, Event as Said, Reply, Start, State as Doing, Wants};
 use agentterm_client::{Connection, Credential, Event, Identity};
-use agentterm_host::{Config, Door, Host, Network, Reach, Shell};
-use agentterm_model::{Action, App, Button, Key, Modifiers, Place, Reply, Screen, State, Status, Wants};
-use agentterm_plugin_agents::Agents;
+use agentterm_host::{Config, Host, Included, Shell};
+use agentterm_model::{Action, App, Button, Key, Modifiers, Place, Screen, State, Status};
+use agentterm_plugin::{Event as Told, Plugin, ui};
 use agentterm_protocol::{
     ClientMessage, DeviceKind, Features, HostMessage, PairingLink, ServerMessage, TERMINAL,
 };
 use serde_json::{Value, json};
 
 const PATIENCE: Duration = Duration::from_secs(20);
+
+/// An agent that is a shell, whose hooks say what the test wants.
+struct Pretender;
+
+const PRETENDER: &str = r#"{
+    "id": "pretender", "name": "Pretender", "version": "1", "needs": { "commands": ["cmd"], "run": ["cmd"] }
+}"#;
+const PRETEND: &str = "cmd /k prompt $G";
+
+impl Agent for Pretender {
+    const COMMAND: &'static str = "cmd";
+    const NAME: &'static str = "Pretender";
+    const COLOR: ui::Color = ui::Color::Green;
+    const ANSWERS: bool = true;
+
+    fn arguments(_start: &Start) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
+
+    fn read(now: f64, input: &Value) -> Option<Said> {
+        if let Some(asked) = input["asks"].as_str() {
+            return Some(Said::Asks {
+                state: Doing::waiting(now, Wants::Permission, asked, Vec::new()),
+                subject: asked.into(),
+            });
+        }
+        if let Some(age) = input["done"].as_f64() {
+            return Some(Said::Is(Doing::done(now - age, Some("Done."))));
+        }
+        let after = input["works"].as_str().map(Into::into);
+        Some(Said::Works { after })
+    }
+
+    fn answer(input: &Value, reply: &Reply) -> Option<Value> {
+        Some(json!(format!("{} {reply:?}", input["asks"])))
+    }
+}
+
+/// Says beside which session it is shown, and what is written in it.
+struct Beside(agentterm_plugin::Host);
+
+const BESIDE: &str = r#"{
+    "id": "beside", "name": "Beside", "version": "1",
+    "views": [{ "id": "it", "title": "Beside", "area": "right" }]
+}"#;
+
+impl Plugin for Beside {
+    fn start(host: agentterm_plugin::Host) -> Self {
+        Self(host)
+    }
+    fn on_event(&mut self, event: Told) {
+        let (pane, text) = match event {
+            Told::Shown(shown) => (
+                shown.pane,
+                format!("{:?}", shown.session.map(|session| session.id)),
+            ),
+            Told::Action(action) => (action.pane, action.input("text").to_owned()),
+            _ => return,
+        };
+        self.0
+            .show(pane, ui::Content(vec![ui::Part::Text { text, color: None }]));
+    }
+}
 
 struct Test {
     folder: PathBuf,
@@ -43,10 +107,12 @@ impl Test {
     }
 
     fn host(&self) -> Host {
-        self.host_on(vec![])
+        self.host_on(Vec::new())
     }
 
-    fn host_on(&self, networks: Vec<Box<dyn Network>>) -> Host {
+    fn host_on(&self, mut plugins: Vec<Included>) -> Host {
+        plugins.push(Included::native::<AgentPlugin<Pretender>>(PRETENDER));
+        plugins.push(Included::native::<Beside>(BESIDE));
         let shell = Shell {
             program: "C:\\Windows\\System32\\cmd.exe".into(),
             interactive: vec!["/k".into(), "prompt $G".into()],
@@ -59,8 +125,11 @@ impl Test {
             release: "9.9".into(),
             home: "C:\\Windows".into(),
             shell,
+            plugins,
+            market: None,
+            hook: None,
         };
-        Host::start(config, vec![Box::new(Agents::default())], networks).unwrap()
+        Host::start(config).unwrap()
     }
 
     fn app(&self) -> App {
@@ -161,7 +230,7 @@ fn from_pairing_to_a_session_that_outlives_the_connection() {
     app.resize(60, 20);
     app.pair(&test.link());
     let state = wait(&app, "the connection", |state| {
-        state.status == Status::Connected && !state.agents.is_empty()
+        state.status == Status::Connected && !state.launchers.is_empty()
     });
     assert_eq!(
         (state.computers.len(), state.computers[0].name.as_str()),
@@ -210,173 +279,169 @@ struct Hook {
 }
 
 impl Hook {
-    fn say(test: &Test, session: u32, event: Value) -> Self {
+    fn say(test: &Test, session: u32, input: &Value) -> Self {
         let token = fs::read_to_string(test.folder.join("host/token")).unwrap();
         let identity = Identity {
-            name: "agent".into(),
+            name: "hook".into(),
             kind: DeviceKind::Other,
-            features: Features::new([""; 0]),
+            features: Features::new([ui::PLUGINS]),
         };
         let (mut connection, events) =
             Connection::open(&test.url(), Credential::Token(token), identity).unwrap();
-        connection.send(&ClientMessage::Other {
-            name: "agentEvent".into(),
-            body: json!({ "session": session, "event": event }),
-        });
-        let mut hook = Self {
+        let (name, body) = ui::FromClient::PluginHook {
+            plugin: "pretender".into(),
+            session: Some(session),
+            args: Vec::new(),
+            input: input.to_string(),
+        }
+        .into_named();
+        connection.send(&ClientMessage::Other { name, body });
+        Self {
             _connection: connection,
             events,
-        };
-        hook.wait("agentEvent");
-        hook
+        }
     }
 
     fn asks(test: &Test, session: u32, subject: &str) -> Self {
-        let state = json!({ "waiting": { "since": 5.123, "for": "permission", "text": subject } });
-        Self::say(
-            test,
-            session,
-            json!({ "asks": { "state": state, "subject": subject } }),
-        )
+        Self::say(test, session, &json!({ "asks": subject }))
     }
 
-    fn wait(&mut self, wanted: &str) -> Value {
+    fn answer(&mut self) -> Option<String> {
         loop {
-            match self.events.recv_timeout(PATIENCE).unwrap() {
-                Event::Message(HostMessage::Other { name, body }) if name == wanted => return body,
-                Event::Closed => panic!("{wanted} never came"),
-                _ => {}
+            if let Event::Message(HostMessage::Other { name, body }) =
+                self.events.recv_timeout(PATIENCE).unwrap()
+                && let Some(ui::FromHost::HookAnswer { output }) = ui::FromHost::read(&name, body)
+            {
+                return output;
             }
         }
     }
+}
+
+fn pretend(test: &Test) -> (App, u32) {
+    let app = test.app();
+    app.pair(&test.link());
+    wait(&app, "the connection", |state| state.status == Status::Connected);
+    app.create(Some(PRETEND), None, None);
+    let state = wait(&app, "the session", |state| state.open.is_some());
+    assert!(state.sessions[0].look().is_some_and(|look| look.is_careful));
+    (app, state.open.unwrap())
 }
 
 #[test]
 fn an_agent_is_answered_from_afar() {
     let test = Test::new();
     let _host = test.host();
-    let app = test.app();
-    app.pair(&test.link());
-    wait(&app, "the connection", |state| state.status == Status::Connected);
-    app.create(None, None, None);
-    let session = wait(&app, "the session", |state| state.open.is_some())
-        .open
-        .unwrap();
+    let (app, session) = pretend(&test);
 
     // Two tools ask at once: one question after the other, each with its own answer.
     let mut first = Hook::asks(&test, session, "rm a");
+    let state = wait(&app, "the question", |state| !state.notices.is_empty());
     let mut second = Hook::asks(&test, session, "rm b");
-    let state = wait(&app, "the question", |state| !state.attention.is_empty());
-    let asked = &state.attention[0];
-    assert_eq!(
-        (asked.wants, asked.text.as_str(), asked.can_allow),
-        (Wants::Permission, "rm a", true)
-    );
-    assert!(app.reply(session, asked.since, &Reply::Allow(true)));
-    assert_eq!(first.wait("agentAnswer"), json!({ "reply": { "allow": true } }));
-    let state = wait(&app, "the next question", |state| {
-        state.attention.first().is_some_and(|asked| asked.text == "rm b")
+    let asked = &state.notices[0];
+    assert_eq!((asked.is_question, asked.text.as_str()), (true, "rm a"));
+    assert_eq!(asked.buttons[0].title, "Allow");
+    assert!(app.answer(&asked.id, Some("allow"), None));
+    assert_eq!(first.answer().as_deref(), Some(r#""\"rm a\" Allow(true)""#));
+    let next = wait(&app, "the next question", |state| {
+        state.notices.first().is_some_and(|asked| asked.text == "rm b")
     });
 
     // An answer that comes late reaches nobody.
-    app.reply(session, 5.123, &Reply::Allow(true));
+    app.answer(&asked.id, Some("allow"), None);
     let refused = wait(&app, "the refusal", |state| state.message.is_some());
     assert!(refused.message.unwrap().contains("does not wait"));
-    assert_eq!(refused.attention, state.attention);
+    assert_eq!(refused.notices, next.notices);
 
     // Another tool's end does not answer it, and its own does, as when the user answered there.
-    Hook::say(&test, session, json!({ "works": { "after": "rm a" } }));
-    assert_eq!(app.state().attention.len(), 1);
-    Hook::say(&test, session, json!({ "works": { "after": "rm b" } }));
-    assert_eq!(second.wait("agentAnswer"), json!({}));
-    wait(&app, "the work", |state| state.attention.is_empty());
+    Hook::say(&test, session, &json!({ "works": "rm a" })).answer();
+    assert_eq!(app.state().notices.len(), 1);
+    Hook::say(&test, session, &json!({ "works": "rm b" })).answer();
+    assert_eq!(second.answer(), None);
+    let state = wait(&app, "the work", |state| state.notices.is_empty());
+    assert!(state.sessions[0].look().unwrap().is_busy);
 
     // Typing in the session answers too.
     let mut third = Hook::asks(&test, session, "rm c");
-    wait(&app, "the third question", |state| !state.attention.is_empty());
+    wait(&app, "the third question", |state| !state.notices.is_empty());
     app.key(Key::Enter, Modifiers::default());
-    assert_eq!(third.wait("agentAnswer"), json!({}));
-    wait(&app, "the work", |state| state.attention.is_empty());
+    assert_eq!(third.answer(), None);
+    wait(&app, "the work", |state| state.notices.is_empty());
+
+    // More than a notification shows is not agreed to from one.
+    let _long = Hook::asks(&test, session, &"rm it; ".repeat(60));
+    let state = wait(&app, "the long question", |state| !state.notices.is_empty());
+    let titles: Vec<_> = state.notices[0]
+        .buttons
+        .iter()
+        .map(|button| button.title.as_str())
+        .collect();
+    assert_eq!(titles, ["Deny"]);
 }
 
 #[test]
 fn what_an_agent_said_last_is_news_until_it_is_seen() {
     let test = Test::new();
     let _host = test.host();
-    let app = test.app();
-    app.pair(&test.link());
-    wait(&app, "the connection", |state| state.status == Status::Connected);
-    app.create(None, None, None);
-    let session = wait(&app, "the session", |state| state.open.is_some())
-        .open
-        .unwrap();
-    let now = || {
-        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        since.unwrap().as_secs_f64()
-    };
-    let done = |since: f64| json!({ "is": { "done": { "since": since, "said": "Done." } } });
+    let (app, session) = pretend(&test);
+    let done = |age: f64| json!({ "done": age });
 
-    Hook::say(&test, session, done(now()));
-    let state = wait(&app, "the end", |state| !state.attention.is_empty());
-    assert_eq!(state.attention[0].wants, Wants::Nothing);
+    Hook::say(&test, session, &done(0.0)).answer();
+    let state = wait(&app, "the end", |state| !state.notices.is_empty());
+    assert!(!state.notices[0].is_question);
     app.set_in_front(true);
-    assert_eq!(app.state().attention, []);
+    assert_eq!(app.state().notices, []);
     app.set_in_front(false);
-    assert_eq!(app.state().attention, []);
+    assert_eq!(app.state().notices, []);
 
     // It is answered with a text, which is typed and sent.
-    Hook::say(&test, session, done(now()));
-    let since = wait(&app, "the next end", |state| !state.attention.is_empty()).attention[0].since;
-    app.reply(session, since, &Reply::Text("echo from^ afar".into()));
+    Hook::say(&test, session, &done(0.0)).answer();
+    let notice = wait(&app, "the next end", |state| !state.notices.is_empty()).notices[0]
+        .id
+        .clone();
+    app.answer(&notice, None, Some("from afar"));
     let mut screen = Screen::new().unwrap();
     wait_shown(&app, &mut screen, "from afar");
-    wait(&app, "the work", |state| state.attention.is_empty());
+    wait(&app, "the work", |state| state.notices.is_empty());
 
-    Hook::say(&test, session, done(now() - 3600.0));
-    let is_told = |state: &State| {
-        let session = state.sessions.iter().find(|known| known.id == session);
-        session.is_some_and(|session| session.extra["agentState"]["done"].is_object())
-    };
-    assert_eq!(wait(&app, "the old end", is_told).attention, []);
+    Hook::say(&test, session, &done(3600.0)).answer();
+    let is_told = |state: &State| !state.sessions[0].look().unwrap().is_busy;
+    assert_eq!(wait(&app, "the old end", is_told).notices, []);
 }
 
-/// Only the computer's own programs speak for its agents.
 #[test]
-fn a_paired_device_cannot_speak_for_an_agent() {
+fn a_view_follows_the_session_on_screen_and_the_connection() {
     let test = Test::new();
-    let _host = test.host();
-    let link = PairingLink::parse(&test.link()).unwrap();
-    let identity = Identity {
-        name: "Phone".into(),
-        kind: DeviceKind::Android,
-        features: Features::new([TERMINAL]),
+    let host = test.host();
+    let app = test.app();
+    app.pair(&test.link());
+    let says = |text: &str| {
+        let part = ui::Part::Text {
+            text: text.into(),
+            color: None,
+        };
+        let wanted = ui::Content(vec![part]);
+        wait(&app, text, |state| {
+            state.contents.get("beside/it") == Some(&wanted)
+        });
     };
-    let app = test.app_here();
-    wait(&app, "the connection", |state| state.status == Status::Connected);
+    app.show_views(&["beside/it".into(), "gone/view".into()]);
+    says("None");
     app.create(None, None, None);
-    let session = wait(&app, "the session", |state| state.open.is_some())
-        .open
-        .unwrap();
-    let (mut phone, events) = Connection::open(&link.url, Credential::Code(link.code), identity).unwrap();
-    let state = json!({ "waiting": { "since": 1.0, "for": "permission", "text": "x" } });
-    phone.send(&ClientMessage::Other {
-        name: "agentEvent".into(),
-        body: json!({ "session": session, "event": { "asks": { "state": state, "subject": "x" } } }),
-    });
-    // What it asks next is answered, so the first was taken by then.
-    phone.send(&ClientMessage::ListDirectory { path: None });
-    events.iter().find(|event| {
-        matches!(
-            event,
-            Event::Message(HostMessage::Core(ServerMessage::Directory { .. }))
-        )
-    });
-    // Of what was changed for all, the window hears before of what it asks for itself.
-    app.list_directory(None);
-    assert_eq!(
-        wait(&app, "the folder", |state| state.directory.is_some()).attention,
-        []
-    );
+    says("Some(1)");
+    let written = serde_json::Map::from_iter([("text".into(), json!("hello"))]);
+    app.act("beside/it", "say", None, written);
+    says("hello");
+    app.create(None, None, None);
+    says("Some(2)");
+
+    drop(host);
+    wait(&app, "the loss", |state| state.status == Status::Connecting);
+    let _host = test.host();
+    says("None");
+    app.show_views(&[]);
+    wait(&app, "nothing", |state| state.contents.is_empty());
+    assert_eq!(app.state().message, None);
 }
 
 /// Stands between the app and the host, and can cut every connection.
@@ -495,14 +560,14 @@ fn what_does_not_work_is_said() {
 /// Says the host is reached where it is anyway.
 struct Loopback;
 
-impl Network for Loopback {
-    fn name(&self) -> &str {
-        "loopback"
-    }
+const LOOPBACK: &str =
+    r#"{ "id": "loopback", "name": "Loopback", "version": "1", "needs": { "network": true } }"#;
 
-    fn run(self: Box<Self>, door: Door) {
-        let url = format!("ws://127.0.0.1:{}", door.port());
-        _ = door.report(Reach::Ready { url });
+impl Plugin for Loopback {
+    fn start(host: agentterm_plugin::Host) -> Self {
+        let port = host.listen("127.0.0.1:0");
+        host.set_reach(port.map(|port| format!("ws://127.0.0.1:{port}")));
+        Self
     }
 }
 
@@ -514,7 +579,7 @@ fn the_app_of_the_computer_itself_pairs_another_device() {
     wait(&window, "word of the missing host", |state| {
         state.message.is_some()
     });
-    let _host = test.host_on(vec![Box::new(Loopback)]);
+    let _host = test.host_on(vec![Included::native::<Loopback>(LOOPBACK)]);
     let state = wait(&window, "the host", |state| state.status == Status::Connected);
     assert!(state.message.is_none() && state.computers[0].is_here);
 

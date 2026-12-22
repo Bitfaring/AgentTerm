@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{Features, SessionId};
+use crate::{
+    Features, SessionId,
+    ui::{LOOK, Look},
+};
 
 /// The size of a terminal in cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +67,13 @@ pub struct SessionInfo {
     /// What plugins say of the session ("agent", "state"...), beside the core's own fields.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl SessionInfo {
+    /// `None` for one that is no plugin's.
+    pub fn look(&self) -> Option<Look> {
+        serde_json::from_value(self.extra.get(LOOK)?.clone()).ok()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

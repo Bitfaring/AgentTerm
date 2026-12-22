@@ -34,6 +34,7 @@ pub const FAINT: Color = Color::rgb(0x6B7082);
 pub const BLUE: Color = Color::rgb(0x85AFFA);
 pub const ORANGE: Color = Color::rgb(0xE59A70);
 pub const GREEN: Color = Color::rgb(0x78D1C4);
+pub const RED: Color = Color::rgb(0xF07178);
 pub const YELLOW: Color = Color::rgb(0xE8C547);
 pub const PURPLE: Color = Color::rgb(0xC5A5F7);
 /// Windows' own, under the pointer on the button that closes a window.

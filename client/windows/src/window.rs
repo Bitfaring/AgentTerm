@@ -2,6 +2,7 @@
 
 use std::{
     cell::RefCell,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
     sync::{
@@ -12,41 +13,49 @@ use std::{
 };
 
 use agentterm_client::local;
-use agentterm_model::{
-    Action as Press, App, Attention, Button, Change, Modifiers, Place, Screen, State, Status,
+use agentterm_model::{Action as Press, App, Button, Change, Modifiers, Place, Screen, State, Status};
+use agentterm_protocol::{
+    DeviceKind, PairingLink, SessionId,
+    ui::{Area, Notice, View},
 };
-use agentterm_protocol::{DeviceKind, PairingLink, SessionId};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::{Dwm::*, Gdi::*},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Controls::WM_MOUSELEAVE,
+            Controls::{Dialogs::*, WM_MOUSELEAVE},
             HiDpi::*,
             Input::{Ime::*, KeyboardAndMouse::*},
             Shell::*,
             WindowsAndMessaging::*,
         },
     },
-    core::{HSTRING, PCWSTR, Result, w},
+    core::{HSTRING, PCWSTR, PWSTR, Result, w},
 };
 
 use crate::{
-    chrome::{self, Action, Hit, Item, Layout, Painter, Pointer, Popup, icons},
+    chrome::{self, Action, Areas, Center, Hit, Item, Layout, Painter, Pointer, Popup, icons},
     clipboard,
     draw::{Rect, Renderer},
+    fields,
     grid::{Grid, Over},
     host::{self, CHANNEL},
     keys::{self, Shortcut},
+    manager,
     settings::{FONT_SIZE, Settings},
-    theme, words,
+    theme,
+    views::{self, Field},
+    words,
 };
 
 /// The model has changed, on whatever thread it did.
 const CHANGED: u32 = WM_APP + 1;
 /// The icon in the program's resources.
 const ICON: usize = 1;
+
+/// The fields in views are windows of their own, which this one does not draw over.
+const USUAL_STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_OVERLAPPEDWINDOW.0 | WS_CLIPCHILDREN.0);
 
 const BLINK: usize = 1;
 const COUNTDOWN: usize = 2;
@@ -74,6 +83,10 @@ enum After {
     Place(RECT),
     Title(String),
     FullScreen(bool),
+    Fields(Vec<Field>, f32),
+    /// The keys go to the window itself again.
+    Focus,
+    ChoosePluginFile,
 }
 
 /// What the held left button does.
@@ -83,6 +96,8 @@ enum Drag {
     /// Where on the thumb it is held.
     Scrollbar(f32),
     Sidebar,
+    Right,
+    Bottom,
 }
 
 /// Said by the model's threads, read by the window's.
@@ -132,7 +147,9 @@ struct Window {
     scrolled: (f32, f32),
     can_scroll: (f32, f32),
     wheel: f32,
+    /// Whether the keys go to the terminal, and whether to anything of the window.
     has_focus: bool,
+    is_active: bool,
     is_lit: bool,
     typed_at: Instant,
     composing: String,
@@ -146,6 +163,16 @@ struct Window {
     last: Option<(SessionId, usize)>,
     title: String,
     started: Instant,
+    /// The views opened in the place of the terminal, and the one that is there now.
+    opened: Vec<String>,
+    center: Option<String>,
+    /// How far each view is scrolled, and can be.
+    turned: HashMap<String, (f32, f32)>,
+    /// As high as what is in the area at the top.
+    top_height: f32,
+    fields: Vec<Field>,
+    /// The notices the user has put away here.
+    hidden: HashSet<String>,
     after: Vec<After>,
 }
 
@@ -170,7 +197,7 @@ pub fn run() -> Result<()> {
             WINDOW_EX_STYLE(0),
             class,
             &HSTRING::from(words::APP),
-            WS_OVERLAPPEDWINDOW,
+            USUAL_STYLE,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -198,6 +225,12 @@ pub fn run() -> Result<()> {
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
             let is_key = matches!(message.message, WM_KEYDOWN | WM_SYSKEYDOWN);
             if is_key && message.hwnd == handle && key_down(&message) {
+                continue;
+            }
+            if is_key && let Some(used) = fields::key(&message) {
+                if let fields::Key::Act(action) = used {
+                    with_window(|window| window.act(action));
+                }
                 continue;
             }
             _ = TranslateMessage(&message);
@@ -289,10 +322,47 @@ fn with_window<T>(act: impl FnOnce(&mut Window) -> T) -> Option<T> {
                 After::Place(rect) => move_to(handle, rect, SWP_FRAMECHANGED),
                 After::Title(title) => _ = SetWindowTextW(handle, &HSTRING::from(title)),
                 After::FullScreen(is_full) => full_screen(handle, is_full),
+                After::Fields(wanted, size) => fields::arrange(handle, wanted, size),
+                After::Focus => _ = SetFocus(Some(handle)),
+                After::ChoosePluginFile => {
+                    if let Some(file) = choose_plugin_file(handle) {
+                        look_at_plugin_file(&file);
+                    }
+                }
             }
         }
     }
     Some(answer)
+}
+
+fn look_at_plugin_file(file: &str) {
+    WINDOW.with_borrow(|window| {
+        if let Some(window) = window {
+            window.app.look_at_plugin(Some(file), None);
+        }
+    });
+}
+
+fn choose_plugin_file(handle: HWND) -> Option<String> {
+    let mut path = vec![0u16; 4096];
+    let filter: Vec<u16> = format!("{}\0*.wasm\0\0", words::PLUGIN_FILES)
+        .encode_utf16()
+        .collect();
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: handle,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(path.as_mut_ptr()),
+        nMaxFile: path.len() as u32,
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY,
+        ..Default::default()
+    };
+    // SAFETY: the texts stay as long as the dialog does, and the path has the room it is said to.
+    if !unsafe { GetOpenFileNameW(&mut dialog) }.as_bool() {
+        return None;
+    }
+    let end = path.iter().position(|unit| *unit == 0)?;
+    Some(String::from_utf16_lossy(&path[..end]))
 }
 
 fn full_screen(handle: HWND, is_full: bool) {
@@ -302,7 +372,7 @@ fn full_screen(handle: HWND, is_full: bool) {
     // SAFETY: plain calls about a window that is there, with valid places for the results.
     unsafe {
         if !is_full {
-            SetWindowLongPtrW(handle, GWL_STYLE, (WS_OVERLAPPEDWINDOW | WS_VISIBLE).0 as isize);
+            SetWindowLongPtrW(handle, GWL_STYLE, (USUAL_STYLE | WS_VISIBLE).0 as isize);
             _ = BEFORE.with_borrow(|before| SetWindowPlacement(handle, before));
             let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED;
             _ = SetWindowPos(handle, None, 0, 0, 0, 0, flags);
@@ -319,7 +389,11 @@ fn full_screen(handle: HWND, is_full: bool) {
             ..Default::default()
         };
         _ = GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &mut info);
-        SetWindowLongPtrW(handle, GWL_STYLE, (WS_POPUP | WS_VISIBLE).0 as isize);
+        SetWindowLongPtrW(
+            handle,
+            GWL_STYLE,
+            (WS_POPUP | WS_CLIPCHILDREN | WS_VISIBLE).0 as isize,
+        );
         move_to(handle, info.rcMonitor, SWP_FRAMECHANGED);
     }
 }
@@ -331,6 +405,7 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
             // Before there is a window, and while one is borrowed.
             WM_NCCALCSIZE if w.0 != 0 => return frame(handle, w, l),
             WM_ERASEBKGND => return LRESULT(1),
+            WM_CTLCOLOREDIT => return fields::paint(w),
             WM_DESTROY => {
                 WINDOW.with(|slot| {
                     if let Ok(mut slot) = slot.try_borrow_mut() {
@@ -410,6 +485,7 @@ impl Window {
             can_scroll: (0.0, 0.0),
             wheel: 0.0,
             has_focus: false,
+            is_active: false,
             is_lit: true,
             typed_at: Instant::now(),
             composing: String::new(),
@@ -420,6 +496,12 @@ impl Window {
             last: None,
             title: words::APP.into(),
             started: Instant::now(),
+            opened: Vec::new(),
+            center: None,
+            turned: HashMap::new(),
+            top_height: 0.0,
+            fields: Vec::new(),
+            hidden: HashSet::new(),
             after: Vec::new(),
         };
         // Here, so that a computer that cannot draw it says so before a window is there.
@@ -494,9 +576,13 @@ impl Window {
             }
             WM_SETFOCUS | WM_KILLFOCUS => {
                 self.has_focus = message == WM_SETFOCUS;
-                self.app.set_in_front(self.has_focus);
                 self.composing.clear();
                 self.touch();
+            }
+            WM_ACTIVATE => {
+                self.is_active = w.0 as u32 & 0xFFFF != WA_INACTIVE;
+                self.tell_what_is_seen();
+                return None;
             }
             WM_TIMER => self.tick(w.0),
             WM_NCHITTEST => return self.part_at(l),
@@ -505,6 +591,7 @@ impl Window {
                     Pointer::Arrow => IDC_ARROW,
                     Pointer::Text => IDC_IBEAM,
                     Pointer::Resize => IDC_SIZEWE,
+                    Pointer::ResizeHeight => IDC_SIZENS,
                 };
                 // SAFETY: a cursor of Windows' own.
                 unsafe {
@@ -579,8 +666,9 @@ impl Window {
         if self.signal.has_state.swap(false, Ordering::AcqRel) {
             let before = std::mem::replace(&mut self.state, Rc::new(self.app.state()));
             self.follow();
-            let is_news = |asks: &Attention| !before.attention.contains(asks);
-            if !self.has_focus && self.state.attention.iter().any(is_news) {
+            self.follow_views(&before);
+            let is_news = |notice: &Notice| !before.notices.contains(notice);
+            if !self.is_active && self.state.notices.iter().any(is_news) {
                 self.call_the_user();
             }
         }
@@ -636,6 +724,70 @@ impl Window {
         }
     }
 
+    /// Puts right what the window remembers of views, once there are others.
+    fn follow_views(&mut self, before: &State) {
+        let state = self.state.clone();
+        if state.offered.is_some() && state.offered != before.offered {
+            self.popup = Some(Popup::Offer);
+        }
+        if state.status == Status::Connected {
+            let settings = &self.settings;
+            let center = views::views_in(&state, settings, Area::Center);
+            self.opened.retain(|id| center.iter().any(|view| view.id == *id));
+        }
+        if self.center.as_ref().is_some_and(|id| !self.opened.contains(id)) {
+            self.center = None;
+        }
+        if state.revealed != before.revealed
+            && let Some((_, view)) = &state.revealed
+        {
+            self.show_view(view);
+        }
+        if state.views != before.views || state.current != before.current {
+            self.arrange();
+        }
+    }
+
+    fn view(&self, id: &str) -> Option<&View> {
+        self.state.views.iter().find(|view| view.id == id)
+    }
+
+    /// Where it is, and nothing else in an area that has room for one.
+    fn show_view(&mut self, id: &str) {
+        let Some(area) = self.view(id).map(|view| views::area_of(view, &self.settings)) else {
+            return;
+        };
+        match area {
+            Area::Left => {
+                self.settings.has_sidebar = true;
+                self.settings.unfolded.insert(id.into());
+            }
+            Area::Center => {
+                if !self.opened.iter().any(|known| known == id) {
+                    self.opened.push(id.into());
+                }
+                self.center = Some(id.into());
+            }
+            _ => _ = self.settings.shown.insert(area, id.into()),
+        }
+        self.arrange();
+    }
+
+    fn hide_view(&mut self, id: &str) {
+        self.settings.unfolded.remove(id);
+        self.settings.shown.retain(|_, shown| shown != id);
+        self.opened.retain(|known| known != id);
+        if self.center.as_deref() == Some(id) {
+            self.center = None;
+        }
+        self.arrange();
+    }
+
+    /// The session on screen is seen only when no view is in its place.
+    fn tell_what_is_seen(&self) {
+        self.app.set_in_front(self.is_active && self.center.is_none());
+    }
+
     fn read_screen(&mut self) {
         let open = self.state.open;
         if open.is_none() || open == self.screen_of {
@@ -660,7 +812,36 @@ impl Window {
 
     fn arrange(&mut self) {
         let (width, height) = self.size;
-        self.layout = Layout::new(width, height, self.scale, &self.settings, self.is_full_screen);
+        let state = self.state.clone();
+        let shown = |area| views::shown_in(&state, &self.settings, area).map(|view| view.id.clone());
+        let is_there = |view: &Option<String>, size: f32| if view.is_some() { size } else { 0.0 };
+        let (top, right, bottom) = (shown(Area::Top), shown(Area::Right), shown(Area::Bottom));
+        let areas = Areas {
+            // Until it was drawn once nobody knows how high it is.
+            top: is_there(&top, self.top_height.max(1.0)),
+            right: is_there(&right, self.settings.right_width),
+            bottom: is_there(&bottom, self.settings.bottom_height),
+        };
+        self.layout = Layout::new(
+            width,
+            height,
+            self.scale,
+            &self.settings,
+            areas,
+            self.is_full_screen,
+        );
+        let mut seen: Vec<String> = Vec::new();
+        if !self.is_full_screen {
+            seen.extend([top, right, bottom].into_iter().flatten());
+            if self.settings.has_sidebar {
+                let left = views::views_in(&state, &self.settings, Area::Left).into_iter();
+                let open = left.filter(|view| self.settings.unfolded.contains(&view.id));
+                seen.extend(open.map(|view| view.id.clone()));
+            }
+        }
+        seen.extend(self.center.clone());
+        self.app.show_views(&seen);
+        self.tell_what_is_seen();
         let Some(grid) = &self.grid else { return };
         let area = self.text_area();
         let count = |room: f32, size: f32| (room / size).floor().max(1.0) as i64;
@@ -725,7 +906,13 @@ impl Window {
         let state = self.state.clone();
         let window = Rect::new(0.0, 0.0, self.size.0, self.size.1);
         let at = self.origin();
-        let is_shown = state.open.is_some() && self.screen_of.is_some() || state.opening.is_some();
+        let is_shown = self.center.is_none()
+            && (state.open.is_some() && self.screen_of.is_some() || state.opening.is_some());
+        let center = Center {
+            views: self.opened.iter().filter_map(|id| self.view(id)).collect(),
+            shown: self.center.as_deref(),
+        };
+        let mut turned = Vec::new();
         let mut hits = Vec::with_capacity(self.hits.len());
         renderer.begin(theme::TERMINAL);
         let mut painter = Painter {
@@ -734,6 +921,8 @@ impl Window {
             pointer: self.pointer,
             scale: self.scale,
             is_live: self.popup.is_none(),
+            fields: Vec::new(),
+            tip: None,
         };
         if is_shown {
             painter.hit(self.layout.terminal, Action::Terminal);
@@ -757,6 +946,13 @@ impl Window {
             if let Some(name) = &state.used_by {
                 chrome::used_by(&mut painter, name, self.layout.terminal);
             }
+        } else if let Some(view) = &self.center {
+            painter.hit(self.layout.terminal, Action::Nothing);
+            let scrolled = self.scrolled_to(view);
+            turned.push((
+                view.clone(),
+                views::page(&mut painter, &state, view, self.layout.terminal, scrolled),
+            ));
         } else {
             chrome::start_page(&mut painter, &state, self.layout.terminal);
         }
@@ -764,18 +960,45 @@ impl Window {
             // SAFETY: a plain call.
             let is_maximized = unsafe { IsZoomed(self.handle).as_bool() };
             let has_sidebar = self.settings.has_sidebar;
-            chrome::title_bar(&mut painter, &state, self.layout.title, has_sidebar, is_maximized);
+            chrome::title_bar(
+                &mut painter,
+                &state,
+                self.layout.title,
+                &center,
+                has_sidebar,
+                is_maximized,
+            );
             let rows = self.screen.cells.len() / usize::from(self.screen.cols.max(1));
             let size = is_shown.then_some((self.screen.cols, rows));
-            chrome::status_bar(&mut painter, &state, self.layout.status, size);
+            chrome::status_bar(
+                &mut painter,
+                &state,
+                &self.settings,
+                self.layout.status,
+                &center,
+                size,
+            );
+            self.panels(&mut painter, &state, &mut turned);
             if has_sidebar {
                 let scrolled = self.scrolled.0;
-                self.can_scroll.0 = chrome::sidebar(&mut painter, &state, self.layout.sidebar, scrolled);
+                self.can_scroll.0 = chrome::sidebar(
+                    &mut painter,
+                    &state,
+                    &self.settings,
+                    self.layout.sidebar,
+                    scrolled,
+                );
             }
         }
-        if let Some(text) = &state.message {
-            chrome::message(&mut painter, text, self.layout.terminal);
-        }
+        let shown = state.open.filter(|_| self.is_active && self.center.is_none());
+        let is_card = |notice: &&Notice| {
+            let is_elsewhere = notice.session.is_none() || notice.session != shown;
+            let is_told_by_its_tab = !notice.is_question && notice.session.is_some();
+            is_elsewhere && !is_told_by_its_tab && !self.hidden.contains(&notice.id)
+        };
+        let mut free = self.layout.terminal;
+        let cards = state.notices.iter().filter(is_card);
+        free.h = manager::notices(&mut painter, cards, free) + painter.px(12.0) - free.y;
         painter.is_live = true;
         match &self.popup {
             None => {}
@@ -790,11 +1013,88 @@ impl Window {
                 yes,
                 action,
             }) => chrome::ask(&mut painter, window, title, text, yes, action),
+            Some(Popup::Plugins) => {
+                self.can_scroll.1 = manager::plugins(&mut painter, window, &state, self.scrolled.1);
+            }
+            Some(Popup::Offer) => {
+                if let Some(plugin) = &state.offered {
+                    manager::offer(&mut painter, window, plugin);
+                }
+            }
         }
+        // Over a dialog too: it may say why what was asked for there cannot be.
+        if let Some(text) = &state.message {
+            chrome::message(&mut painter, text, free);
+        }
+        chrome::tip(&mut painter, window);
+        let fields = std::mem::take(&mut painter.fields);
         self.scrolled.0 = self.scrolled.0.min(self.can_scroll.0);
         self.scrolled.1 = self.scrolled.1.min(self.can_scroll.1);
         self.hits = hits;
-        renderer.end()
+        let is_drawn = renderer.end();
+        self.fit_top(&turned);
+        for (view, over) in turned {
+            let place = self.turned.entry(view).or_default();
+            let most = over.max(0.0);
+            *place = (place.0.min(most), most);
+        }
+        if fields != self.fields {
+            self.fields.clone_from(&fields);
+            self.after.push(After::Fields(fields, 13.0 * self.scale));
+        }
+        is_drawn
+    }
+
+    /// The area at the top is as high as what is in it, which is known once that is drawn.
+    fn fit_top(&mut self, turned: &[(String, f32)]) {
+        let (state, area) = (self.state.clone(), self.layout.top);
+        let Some(shown) = views::shown_in(&state, &self.settings, Area::Top) else {
+            return;
+        };
+        let over = turned.iter().find(|(view, _)| *view == shown.id);
+        let is_known = state.contents.contains_key(&shown.id);
+        if let Some((_, over)) = over.filter(|_| is_known) {
+            let wanted = area.h + over;
+            if (wanted - self.top_height).abs() >= 1.0 {
+                self.top_height = wanted;
+                self.arrange();
+                self.redraw();
+            }
+        }
+    }
+
+    fn scrolled_to(&self, view: &str) -> f32 {
+        self.turned.get(view).map_or(0.0, |(scrolled, _)| *scrolled)
+    }
+
+    /// The areas around the terminal that a view was put in.
+    fn panels(&self, painter: &mut Painter, state: &State, turned: &mut Vec<(String, f32)>) {
+        let line = painter.px(1.0);
+        let grip = painter.px(3.0);
+        for (area, rect) in [
+            (Area::Top, self.layout.top),
+            (Area::Bottom, self.layout.bottom),
+            (Area::Right, self.layout.right),
+        ] {
+            let Some(shown) = views::shown_in(state, &self.settings, area).filter(|_| rect.h > 0.0) else {
+                continue;
+            };
+            let scrolled = self.scrolled_to(&shown.id);
+            let all = views::views_in(state, &self.settings, area);
+            let over = views::panel(painter, state, &all, shown, rect, scrolled);
+            turned.push((shown.id.clone(), over));
+            let edge = match area {
+                Area::Top => Rect::new(rect.x, rect.bottom() - line, rect.w, line),
+                Area::Right => Rect::new(rect.x, rect.y, line, rect.h),
+                _ => Rect::new(rect.x, rect.y, rect.w, line),
+            };
+            painter.to.fill(edge, theme::EDGE);
+            match area {
+                Area::Right => painter.hit(edge.inset(-grip, 0.0), Action::RightEdge),
+                Area::Bottom => painter.hit(edge.inset(0.0, -grip), Action::BottomEdge),
+                _ => {}
+            }
+        }
     }
 
     /// The whole of it and the thumb, when there is something to scroll to.
@@ -912,13 +1212,16 @@ impl Window {
     }
 
     fn pointer_shape(&self) -> Pointer {
-        if self.drag == Some(Drag::Sidebar) {
-            return Pointer::Resize;
+        match self.drag {
+            Some(Drag::Sidebar | Drag::Right) => return Pointer::Resize,
+            Some(Drag::Bottom) => return Pointer::ResizeHeight,
+            _ => {}
         }
         let found = self.pointer.and_then(|at| self.hit_at(at));
         match found.map(|hit| &hit.action) {
             Some(Action::Terminal) => Pointer::Text,
-            Some(Action::SidebarEdge) => Pointer::Resize,
+            Some(Action::SidebarEdge | Action::RightEdge) => Pointer::Resize,
+            Some(Action::BottomEdge) => Pointer::ResizeHeight,
             _ => Pointer::Arrow,
         }
     }
@@ -964,6 +1267,18 @@ impl Window {
                 self.arrange();
                 return self.redraw();
             }
+            Some(Drag::Right) => {
+                let width = (self.size.0 - at.0) / self.scale;
+                self.settings.set_right_width(width);
+                self.arrange();
+                return self.redraw();
+            }
+            Some(Drag::Bottom) => {
+                let height = (self.layout.status.y - at.1) / self.scale;
+                self.settings.set_bottom_height(height);
+                self.arrange();
+                return self.redraw();
+            }
             None => {}
         }
         let found = self.hit_at(at).cloned();
@@ -978,9 +1293,17 @@ impl Window {
 
     fn press(&mut self, at: (f32, f32), button: Button) {
         self.pointer = Some(at);
+        if !self.has_focus {
+            self.after.push(After::Focus);
+        }
         let Some(hit) = self.hit_at(at).cloned() else {
             return;
         };
+        if button == Button::Right
+            && let Action::ShowView(view) | Action::HideView(view) | Action::FoldView(view) = hit.action
+        {
+            return self.act(Action::ShowViewMenu(view));
+        }
         if button == Button::Middle
             && let Action::Open(session) = hit.action
         {
@@ -1014,6 +1337,8 @@ impl Window {
                 }
             }
             Action::SidebarEdge => self.hold(Drag::Sidebar),
+            Action::RightEdge => self.hold(Drag::Right),
+            Action::BottomEdge => self.hold(Drag::Bottom),
             // A tab is there on the press, as everywhere; a button does its work on the release.
             Action::Open(_) | Action::ClosePopup if hit.rect.contains(at) => self.act(hit.action),
             action => self.pressed = Some(action),
@@ -1072,7 +1397,17 @@ impl Window {
         // More than anybody means is Windows' way to say a screen at a time.
         self.wheel -= turned / WHEEL_STEP * lines.min(20) as f32;
         let whole = self.wheel.trunc();
-        let is_in_list = matches!(self.popup, Some(Popup::Folder));
+        if self.popup.is_none()
+            && let Some(view) = self.view_at(at)
+        {
+            let step = self.wheel * self.px(18.0);
+            self.wheel = 0.0;
+            if let Some((scrolled, most)) = self.turned.get_mut(&view) {
+                *scrolled = (*scrolled + step).clamp(0.0, *most);
+            }
+            return self.redraw();
+        }
+        let is_in_list = matches!(self.popup, Some(Popup::Folder | Popup::Plugins));
         if is_in_list || at.0 < self.layout.sidebar.w {
             let step = self.wheel * self.px(12.0);
             self.wheel = 0.0;
@@ -1091,6 +1426,21 @@ impl Window {
         {
             self.app.wheel(whole as isize, place, modifiers);
         }
+    }
+
+    /// The view that is scrolled there.
+    fn view_at(&self, at: (f32, f32)) -> Option<String> {
+        let layout = &self.layout;
+        for (area, rect) in [
+            (Area::Top, layout.top),
+            (Area::Bottom, layout.bottom),
+            (Area::Right, layout.right),
+        ] {
+            if rect.contains(at) {
+                return views::shown_in(&self.state, &self.settings, area).map(|view| view.id.clone());
+            }
+        }
+        self.center.clone().filter(|_| layout.terminal.contains(at))
     }
 
     // The keyboard
@@ -1119,6 +1469,10 @@ impl Window {
         {
             return true;
         }
+        // Nobody types in a terminal that is not seen.
+        if self.center.is_some() {
+            return true;
+        }
         if let Some(key) = keys::special(key) {
             self.touch();
             self.app.key(key, modifiers);
@@ -1144,20 +1498,20 @@ impl Window {
             .position(|session| Some(*session) == open)
             .unwrap_or(0);
         let count = sessions.len();
-        let show = |window: &Self, place: usize| {
-            if let Some(session) = sessions.get(place)
-                && Some(*session) != open
-            {
-                window.app.open(*session);
+        let show = |window: &mut Self, place: usize| {
+            if let Some(session) = sessions.get(place) {
+                window.act(Action::Open(*session));
             }
         };
         match shortcut {
             Shortcut::NewTerminal => self.act(Action::Start {
-                agent: None,
+                launcher: None,
                 folder: None,
             }),
             Shortcut::CloseTab => {
-                if let Some(open) = open {
+                if let Some(view) = self.center.clone() {
+                    self.act(Action::HideView(view));
+                } else if let Some(open) = open {
                     self.act(Action::AskEnd(open));
                 }
             }
@@ -1186,7 +1540,7 @@ impl Window {
 
     /// Characters, from the keyboard or from a program that types for one.
     fn typed(&mut self, unit: u16) {
-        if self.popup.is_some() {
+        if self.popup.is_some() || self.center.is_some() {
             return;
         }
         let units = match (self.half.take(), unit) {
@@ -1266,7 +1620,7 @@ impl Window {
         if what & GCS_RESULTSTR.0 != 0 {
             let text = read(GCS_RESULTSTR);
             self.composing.clear();
-            if self.popup.is_none() && !text.is_empty() {
+            if self.popup.is_none() && self.center.is_none() && !text.is_empty() {
                 self.app.text(&text, Modifiers::default());
             }
         }
@@ -1318,6 +1672,15 @@ impl Window {
             DragFinish(files);
             paths
         };
+        if self.state.current.as_deref() != Some(App::HERE) {
+            // They are of no use on another computer.
+            return;
+        }
+        if let [file] = &paths[..]
+            && file.to_ascii_lowercase().ends_with(".wasm")
+        {
+            return self.app.look_at_plugin(Some(file), None);
+        }
         let quoted = |path: &String| {
             if path.contains(|c: char| c.is_whitespace() || "&'()".contains(c)) {
                 format!("\"{path}\"")
@@ -1326,8 +1689,7 @@ impl Window {
             }
         };
         let text = paths.iter().map(quoted).collect::<Vec<_>>().join(" ");
-        // They are of no use on another computer.
-        if self.popup.is_none() && self.state.current.as_deref() == Some(App::HERE) {
+        if self.popup.is_none() && self.center.is_none() {
             self.app.paste(&text);
         }
     }
@@ -1353,12 +1715,20 @@ impl Window {
         // What a menu offers closes it; a dialog stays until it is done.
         self.close_menu();
         match action {
-            Action::Nothing | Action::Terminal | Action::Scrollbar | Action::SidebarEdge => {}
+            Action::Nothing
+            | Action::Terminal
+            | Action::Scrollbar
+            | Action::SidebarEdge
+            | Action::RightEdge
+            | Action::BottomEdge => {}
             Action::ToggleSidebar => {
                 self.settings.has_sidebar = !self.settings.has_sidebar;
                 self.arrange();
             }
             Action::Open(session) => {
+                if self.center.take().is_some() {
+                    self.arrange();
+                }
                 if self.state.opening.or(self.state.open) != Some(session) {
                     self.app.open(session);
                 }
@@ -1367,11 +1737,11 @@ impl Window {
                 let found = self.state.sessions.iter().find(|session| session.id == id);
                 // A shell is closed as any tab is; an agent may be at work.
                 match found {
-                    Some(session) if session.extra.contains_key("agent") => {
+                    Some(session) if session.look().is_some_and(|look| look.is_careful) => {
                         self.popup = Some(Popup::Ask {
                             title: words::end_question(&session.title),
                             text: words::END_WARNING,
-                            yes: words::END,
+                            yes: words::END.into(),
                             action: Action::End(id),
                         });
                     }
@@ -1383,8 +1753,11 @@ impl Window {
                 self.app.end(session);
             }
             Action::ShowStartMenu => self.menu(chrome::start_items(&self.state, None)),
-            Action::Start { agent, folder } => {
-                let (command, name) = agent.unzip();
+            Action::Start { launcher, folder } => {
+                if self.center.take().is_some() {
+                    self.arrange();
+                }
+                let (command, name) = launcher.unzip();
                 self.app
                     .create(command.as_deref(), name.as_deref(), folder.as_deref());
             }
@@ -1426,7 +1799,7 @@ impl Window {
                     self.popup = Some(Popup::Ask {
                         title: words::forget_question(&computer.name),
                         text: words::FORGET_WARNING,
-                        yes: words::FORGET,
+                        yes: words::FORGET.into(),
                         action: Action::Forget(id),
                     });
                 }
@@ -1467,7 +1840,68 @@ impl Window {
             Action::RemoveDevice(device) => self.app.remove_device(&device),
             Action::TakeControl => self.app.take_control(),
             Action::DismissMessage => self.app.dismiss_message(),
+            Action::FoldView(view) => {
+                if self.settings.unfolded.contains(&view) {
+                    self.hide_view(&view);
+                } else {
+                    self.show_view(&view);
+                }
+            }
+            Action::ShowView(view) => self.show_view(&view),
+            Action::HideView(view) => self.hide_view(&view),
+            Action::ShowViewMenu(view) => self.menu(self.places_for(&view)),
+            Action::MoveView(view, area) => {
+                self.hide_view(&view);
+                self.settings.places.insert(view.clone(), area);
+                self.show_view(&view);
+            }
+            Action::InView { view, action, is_on } => {
+                self.popup = None;
+                self.app.act(&view, &action, is_on, fields::written_in(&view));
+            }
+            Action::Ask { title, yes, action } => {
+                let is_removal = matches!(*action, Action::RemovePlugin(_));
+                self.popup = Some(Popup::Ask {
+                    title,
+                    text: if is_removal {
+                        words::REMOVE_PLUGIN_WARNING
+                    } else {
+                        ""
+                    },
+                    yes,
+                    action: *action,
+                });
+            }
+            Action::Answer { notice, action } => {
+                self.app.answer(&notice, Some(&action), None);
+            }
+            Action::HideNotice(notice) => {
+                let notices = &self.state.notices;
+                self.hidden
+                    .retain(|id| notices.iter().any(|known| known.id == *id));
+                self.hidden.insert(notice);
+            }
+            Action::ShowPlugins => {
+                self.scrolled.1 = 0.0;
+                self.popup = Some(Popup::Plugins);
+                self.app.visit_market();
+            }
+            Action::SwitchPlugin(id, is_on) => self.app.switch_plugin(&id, is_on),
+            Action::RemovePlugin(id) => {
+                self.app.remove_plugin(&id);
+                self.act(Action::ShowPlugins);
+            }
+            Action::LookAtPlugin(id) => self.app.look_at_plugin(None, Some(&id)),
+            Action::ChoosePluginFile => self.after.push(After::ChoosePluginFile),
+            Action::TakeOffer => {
+                self.app.take_offer(true);
+                self.act(Action::ShowPlugins);
+            }
             Action::ClosePopup => match self.popup.take() {
+                Some(Popup::Offer) => {
+                    self.app.take_offer(false);
+                    self.act(Action::ShowPlugins);
+                }
                 Some(Popup::Pair) => self.app.end_pairing(),
                 Some(Popup::Folder) => self.app.leave_directory(),
                 _ => {}
@@ -1482,6 +1916,34 @@ impl Window {
             Action::CloseWindow => self.after.push(After::Close),
         }
         self.redraw();
+    }
+
+    /// Where a view can go.
+    fn places_for(&self, id: &str) -> Vec<Item> {
+        let now = self.view(id).map(|view| views::area_of(view, &self.settings));
+        let item = |label: &str, action| Item {
+            icon: icons::named("open"),
+            color: theme::DIM,
+            label: label.into(),
+            keys: "",
+            action,
+        };
+        let places = [
+            (Area::Left, words::MOVE_LEFT),
+            (Area::Right, words::MOVE_RIGHT),
+            (Area::Top, words::MOVE_TOP),
+            (Area::Bottom, words::MOVE_BOTTOM),
+            (Area::Center, words::MOVE_CENTER),
+        ];
+        let others = places.into_iter().filter(|(area, _)| now != Some(*area));
+        let mut items: Vec<_> = others
+            .map(|(area, label)| item(label, Action::MoveView(id.into(), area)))
+            .collect();
+        items.push(Item {
+            icon: icons::CLOSE,
+            ..item(words::HIDE, Action::HideView(id.into()))
+        });
+        items
     }
 
     fn remember(&mut self) {

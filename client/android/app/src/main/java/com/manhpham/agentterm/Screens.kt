@@ -68,7 +68,7 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.manhpham.agentterm.Core.Key
 
-private val Waiting = Color(0xFFE3B341)
+val Waiting = Color(0xFFE3B341)
 
 @Composable
 private fun Title(text: String) =
@@ -193,8 +193,9 @@ fun ComputerScreen(state: State) {
                     Text(status, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            TextButton({ Core.act("disconnect", null) }) { Text(stringResource(R.string.computers)) }
+            TextButton({ Pages.close(); Core.act("disconnect", null) }) { Text(stringResource(R.string.computers)) }
         }
+        ViewChips(state, null, Modifier.padding(horizontal = 20.dp))
         LazyColumn(Modifier.weight(1f).padding(horizontal = 20.dp)) {
             if (state.isConnected && Notices.isWanted && !Notices.isAllowed) item { NoticesCard() }
             item { SectionTitle(stringResource(R.string.sessions)) }
@@ -202,11 +203,10 @@ fun ComputerScreen(state: State) {
                 item { Text(stringResource(R.string.no_sessions), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             items(state.sessions, key = { it.id }) { session ->
-                val attention = state.attention.firstOrNull { it.session == session.id }
+                val notice = state.notices.firstOrNull { it.session == session.id }
                 val mark = when {
-                    attention?.wants == "nothing" -> stringResource(attention.label) to MaterialTheme.colorScheme.primary
-                    attention != null -> stringResource(attention.label) to Waiting
-                    session.isWorking -> stringResource(R.string.is_working) to MaterialTheme.colorScheme.onSurfaceVariant
+                    notice != null -> notice.title to if (notice.isQuestion) Waiting else MaterialTheme.colorScheme.primary
+                    session.isBusy -> stringResource(R.string.is_working) to MaterialTheme.colorScheme.onSurfaceVariant
                     else -> null
                 }
                 Item(session.title, session.cwd, { Core.open(session.id) }, mark) {
@@ -282,8 +282,8 @@ private fun StartPanel(state: State, folder: String?, onFolder: (String?) -> Uni
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val terminal = stringResource(R.string.terminal)
                 Button({ Core.create(null, null, folder) }) { Text(terminal) }
-                state.agents.filter { it.isInstalled }.forEach { agent ->
-                    FilledTonalButton({ Core.create(agent.id, agent.name, folder) }) { Text(agent.name) }
+                state.launchers.forEach { launcher ->
+                    FilledTonalButton({ Core.create(launcher.command, launcher.title, folder) }) { Text(launcher.title) }
                 }
             }
         }
@@ -325,6 +325,7 @@ fun TerminalScreen(state: State) {
             if (!state.isConnected) {
                 Text(stringResource(R.string.connecting), Modifier.padding(end = 16.dp), color = Waiting, style = MaterialTheme.typography.bodySmall)
             }
+            ViewMenu(state)
         }
         if (state.isConnected && !state.isOurs) {
             Row(

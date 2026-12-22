@@ -1,0 +1,8 @@
+{
+  "id": "example",
+  "name": "Example",
+  "version": "0.1.0",
+  "description": "Counts how often its button is pressed.",
+  "needs": { "commands": ["example"] },
+  "views": [{ "id": "counter", "title": "Counter", "icon": "star", "area": "right" }]
+}
