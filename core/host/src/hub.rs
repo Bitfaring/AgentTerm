@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
     sync::mpsc::{Receiver, Sender},
     thread,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use agentterm_protocol::{
@@ -25,6 +25,8 @@ use crate::{
     session::{Session, cells},
 };
 
+/// A little more than a session is given to end by itself.
+const LONGEST_STOP: Duration = Duration::from_secs(5);
 const LARGEST_JOINED: usize = 64 * 1024 * 1024;
 /// A replay goes in pieces, so that what comes after it is not kept waiting.
 const REPLAY_PIECE: usize = 256 * 1024;
@@ -137,7 +139,14 @@ impl Hub {
                 Event::Stop => break,
             }
         }
-        self.core.sessions.values().for_each(Session::hang_up);
+        // This program ends after the host does, and would leave behind what still runs then.
+        let hanging: Vec<_> = self.core.sessions.values().map(Session::hang_up).collect();
+        // Lets go of what the threads that read the sessions may wait for.
+        drop(self);
+        let deadline = Instant::now() + LONGEST_STOP;
+        while hanging.iter().any(|thread| !thread.is_finished()) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn received(&mut self, id: ClientId, message: Message) {

@@ -7,7 +7,7 @@ use std::{
         Arc, Condvar, Mutex,
         mpsc::{self, Sender},
     },
-    thread,
+    thread::{self, JoinHandle},
 };
 
 use agentterm_protocol::{SessionId, SessionInfo, TermSize};
@@ -106,8 +106,8 @@ impl Session {
         self.input.clone()
     }
 
-    pub fn hang_up(&self) {
-        self.process.hang_up();
+    pub fn hang_up(&self) -> JoinHandle<()> {
+        self.process.hang_up()
     }
 
     pub fn resize(&mut self, size: TermSize) {

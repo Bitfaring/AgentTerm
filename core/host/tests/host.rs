@@ -532,6 +532,36 @@ fn a_client_that_does_not_read_holds_up_nobody_and_catches_up() {
 }
 
 #[test]
+fn no_program_outlives_the_host() {
+    let mut test = TestHost::start();
+    let mut owner = test.owner();
+    let folders: Vec<PathBuf> = (0..4)
+        .map(|number| test.folder.join(format!("work-{number}")))
+        .collect();
+    for folder in &folders {
+        fs::create_dir(folder).unwrap();
+        owner.connection.send(&ClientMessage::Create(CreateRequest {
+            command: None,
+            cwd: Some(folder.to_str().unwrap().into()),
+            title: None,
+            size: WINDOW,
+            typed: None,
+            request_id: None,
+            extra: Map::new(),
+        }));
+        owner.wait(|message| matches!(message, ServerMessage::Attached { .. }).then_some(()));
+    }
+    assert!(
+        fs::remove_dir(&folders[0]).is_err(),
+        "a folder a shell is in can be removed"
+    );
+    drop(test.host.take());
+    for folder in &folders {
+        fs::remove_dir(folder).expect("a shell is still in its folder");
+    }
+}
+
+#[test]
 fn folders_are_kept_for_the_next_start() {
     let host = TestHost::start();
     let mut window = host.owner();

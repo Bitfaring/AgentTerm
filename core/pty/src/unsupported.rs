@@ -1,6 +1,9 @@
 //! macOS and Linux: not written yet. Everything above this crate builds there already.
 
-use std::io::{self, ErrorKind, Read, Write};
+use std::{
+    io::{self, ErrorKind, Read, Write},
+    thread::{self, JoinHandle},
+};
 
 use crate::{Launch, Started};
 
@@ -24,7 +27,9 @@ impl Process {
     pub fn wait(&self) -> io::Result<i32> {
         unsupported()
     }
-    pub fn hang_up(&self) {}
+    pub fn hang_up(&self) -> JoinHandle<()> {
+        thread::spawn(|| {})
+    }
 }
 
 impl Read for Output {

@@ -14,7 +14,7 @@ use std::{
     },
     ptr,
     sync::{Arc, Mutex, OnceLock},
-    thread,
+    thread::{self, JoinHandle},
     time::Duration,
 };
 
@@ -158,7 +158,8 @@ impl Process {
 
     /// Takes the terminal away, which tells every program on it to end, as closing a window does.
     /// Programs with a window of their own, started from the shell, are left alone.
-    pub fn hang_up(&self) {
+    /// The thread it returns ends when the program has.
+    pub fn hang_up(&self) -> JoinHandle<()> {
         let shared = Arc::clone(&self.0);
         thread::spawn(move || {
             shared.close_console();
@@ -169,7 +170,7 @@ impl Process {
                     TerminateProcess(process, 1);
                 }
             }
-        });
+        })
     }
 }
 
