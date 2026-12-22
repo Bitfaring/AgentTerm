@@ -2,6 +2,7 @@
 //! out again for another terminal to show.
 
 mod input;
+mod pointer;
 mod screen;
 mod sys;
 
@@ -11,7 +12,8 @@ use std::{
 };
 
 pub use input::{Key, Modifiers};
-pub use screen::{Cell, Cursor, Screen, flags};
+pub use pointer::{Action, Button, Place};
+pub use screen::{Cell, Cursor, Screen, Scroll, flags};
 
 /// What the emulator could not do; the number is libghostty-vt's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +50,8 @@ pub struct Terminal {
     handle: sys::Terminal,
     /// Answers to the program's questions, on the heap: the emulator keeps the address.
     replies: *mut Vec<u8>,
+    /// Null until something is selected.
+    gesture: sys::Gesture,
 }
 
 // SAFETY: the library keeps no thread-local state and allows a handle to be used from any one
@@ -72,6 +76,7 @@ impl Terminal {
         let terminal = Self {
             handle,
             replies: Box::into_raw(Box::default()),
+            gesture: ptr::null_mut(),
         };
         // SAFETY: the replies outlive the handle: `drop` frees them after it.
         unsafe {
@@ -224,6 +229,16 @@ impl Terminal {
         formatter.output()
     }
 
+    /// The text of a selection, with lines the screen wrapped as one.
+    fn format_selection(&self, selection: &sys::Selection) -> Result<Vec<u8>, Error> {
+        let formatter = Formatter::new(self)?;
+        formatter.set(sys::FORMATTER_EMIT, &sys::FORMAT_PLAIN)?;
+        formatter.set(sys::FORMATTER_UNWRAP, &true)?;
+        formatter.set(sys::FORMATTER_TRIM, &true)?;
+        formatter.set(sys::FORMATTER_SELECTION, selection)?;
+        formatter.output()
+    }
+
     /// The screen and the `above` lines nearest to it.
     fn bottom_rows(&self, above: usize) -> Result<sys::Selection, Error> {
         let total: usize = self.get(sys::DATA_TOTAL_ROWS, 0);
@@ -254,6 +269,7 @@ impl Drop for Terminal {
     fn drop(&mut self) {
         // SAFETY: both are freed once, the handle that knows the replies first.
         unsafe {
+            sys::ghostty_selection_gesture_free(self.gesture, self.handle);
             sys::ghostty_terminal_free(self.handle);
             drop(Box::from_raw(self.replies));
         }
@@ -489,6 +505,67 @@ mod tests {
         assert_eq!(terminal.encode_paste("a\nb").unwrap(), b"\x1b[200~a\nb\x1b[201~");
         let escape = terminal.encode_paste("a\x1b[201~rm").unwrap();
         assert_eq!(escape.windows(6).filter(|w| w == b"\x1b[201~").count(), 1);
+    }
+
+    fn place(x: f64, y: f64) -> Place {
+        Place {
+            x: x * 10.0,
+            y: y * 20.0,
+            cell_width: 10.0,
+            cell_height: 20.0,
+        }
+    }
+
+    const LATER: std::time::Duration = std::time::Duration::from_secs(5);
+
+    #[test]
+    fn text_is_selected_across_lines_and_above_the_screen() {
+        let mut terminal = shown(b"one two\r\nthree");
+        let mut screen = Screen::new().unwrap();
+        terminal.select_from(place(4.1, 0.5), LATER).unwrap();
+        assert_eq!(terminal.selected_text(), None);
+        screen.update(&mut terminal).unwrap();
+        terminal.select_to(place(2.9, 1.5), false).unwrap();
+        terminal.end_select().unwrap();
+        assert_eq!(terminal.selected_text().as_deref(), Some("two\nthr"));
+        assert!(screen.update(&mut terminal).unwrap());
+        let is_selected =
+            |x: usize, y: usize| screen.cells[y * usize::from(screen.cols) + x].flags & flags::SELECTED != 0;
+        assert!(!is_selected(3, 0) && is_selected(4, 0) && is_selected(2, 1) && !is_selected(3, 1));
+        terminal.feed(b"\x1b[1;1H\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n");
+        assert_eq!(terminal.selected_text().as_deref(), Some("two\nthr"));
+        terminal.clear_selection();
+        assert_eq!(terminal.selected_text(), None);
+    }
+
+    #[test]
+    fn a_double_click_selects_a_word_and_a_third_the_line() {
+        let mut terminal = shown(b"cargo test --all");
+        let mut click = |millis: u64| {
+            let at = LATER + std::time::Duration::from_millis(millis);
+            terminal.select_from(place(7.5, 0.5), at).unwrap();
+            terminal.end_select().unwrap();
+            terminal.selected_text()
+        };
+        assert_eq!(click(0), None);
+        assert_eq!(click(100).as_deref(), Some("test"));
+        assert_eq!(click(200).as_deref(), Some("cargo test --all"));
+        assert_eq!(click(5000), None);
+    }
+
+    #[test]
+    fn a_program_is_told_of_the_mouse_when_it_asks() {
+        let mut terminal = shown(b"");
+        let press = |terminal: &Terminal| {
+            let (left, modifiers) = (Some(Button::Left), Modifiers::default());
+            terminal
+                .encode_mouse(Action::Press, left, place(2.5, 1.5), modifiers)
+                .unwrap()
+        };
+        assert!(!terminal.wants_mouse() && press(&terminal).is_empty());
+        terminal.feed(b"\x1b[?1000h\x1b[?1006h");
+        assert!(terminal.wants_mouse());
+        assert_eq!(press(&terminal), b"\x1b[<0;3;2M");
     }
 
     #[test]

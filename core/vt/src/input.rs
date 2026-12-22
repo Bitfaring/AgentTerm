@@ -21,6 +21,19 @@ pub enum Key {
     Right = 77,
     Up = 78,
     Escape = 120,
+    Insert = 72,
+    F1 = 121,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -31,7 +44,7 @@ pub struct Modifiers {
 }
 
 impl Modifiers {
-    fn bits(self) -> u16 {
+    pub(crate) fn bits(self) -> u16 {
         u16::from(self.shift) | u16::from(self.control) << 1 | u16::from(self.alt) << 2
     }
 }

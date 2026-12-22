@@ -28,6 +28,15 @@ pub mod flags {
     pub const UNDERLINE: u32 = 7 << 8;
     /// Two cells wide. The next one is empty.
     pub const WIDE: u32 = 1 << 16;
+    pub const SELECTED: u32 = 1 << 17;
+}
+
+/// Where what is in view lies among all the lines there are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Scroll {
+    pub total: u64,
+    pub above: u64,
+    pub in_view: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +58,7 @@ pub struct Screen {
     pub clusters: Vec<(u32, String)>,
     /// `None` when it is hidden or out of view.
     pub cursor: Option<Cursor>,
+    pub scroll: Scroll,
 }
 
 // SAFETY: as for `Terminal`: from any one thread at a time.
@@ -64,6 +74,7 @@ impl Screen {
             cells: Vec::new(),
             clusters: Vec::new(),
             cursor: None,
+            scroll: Scroll::default(),
         };
         // SAFETY: each is a valid place for its result; `drop` takes null as well.
         unsafe {
@@ -90,9 +101,17 @@ impl Screen {
             self.get(sys::RENDER_COLS, &mut cols)?;
             self.get(sys::RENDER_ROWS, &mut rows)?;
             let cursor = self.read_cursor()?;
-            if dirty == sys::DIRTY_FALSE && cursor == self.cursor && cols == self.cols {
+            let bar = terminal.get(sys::DATA_SCROLLBAR, sys::Scrollbar::default());
+            let scroll = Scroll {
+                total: bar.total,
+                above: bar.offset,
+                in_view: bar.len,
+            };
+            let is_same = cursor == self.cursor && cols == self.cols && scroll == self.scroll;
+            if dirty == sys::DIRTY_FALSE && is_same {
                 return Ok(false);
             }
+            self.scroll = scroll;
             self.cursor = cursor;
             self.cols = cols;
             self.cells.clear();
@@ -150,6 +169,22 @@ impl Screen {
                 break;
             }
             self.cells[start + x] = self.read_cell((start + x) as u32);
+        }
+        let mut selected = sys::RowSelection {
+            size: size_of::<sys::RowSelection>(),
+            start: 0,
+            end: 0,
+        };
+        // SAFETY: the type is the header's. A row without any of the selection has no value.
+        let result = unsafe {
+            sys::ghostty_render_state_row_get(self.rows, sys::ROW_SELECTION, (&raw mut selected).cast())
+        };
+        if result == sys::SUCCESS && selected.end < self.cols {
+            for cell in
+                &mut self.cells[start + usize::from(selected.start)..=start + usize::from(selected.end)]
+            {
+                cell.flags |= flags::SELECTED;
+            }
         }
         Ok(())
     }

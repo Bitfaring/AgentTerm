@@ -34,6 +34,26 @@ pub struct KeyEncoderImpl {
 pub struct KeyEventImpl {
     _private: [u8; 0],
 }
+#[repr(C)]
+pub struct GestureImpl {
+    _private: [u8; 0],
+}
+#[repr(C)]
+pub struct GestureEventImpl {
+    _private: [u8; 0],
+}
+#[repr(C)]
+pub struct MouseEncoderImpl {
+    _private: [u8; 0],
+}
+#[repr(C)]
+pub struct MouseEventImpl {
+    _private: [u8; 0],
+}
+pub type Gesture = *mut GestureImpl;
+pub type GestureEvent = *mut GestureEventImpl;
+pub type MouseEncoder = *mut MouseEncoderImpl;
+pub type MouseEvent = *mut MouseEventImpl;
 pub type RenderState = *mut RenderStateImpl;
 pub type RowIterator = *mut RowIteratorImpl;
 pub type RowCells = *mut RowCellsImpl;
@@ -44,16 +64,22 @@ pub type Formatter = *mut FormatterImpl;
 pub type Decoder = *mut DecoderImpl;
 
 pub const SUCCESS: c_int = 0;
+pub const NO_VALUE: c_int = -4;
 
 pub const OPT_USERDATA: c_int = 1;
 pub const OPT_WRITE_PTY: c_int = 2;
+pub const OPT_SELECTION: c_int = 22;
 pub const OPT_SCROLLBACK_MAX_LINES: c_int = 29;
 
 pub const DATA_COLS: c_int = 1;
+pub const DATA_ROWS: c_int = 2;
 pub const DATA_ACTIVE_SCREEN: c_int = 6;
+pub const DATA_SCROLLBAR: c_int = 9;
+pub const DATA_MOUSE_TRACKING: c_int = 11;
 pub const DATA_TITLE: c_int = 12;
 pub const DATA_TOTAL_ROWS: c_int = 14;
 pub const DATA_SCROLLBACK_ROWS: c_int = 15;
+pub const DATA_SELECTION: c_int = 31;
 pub const DATA_MODE: c_int = 37;
 
 pub const DIRTY_FALSE: c_int = 0;
@@ -68,6 +94,7 @@ pub const RENDER_CURSOR_IN_VIEW: c_int = 14;
 pub const RENDER_CURSOR_X: c_int = 15;
 pub const RENDER_CURSOR_Y: c_int = 16;
 pub const ROW_CELLS: c_int = 3;
+pub const ROW_SELECTION: c_int = 4;
 pub const CELL_RAW: c_int = 1;
 pub const CELL_STYLE: c_int = 2;
 pub const CELL_TEXT: c_int = 4;
@@ -81,9 +108,25 @@ pub const SCROLL_DELTA: c_int = 2;
 pub const KEY_PRESS: c_int = 1;
 
 pub const SCREEN_ALTERNATE: c_int = 1;
+pub const POINT_VIEWPORT: c_int = 1;
 pub const POINT_SCREEN: c_int = 2;
 
+pub const GESTURE_PRESS: c_int = 0;
+pub const GESTURE_RELEASE: c_int = 1;
+pub const GESTURE_DRAG: c_int = 2;
+pub const GESTURE_REF: c_int = 1;
+pub const GESTURE_POSITION: c_int = 2;
+pub const GESTURE_REPEAT_DISTANCE: c_int = 3;
+pub const GESTURE_TIME: c_int = 4;
+pub const GESTURE_REPEAT_INTERVAL: c_int = 5;
+pub const GESTURE_RECTANGLE: c_int = 8;
+pub const GESTURE_GEOMETRY: c_int = 9;
+
+pub const MOUSE_SIZE: c_int = 3;
+pub const MOUSE_IS_HELD: c_int = 4;
+
 pub const FORMATTER_EMIT: c_int = 1;
+pub const FORMATTER_UNWRAP: c_int = 2;
 pub const FORMATTER_TRIM: c_int = 3;
 pub const FORMATTER_SELECTION: c_int = 4;
 pub const FORMATTER_EXTRAS: c_int = 5;
@@ -138,6 +181,62 @@ pub struct Selection {
     pub start: GridRef,
     pub end: GridRef,
     pub rectangle: bool,
+}
+
+impl Selection {
+    /// A place for a result.
+    pub const NONE: Self = {
+        let nowhere = GridRef {
+            node: std::ptr::null_mut(),
+            x: 0,
+            y: 0,
+        };
+        Self {
+            start: nowhere,
+            end: nowhere,
+            rectangle: false,
+        }
+    };
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Scrollbar {
+    pub total: u64,
+    pub offset: u64,
+    pub len: u64,
+}
+
+#[repr(C)]
+pub struct RowSelection {
+    pub size: usize,
+    pub start: u16,
+    pub end: u16,
+}
+
+#[repr(C)]
+pub struct GestureGeometry {
+    pub columns: u32,
+    pub cell_width: u32,
+    pub padding_left: u32,
+    pub screen_height: u32,
+}
+
+#[repr(C)]
+pub struct MouseSize {
+    pub size: usize,
+    pub screen_width: u32,
+    pub screen_height: u32,
+    pub cell_width: u32,
+    pub cell_height: u32,
+    pub padding: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MousePosition {
+    pub x: f32,
+    pub y: f32,
 }
 
 #[repr(C)]
@@ -205,6 +304,26 @@ unsafe extern "C" {
     pub fn ghostty_snapshot_decoder_free(decoder: Decoder);
 
     pub fn ghostty_terminal_scroll_viewport(terminal: Terminal, behavior: Scroll) -> c_int;
+
+    pub fn ghostty_terminal_select_all(terminal: Terminal, out: *mut Selection) -> c_int;
+    pub fn ghostty_selection_gesture_new(allocator: *const c_void, out: *mut Gesture) -> c_int;
+    pub fn ghostty_selection_gesture_free(gesture: Gesture, terminal: Terminal);
+    pub fn ghostty_selection_gesture_event(gesture: Gesture, terminal: Terminal, event: GestureEvent, out: *mut Selection) -> c_int;
+    pub fn ghostty_selection_gesture_event_new(allocator: *const c_void, out: *mut GestureEvent, kind: c_int) -> c_int;
+    pub fn ghostty_selection_gesture_event_free(event: GestureEvent);
+    pub fn ghostty_selection_gesture_event_set(event: GestureEvent, option: c_int, value: *const c_void) -> c_int;
+
+    pub fn ghostty_mouse_encoder_new(allocator: *const c_void, out: *mut MouseEncoder) -> c_int;
+    pub fn ghostty_mouse_encoder_free(encoder: MouseEncoder);
+    pub fn ghostty_mouse_encoder_set(encoder: MouseEncoder, option: c_int, value: *const c_void) -> c_int;
+    pub fn ghostty_mouse_encoder_set_from_terminal(encoder: MouseEncoder, terminal: Terminal) -> c_int;
+    pub fn ghostty_mouse_encoder_encode(encoder: MouseEncoder, event: MouseEvent, out: *mut u8, cap: usize, len: *mut usize) -> c_int;
+    pub fn ghostty_mouse_event_new(allocator: *const c_void, out: *mut MouseEvent) -> c_int;
+    pub fn ghostty_mouse_event_free(event: MouseEvent);
+    pub fn ghostty_mouse_event_set_action(event: MouseEvent, action: c_int) -> c_int;
+    pub fn ghostty_mouse_event_set_button(event: MouseEvent, button: c_int) -> c_int;
+    pub fn ghostty_mouse_event_set_mods(event: MouseEvent, mods: u16) -> c_int;
+    pub fn ghostty_mouse_event_set_position(event: MouseEvent, position: MousePosition) -> c_int;
 
     pub fn ghostty_render_state_new(allocator: *const c_void, out: *mut RenderState) -> c_int;
     pub fn ghostty_render_state_free(state: RenderState);
