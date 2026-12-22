@@ -121,6 +121,13 @@ impl Session {
         }
     }
 
+    pub fn paste(&self, text: &str) {
+        match self.terminal.encode_paste(text) {
+            Ok(bytes) => self.write(&bytes),
+            Err(error) => eprintln!("agenttermd: a text could not be pasted into a session: {error}"),
+        }
+    }
+
     /// Takes what the program wrote.
     pub fn record(&mut self, bytes: &[u8]) {
         self.flow.take(bytes.len());

@@ -3,13 +3,14 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use agentterm_model::{App, Change, Key, Modifiers, Screen, flags};
+use agentterm_model::{App, Change, Key, Modifiers, Reply, Screen, flags};
 use agentterm_protocol::DeviceKind;
 use jni::{
     JNIEnv, JavaVM,
     objects::{GlobalRef, JClass, JObject, JString, JValue},
     sys::{jboolean, jint, jintArray, jstring},
 };
+use serde::Deserialize;
 
 /// Cells follow this many numbers: columns, rows, and the cursor's column, row and style, or -1.
 const HEADER: usize = 5;
@@ -17,6 +18,14 @@ const NUMBERS_PER_CELL: usize = 4;
 
 static APP: OnceLock<App> = OnceLock::new();
 static SCREEN: Mutex<Option<Screen>> = Mutex::new(None);
+
+/// What the user answers from a notification.
+#[derive(Deserialize)]
+struct Answer {
+    session: u32,
+    since: f64,
+    reply: Reply,
+}
 
 fn app() -> Option<&'static App> {
     APP.get()
@@ -108,6 +117,17 @@ pub extern "system" fn Java_com_manhpham_agentterm_Core_act(
         "removeFolder" => app.remove_folder(given),
         "paste" => app.paste(given),
         "takeControl" => app.take_control(),
+        "inFront" => app.set_in_front(given == "true"),
+        "reply" => {
+            if let Ok(Answer {
+                session,
+                since,
+                reply,
+            }) = serde_json::from_str(given)
+            {
+                app.reply(session, since, &reply);
+            }
+        }
         _ => debug_assert!(false, "no such action: {action}"),
     }
 }

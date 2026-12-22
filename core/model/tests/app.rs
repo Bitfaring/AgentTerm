@@ -15,11 +15,12 @@ use std::{
 
 use agentterm_client::{Connection, Credential, Event, Identity};
 use agentterm_host::{Config, Door, Host, Network, Reach, Shell};
-use agentterm_model::{Action, App, Button, Key, Modifiers, Place, Screen, State, Status};
+use agentterm_model::{Action, App, Button, Key, Modifiers, Place, Reply, Screen, State, Status, Wants};
 use agentterm_plugin_agents::Agents;
 use agentterm_protocol::{
     ClientMessage, DeviceKind, Features, HostMessage, PairingLink, ServerMessage, TERMINAL,
 };
+use serde_json::{Value, json};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -199,6 +200,183 @@ fn from_pairing_to_a_session_that_outlives_the_connection() {
     wait(&app, "the loss", |state| state.status == Status::Connecting);
     let _host = test.host();
     wait(&app, "the way back", |state| state.status == Status::Connected);
+}
+
+/// Stands in for the program an agent runs to say what it does.
+struct Hook {
+    /// Open for as long as it waits.
+    _connection: Connection,
+    events: std::sync::mpsc::Receiver<Event>,
+}
+
+impl Hook {
+    fn say(test: &Test, session: u32, event: Value) -> Self {
+        let token = fs::read_to_string(test.folder.join("host/token")).unwrap();
+        let identity = Identity {
+            name: "agent".into(),
+            kind: DeviceKind::Other,
+            features: Features::new([""; 0]),
+        };
+        let (mut connection, events) =
+            Connection::open(&test.url(), Credential::Token(token), identity).unwrap();
+        connection.send(&ClientMessage::Other {
+            name: "agentEvent".into(),
+            body: json!({ "session": session, "event": event }),
+        });
+        let mut hook = Self {
+            _connection: connection,
+            events,
+        };
+        hook.wait("agentEvent");
+        hook
+    }
+
+    fn asks(test: &Test, session: u32, subject: &str) -> Self {
+        let state = json!({ "waiting": { "since": 5.123, "for": "permission", "text": subject } });
+        Self::say(
+            test,
+            session,
+            json!({ "asks": { "state": state, "subject": subject } }),
+        )
+    }
+
+    fn wait(&mut self, wanted: &str) -> Value {
+        loop {
+            match self.events.recv_timeout(PATIENCE).unwrap() {
+                Event::Message(HostMessage::Other { name, body }) if name == wanted => return body,
+                Event::Closed => panic!("{wanted} never came"),
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
+fn an_agent_is_answered_from_afar() {
+    let test = Test::new();
+    let _host = test.host();
+    let app = test.app();
+    app.pair(&test.link());
+    wait(&app, "the connection", |state| state.status == Status::Connected);
+    app.create(None, None, None);
+    let session = wait(&app, "the session", |state| state.open.is_some())
+        .open
+        .unwrap();
+
+    // Two tools ask at once: one question after the other, each with its own answer.
+    let mut first = Hook::asks(&test, session, "rm a");
+    let mut second = Hook::asks(&test, session, "rm b");
+    let state = wait(&app, "the question", |state| !state.attention.is_empty());
+    let asked = &state.attention[0];
+    assert_eq!(
+        (asked.wants, asked.text.as_str(), asked.can_allow),
+        (Wants::Permission, "rm a", true)
+    );
+    assert!(app.reply(session, asked.since, &Reply::Allow(true)));
+    assert_eq!(first.wait("agentAnswer"), json!({ "reply": { "allow": true } }));
+    let state = wait(&app, "the next question", |state| {
+        state.attention.first().is_some_and(|asked| asked.text == "rm b")
+    });
+
+    // An answer that comes late reaches nobody.
+    app.reply(session, 5.123, &Reply::Allow(true));
+    let refused = wait(&app, "the refusal", |state| state.message.is_some());
+    assert!(refused.message.unwrap().contains("does not wait"));
+    assert_eq!(refused.attention, state.attention);
+
+    // Another tool's end does not answer it, and its own does, as when the user answered there.
+    Hook::say(&test, session, json!({ "works": { "after": "rm a" } }));
+    assert_eq!(app.state().attention.len(), 1);
+    Hook::say(&test, session, json!({ "works": { "after": "rm b" } }));
+    assert_eq!(second.wait("agentAnswer"), json!({}));
+    wait(&app, "the work", |state| state.attention.is_empty());
+
+    // Typing in the session answers too.
+    let mut third = Hook::asks(&test, session, "rm c");
+    wait(&app, "the third question", |state| !state.attention.is_empty());
+    app.key(Key::Enter, Modifiers::default());
+    assert_eq!(third.wait("agentAnswer"), json!({}));
+    wait(&app, "the work", |state| state.attention.is_empty());
+}
+
+#[test]
+fn what_an_agent_said_last_is_news_until_it_is_seen() {
+    let test = Test::new();
+    let _host = test.host();
+    let app = test.app();
+    app.pair(&test.link());
+    wait(&app, "the connection", |state| state.status == Status::Connected);
+    app.create(None, None, None);
+    let session = wait(&app, "the session", |state| state.open.is_some())
+        .open
+        .unwrap();
+    let now = || {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        since.unwrap().as_secs_f64()
+    };
+    let done = |since: f64| json!({ "is": { "done": { "since": since, "said": "Done." } } });
+
+    Hook::say(&test, session, done(now()));
+    let state = wait(&app, "the end", |state| !state.attention.is_empty());
+    assert_eq!(state.attention[0].wants, Wants::Nothing);
+    app.set_in_front(true);
+    assert_eq!(app.state().attention, []);
+    app.set_in_front(false);
+    assert_eq!(app.state().attention, []);
+
+    // It is answered with a text, which is typed and sent.
+    Hook::say(&test, session, done(now()));
+    let since = wait(&app, "the next end", |state| !state.attention.is_empty()).attention[0].since;
+    app.reply(session, since, &Reply::Text("echo from^ afar".into()));
+    let mut screen = Screen::new().unwrap();
+    wait_shown(&app, &mut screen, "from afar");
+    wait(&app, "the work", |state| state.attention.is_empty());
+
+    Hook::say(&test, session, done(now() - 3600.0));
+    let is_told = |state: &State| {
+        let session = state.sessions.iter().find(|known| known.id == session);
+        session.is_some_and(|session| session.extra["agentState"]["done"].is_object())
+    };
+    assert_eq!(wait(&app, "the old end", is_told).attention, []);
+}
+
+/// Only the computer's own programs speak for its agents.
+#[test]
+fn a_paired_device_cannot_speak_for_an_agent() {
+    let test = Test::new();
+    let _host = test.host();
+    let link = PairingLink::parse(&test.link()).unwrap();
+    let identity = Identity {
+        name: "Phone".into(),
+        kind: DeviceKind::Android,
+        features: Features::new([TERMINAL]),
+    };
+    let app = test.app_here();
+    wait(&app, "the connection", |state| state.status == Status::Connected);
+    app.create(None, None, None);
+    let session = wait(&app, "the session", |state| state.open.is_some())
+        .open
+        .unwrap();
+    let (mut phone, events) = Connection::open(&link.url, Credential::Code(link.code), identity).unwrap();
+    let state = json!({ "waiting": { "since": 1.0, "for": "permission", "text": "x" } });
+    phone.send(&ClientMessage::Other {
+        name: "agentEvent".into(),
+        body: json!({ "session": session, "event": { "asks": { "state": state, "subject": "x" } } }),
+    });
+    // What it asks next is answered, so the first was taken by then.
+    phone.send(&ClientMessage::ListDirectory { path: None });
+    events.iter().find(|event| {
+        matches!(
+            event,
+            Event::Message(HostMessage::Core(ServerMessage::Directory { .. }))
+        )
+    });
+    // Of what was changed for all, the window hears before of what it asks for itself.
+    app.list_directory(None);
+    assert_eq!(
+        wait(&app, "the folder", |state| state.directory.is_some()).attention,
+        []
+    );
 }
 
 /// Stands between the app and the host, and can cut every connection.

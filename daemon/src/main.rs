@@ -1,5 +1,7 @@
 //! `agenttermd`: the AgentTerm host, and the few commands to look after it from a terminal.
 
+mod hook;
+
 use std::{
     env,
     io::{self, ErrorKind},
@@ -10,7 +12,7 @@ use std::{
 
 use agentterm_client::{Connection, Credential, Event, Identity, address_for_others, local};
 use agentterm_host::{Config, Host, Network, Plugin, Shell};
-use agentterm_plugin_agents::Agents;
+use agentterm_plugin_agents::{Agents, Hooks};
 use agentterm_protocol::{
     Channel, ClientMessage, DeviceInfo, DeviceKind, Features, HostMessage, PairingLink, ServerMessage,
     TERMINAL,
@@ -33,8 +35,19 @@ Usage: agenttermd [command]
   remove <id>    Remove a paired device";
 
 /// What this build is made of. Another agent, plugin or network is one more line.
-fn plugins() -> Vec<Box<dyn Plugin>> {
-    vec![Box::new(Agents::default())]
+fn plugins(config: &Config) -> Vec<Box<dyn Plugin>> {
+    let hooks = env::current_exe().map(|program| Hooks {
+        program,
+        port: config.port,
+        folder: config.folder.clone(),
+    });
+    let agents = hooks
+        .and_then(|hooks| Agents::default().with_hooks(&hooks))
+        .unwrap_or_else(|error| {
+            eprintln!("agenttermd: what agents are doing will not be known: {error}");
+            Agents::default()
+        });
+    vec![Box::new(agents)]
 }
 
 fn networks() -> Vec<Box<dyn Network>> {
@@ -48,6 +61,11 @@ fn main() -> ExitCode {
         ["pair"] => pair(),
         ["devices"] => devices(),
         ["remove", id] => remove(id),
+        // For the agents, which run it themselves. It must never stop one, whatever happens to it.
+        ["hook", agent, port, folder] => {
+            hook::run(agent, port, folder);
+            Ok(())
+        }
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -72,7 +90,8 @@ fn run() -> io::Result<()> {
         shell: Shell::of_the_user(),
     };
     let port = config.port;
-    let host = Host::start(config, plugins(), networks()).map_err(|error| match error.kind() {
+    let plugins = plugins(&config);
+    let host = Host::start(config, plugins, networks()).map_err(|error| match error.kind() {
         ErrorKind::AddrInUse => io::Error::new(
             error.kind(),
             format!("port {port} is taken: is it running already?"),

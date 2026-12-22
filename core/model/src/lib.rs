@@ -1,11 +1,13 @@
 //! What an AgentTerm window shows and does, without the window. Each platform's app draws
 //! [`State`] and [`Screen`] with its own controls, and tells this what the user did.
 
+mod attention;
 mod computers;
 mod link;
 mod session;
 
 use std::{
+    collections::HashMap,
     fmt,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
@@ -22,6 +24,7 @@ pub use agentterm_vt::{Action, Button, Cell, Cursor, Key, Modifiers, Place, Scre
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
 
+pub use attention::{Attention, Reply, Wants};
 use computers::Computers;
 pub use computers::{Computer, Here};
 use session::OpenSession;
@@ -89,6 +92,8 @@ pub struct State {
     /// Why it is not connected, or what the computer refused, in words.
     pub message: Option<String>,
     pub sessions: Vec<SessionInfo>,
+    /// Those of them an agent wants the user in.
+    pub attention: Vec<Attention>,
     pub folders: Vec<String>,
     pub agents: Vec<Agent>,
     /// The folder being looked at, when one is being chosen.
@@ -138,6 +143,9 @@ struct Inner {
     held: Option<Held>,
     /// The cell a program was last told the mouse is in.
     pointed: Option<(i64, i64)>,
+    is_in_front: bool,
+    /// When the turns ended whose end was seen.
+    seen: HashMap<SessionId, f64>,
 }
 
 struct Shared {
@@ -200,6 +208,8 @@ impl App {
             address: None,
             held: None,
             pointed: None,
+            is_in_front: false,
+            seen: HashMap::new(),
         };
         Self(Arc::new(Shared {
             inner: Mutex::new(inner),
@@ -561,7 +571,7 @@ impl App {
 
     fn identity(&self) -> Identity {
         // What this app has a use for. A computer sends nothing of a feature that is not here.
-        let features = Features::new([TERMINAL, "agents"]);
+        let features = Features::new([TERMINAL, "agents", "agentState"]);
         Identity {
             name: self.0.device.clone(),
             kind: self.0.kind,
@@ -603,6 +613,7 @@ impl Inner {
         self.attempt += 1;
         self.close();
         self.connection = None;
+        self.seen.clear();
         let computers = std::mem::take(&mut self.state.computers);
         self.state = State {
             computers,
@@ -644,6 +655,7 @@ impl Inner {
                 self.state.sessions = sessions;
                 // They follow the welcome: whoever sees a connection sees what runs there too.
                 self.state.status = Status::Connected;
+                self.pay_attention();
             }
             ServerMessage::Folders { folders } => self.state.folders = folders,
             ServerMessage::Devices { devices } => {
@@ -676,6 +688,7 @@ impl Inner {
                         self.close();
                         self.state.open = Some(session.id);
                         self.session = Some(open);
+                        self.pay_attention();
                     }
                     Err(error) => self.state.message = Some(error.to_string()),
                 },

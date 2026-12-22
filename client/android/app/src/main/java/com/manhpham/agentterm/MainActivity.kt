@@ -1,9 +1,7 @@
 package com.manhpham.agentterm
 
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -24,25 +22,44 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val dark = SystemBarStyle.dark(TerminalView.BACKGROUND)
         enableEdgeToEdge(dark, dark)
-        val name = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
-        Core.start(filesDir.path, name)
-        Core.refresh()
-        if (savedInstanceState == null && !pairFrom(intent) && Core.current.status == "idle") {
-            // The one used last is what the app is opened for.
-            Core.current.computers.lastOrNull()?.let { Core.act("connect", it.id) }
-        }
+        if (savedInstanceState == null && !pairFrom(intent)) connectToTheLast()
+        if (savedInstanceState == null) openFrom(intent)
         setContent { AgentTermTheme { Root() } }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         pairFrom(intent)
+        openFrom(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Core.act("inFront", "true")
+        // The user may have been in the system's settings.
+        Notices.checkAllowed()
+        Notices.follow(Core.current)
+    }
+
+    override fun onStop() {
+        Core.act("inFront", "false")
+        super.onStop()
+    }
+
+    /** What a notification was about. */
+    private fun openFrom(intent: Intent) {
+        val session = intent.getIntExtra(SESSION, -1)
+        if (session >= 0 && Core.current.open != session) Core.open(session)
     }
 
     private fun pairFrom(intent: Intent): Boolean {
         val link = intent.takeIf { it.action == Intent.ACTION_VIEW }?.dataString ?: return false
         Core.act("pair", link)
         return true
+    }
+
+    companion object {
+        const val SESSION = "session"
     }
 }
 

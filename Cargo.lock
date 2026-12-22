@@ -9,6 +9,7 @@ dependencies = [
  "agentterm-model",
  "agentterm-protocol",
  "jni",
+ "serde",
  "serde_json",
 ]
 

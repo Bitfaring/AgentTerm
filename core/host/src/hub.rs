@@ -164,7 +164,12 @@ impl Hub {
                     session,
                     payload,
                 }) => {
-                    return self.core.input(id, session, payload);
+                    if self.core.input(id, session, payload) {
+                        for plugin in &mut self.plugins {
+                            plugin.on_input(&mut self.core, session, payload);
+                        }
+                    }
+                    return;
                 }
                 Some(piece) => match client.joiner.add(&piece) {
                     Some(Ok(json)) => json,
@@ -236,7 +241,7 @@ impl Hub {
         let mut launch = Launch {
             program: core.config.shell.program.clone(),
             args: core.config.shell.arguments(command),
-            env: core.environment(),
+            env: core.environment(core.next_session),
             cwd: cwd.unwrap_or_else(|| core.config.home.clone()),
             cols,
             rows,
@@ -337,6 +342,20 @@ impl Core {
     /// Sends a plugin's message.
     pub fn send_named(&mut self, client: ClientId, name: &str, body: Value) {
         self.send_json(client, encode_named(name, body));
+    }
+
+    /// Whether the client is a program of this computer's own user, not a paired device.
+    pub fn is_owner(&self, client: ClientId) -> bool {
+        self.clients
+            .get(&client)
+            .is_some_and(|client| client.identity == Some(Identity::Local))
+    }
+
+    /// Puts a text into a session as pasting does, so that no line of it runs by itself.
+    pub fn paste(&self, session: SessionId, text: &str) {
+        if let Some(session) = self.sessions.get(&session) {
+            session.paste(text);
+        }
     }
 
     /// Types into a session, as a person does.
@@ -521,12 +540,6 @@ impl Core {
         }
     }
 
-    fn is_owner(&self, id: ClientId) -> bool {
-        self.clients
-            .get(&id)
-            .is_some_and(|client| client.identity == Some(Identity::Local))
-    }
-
     fn handle(&mut self, id: ClientId, message: ClientMessage) {
         use ClientMessage as Say;
         match message {
@@ -642,12 +655,14 @@ impl Core {
 
     // Sessions
 
-    fn environment(&self) -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
+    fn environment(&self, session: SessionId) -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
         let set = |name: &str, value: &str| (name.into(), Some(value.into()));
         vec![
             set("TERM", "xterm-256color"),
             set("COLORTERM", "truecolor"),
             set("TERM_PROGRAM", "AgentTerm"),
+            // By which a program in the session can say whose it is.
+            set("AGENTTERM_SESSION", &session.to_string()),
             set("TERM_PROGRAM_VERSION", &self.config.release),
             // Another terminal's, when the host was started from it.
             ("WT_SESSION".into(), None),
@@ -780,7 +795,8 @@ impl Core {
         }
     }
 
-    fn input(&mut self, id: ClientId, session: SessionId, bytes: &[u8]) {
+    /// Whether it was typed, by someone who may.
+    fn input(&mut self, id: ClientId, session: SessionId, bytes: &[u8]) -> bool {
         if crate::reply::is_reply(bytes) {
             // The client in use answers for all, and answering is not using.
             if let Some(found) = self.sessions.get(&session)
@@ -788,13 +804,15 @@ impl Core {
             {
                 found.write(bytes);
             }
-            return;
+            return false;
         }
         if self.with_attached(id, session, |session| session.arbiter.activity(id))
             && let Some(session) = self.sessions.get(&session)
         {
             session.write(bytes);
+            return true;
         }
+        false
     }
 
     /// Lets the client change who uses the session, and applies what comes of it. False when the

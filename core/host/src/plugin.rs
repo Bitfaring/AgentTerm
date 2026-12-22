@@ -57,5 +57,8 @@ pub trait Plugin: Send {
 
     fn on_session_start(&mut self, _core: &mut Core, _session: SessionId) {}
 
+    /// Someone typed this in a session. Called for every key, so it has to be quick.
+    fn on_input(&mut self, _core: &mut Core, _session: SessionId, _bytes: &[u8]) {}
+
     fn on_session_end(&mut self, _core: &mut Core, _session: SessionId, _status: i32) {}
 }

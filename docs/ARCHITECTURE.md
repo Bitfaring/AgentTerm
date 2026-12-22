@@ -75,6 +75,22 @@ its own without being rewritten.
 place for them, and they must never hold up what is typed. The core will give plugins channels: a new kind of binary frame,
 each channel with a limit on what is under way, sent after terminal output. A release that does not know the kind ignores it.
 
+## Agents
+
+`plugins/agents` says which agents are installed, which one a session runs, and what it is doing. That is never guessed from the
+screen: an agent says it itself, through its hooks.
+
+- Claude Code is started with `--settings` and a file of the host's own, on top of the user's settings, which are not touched. A
+  session whose command has `--settings` already, or in which the user types `claude`, says nothing.
+- A hook is `agenttermd hook`. It tells the host over the loopback port with the owner's token, and a paired device cannot
+  speak for an agent. Whatever goes wrong in it, the agent goes on.
+- When the agent asks something, its hook waits, and brings back the answer that any device gives (`agentReply`). The question
+  is on the terminal's screen meanwhile: whoever answers first is heard. An answer names its question by its time, so a late
+  one reaches nobody. Nothing is typed blindly.
+- A device shows `agentState` as it likes. The phone gives leave from a notification only for what it shows whole.
+
+Tried with Claude Code 2.1.355. Codex, Antigravity and Copilot CLI start, but do not say yet what they do.
+
 ## Networks
 
 The host does not know how a device reaches it. A network is a crate that implements `Network`: it hands the host connections,

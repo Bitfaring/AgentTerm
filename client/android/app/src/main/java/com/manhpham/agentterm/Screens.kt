@@ -1,5 +1,11 @@
 package com.manhpham.agentterm
 
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +40,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -76,7 +83,7 @@ private fun SectionTitle(text: String) = Text(
 )
 
 @Composable
-private fun Item(title: String, detail: String?, onClick: () -> Unit, end: @Composable () -> Unit = {}) {
+private fun Item(title: String, detail: String?, onClick: () -> Unit, mark: Pair<String, Color>? = null, end: @Composable () -> Unit = {}) {
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -86,6 +93,7 @@ private fun Item(title: String, detail: String?, onClick: () -> Unit, end: @Comp
         Row(Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                mark?.let { (text, color) -> Text(text, style = MaterialTheme.typography.bodyMedium, color = color) }
                 detail?.let {
                     Text(
                         it,
@@ -142,6 +150,7 @@ fun ComputersScreen(state: State) {
         }
         SectionTitle(stringResource(R.string.pair_title))
         PairCard(isPairing = state.status == "connecting")
+        if (state.computers.isNotEmpty()) NoticesSwitch()
     }
 }
 
@@ -187,17 +196,73 @@ fun ComputerScreen(state: State) {
             TextButton({ Core.act("disconnect", null) }) { Text(stringResource(R.string.computers)) }
         }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 20.dp)) {
+            if (state.isConnected && Notices.isWanted && !Notices.isAllowed) item { NoticesCard() }
             item { SectionTitle(stringResource(R.string.sessions)) }
             if (state.sessions.isEmpty()) {
                 item { Text(stringResource(R.string.no_sessions), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             items(state.sessions, key = { it.id }) { session ->
-                Item(session.title, session.cwd, { Core.open(session.id) }) {
+                val attention = state.attention.firstOrNull { it.session == session.id }
+                val mark = when {
+                    attention?.wants == "nothing" -> stringResource(attention.label) to MaterialTheme.colorScheme.primary
+                    attention != null -> stringResource(attention.label) to Waiting
+                    session.isWorking -> stringResource(R.string.is_working) to MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> null
+                }
+                Item(session.title, session.cwd, { Core.open(session.id) }, mark) {
                     CarefulMenu(stringResource(R.string.end_session), stringResource(R.string.end_question, session.title)) { Core.end(session.id) }
                 }
             }
         }
         if (state.isConnected) StartPanel(state, folder) { folder = it }
+    }
+}
+
+/** Asked in our words first: the system asks once, and hardly ever again. */
+@Composable
+private fun NoticesCard() {
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { isAllowed ->
+        Notices.checkAllowed()
+        Notices.want(isAllowed)
+    }
+    Surface(Modifier.padding(top = 16.dp), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, top = 16.dp, end = 12.dp, bottom = 8.dp)) {
+            Text(stringResource(R.string.notices_title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.notices_reason), Modifier.padding(top = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton({ Notices.want(false) }) { Text(stringResource(R.string.not_now)) }
+                TextButton({ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) ask.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
+                    Text(stringResource(R.string.turn_on))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoticesSwitch() {
+    val context = LocalContext.current
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { isAllowed ->
+        Notices.checkAllowed()
+        Notices.want(isAllowed)
+        // Refused before: only the system's settings help now.
+        if (!isAllowed) {
+            val settings = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            context.startActivity(settings)
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
+            Text(stringResource(R.string.notices), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.notices_reason), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(Notices.isOn, { wanted ->
+            if (wanted && !Notices.isAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                Notices.want(wanted)
+            }
+        })
     }
 }
 

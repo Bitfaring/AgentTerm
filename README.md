@@ -107,8 +107,8 @@ released app's.
 
 | | State |
 |---|---|
-| Windows | The window, the terminal, tabs, pairing |
-| Android | The remote: pairing, sessions, the terminal |
+| Windows | The window, the terminal, tabs, pairing, a mark on the tab of an agent that waits |
+| Android | The remote: pairing, sessions, the terminal, notifications that can be answered |
 | macOS, iOS | The released Swift app; it moves onto the core later |
 | Linux | Planned |
 

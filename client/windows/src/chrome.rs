@@ -3,7 +3,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agentterm_model::{App, State, Status};
+use agentterm_model::{App, Attention, State, Status, Wants};
 use agentterm_protocol::{SessionId, SessionInfo};
 use qrcodegen::{QrCode, QrCodeEcc};
 
@@ -484,7 +484,8 @@ pub fn title_bar(p: &mut Painter, state: &State, area: Rect, has_sidebar: bool, 
             break;
         }
         let rect = Rect::new(x, p.px(6.0), width, area.h - p.px(6.0));
-        tab(p, session, rect, shown == Some(session.id));
+        let attention = state.attention.iter().find(|asks| asks.session == session.id);
+        tab(p, session, rect, shown == Some(session.id), attention);
         x += width;
     }
     let y = (area.h - small) / 2.0 + p.px(2.0);
@@ -498,7 +499,7 @@ pub fn title_bar(p: &mut Painter, state: &State, area: Rect, has_sidebar: bool, 
     p.icon_button(icons::DOWN, more, 9.0, Action::ShowStartMenu);
 }
 
-fn tab(p: &mut Painter, session: &SessionInfo, rect: Rect, is_open: bool) {
+fn tab(p: &mut Painter, session: &SessionInfo, rect: Rect, is_open: bool, attention: Option<&Attention>) {
     let is_under = p.is_under(rect);
     if is_open {
         // Round above only: it goes over into the terminal.
@@ -514,6 +515,16 @@ fn tab(p: &mut Painter, session: &SessionInfo, rect: Rect, is_open: bool) {
     let (icon, color) = look_of(session);
     let mark = Rect::new(rect.x + p.px(8.0), rect.y, p.px(20.0), rect.h);
     p.icon(icon, mark, 13.0, color);
+    if let Some(attention) = attention {
+        let color = match attention.wants {
+            Wants::Nothing => theme::GREEN,
+            Wants::Permission | Wants::Answer => theme::YELLOW,
+        };
+        let size = p.px(7.0);
+        let middle = rect.y + rect.h / 2.0;
+        let dot = Rect::new(mark.right() - size, middle - p.px(10.0), size, size);
+        p.to.round(dot, size / 2.0, color);
+    }
     let mut end = rect.right() - p.px(10.0);
     let is_wide = rect.w > p.px(90.0);
     if (is_open || is_under) && is_wide {

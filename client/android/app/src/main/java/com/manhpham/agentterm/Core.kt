@@ -25,6 +25,7 @@ object Core {
     var current by mutableStateOf(State())
         private set
     var onScreen: (() -> Unit)? = null
+    var onState: ((State) -> Unit)? = null
 
     private val main = Handler(Looper.getMainLooper())
     private val isStateDue = AtomicBoolean()
@@ -47,6 +48,7 @@ object Core {
 
     fun refresh() {
         current = State.read(JSONObject(state()))
+        onState?.invoke(current)
     }
 
     /** Called by the core, on any thread. Many changes at once are drawn once. */
@@ -61,7 +63,25 @@ object Core {
 }
 
 data class Computer(val id: String, val name: String)
-data class Session(val id: Int, val title: String, val cwd: String, val agent: String?)
+data class Session(val id: Int, val title: String, val cwd: String, val agent: String?, val isWorking: Boolean)
+
+/** A session an agent wants the user in: for a "permission", an "answer", or "nothing" when it is done. */
+data class Attention(
+    val session: Int,
+    val title: String,
+    val wants: String,
+    val text: String,
+    val choices: List<String>,
+    val canAllow: Boolean,
+    val since: Double,
+) {
+    val label
+        get() = when (wants) {
+            "permission" -> R.string.wants_permission
+            "answer" -> R.string.wants_answer
+            else -> R.string.is_done
+        }
+}
 data class Agent(val id: String, val name: String, val isInstalled: Boolean)
 data class Directory(val path: String, val parent: String?, val folders: List<String>) {
     fun child(name: String) = if (path.endsWith("/")) path + name else "$path/$name"
@@ -73,6 +93,7 @@ data class State(
     val status: String = "idle",
     val message: String? = null,
     val sessions: List<Session> = emptyList(),
+    val attention: List<Attention> = emptyList(),
     val folders: List<String> = emptyList(),
     val agents: List<Agent> = emptyList(),
     val directory: Directory? = null,
@@ -90,7 +111,18 @@ data class State(
             status = json.getString("status"),
             message = json.text("message"),
             sessions = json.list("sessions") {
-                Session(it.getInt("id"), it.getString("title"), it.getString("cwd"), it.text("agent"))
+                Session(it.getInt("id"), it.getString("title"), it.getString("cwd"), it.text("agent"), it.optJSONObject("agentState")?.has("working") == true)
+            },
+            attention = json.list("attention") {
+                Attention(
+                    session = it.getInt("session"),
+                    title = it.getString("title"),
+                    wants = it.getString("wants"),
+                    text = it.getString("text"),
+                    choices = it.getJSONArray("choices").let { all -> List(all.length()) { n -> all.getString(n) } },
+                    canAllow = it.getBoolean("canAllow"),
+                    since = it.getDouble("since"),
+                )
             },
             folders = json.getJSONArray("folders").let { all -> List(all.length()) { all.getString(it) } },
             agents = json.list("agents") { Agent(it.getString("id"), it.getString("name"), it.text("path") != null) },

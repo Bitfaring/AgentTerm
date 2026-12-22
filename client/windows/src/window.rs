@@ -12,7 +12,9 @@ use std::{
 };
 
 use agentterm_client::local;
-use agentterm_model::{Action as Press, App, Button, Change, Modifiers, Place, Screen, State, Status};
+use agentterm_model::{
+    Action as Press, App, Attention, Button, Change, Modifiers, Place, Screen, State, Status,
+};
 use agentterm_protocol::{DeviceKind, PairingLink, SessionId};
 use windows::{
     Win32::{
@@ -492,6 +494,7 @@ impl Window {
             }
             WM_SETFOCUS | WM_KILLFOCUS => {
                 self.has_focus = message == WM_SETFOCUS;
+                self.app.set_in_front(self.has_focus);
                 self.composing.clear();
                 self.touch();
             }
@@ -574,10 +577,27 @@ impl Window {
         // Before reading: what changes from here on is said anew.
         self.signal.is_posted.store(false, Ordering::Release);
         if self.signal.has_state.swap(false, Ordering::AcqRel) {
-            self.state = Rc::new(self.app.state());
+            let before = std::mem::replace(&mut self.state, Rc::new(self.app.state()));
             self.follow();
+            let is_news = |asks: &Attention| !before.attention.contains(asks);
+            if !self.has_focus && self.state.attention.iter().any(is_news) {
+                self.call_the_user();
+            }
         }
         self.redraw();
+    }
+
+    /// Lights up the window's button in the task bar until the user comes to the window.
+    fn call_the_user(&self) {
+        let flash = FLASHWINFO {
+            cbSize: size_of::<FLASHWINFO>() as u32,
+            hwnd: self.handle,
+            dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
+            uCount: 3,
+            dwTimeout: 0,
+        };
+        // SAFETY: the structure is whole, and the window is this one.
+        _ = unsafe { FlashWindowEx(&flash) };
     }
 
     /// Opens what should be on screen after a change.

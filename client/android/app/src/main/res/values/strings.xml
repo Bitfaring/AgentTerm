@@ -28,6 +28,26 @@
     <string name="use_here">Use here</string>
     <string name="used_by">In use on %1$s</string>
     <string name="another_device">another device</string>
+    <string name="notices">Notifications</string>
+    <string name="notices_title">Be told when an agent needs you</string>
+    <string name="notices_reason">When it asks something or is done, also while this app is closed. You can answer from the notification.</string>
+    <string name="turn_on">Turn on</string>
+    <string name="turn_off">Turn off</string>
+    <string name="not_now">Not now</string>
+    <string name="connection">Connection</string>
+    <string name="connected_to">Connected to %1$s</string>
+    <string name="connection_reason">So that you are told when an agent needs you.</string>
+    <string name="wants_permission">Asks for permission</string>
+    <string name="wants_answer">Asks you something</string>
+    <string name="is_done">Done</string>
+    <string name="is_working">Working</string>
+    <string name="allow">Allow</string>
+    <string name="deny">Deny</string>
+    <string name="say_instead">Say something else</string>
+    <string name="answer">Answer</string>
+    <string name="reply">Reply</string>
+    <string name="not_sent">Your answer was not sent</string>
+    <string name="not_sent_reason">The computer is not connected. Open the app to try again.</string>
     <string name="ok">OK</string>
     <string name="more">More</string>
 </resources>
