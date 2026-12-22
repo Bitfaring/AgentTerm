@@ -1,0 +1,22 @@
+[package]
+name = "agentterm-model"
+description = "What an AgentTerm window shows and does, without the window: one for every platform"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+agentterm-client.workspace = true
+agentterm-protocol.workspace = true
+agentterm-vt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+agentterm-host.workspace = true
+agentterm-plugin-agents.workspace = true
+
+[lints]
+workspace = true

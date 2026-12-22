@@ -1,12 +1,17 @@
 //! A terminal emulator without a window. It is fed what a program writes, and can write its screen
 //! out again for another terminal to show.
 
+mod input;
+mod screen;
 mod sys;
 
 use std::{
     ffi::{c_int, c_void},
     fmt, ptr,
 };
+
+pub use input::{Key, Modifiers};
+pub use screen::{Cell, Cursor, Screen, flags};
 
 /// What the emulator could not do; the number is libghostty-vt's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +110,26 @@ impl Terminal {
     /// How many lines are kept above the screen.
     pub fn lines_above(&self) -> usize {
         self.get(sys::DATA_SCROLLBACK_ROWS, 0usize)
+    }
+
+    /// Moves what is in view: up into the lines above for a negative number.
+    pub fn scroll(&mut self, lines: isize) {
+        self.scroll_view(sys::Scroll {
+            tag: sys::SCROLL_DELTA,
+            value: sys::ScrollValue { delta: lines },
+        });
+    }
+
+    pub fn scroll_to_bottom(&mut self) {
+        self.scroll_view(sys::Scroll {
+            tag: sys::SCROLL_BOTTOM,
+            value: sys::ScrollValue { _padding: [0; 2] },
+        });
+    }
+
+    fn scroll_view(&mut self, to: sys::Scroll) {
+        // SAFETY: a valid handle. It fails for no place there is.
+        unsafe { sys::ghostty_terminal_scroll_viewport(self.handle, to) };
     }
 
     pub fn is_alternate_screen(&self) -> bool {
@@ -357,6 +382,113 @@ mod tests {
     fn the_title_is_the_programs() {
         assert_eq!(shown(b"").title(), "");
         assert_eq!(shown("\x1b]0;Mã nguồn\x07".as_bytes()).title(), "Mã nguồn");
+    }
+
+    fn first_cells(terminal: &mut Terminal, count: usize) -> Vec<Cell> {
+        let mut screen = Screen::new().unwrap();
+        assert!(screen.update(terminal).unwrap());
+        assert_eq!((screen.cols, screen.cells.len()), (20, 100));
+        screen.cells[..count].to_vec()
+    }
+
+    #[test]
+    fn a_screen_is_read_with_its_colors_and_wide_characters() {
+        let mut terminal = shown("\x1b[1;4;38;2;1;2;3;48;2;4;5;6mệ\x1b[0m字x".as_bytes());
+        let cells = first_cells(&mut terminal, 5);
+        assert_eq!(
+            (cells[0].foreground, cells[0].background),
+            (0xFF01_0203, 0xFF04_0506)
+        );
+        assert_eq!(cells[0].flags & (flags::BOLD | flags::ITALIC), flags::BOLD);
+        assert_ne!(cells[0].flags & flags::UNDERLINE, 0);
+        assert_eq!(
+            cells[1],
+            Cell {
+                codepoint: '字' as u32,
+                flags: flags::WIDE,
+                ..Cell::default()
+            }
+        );
+        assert_eq!(cells[2].codepoint, 0);
+        assert_eq!(
+            cells[3],
+            Cell {
+                codepoint: 'x' as u32,
+                ..Cell::default()
+            }
+        );
+        assert_eq!(cells[4], Cell::default());
+    }
+
+    #[test]
+    fn only_a_change_is_drawn_again() {
+        let mut terminal = shown("e\u{301}\u{323}".as_bytes());
+        let mut screen = Screen::new().unwrap();
+        assert!(screen.update(&mut terminal).unwrap());
+        assert_eq!(screen.clusters, [(0, "e\u{301}\u{323}".to_owned())]);
+        assert_eq!(screen.cursor.map(|c| (c.x, c.y)), Some((1, 0)));
+        assert!(!screen.update(&mut terminal).unwrap());
+        terminal.feed(b"\x1b[?25l");
+        assert!(screen.update(&mut terminal).unwrap());
+        assert_eq!(screen.cursor, None);
+    }
+
+    #[test]
+    fn the_lines_above_can_be_looked_at() {
+        let lines: String = (0..50).map(|n| format!("{n}\r\n")).collect();
+        let mut terminal = shown(lines.as_bytes());
+        let first = |terminal: &mut Terminal| {
+            let cells = first_cells(terminal, 2);
+            cells
+                .iter()
+                .filter_map(|cell| char::from_u32(cell.codepoint))
+                .collect::<String>()
+        };
+        assert_eq!(first(&mut terminal), "46");
+        terminal.scroll(-10);
+        assert_eq!(first(&mut terminal), "36");
+        terminal.scroll_to_bottom();
+        assert_eq!(first(&mut terminal), "46");
+    }
+
+    #[test]
+    fn keys_are_what_the_program_asked_for() {
+        let mut terminal = shown(b"");
+        let none = Modifiers::default();
+        let control = Modifiers {
+            control: true,
+            ..none
+        };
+        assert_eq!(terminal.encode_key(Key::Up, none).unwrap(), b"\x1b[A");
+        assert_eq!(terminal.encode_key(Key::Enter, none).unwrap(), b"\r");
+        assert_eq!(terminal.encode_key(Key::Escape, none).unwrap(), b"\x1b");
+        assert_eq!(terminal.encode_key(Key::Backspace, none).unwrap(), b"\x7f");
+        assert_eq!(
+            terminal
+                .encode_key(Key::Tab, Modifiers { shift: true, ..none })
+                .unwrap(),
+            b"\x1b[Z"
+        );
+        assert_eq!(terminal.encode_character('c', control).unwrap(), b"\x03");
+        assert_eq!(terminal.encode_character('ệ', none).unwrap(), "ệ".as_bytes());
+        assert_eq!(
+            terminal
+                .encode_character('b', Modifiers { alt: true, ..none })
+                .unwrap(),
+            b"\x1bb"
+        );
+        terminal.feed(b"\x1b[?1h");
+        assert_eq!(terminal.encode_key(Key::Up, none).unwrap(), b"\x1bOA");
+    }
+
+    #[test]
+    fn pasted_text_is_marked_only_when_asked() {
+        let mut terminal = shown(b"");
+        assert_eq!(terminal.encode_paste("a\nb").unwrap(), b"a\rb");
+        terminal.feed(b"\x1b[?2004h");
+        assert_eq!(terminal.encode_paste("a\nb").unwrap(), b"\x1b[200~a\nb\x1b[201~");
+        let escape = terminal.encode_paste("a\x1b[201~rm").unwrap();
+        assert_eq!(escape.windows(6).filter(|w| w == b"\x1b[201~").count(), 1);
     }
 
     #[test]

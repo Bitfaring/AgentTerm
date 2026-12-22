@@ -23,8 +23,10 @@ A light, fast terminal on every platform, whose sessions can be used from any ot
 | `core/pty` | Starting a program on a pseudo terminal: ConPTY on Windows |
 | `core/host` | Sessions, clients, pairing, sizes, and the interfaces plugins and networks are written to |
 | `core/client` | A connection to a host, on this computer or another |
+| `core/model` | What a window shows and does, without the window: paired computers, the connection, the session on screen |
 | `networks/*` | One crate for each way devices reach a computer: Tailscale for now |
 | `plugins/*` | One crate each. They depend on `core/host`; nothing in `core` depends on them or on a network |
+| `android` | The Android app: Kotlin over `android/bridge`, which gives it the model |
 | `daemon` | `agenttermd`: the host with the plugins it is built with |
 
 All of it is Rust. The Swift app beside it is AgentTerm for macOS and iOS as released; it moves onto this core later.
@@ -99,4 +101,17 @@ session, native apps on each platform, and plugins that show agents and their wo
 ## Native libraries
 
 `scripts/fetch-native.ps1` downloads libghostty-vt and ConPTY for Windows, each pinned by version and SHA-256, into
-`.native/`. macOS, Linux and Android need libghostty-vt built from source with Zig, which is not set up yet.
+`.native/`. For Android there is no official build: `scripts/build-android-native.ps1` makes one from the official source, with
+a pinned Zig and the Android NDK. macOS and Linux are not set up yet.
+
+## The Android app
+
+Needs JDK 21, the Android SDK with NDK 30, and Rust's `aarch64-linux-android` target.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-android-native.ps1   # once
+cd android
+.\gradlew.bat installDebug
+```
+
+A debug build is "AgentTerm Dev" and pairs with a development host.

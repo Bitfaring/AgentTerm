@@ -2,7 +2,7 @@
 # macOS and iOS, which moves onto this core later: see docs/CORE.md.
 [workspace]
 resolver = "3"
-members = ["core/*", "networks/*", "plugins/*", "daemon"]
+members = ["core/*", "networks/*", "plugins/*", "daemon", "android/bridge"]
 
 [workspace.package]
 edition = "2024"
@@ -16,6 +16,7 @@ agentterm-websocket = { path = "core/websocket" }
 agentterm-vt = { path = "core/vt" }
 agentterm-pty = { path = "core/pty" }
 agentterm-host = { path = "core/host" }
+agentterm-model = { path = "core/model" }
 agentterm-client = { path = "core/client" }
 agentterm-tailscale = { path = "networks/tailscale" }
 agentterm-plugin-agents = { path = "plugins/agents" }

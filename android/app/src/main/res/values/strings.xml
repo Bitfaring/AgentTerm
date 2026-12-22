@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tagline">Your computer\'s terminal, wherever you are.</string>
+    <string name="pair_title">Pair a computer</string>
+    <string name="pair_steps">Run “agenttermd pair” on the computer. Both devices need the same Tailscale network.</string>
+    <string name="scan">Scan the code</string>
+    <string name="paste_link">Or paste the link</string>
+    <string name="pair">Pair</string>
+    <string name="computers">Computers</string>
+    <string name="connecting">Connecting…</string>
+    <string name="connected">Connected</string>
+    <string name="sessions">Sessions</string>
+    <string name="no_sessions">Nothing is running. Start a terminal or an agent below.</string>
+    <string name="start">Start</string>
+    <string name="terminal">Terminal</string>
+    <string name="folder">Folder</string>
+    <string name="home_folder">Home</string>
+    <string name="other_folder">Another folder…</string>
+    <string name="use_folder">Use this folder</string>
+    <string name="cancel">Cancel</string>
+    <string name="back">Back</string>
+    <string name="end_session">End session</string>
+    <string name="end_question">End “%1$s”? The program in it stops.</string>
+    <string name="forget">Forget computer</string>
+    <string name="forget_question">Forget “%1$s”? It has to be paired again to be used.</string>
+    <string name="switch_computer">Switch computer</string>
+    <string name="paste">Paste</string>
+    <string name="use_here">Use here</string>
+    <string name="used_by">In use on %1$s</string>
+    <string name="another_device">another device</string>
+    <string name="ok">OK</string>
+    <string name="more">More</string>
+</resources>

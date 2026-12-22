@@ -14,7 +14,7 @@ mod shell;
 
 use std::{
     io,
-    net::{Ipv4Addr, TcpListener},
+    net::{Ipv4Addr, TcpListener, TcpStream},
     path::PathBuf,
     sync::mpsc,
     thread::{self, JoinHandle},
@@ -48,6 +48,7 @@ pub struct Host {
     port: u16,
     events: mpsc::Sender<Event>,
     thread: Option<JoinHandle<()>>,
+    listener: Option<JoinHandle<()>>,
 }
 
 impl Host {
@@ -65,7 +66,7 @@ impl Host {
         let thread = thread::Builder::new()
             .name("host".into())
             .spawn(move || hub.run(received))?;
-        network::listen(listener, true, events.clone())?;
+        let listener = Some(network::listen(listener, true, events.clone())?);
         for network in networks {
             let door = Door {
                 name: network.name().to_owned(),
@@ -80,6 +81,7 @@ impl Host {
             port,
             events,
             thread: Some(thread),
+            listener,
         })
     }
 
@@ -100,6 +102,13 @@ impl Drop for Host {
         if let Some(thread) = self.thread.take() {
             _ = self.events.send(Event::Stop);
             _ = thread.join();
+            // It waits for a connection, and sees at the next one that nobody takes any. The port is
+            // free for another host after that.
+            if TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).is_ok()
+                && let Some(listener) = self.listener.take()
+            {
+                _ = listener.join();
+            }
         }
     }
 }
