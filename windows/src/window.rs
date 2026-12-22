@@ -1,0 +1,1495 @@
+//! The window: what Windows tells it, turned into what the model is asked to do.
+
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicIsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use agentterm_client::local;
+use agentterm_model::{Action as Press, App, Button, Change, Modifiers, Place, Screen, State, Status};
+use agentterm_protocol::{DeviceKind, PairingLink, SessionId};
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Graphics::{Dwm::*, Gdi::*},
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            Controls::WM_MOUSELEAVE,
+            HiDpi::*,
+            Input::{Ime::*, KeyboardAndMouse::*},
+            Shell::*,
+            WindowsAndMessaging::*,
+        },
+    },
+    core::{HSTRING, PCWSTR, Result, w},
+};
+
+use crate::{
+    chrome::{self, Action, Hit, Item, Layout, Painter, Pointer, Popup, icons},
+    clipboard,
+    draw::{Rect, Renderer},
+    grid::{Grid, Over},
+    host::{self, CHANNEL},
+    keys::{self, Shortcut},
+    settings::{FONT_SIZE, Settings},
+    theme, words,
+};
+
+/// The model has changed, on whatever thread it did.
+const CHANGED: u32 = WM_APP + 1;
+/// The icon in the program's resources.
+const ICON: usize = 1;
+
+const BLINK: usize = 1;
+const COUNTDOWN: usize = 2;
+const SCROLL: usize = 3;
+/// A cursor nobody types at stops blinking, and the window then does nothing at all.
+const BLINKS_FOR: Duration = Duration::from_secs(10);
+const SCROLL_EVERY: u32 = 40;
+
+const EDGE: f32 = 6.0;
+const PADDING: f32 = 10.0;
+/// Between the terminal and the right edge, where the scroll bar is.
+const GUTTER: f32 = 14.0;
+const SMALLEST: (f32, f32) = (480.0, 320.0);
+const USUAL: (f32, f32) = (1180.0, 760.0);
+const WHEEL_STEP: f32 = 120.0;
+
+thread_local! {
+    static WINDOW: RefCell<Option<Window>> = const { RefCell::new(None) };
+}
+
+/// What has to wait until the window is not borrowed: Windows answers these by calling it again.
+enum After {
+    Show(SHOW_WINDOW_CMD),
+    Close,
+    Place(RECT),
+    Title(String),
+    FullScreen(bool),
+}
+
+/// What the held left button does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Drag {
+    Terminal,
+    /// Where on the thumb it is held.
+    Scrollbar(f32),
+    Sidebar,
+}
+
+/// Said by the model's threads, read by the window's.
+#[derive(Default)]
+struct Signal {
+    window: AtomicIsize,
+    has_state: AtomicBool,
+    has_screen: AtomicBool,
+    is_posted: AtomicBool,
+}
+
+impl Signal {
+    fn say(&self, change: Change) {
+        match change {
+            Change::State => self.has_state.store(true, Ordering::Release),
+            Change::Screen => self.has_screen.store(true, Ordering::Release),
+        }
+        // One message waits however much comes in: a flood of output is drawn at the screen's pace.
+        if !self.is_posted.swap(true, Ordering::AcqRel) {
+            let window = HWND(self.window.load(Ordering::Acquire) as *mut _);
+            // SAFETY: a plain call; it fails when the window is gone, and then nothing is drawn.
+            _ = unsafe { PostMessageW(Some(window), CHANGED, WPARAM(0), LPARAM(0)) };
+        }
+    }
+}
+
+struct Window {
+    handle: HWND,
+    app: App,
+    signal: Arc<Signal>,
+    state: Rc<State>,
+    renderer: Option<Renderer>,
+    grid: Option<Grid>,
+    screen: Screen,
+    /// The session `screen` was read from.
+    screen_of: Option<SessionId>,
+    settings: Settings,
+    layout: Layout,
+    size: (f32, f32),
+    scale: f32,
+    hits: Vec<Hit>,
+    popup: Option<Popup>,
+    pointer: Option<(f32, f32)>,
+    pressed: Option<Action>,
+    drag: Option<Drag>,
+    /// How far the side bar and the dialog's list are scrolled, and can be.
+    scrolled: (f32, f32),
+    can_scroll: (f32, f32),
+    wheel: f32,
+    has_focus: bool,
+    is_lit: bool,
+    typed_at: Instant,
+    composing: String,
+    /// The first half of a character that comes in two messages.
+    half: Option<u16>,
+    is_copied: bool,
+    is_full_screen: bool,
+    /// The computer was chosen just now: its last session is opened once it answers.
+    is_new_here: bool,
+    /// The session that was on screen, and where among the tabs.
+    last: Option<(SessionId, usize)>,
+    title: String,
+    started: Instant,
+    after: Vec<After>,
+}
+
+pub fn run() -> Result<()> {
+    // SAFETY: the window's own thread, for as long as it runs.
+    unsafe {
+        // The manifest says it too; without one, as in a test, this does.
+        _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let module = GetModuleHandleW(None)?;
+        let class = w!("AgentTermWindow");
+        RegisterClassExW(&WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(procedure),
+            hInstance: module.into(),
+            hIcon: LoadIconW(Some(module.into()), PCWSTR(ICON as *const u16)).unwrap_or_default(),
+            lpszClassName: class,
+            ..Default::default()
+        });
+        let folder = local::folder(CHANNEL).map_err(|error| failed(&error.to_string()))?;
+        let settings = Settings::load(folder.join("window.json"));
+        let handle = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            class,
+            &HSTRING::from(words::APP),
+            WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            None,
+            None,
+            Some(module.into()),
+            None,
+        )?;
+        let is_dark = windows::core::BOOL::from(true);
+        _ = DwmSetWindowAttribute(
+            handle,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&raw const is_dark).cast(),
+            size_of_val(&is_dark) as u32,
+        );
+        DragAcceptFiles(handle, true);
+
+        let show = place(handle, &settings);
+        let window = Window::new(handle, folder.join("app"), settings)?;
+        WINDOW.with(|slot| *slot.borrow_mut() = Some(window));
+        _ = ShowWindow(handle, show);
+
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).as_bool() {
+            let is_key = matches!(message.message, WM_KEYDOWN | WM_SYSKEYDOWN);
+            if is_key && message.hwnd == handle && key_down(&message) {
+                continue;
+            }
+            _ = TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
+    Ok(())
+}
+
+pub fn failed(text: &str) -> windows::core::Error {
+    windows::core::Error::new(windows::Win32::Foundation::E_FAIL, text)
+}
+
+/// Puts the window where it was, when a screen is still there.
+fn place(handle: HWND, settings: &Settings) -> SHOW_WINDOW_CMD {
+    // SAFETY: plain calls about a window that is there.
+    unsafe {
+        let mut wanted = settings.place.map(|[left, top, right, bottom]| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        });
+        if let Some(rect) = &wanted
+            && MonitorFromRect(rect, MONITOR_DEFAULTTONULL).is_invalid()
+        {
+            wanted = None;
+        }
+        let rect = wanted.unwrap_or_else(|| {
+            let monitor = MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            _ = GetMonitorInfoW(monitor, &mut info);
+            let (work, scale) = (info.rcWork, scale_of(handle));
+            let (room_x, room_y) = (work.right - work.left, work.bottom - work.top);
+            let width = ((USUAL.0 * scale) as i32).min(room_x * 9 / 10);
+            let height = ((USUAL.1 * scale) as i32).min(room_y * 9 / 10);
+            let (left, top) = (work.left + (room_x - width) / 2, work.top + (room_y - height) / 2);
+            RECT {
+                left,
+                top,
+                right: left + width,
+                bottom: top + height,
+            }
+        });
+        move_to(handle, rect, SWP_FRAMECHANGED);
+        if settings.is_maximized && wanted.is_some() {
+            SW_SHOWMAXIMIZED
+        } else {
+            SW_SHOWNORMAL
+        }
+    }
+}
+
+fn move_to(handle: HWND, rect: RECT, flags: SET_WINDOW_POS_FLAGS) {
+    let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+    let flags = flags | SWP_NOZORDER | SWP_NOACTIVATE;
+    // SAFETY: a plain call.
+    _ = unsafe { SetWindowPos(handle, None, rect.left, rect.top, width, height, flags) };
+}
+
+fn scale_of(handle: HWND) -> f32 {
+    // SAFETY: a plain call; 0 for a window that is gone.
+    unsafe { GetDpiForWindow(handle) }.max(96) as f32 / 96.0
+}
+
+/// True when the key was used, and must not become a character too.
+fn key_down(message: &MSG) -> bool {
+    let answer = with_window(|window| window.key(VIRTUAL_KEY(message.wParam.0 as u16)));
+    answer.unwrap_or(false)
+}
+
+/// Runs what waits after it. `None` while the window is not there, or is borrowed already.
+fn with_window<T>(act: impl FnOnce(&mut Window) -> T) -> Option<T> {
+    let (answer, handle, after) = WINDOW.with(|slot| {
+        let mut slot = slot.try_borrow_mut().ok()?;
+        let window = slot.as_mut()?;
+        let answer = act(window);
+        Some((answer, window.handle, std::mem::take(&mut window.after)))
+    })?;
+    for step in after {
+        // SAFETY: plain calls about a window that is there.
+        unsafe {
+            match step {
+                After::Show(how) => _ = ShowWindow(handle, how),
+                After::Close => _ = PostMessageW(Some(handle), WM_CLOSE, WPARAM(0), LPARAM(0)),
+                After::Place(rect) => move_to(handle, rect, SWP_FRAMECHANGED),
+                After::Title(title) => _ = SetWindowTextW(handle, &HSTRING::from(title)),
+                After::FullScreen(is_full) => full_screen(handle, is_full),
+            }
+        }
+    }
+    Some(answer)
+}
+
+fn full_screen(handle: HWND, is_full: bool) {
+    thread_local! {
+        static BEFORE: RefCell<WINDOWPLACEMENT> = RefCell::default();
+    }
+    // SAFETY: plain calls about a window that is there, with valid places for the results.
+    unsafe {
+        if !is_full {
+            SetWindowLongPtrW(handle, GWL_STYLE, (WS_OVERLAPPEDWINDOW | WS_VISIBLE).0 as isize);
+            _ = BEFORE.with_borrow(|before| SetWindowPlacement(handle, before));
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED;
+            _ = SetWindowPos(handle, None, 0, 0, 0, 0, flags);
+            return;
+        }
+        let mut before = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        _ = GetWindowPlacement(handle, &mut before);
+        BEFORE.with_borrow_mut(|kept| *kept = before);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        _ = GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &mut info);
+        SetWindowLongPtrW(handle, GWL_STYLE, (WS_POPUP | WS_VISIBLE).0 as isize);
+        move_to(handle, info.rcMonitor, SWP_FRAMECHANGED);
+    }
+}
+
+extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: Windows' own values, passed on or read as the message says they are.
+    unsafe {
+        match message {
+            // Before there is a window, and while one is borrowed.
+            WM_NCCALCSIZE if w.0 != 0 => return frame(handle, w, l),
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_DESTROY => {
+                WINDOW.with(|slot| {
+                    if let Ok(mut slot) = slot.try_borrow_mut() {
+                        *slot = None;
+                    }
+                });
+                PostQuitMessage(0);
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+        match with_window(|window| window.message(message, w, l)).flatten() {
+            Some(answer) => answer,
+            None => DefWindowProcW(handle, message, w, l),
+        }
+    }
+}
+
+/// The whole window is the program's but for the borders Windows resizes it by, which are not seen.
+unsafe fn frame(handle: HWND, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: with a `w` that is not 0 this is what `l` points to.
+    unsafe {
+        let sizes = l.0 as *mut NCCALCSIZE_PARAMS;
+        let top = (*sizes).rgrc[0].top;
+        let answer = DefWindowProcW(handle, WM_NCCALCSIZE, w, l);
+        if answer.0 != 0 {
+            return answer;
+        }
+        // A maximized window hangs over the edges of the screen by its border.
+        let over = if IsZoomed(handle).as_bool() {
+            let dpi = GetDpiForWindow(handle);
+            GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+        } else {
+            0
+        };
+        (*sizes).rgrc[0].top = top + over;
+    }
+    LRESULT(0)
+}
+
+fn point(l: LPARAM) -> (i32, i32) {
+    (i32::from(l.0 as i16), i32::from((l.0 >> 16) as i16))
+}
+
+impl Window {
+    fn new(handle: HWND, folder: PathBuf, settings: Settings) -> Result<Self> {
+        let signal = Arc::new(Signal::default());
+        signal.window.store(handle.0 as isize, Ordering::Release);
+        let said = signal.clone();
+        let app = App::on_a_host(
+            folder,
+            local::computer_name(),
+            DeviceKind::Windows,
+            Some(Box::new(host::reach)),
+            move |change| said.say(change),
+        );
+        app.connect(App::HERE);
+        let mut window = Self {
+            handle,
+            state: Rc::new(app.state()),
+            app,
+            signal,
+            renderer: None,
+            grid: None,
+            screen: Screen::new().map_err(|error| failed(&error.to_string()))?,
+            screen_of: None,
+            settings,
+            layout: Layout::default(),
+            size: (0.0, 0.0),
+            scale: scale_of(handle),
+            hits: Vec::new(),
+            popup: None,
+            pointer: None,
+            pressed: None,
+            drag: None,
+            scrolled: (0.0, 0.0),
+            can_scroll: (0.0, 0.0),
+            wheel: 0.0,
+            has_focus: false,
+            is_lit: true,
+            typed_at: Instant::now(),
+            composing: String::new(),
+            half: None,
+            is_copied: false,
+            is_full_screen: false,
+            is_new_here: true,
+            last: None,
+            title: words::APP.into(),
+            started: Instant::now(),
+            after: Vec::new(),
+        };
+        // Here, so that a computer that cannot draw it says so before a window is there.
+        window.set_up()?;
+        Ok(window)
+    }
+
+    fn set_up(&mut self) -> Result<()> {
+        let mut client = RECT::default();
+        // SAFETY: a valid place for the result.
+        unsafe { GetClientRect(self.handle, &mut client)? };
+        let (width, height) = (client.right.max(1), client.bottom.max(1));
+        let renderer = Renderer::new(self.handle, width as u32, height as u32)?;
+        self.grid = Some(Grid::new(&renderer, self.settings.font_size, self.scale)?);
+        self.renderer = Some(renderer);
+        self.size = (width as f32, height as f32);
+        self.arrange();
+        Ok(())
+    }
+
+    /// `None` leaves it to Windows.
+    fn message(&mut self, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+        const DONE: Option<LRESULT> = Some(LRESULT(0));
+        match message {
+            CHANGED => self.changed(),
+            WM_PAINT => {
+                let mut area = PAINTSTRUCT::default();
+                // SAFETY: each paired with the other; what is drawn goes another way.
+                unsafe {
+                    BeginPaint(self.handle, &mut area);
+                    _ = EndPaint(self.handle, &area);
+                }
+                self.paint();
+            }
+            WM_SIZE => {
+                if w.0 as u32 == SIZE_MINIMIZED {
+                    return DONE;
+                }
+                let (width, height) = ((l.0 & 0xFFFF) as u32, (l.0 >> 16 & 0xFFFF) as u32);
+                self.size = (width as f32, height as f32);
+                if let Some(renderer) = &mut self.renderer
+                    && renderer.resize(width, height).is_err()
+                {
+                    self.renderer = None;
+                }
+                self.arrange();
+                // At once: the window would show the old picture at its new size.
+                self.paint();
+            }
+            WM_GETMINMAXINFO => {
+                // SAFETY: what `l` points to in this message.
+                let sizes = unsafe { &mut *(l.0 as *mut MINMAXINFO) };
+                sizes.ptMinTrackSize = POINT {
+                    x: (SMALLEST.0 * self.scale) as i32,
+                    y: (SMALLEST.1 * self.scale) as i32,
+                };
+            }
+            WM_DPICHANGED => {
+                self.scale = (w.0 & 0xFFFF) as f32 / 96.0;
+                self.change_font(self.settings.font_size);
+                // SAFETY: what `l` points to in this message.
+                self.after.push(After::Place(unsafe { *(l.0 as *const RECT) }));
+            }
+            WM_CLOSE => {
+                self.remember();
+                return None;
+            }
+            // Windows is shutting down, or its user signs out.
+            WM_ENDSESSION => {
+                self.remember();
+                return None;
+            }
+            WM_SETFOCUS | WM_KILLFOCUS => {
+                self.has_focus = message == WM_SETFOCUS;
+                self.composing.clear();
+                self.touch();
+            }
+            WM_TIMER => self.tick(w.0),
+            WM_NCHITTEST => return self.part_at(l),
+            WM_SETCURSOR if l.0 & 0xFFFF == HTCLIENT as isize => {
+                let shape = match self.pointer_shape() {
+                    Pointer::Arrow => IDC_ARROW,
+                    Pointer::Text => IDC_IBEAM,
+                    Pointer::Resize => IDC_SIZEWE,
+                };
+                // SAFETY: a cursor of Windows' own.
+                unsafe {
+                    if let Ok(cursor) = LoadCursorW(None, shape) {
+                        SetCursor(Some(cursor));
+                    }
+                }
+                return Some(LRESULT(1));
+            }
+            WM_MOUSEMOVE => {
+                let (x, y) = point(l);
+                self.moved((x as f32, y as f32), false);
+            }
+            WM_NCMOUSEMOVE => {
+                self.moved(self.to_client(point(l)), true);
+                return None;
+            }
+            WM_MOUSELEAVE | WM_NCMOUSELEAVE => {
+                self.pointer = None;
+                self.redraw();
+            }
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
+                let (x, y) = point(l);
+                self.press((x as f32, y as f32), button_of(message));
+            }
+            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
+                let (x, y) = point(l);
+                self.release((x as f32, y as f32), button_of(message));
+            }
+            // Windows would draw its own buttons where these are.
+            WM_NCLBUTTONDOWN if is_window_button(w) => {}
+            WM_NCLBUTTONDBLCLK if is_window_button(w) => {}
+            WM_NCLBUTTONUP if is_window_button(w) => match w.0 as u32 {
+                HTMINBUTTON => self.act(Action::Minimize),
+                HTMAXBUTTON => self.act(Action::Maximize),
+                _ => self.act(Action::CloseWindow),
+            },
+            WM_NCLBUTTONDOWN => {
+                self.close_menu();
+                return None;
+            }
+            WM_CAPTURECHANGED => self.drag = None,
+            WM_MOUSEWHEEL => {
+                let turned = f32::from((w.0 >> 16) as i16);
+                self.turned(self.to_client(point(l)), turned);
+            }
+            WM_CHAR => self.typed(w.0 as u16),
+            // Without it Alt alone goes to a menu this window does not have, and takes the next key.
+            WM_SYSKEYUP if w.0 as u16 == VK_MENU.0 => {}
+            WM_IME_SETCONTEXT => {
+                let shown = LPARAM(l.0 & !(ISC_SHOWUICOMPOSITIONWINDOW as isize));
+                // SAFETY: the same message without the composition window, which is drawn here.
+                return Some(unsafe { DefWindowProcW(self.handle, message, w, shown) });
+            }
+            WM_IME_STARTCOMPOSITION => self.place_composition(),
+            WM_IME_COMPOSITION => self.compose(l.0 as u32),
+            WM_IME_ENDCOMPOSITION => {
+                self.composing.clear();
+                self.redraw();
+            }
+            WM_DROPFILES => self.dropped(HDROP(w.0 as *mut _)),
+            _ => return None,
+        }
+        DONE
+    }
+
+    // The model
+
+    fn changed(&mut self) {
+        // Before reading: what changes from here on is said anew.
+        self.signal.is_posted.store(false, Ordering::Release);
+        if self.signal.has_state.swap(false, Ordering::AcqRel) {
+            self.state = Rc::new(self.app.state());
+            self.follow();
+        }
+        self.redraw();
+    }
+
+    /// Opens what should be on screen after a change.
+    fn follow(&mut self) {
+        let state = self.state.clone();
+        if state.status == Status::Connected && self.is_new_here {
+            self.is_new_here = false;
+            match state.sessions.last() {
+                Some(session) => self.app.open(session.id),
+                None if state.current.as_deref() == Some(App::HERE) => self.app.create(None, None, None),
+                None => {}
+            }
+        } else if let (None, None, Some((ended, place))) = (state.open, state.opening, self.last)
+            && !state.sessions.iter().any(|session| session.id == ended)
+        {
+            self.last = None;
+            let next = state.sessions.get(place).or(state.sessions.last());
+            if let Some(next) = next {
+                self.app.open(next.id);
+            }
+        }
+        if let Some(open) = state.open {
+            let place = state.sessions.iter().position(|session| session.id == open);
+            self.last = place.map(|place| (open, place)).or(self.last);
+        }
+        let shown = state
+            .sessions
+            .iter()
+            .find(|session| state.open == Some(session.id));
+        let title = shown.map_or(words::APP.into(), |session| {
+            format!("{} – {}", session.title, words::APP)
+        });
+        if title != self.title {
+            self.title.clone_from(&title);
+            self.after.push(After::Title(title));
+        }
+    }
+
+    fn read_screen(&mut self) {
+        let open = self.state.open;
+        if open.is_none() || open == self.screen_of {
+            self.app.draw(&mut self.screen);
+            return;
+        }
+        // The old one stays until the new one is there, all at once.
+        if let Ok(mut fresh) = Screen::new()
+            && self.app.draw(&mut fresh)
+        {
+            self.screen = fresh;
+            self.screen_of = open;
+        }
+    }
+
+    // Drawing
+
+    fn redraw(&self) {
+        // SAFETY: a plain call.
+        unsafe { _ = InvalidateRect(Some(self.handle), None, false) };
+    }
+
+    fn arrange(&mut self) {
+        let (width, height) = self.size;
+        self.layout = Layout::new(width, height, self.scale, &self.settings, self.is_full_screen);
+        let Some(grid) = &self.grid else { return };
+        let area = self.text_area();
+        let count = |room: f32, size: f32| (room / size).floor().max(1.0) as i64;
+        self.app
+            .resize(count(area.w, grid.cell_width), count(area.h, grid.cell_height));
+    }
+
+    fn px(&self, size: f32) -> f32 {
+        (size * self.scale).round()
+    }
+
+    /// Where the terminal's cells are.
+    fn text_area(&self) -> Rect {
+        let area = self.layout.terminal;
+        let (left, top) = (self.px(PADDING), self.px(PADDING * 0.8));
+        Rect::new(
+            area.x + left,
+            area.y + top,
+            (area.w - left - self.px(GUTTER)).max(1.0),
+            (area.h - top - self.px(4.0)).max(1.0),
+        )
+    }
+
+    /// Where the first cell is. A session that has another window's size may not fit in this one:
+    /// then it is moved up as far as the cursor needs.
+    fn origin(&self) -> (f32, f32) {
+        let area = self.text_area();
+        let (Some(grid), Some(cursor)) = (&self.grid, self.screen.cursor) else {
+            return (area.x, area.y);
+        };
+        let needed = f32::from(cursor.y + 1) * grid.cell_height;
+        let rows = ((needed - area.h) / grid.cell_height).max(0.0).ceil();
+        (area.x, area.y - rows * grid.cell_height)
+    }
+
+    fn paint(&mut self) {
+        if self.renderer.is_none()
+            && let Err(error) = self.set_up()
+        {
+            eprintln!("AgentTerm: the window cannot be drawn: {error}");
+            return;
+        }
+        self.read_screen();
+        match self.draw() {
+            Ok(true) => {}
+            // Anew with the next picture.
+            Ok(false) => {
+                self.renderer = None;
+                self.redraw();
+            }
+            Err(error) => {
+                eprintln!("AgentTerm: a picture could not be drawn: {error}");
+                self.renderer = None;
+            }
+        }
+    }
+
+    fn draw(&mut self) -> Result<bool> {
+        let (Some(renderer), Some(grid)) = (&self.renderer, &self.grid) else {
+            return Ok(true);
+        };
+        let state = self.state.clone();
+        let window = Rect::new(0.0, 0.0, self.size.0, self.size.1);
+        let at = self.origin();
+        let is_shown = state.open.is_some() && self.screen_of.is_some() || state.opening.is_some();
+        let mut hits = Vec::with_capacity(self.hits.len());
+        renderer.begin(theme::TERMINAL);
+        let mut painter = Painter {
+            to: renderer,
+            hits: &mut hits,
+            pointer: self.pointer,
+            scale: self.scale,
+            is_live: self.popup.is_none(),
+        };
+        if is_shown {
+            painter.hit(self.layout.terminal, Action::Terminal);
+            renderer.clip(self.layout.terminal);
+            let over = Over {
+                has_focus: self.has_focus && self.popup.is_none(),
+                is_lit: self.is_lit,
+                composing: &self.composing,
+            };
+            grid.draw(renderer, &self.screen, at, &over)?;
+            renderer.unclip();
+            if let Some((track, thumb)) = self.scrollbar() {
+                let is_wide = self.drag.is_some_and(|drag| matches!(drag, Drag::Scrollbar(_)))
+                    || self.pointer.is_some_and(|pointer| track.contains(pointer));
+                let width = painter.px(if is_wide { 8.0 } else { 4.0 });
+                let bar = Rect::new(track.right() - width - painter.px(3.0), thumb.y, width, thumb.h);
+                let color = theme::DIM.faded(if is_wide { 0.7 } else { 0.35 });
+                renderer.round(bar, width / 2.0, color);
+                painter.hit(track, Action::Scrollbar);
+            }
+            if let Some(name) = &state.used_by {
+                chrome::used_by(&mut painter, name, self.layout.terminal);
+            }
+        } else {
+            chrome::start_page(&mut painter, &state, self.layout.terminal);
+        }
+        if !self.is_full_screen {
+            // SAFETY: a plain call.
+            let is_maximized = unsafe { IsZoomed(self.handle).as_bool() };
+            let has_sidebar = self.settings.has_sidebar;
+            chrome::title_bar(&mut painter, &state, self.layout.title, has_sidebar, is_maximized);
+            let rows = self.screen.cells.len() / usize::from(self.screen.cols.max(1));
+            let size = is_shown.then_some((self.screen.cols, rows));
+            chrome::status_bar(&mut painter, &state, self.layout.status, size);
+            if has_sidebar {
+                let scrolled = self.scrolled.0;
+                self.can_scroll.0 = chrome::sidebar(&mut painter, &state, self.layout.sidebar, scrolled);
+            }
+        }
+        if let Some(text) = &state.message {
+            chrome::message(&mut painter, text, self.layout.terminal);
+        }
+        painter.is_live = true;
+        match &self.popup {
+            None => {}
+            Some(Popup::Menu { at, items }) => chrome::menu(&mut painter, *at, items, window),
+            Some(Popup::Pair) => chrome::pair(&mut painter, window, &state, self.is_copied),
+            Some(Popup::Folder) => {
+                self.can_scroll.1 = chrome::folder(&mut painter, window, &state, self.scrolled.1);
+            }
+            Some(Popup::Ask {
+                title,
+                text,
+                yes,
+                action,
+            }) => chrome::ask(&mut painter, window, title, text, yes, action),
+        }
+        self.scrolled.0 = self.scrolled.0.min(self.can_scroll.0);
+        self.scrolled.1 = self.scrolled.1.min(self.can_scroll.1);
+        self.hits = hits;
+        renderer.end()
+    }
+
+    /// The whole of it and the thumb, when there is something to scroll to.
+    fn scrollbar(&self) -> Option<(Rect, Rect)> {
+        let scroll = self.screen.scroll;
+        if scroll.total <= scroll.in_view || scroll.in_view == 0 {
+            return None;
+        }
+        let area = self.layout.terminal;
+        let width = self.px(GUTTER);
+        let track = Rect::new(area.right() - width, area.y, width, area.h);
+        let part = |rows: u64| rows as f32 / scroll.total as f32;
+        let height = (track.h * part(scroll.in_view)).max(self.px(28.0));
+        let most = scroll.total - scroll.in_view;
+        let y = track.y + (track.h - height) * (scroll.above as f32 / most as f32);
+        Some((track, Rect::new(track.x, y, width, height)))
+    }
+
+    fn scroll_to(&self, y: f32, held: f32) {
+        let Some((track, thumb)) = self.scrollbar() else {
+            return;
+        };
+        let scroll = self.screen.scroll;
+        let part = ((y - held - track.y) / (track.h - thumb.h).max(1.0)).clamp(0.0, 1.0);
+        let wanted = part * (scroll.total - scroll.in_view) as f32;
+        let lines = wanted.round() as isize - scroll.above as isize;
+        if lines != 0 {
+            self.app.scroll(lines);
+        }
+    }
+
+    // Time
+
+    /// Something is done here: the cursor is lit, and blinks for a while.
+    fn touch(&mut self) {
+        self.typed_at = Instant::now();
+        self.is_lit = true;
+        // SAFETY: plain calls.
+        unsafe {
+            let pace = GetCaretBlinkTime();
+            if self.has_focus && pace != u32::MAX && pace > 0 {
+                SetTimer(Some(self.handle), BLINK, pace, None);
+            }
+        }
+        self.redraw();
+    }
+
+    fn tick(&mut self, timer: usize) {
+        let is_over = match timer {
+            BLINK => {
+                let is_over = !self.has_focus || self.typed_at.elapsed() > BLINKS_FOR;
+                self.is_lit = is_over || !self.is_lit;
+                is_over
+            }
+            COUNTDOWN => self.popup != Some(Popup::Pair),
+            _ => {
+                let place = self.pointer.filter(|_| self.drag == Some(Drag::Terminal));
+                let area = self.text_area();
+                match place {
+                    Some(at) if at.1 < area.y => self.app.scroll(-1),
+                    Some(at) if at.1 > area.bottom() => self.app.scroll(1),
+                    _ => {}
+                }
+                if let Some(at) = place {
+                    self.mouse(Press::Move, None, at);
+                }
+                place.is_none()
+            }
+        };
+        if is_over {
+            // SAFETY: a timer of this window.
+            _ = unsafe { KillTimer(Some(self.handle), timer) };
+        }
+        self.redraw();
+    }
+
+    // The mouse
+
+    fn to_client(&self, (x, y): (i32, i32)) -> (f32, f32) {
+        let mut point = POINT { x, y };
+        // SAFETY: a valid place for the result.
+        unsafe { _ = ScreenToClient(self.handle, &mut point) };
+        (point.x as f32, point.y as f32)
+    }
+
+    fn hit_at(&self, at: (f32, f32)) -> Option<&Hit> {
+        self.hits.iter().rev().find(|hit| hit.rect.contains(at))
+    }
+
+    /// What of a window is where the pointer is, for Windows to move and resize it by.
+    fn part_at(&self, l: LPARAM) -> Option<LRESULT> {
+        // SAFETY: the same question to Windows, which knows its own borders.
+        let part = unsafe { DefWindowProcW(self.handle, WM_NCHITTEST, WPARAM(0), l) };
+        if part.0 as u32 != HTCLIENT || self.is_full_screen {
+            return Some(part);
+        }
+        let at = self.to_client(point(l));
+        // SAFETY: a plain call.
+        let is_maximized = unsafe { IsZoomed(self.handle).as_bool() };
+        if !is_maximized && at.1 < self.px(EDGE) {
+            return Some(LRESULT(HTTOP as isize));
+        }
+        let found = match self.hit_at(at).map(|hit| &hit.action) {
+            Some(Action::Minimize) => HTMINBUTTON,
+            Some(Action::Maximize) => HTMAXBUTTON,
+            Some(Action::CloseWindow) => HTCLOSE,
+            None | Some(Action::Nothing | Action::ClosePopup)
+                if at.1 < self.layout.title.h && !matches!(self.popup, Some(Popup::Menu { .. })) =>
+            {
+                HTCAPTION
+            }
+            _ => HTCLIENT,
+        };
+        Some(LRESULT(found as isize))
+    }
+
+    fn pointer_shape(&self) -> Pointer {
+        if self.drag == Some(Drag::Sidebar) {
+            return Pointer::Resize;
+        }
+        let found = self.pointer.and_then(|at| self.hit_at(at));
+        match found.map(|hit| &hit.action) {
+            Some(Action::Terminal) => Pointer::Text,
+            Some(Action::SidebarEdge) => Pointer::Resize,
+            _ => Pointer::Arrow,
+        }
+    }
+
+    fn place(&self, at: (f32, f32)) -> Option<Place> {
+        let (grid, origin) = (self.grid.as_ref()?, self.origin());
+        Some(Place {
+            x: f64::from(at.0 - origin.0),
+            y: f64::from(at.1 - origin.1),
+            cell_width: f64::from(grid.cell_width),
+            cell_height: f64::from(grid.cell_height),
+        })
+    }
+
+    fn mouse(&self, action: Press, button: Option<Button>, at: (f32, f32)) {
+        if let Some(place) = self.place(at) {
+            self.app
+                .mouse(action, button, place, keys::modifiers(), self.started.elapsed());
+        }
+    }
+
+    fn moved(&mut self, at: (f32, f32), is_outside: bool) {
+        let before = self.pointer.replace(at);
+        if before.is_none() || is_outside {
+            let mut wanted = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: if is_outside {
+                    TME_LEAVE | TME_NONCLIENT
+                } else {
+                    TME_LEAVE
+                },
+                hwndTrack: self.handle,
+                dwHoverTime: 0,
+            };
+            // SAFETY: as Windows wants it.
+            _ = unsafe { TrackMouseEvent(&mut wanted) };
+        }
+        match self.drag {
+            Some(Drag::Terminal) => return self.mouse(Press::Move, None, at),
+            Some(Drag::Scrollbar(held)) => return self.scroll_to(at.1, held),
+            Some(Drag::Sidebar) => {
+                self.settings.set_sidebar_width(at.0 / self.scale);
+                self.arrange();
+                return self.redraw();
+            }
+            None => {}
+        }
+        let found = self.hit_at(at).cloned();
+        if found.as_ref().map(|hit| &hit.action) == Some(&Action::Terminal) {
+            self.mouse(Press::Move, None, at);
+        }
+        let old = before.and_then(|before| self.hit_at(before)).cloned();
+        if old != found {
+            self.redraw();
+        }
+    }
+
+    fn press(&mut self, at: (f32, f32), button: Button) {
+        self.pointer = Some(at);
+        let Some(hit) = self.hit_at(at).cloned() else {
+            return;
+        };
+        if button == Button::Middle
+            && let Action::Open(session) = hit.action
+        {
+            return self.act(Action::AskEnd(session));
+        }
+        match hit.action {
+            Action::Terminal => {
+                self.touch();
+                if button != Button::Left && !self.wants_mouse() {
+                    return if button == Button::Right {
+                        self.copy_or_paste();
+                    };
+                }
+                self.mouse(Press::Press, Some(button), at);
+                if button == Button::Left {
+                    self.hold(Drag::Terminal);
+                    // SAFETY: a timer of this window.
+                    unsafe { SetTimer(Some(self.handle), SCROLL, SCROLL_EVERY, None) };
+                }
+            }
+            _ if button != Button::Left => {}
+            Action::Scrollbar => {
+                if let Some((_, thumb)) = self.scrollbar() {
+                    let held = if thumb.contains(at) {
+                        at.1 - thumb.y
+                    } else {
+                        thumb.h / 2.0
+                    };
+                    self.hold(Drag::Scrollbar(held));
+                    self.scroll_to(at.1, held);
+                }
+            }
+            Action::SidebarEdge => self.hold(Drag::Sidebar),
+            // A tab is there on the press, as everywhere; a button does its work on the release.
+            Action::Open(_) | Action::ClosePopup if hit.rect.contains(at) => self.act(hit.action),
+            action => self.pressed = Some(action),
+        }
+    }
+
+    fn hold(&mut self, drag: Drag) {
+        self.drag = Some(drag);
+        // SAFETY: a plain call.
+        unsafe { SetCapture(self.handle) };
+    }
+
+    fn release(&mut self, at: (f32, f32), button: Button) {
+        if button != Button::Left {
+            if self.wants_mouse() {
+                self.mouse(Press::Release, Some(button), at);
+            }
+            return;
+        }
+        if let Some(drag) = self.drag.take() {
+            if drag == Drag::Terminal {
+                self.mouse(Press::Release, Some(button), at);
+            }
+            // SAFETY: a plain call.
+            _ = unsafe { ReleaseCapture() };
+            return self.redraw();
+        }
+        let pressed = self.pressed.take();
+        let found = self.hit_at(at).map(|hit| hit.action.clone());
+        if let Some(action) = pressed.filter(|action| found.as_ref() == Some(action)) {
+            self.act(action);
+        }
+    }
+
+    fn wants_mouse(&self) -> bool {
+        self.app.wants_mouse() && !keys::modifiers().shift
+    }
+
+    fn turned(&mut self, at: (f32, f32), turned: f32) {
+        let modifiers = keys::modifiers();
+        if modifiers.control {
+            let step = if turned > 0.0 { 1.0 } else { -1.0 };
+            return self.change_font(self.settings.font_size + step);
+        }
+        let mut lines = 3u32;
+        // SAFETY: a valid place for the result, which stays 3 when it fails.
+        unsafe {
+            let place = (&raw mut lines).cast();
+            _ = SystemParametersInfoW(
+                SPI_GETWHEELSCROLLLINES,
+                0,
+                Some(place),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            );
+        }
+        // More than anybody means is Windows' way to say a screen at a time.
+        self.wheel -= turned / WHEEL_STEP * lines.min(20) as f32;
+        let whole = self.wheel.trunc();
+        let is_in_list = matches!(self.popup, Some(Popup::Folder));
+        if is_in_list || at.0 < self.layout.sidebar.w {
+            let step = self.wheel * self.px(12.0);
+            self.wheel = 0.0;
+            let (place, most) = if is_in_list {
+                (&mut self.scrolled.1, self.can_scroll.1)
+            } else {
+                (&mut self.scrolled.0, self.can_scroll.0)
+            };
+            *place = (*place + step).clamp(0.0, most);
+            return self.redraw();
+        }
+        self.wheel -= whole;
+        if whole != 0.0
+            && self.popup.is_none()
+            && let Some(place) = self.place(at)
+        {
+            self.app.wheel(whole as isize, place, modifiers);
+        }
+    }
+
+    // The keyboard
+
+    /// True when the key was used, and must not become a character too.
+    fn key(&mut self, key: VIRTUAL_KEY) -> bool {
+        let modifiers = keys::modifiers();
+        // An input method has it, or Windows: Alt+F4 and Alt+Space.
+        if key == VK_PROCESSKEY || modifiers.alt && matches!(key, VK_F4 | VK_SPACE) {
+            return false;
+        }
+        if self.popup.is_some() {
+            match key {
+                VK_ESCAPE => self.act(Action::ClosePopup),
+                VK_RETURN => match self.popup.clone() {
+                    Some(Popup::Ask { action, .. }) => self.act(action),
+                    Some(Popup::Pair) => self.act(Action::ClosePopup),
+                    _ => {}
+                },
+                _ => {}
+            }
+            return true;
+        }
+        if let Some(shortcut) = keys::shortcut(key, modifiers).filter(|_| !keys::is_alt_gr())
+            && self.shortcut(shortcut)
+        {
+            return true;
+        }
+        if let Some(key) = keys::special(key) {
+            self.touch();
+            self.app.key(key, modifiers);
+            return true;
+        }
+        if (modifiers.control || modifiers.alt)
+            && !keys::is_alt_gr()
+            && let Some(character) = keys::character(key)
+        {
+            self.touch();
+            self.app.text(character.encode_utf8(&mut [0; 4]), modifiers);
+            return true;
+        }
+        false
+    }
+
+    /// False when it is the program's key after all.
+    fn shortcut(&mut self, shortcut: Shortcut) -> bool {
+        let sessions: Vec<SessionId> = self.state.sessions.iter().map(|session| session.id).collect();
+        let open = self.state.opening.or(self.state.open);
+        let place = sessions
+            .iter()
+            .position(|session| Some(*session) == open)
+            .unwrap_or(0);
+        let count = sessions.len();
+        let show = |window: &Self, place: usize| {
+            if let Some(session) = sessions.get(place)
+                && Some(*session) != open
+            {
+                window.app.open(*session);
+            }
+        };
+        match shortcut {
+            Shortcut::NewTerminal => self.act(Action::Start {
+                agent: None,
+                folder: None,
+            }),
+            Shortcut::CloseTab => {
+                if let Some(open) = open {
+                    self.act(Action::AskEnd(open));
+                }
+            }
+            Shortcut::NextTab => show(self, (place + 1) % count.max(1)),
+            Shortcut::PreviousTab => show(self, (place + count.max(1) - 1) % count.max(1)),
+            Shortcut::Tab(place) => show(self, place),
+            Shortcut::Copy { or_types } => return self.copy() || !or_types,
+            Shortcut::Paste => self.paste(),
+            Shortcut::SelectAll => self.app.select_all(),
+            Shortcut::Larger => self.change_font(self.settings.font_size + 1.0),
+            Shortcut::Smaller => self.change_font(self.settings.font_size - 1.0),
+            Shortcut::UsualSize => self.change_font(FONT_SIZE),
+            Shortcut::Sidebar => self.act(Action::ToggleSidebar),
+            Shortcut::FullScreen => {
+                self.is_full_screen = !self.is_full_screen;
+                self.after.push(After::FullScreen(self.is_full_screen));
+            }
+            Shortcut::PageUp | Shortcut::PageDown => {
+                let page = self.screen.scroll.in_view.saturating_sub(1) as isize;
+                let is_up = shortcut == Shortcut::PageUp;
+                self.app.scroll(if is_up { -page } else { page });
+            }
+        }
+        true
+    }
+
+    /// Characters, from the keyboard or from a program that types for one.
+    fn typed(&mut self, unit: u16) {
+        if self.popup.is_some() {
+            return;
+        }
+        let units = match (self.half.take(), unit) {
+            (_, 0xD800..=0xDBFF) => {
+                self.half = Some(unit);
+                return;
+            }
+            (Some(half), 0xDC00..=0xDFFF) => vec![half, unit],
+            // Keys that write no character were taken when they went down.
+            (_, 0..=0x1F | 0x7F) => return,
+            _ => vec![unit],
+        };
+        self.touch();
+        self.app
+            .text(&String::from_utf16_lossy(&units), Modifiers::default());
+    }
+
+    fn change_font(&mut self, size: f32) {
+        self.settings.set_font_size(size);
+        if let Some(renderer) = &self.renderer
+            && let Ok(grid) = Grid::new(renderer, self.settings.font_size, self.scale)
+        {
+            self.grid = Some(grid);
+        }
+        self.arrange();
+        self.redraw();
+    }
+
+    // An input method
+
+    fn place_composition(&mut self) {
+        let (Some(grid), Some(cursor)) = (&self.grid, self.screen.cursor) else {
+            return;
+        };
+        let cell = grid.cursor_cell(self.origin(), cursor);
+        let at = POINT {
+            x: cell.x as i32,
+            y: cell.y as i32,
+        };
+        // SAFETY: a context of this window, given back.
+        unsafe {
+            let context = ImmGetContext(self.handle);
+            let composition = COMPOSITIONFORM {
+                dwStyle: CFS_POINT,
+                ptCurrentPos: at,
+                ..Default::default()
+            };
+            _ = ImmSetCompositionWindow(context, &composition);
+            // The list of candidates goes under the line, not over it.
+            let candidates = CANDIDATEFORM {
+                dwIndex: 0,
+                dwStyle: CFS_EXCLUDE,
+                ptCurrentPos: at,
+                rcArea: RECT {
+                    left: at.x,
+                    top: at.y,
+                    right: cell.right() as i32,
+                    bottom: cell.bottom() as i32,
+                },
+            };
+            _ = ImmSetCandidateWindow(context, &candidates);
+            _ = ImmReleaseContext(self.handle, context);
+        }
+    }
+
+    fn compose(&mut self, what: u32) {
+        // SAFETY: a context of this window, given back.
+        let read = |part: IME_COMPOSITION_STRING| unsafe {
+            let context = ImmGetContext(self.handle);
+            let size = ImmGetCompositionStringW(context, part, None, 0).max(0) as usize;
+            let mut text = vec![0u16; size / 2];
+            let place = text.as_mut_ptr().cast();
+            ImmGetCompositionStringW(context, part, Some(place), size as u32);
+            _ = ImmReleaseContext(self.handle, context);
+            String::from_utf16_lossy(&text)
+        };
+        if what & GCS_RESULTSTR.0 != 0 {
+            let text = read(GCS_RESULTSTR);
+            self.composing.clear();
+            if self.popup.is_none() && !text.is_empty() {
+                self.app.text(&text, Modifiers::default());
+            }
+        }
+        if what & GCS_COMPSTR.0 != 0 {
+            self.composing = read(GCS_COMPSTR);
+        }
+        self.place_composition();
+        self.touch();
+    }
+
+    // The clipboard
+
+    /// False when nothing is selected.
+    fn copy(&mut self) -> bool {
+        let Some(text) = self.app.selected_text().filter(|text| !text.is_empty()) else {
+            return false;
+        };
+        // Another program may have the clipboard open: the selection stays, to try again.
+        if clipboard::write(self.handle, &text).is_ok() {
+            self.app.clear_selection();
+        }
+        true
+    }
+
+    fn paste(&mut self) {
+        if let Some(text) = clipboard::read(self.handle) {
+            self.touch();
+            self.app.paste(&text);
+        }
+    }
+
+    fn copy_or_paste(&mut self) {
+        if !self.copy() {
+            self.paste();
+        }
+    }
+
+    /// The paths of files, in quotes where they need them.
+    fn dropped(&mut self, files: HDROP) {
+        // SAFETY: what the message gives, let go once.
+        let paths = unsafe {
+            let count = DragQueryFileW(files, u32::MAX, None);
+            let read = |index| {
+                let mut path = vec![0; DragQueryFileW(files, index, None) as usize + 1];
+                let length = DragQueryFileW(files, index, Some(&mut path)) as usize;
+                String::from_utf16_lossy(&path[..length])
+            };
+            let paths: Vec<String> = (0..count).map(read).collect();
+            DragFinish(files);
+            paths
+        };
+        let quoted = |path: &String| {
+            if path.contains(|c: char| c.is_whitespace() || "&'()".contains(c)) {
+                format!("\"{path}\"")
+            } else {
+                path.clone()
+            }
+        };
+        let text = paths.iter().map(quoted).collect::<Vec<_>>().join(" ");
+        // They are of no use on another computer.
+        if self.popup.is_none() && self.state.current.as_deref() == Some(App::HERE) {
+            self.app.paste(&text);
+        }
+    }
+
+    // What is clicked
+
+    fn close_menu(&mut self) {
+        if matches!(self.popup, Some(Popup::Menu { .. })) {
+            self.popup = None;
+            self.redraw();
+        }
+    }
+
+    fn menu(&mut self, items: Vec<Item>) {
+        // Below what was clicked.
+        let at = self.pointer.unwrap_or_default();
+        let hit = self.hit_at(at).map(|hit| hit.rect);
+        let at = hit.map_or(at, |rect| (rect.x, rect.bottom()));
+        self.popup = Some(Popup::Menu { at, items });
+    }
+
+    fn act(&mut self, action: Action) {
+        // What a menu offers closes it; a dialog stays until it is done.
+        self.close_menu();
+        match action {
+            Action::Nothing | Action::Terminal | Action::Scrollbar | Action::SidebarEdge => {}
+            Action::ToggleSidebar => {
+                self.settings.has_sidebar = !self.settings.has_sidebar;
+                self.arrange();
+            }
+            Action::Open(session) => {
+                if self.state.opening.or(self.state.open) != Some(session) {
+                    self.app.open(session);
+                }
+            }
+            Action::AskEnd(id) => {
+                let found = self.state.sessions.iter().find(|session| session.id == id);
+                // A shell is closed as any tab is; an agent may be at work.
+                match found {
+                    Some(session) if session.extra.contains_key("agent") => {
+                        self.popup = Some(Popup::Ask {
+                            title: words::end_question(&session.title),
+                            text: words::END_WARNING,
+                            yes: words::END,
+                            action: Action::End(id),
+                        });
+                    }
+                    _ => self.app.end(id),
+                }
+            }
+            Action::End(session) => {
+                self.popup = None;
+                self.app.end(session);
+            }
+            Action::ShowStartMenu => self.menu(chrome::start_items(&self.state, None)),
+            Action::Start { agent, folder } => {
+                let (command, name) = agent.unzip();
+                self.app
+                    .create(command.as_deref(), name.as_deref(), folder.as_deref());
+            }
+            Action::ShowFolderMenu(folder) => {
+                let mut items = chrome::start_items(&self.state, Some(&folder));
+                items.push(Item {
+                    icon: icons::CLOSE,
+                    color: theme::DIM,
+                    label: words::REMOVE_FOLDER.into(),
+                    keys: "",
+                    action: Action::RemoveFolder(folder),
+                });
+                self.menu(items);
+            }
+            Action::RemoveFolder(folder) => self.app.remove_folder(&folder),
+            Action::ChooseFolder => {
+                self.scrolled.1 = 0.0;
+                self.popup = Some(Popup::Folder);
+                self.app.list_directory(None);
+            }
+            Action::ListFolder(folder) => {
+                self.scrolled.1 = 0.0;
+                self.app.list_directory(folder.as_deref());
+            }
+            Action::AddFolder(folder) => {
+                self.app.add_folder(&folder);
+                self.act(Action::ClosePopup);
+            }
+            Action::Connect(computer) => {
+                if self.state.current.as_deref() != Some(&computer) {
+                    self.is_new_here = true;
+                    self.last = None;
+                    self.screen_of = None;
+                    self.app.connect(&computer);
+                }
+            }
+            Action::AskForget(id) => {
+                if let Some(computer) = self.state.computers.iter().find(|computer| computer.id == id) {
+                    self.popup = Some(Popup::Ask {
+                        title: words::forget_question(&computer.name),
+                        text: words::FORGET_WARNING,
+                        yes: words::FORGET,
+                        action: Action::Forget(id),
+                    });
+                }
+            }
+            Action::Forget(computer) => {
+                self.popup = None;
+                let was_current = self.state.current.as_deref() == Some(&computer);
+                self.app.forget(&computer);
+                if was_current {
+                    self.act(Action::Connect(App::HERE.into()));
+                }
+            }
+            Action::AddComputer => {
+                let link = clipboard::read(self.handle);
+                match link.filter(|text| PairingLink::parse(text.trim()).is_some()) {
+                    Some(link) => {
+                        self.is_new_here = true;
+                        self.last = None;
+                        self.screen_of = None;
+                        self.app.pair(&link);
+                    }
+                    None => self.app.say(words::NO_LINK),
+                }
+            }
+            Action::PairDevice => {
+                self.is_copied = false;
+                self.popup = Some(Popup::Pair);
+                self.app.start_pairing();
+                // SAFETY: a timer of this window, for the time that is left.
+                unsafe { SetTimer(Some(self.handle), COUNTDOWN, 1000, None) };
+            }
+            Action::CopyLink => {
+                if let Some(pairing) = &self.state.pairing {
+                    let link = pairing.link.to_url(CHANNEL);
+                    self.is_copied = clipboard::write(self.handle, &link).is_ok();
+                }
+            }
+            Action::RemoveDevice(device) => self.app.remove_device(&device),
+            Action::TakeControl => self.app.take_control(),
+            Action::DismissMessage => self.app.dismiss_message(),
+            Action::ClosePopup => match self.popup.take() {
+                Some(Popup::Pair) => self.app.end_pairing(),
+                Some(Popup::Folder) => self.app.leave_directory(),
+                _ => {}
+            },
+            Action::Minimize => self.after.push(After::Show(SW_MINIMIZE)),
+            Action::Maximize => {
+                // SAFETY: a plain call.
+                let is_maximized = unsafe { IsZoomed(self.handle).as_bool() };
+                let how = if is_maximized { SW_RESTORE } else { SW_MAXIMIZE };
+                self.after.push(After::Show(how));
+            }
+            Action::CloseWindow => self.after.push(After::Close),
+        }
+        self.redraw();
+    }
+
+    fn remember(&mut self) {
+        let mut placement = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: a valid place for the result.
+        if !self.is_full_screen && unsafe { GetWindowPlacement(self.handle, &mut placement) }.is_ok() {
+            let rect = placement.rcNormalPosition;
+            self.settings.place = Some([rect.left, rect.top, rect.right, rect.bottom]);
+            // SAFETY: a plain call.
+            self.settings.is_maximized = unsafe { IsZoomed(self.handle).as_bool() };
+        }
+        if let Err(error) = self.settings.save() {
+            eprintln!("AgentTerm: the window's settings could not be saved: {error}");
+        }
+    }
+}
+
+fn is_window_button(part: WPARAM) -> bool {
+    matches!(part.0 as u32, HTMINBUTTON | HTMAXBUTTON | HTCLOSE)
+}
+
+fn button_of(message: u32) -> Button {
+    match message {
+        WM_LBUTTONDOWN | WM_LBUTTONUP => Button::Left,
+        WM_RBUTTONDOWN | WM_RBUTTONUP => Button::Right,
+        _ => Button::Middle,
+    }
+}

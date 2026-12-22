@@ -2,7 +2,7 @@
 # macOS and iOS, which moves onto this core later: see docs/CORE.md.
 [workspace]
 resolver = "3"
-members = ["core/*", "networks/*", "plugins/*", "daemon", "android/bridge"]
+members = ["core/*", "networks/*", "plugins/*", "daemon", "android/bridge", "windows"]
 
 [workspace.package]
 edition = "2024"

@@ -254,6 +254,11 @@ impl App {
         });
     }
 
+    /// Shows a message of the window's own, where the computer's are.
+    pub fn say(&self, message: &str) {
+        self.update(|inner| inner.state.message = Some(message.into()));
+    }
+
     pub fn dismiss_message(&self) {
         self.update(|inner| inner.state.message = None);
     }
@@ -482,6 +487,14 @@ impl App {
         }
     }
 
+    /// Whether clicks are the program's.
+    pub fn wants_mouse(&self) -> bool {
+        self.lock()
+            .session
+            .as_ref()
+            .is_some_and(|session| session.terminal.wants_mouse())
+    }
+
     pub fn selected_text(&self) -> Option<String> {
         self.lock().session.as_ref()?.terminal.selected_text()
     }
@@ -614,7 +627,6 @@ impl Inner {
         match message {
             ServerMessage::Welcome { host, .. } => {
                 self.host = host;
-                self.state.status = Status::Connected;
                 self.state.message = None;
                 // What was on screen when the connection was lost goes on where it stopped.
                 if let Some(session) = &self.session {
@@ -628,7 +640,11 @@ impl Inner {
                     });
                 }
             }
-            ServerMessage::Sessions { sessions } => self.state.sessions = sessions,
+            ServerMessage::Sessions { sessions } => {
+                self.state.sessions = sessions;
+                // They follow the welcome: whoever sees a connection sees what runs there too.
+                self.state.status = Status::Connected;
+            }
             ServerMessage::Folders { folders } => self.state.folders = folders,
             ServerMessage::Devices { devices } => {
                 let is_new = |device: &&DeviceInfo| !self.state.devices.iter().any(|old| old.id == device.id);
