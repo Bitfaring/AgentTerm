@@ -406,20 +406,20 @@ fn plugins_and_networks_are_told_to_clients_that_know_them() {
     let host = TestHost::start();
     let mut window = host.owner();
     let features = window.wait(|message| match message {
-        ServerMessage::Welcome { features, .. } => features.clone(),
+        ServerMessage::Welcome { features, .. } => Some(features.clone()),
         _ => None,
     });
     assert_eq!(features, Features::new([TERMINAL, "echo"]));
     assert_eq!(
-        window.wait_named("views")["_0"],
+        window.wait_named("views")["views"],
         json!([{ "id": "echo.list", "title": "Echo", "area": "left" }])
     );
     let mut networks = window.wait_named("networks");
-    if networks["_0"] == json!({}) {
+    if networks["networks"] == json!({}) {
         networks = window.wait_named("networks");
     }
     assert_eq!(
-        networks["_0"],
+        networks["networks"],
         json!({ "tunnel": { "ready": { "url": "wss://pc.example.com" } } })
     );
 
@@ -446,19 +446,21 @@ fn plugins_and_networks_are_told_to_clients_that_know_them() {
     });
 }
 
-/// AgentTerm 0.15.2, by its own JSON.
-struct Released {
+/// A client that reads only when it is told to.
+struct Stalled {
     stream: TcpStream,
 }
 
-impl Released {
+impl Stalled {
     fn open(host: &TestHost) -> Self {
         let mut stream = TcpStream::connect(("127.0.0.1", host.port)).unwrap();
         stream.set_read_timeout(Some(PATIENCE)).unwrap();
         websocket::connect(&mut stream, "127.0.0.1").unwrap();
-        let mut released = Self { stream };
-        released.say(json!({ "hello": { "token": host.token(), "client": "iPhone", "kind": "iphone" } }));
-        released
+        let mut client = Self { stream };
+        client.say(
+            json!({ "hello": { "token": host.token(), "client": "Stalled", "features": ["terminal"] } }),
+        );
+        client
     }
 
     fn say(&mut self, message: Value) {
@@ -484,55 +486,6 @@ impl Released {
 }
 
 #[test]
-fn a_released_app_is_sent_nothing_it_does_not_know() {
-    let host = TestHost::start();
-    // Something of a kind of device it does not know, to be told about.
-    let mut window = host.owner();
-    let session = window.create(None, None);
-    _ = host.pair_phone(&mut window);
-
-    let mut released = Released::open(&host);
-    let welcome = released.next_message();
-    assert_eq!(
-        welcome["welcome"],
-        json!({ "version": 45, "host": "Test PC", "release": "9.9" })
-    );
-    released.say(json!({ "agents": { "refresh": false } }));
-    released.say(json!({ "attach": { "session": session, "size": { "cols": 50, "rows": 20 } } }));
-    released.say(json!({ "listWorktrees": { "path": "C:/" } }));
-    let known = [
-        "sessions",
-        "folders",
-        "devices",
-        "attached",
-        "replaying",
-        "replayed",
-        "resized",
-        "error",
-        "exited",
-    ];
-    let mut names = Vec::new();
-    loop {
-        let message = released.next_message();
-        let (name, body) = message.as_object().unwrap().iter().next().unwrap();
-        assert!(known.contains(&name.as_str()), "{message}");
-        assert!(
-            !message.to_string().contains("windows"),
-            "a kind it cannot read: {message}"
-        );
-        names.push(name.clone());
-        if name == "error" {
-            assert_eq!(body["_0"], "AgentTerm on Test PC cannot do this yet.");
-            break;
-        }
-    }
-    assert!(
-        names.iter().any(|name| name == "resized") && names.iter().any(|name| name == "devices"),
-        "{names:?}"
-    );
-}
-
-#[test]
 fn a_client_that_does_not_read_holds_up_nobody_and_catches_up() {
     let host = TestHost::start();
     let file = host.folder.join("much.txt");
@@ -545,7 +498,7 @@ fn a_client_that_does_not_read_holds_up_nobody_and_catches_up() {
     let mut window = host.owner();
     let session = window.create(None, None);
     window.wait_text(">");
-    let mut stalled = Released::open(&host);
+    let mut stalled = Stalled::open(&host);
     stalled.say(json!({ "attach": { "session": session, "size": { "cols": 50, "rows": 20 } } }));
     loop {
         if stalled.next_message().get("resized").is_some() {

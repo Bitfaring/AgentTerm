@@ -10,9 +10,8 @@ use std::{
 };
 
 use agentterm_protocol::{
-    ClientMessage, CreateRequest, DeviceKind, Features, Frame, FrameKind, Joiner, LEGACY_PROTOCOL, Malformed,
-    Refusal, ServerMessage, SessionId, SessionInfo, SizeDriver, TERMINAL, TermSize, encode_named,
-    split_message,
+    ClientMessage, CreateRequest, DeviceKind, Features, Frame, FrameKind, Joiner, Malformed, Refusal,
+    ServerMessage, SessionId, SessionInfo, SizeDriver, TERMINAL, TermSize, encode_named, split_message,
 };
 use agentterm_pty::Launch;
 use agentterm_websocket::Message;
@@ -22,7 +21,7 @@ use crate::{
     ClientId, Config, Plugin, Reach,
     connection::{Line, MOST_UNSENT},
     devices::{Devices, Identity, seconds},
-    files, legacy,
+    files,
     session::{Session, cells},
 };
 
@@ -57,8 +56,7 @@ struct Client {
     identity: Option<Identity>,
     name: String,
     kind: Option<DeviceKind>,
-    /// `None` for AgentTerm 0.15.2 and earlier.
-    features: Option<Features>,
+    features: Features,
     attached: HashSet<SessionId>,
     /// Sessions whose output it is not sent for now, and how far it has each.
     behind: HashMap<SessionId, i64>,
@@ -178,12 +176,11 @@ impl Hub {
             }
             Err(_) if !is_known => self.core.refuse(id, "malformed message"),
             Err(Malformed { name }) => {
-                // Its name, never what it held.
                 let name =
                     name.filter(|name| name.len() <= 40 && name.chars().all(|c| c.is_ascii_alphanumeric()));
                 eprintln!(
                     "agenttermd: a message could not be read: {}",
-                    name.as_deref().unwrap_or("no message")
+                    name.as_deref().map_or("no message", loggable)
                 );
                 self.core.error(id, "malformed message", None);
             }
@@ -194,9 +191,9 @@ impl Hub {
         self.core.welcome(id);
         if self.core.client_has(id, TERMINAL) {
             let views: Vec<_> = self.plugins.iter().flat_map(|plugin| plugin.views()).collect();
-            self.core.send_named(id, "views", json!({ "_0": views }));
+            self.core.send_named(id, "views", json!({ "views": views }));
             self.core
-                .send_named(id, "networks", json!({ "_0": self.core.networks }));
+                .send_named(id, "networks", json!({ "networks": self.core.networks }));
         }
         for plugin in &mut self.plugins {
             plugin.on_client(&mut self.core, id);
@@ -321,19 +318,11 @@ impl Core {
         signed_in.map(|(id, _)| *id).collect()
     }
 
-    /// Whether the client said it can do this. One of 0.15.2 names nothing: a plugin that sends
-    /// it something sends only what 0.15.2 has.
+    /// Whether the client said it can do this. It is sent nothing of a feature it does not have.
     pub fn client_has(&self, client: ClientId, feature: &str) -> bool {
         self.clients
             .get(&client)
-            .and_then(|c| c.features.as_ref())
-            .is_some_and(|features| features.has(feature))
-    }
-
-    pub fn is_legacy(&self, client: ClientId) -> bool {
-        self.clients
-            .get(&client)
-            .is_some_and(|client| client.features.is_none())
+            .is_some_and(|client| client.features.has(feature))
     }
 
     /// Sends a plugin's message.
@@ -413,7 +402,7 @@ impl Core {
             identity: None,
             name: String::new(),
             kind: None,
-            features: None,
+            features: Features::default(),
             attached: HashSet::new(),
             behind: HashMap::new(),
             joiner: Joiner::new(LARGEST_JOINED),
@@ -475,7 +464,7 @@ impl Core {
                 });
                 (identity, device, kind, features)
             }
-            _ => (Err("malformed message"), String::new(), None, None),
+            _ => (Err("malformed message"), String::new(), None, Features::default()),
         };
         match identity {
             Ok(identity) => {
@@ -495,12 +484,10 @@ impl Core {
     }
 
     fn welcome(&mut self, id: ClientId) {
-        let is_legacy = self.is_legacy(id);
         let welcome = ServerMessage::Welcome {
-            version: LEGACY_PROTOCOL,
             host: self.config.name.clone(),
-            release: Some(self.config.release.clone()),
-            features: (!is_legacy).then(|| self.features.clone()),
+            release: self.config.release.clone(),
+            features: self.features.clone(),
         };
         self.send(id, &welcome);
         self.send(id, &self.session_list());
@@ -544,7 +531,7 @@ impl Core {
                 Err(error) => self.error(id, &format!("No pairing code could be made: {error}"), None),
             },
             Say::CancelPairingCode => self.devices.cancel_code(),
-            Say::ListDevices => self.send(id, &self.device_list(id)),
+            Say::ListDevices => self.send(id, &self.device_list()),
             Say::RevokeDevice { id: device } => match self.devices.remove(&device) {
                 Ok(true) => {
                     // At once: nothing more is read from it, and nothing waiting is sent.
@@ -631,17 +618,17 @@ impl Core {
     }
 
     fn not_done_here(&mut self, id: ClientId, message: String) {
-        if !self.is_legacy(id) {
-            let reason = legacy::not_here(&self.config.name);
-            self.send(
-                id,
-                &ServerMessage::Refused {
-                    refusal: Refusal { message, reason },
-                },
-            );
-        } else if !legacy::is_sent_unasked(&message) {
-            self.error(id, &legacy::not_here(&self.config.name), None);
-        }
+        eprintln!(
+            "agenttermd: nothing here does what a client asked: {}",
+            loggable(&message)
+        );
+        let reason = format!("AgentTerm on {} cannot do this.", self.config.name);
+        self.send(
+            id,
+            &ServerMessage::Refused {
+                refusal: Refusal { message, reason },
+            },
+        );
     }
 
     // Sessions
@@ -856,12 +843,7 @@ impl Core {
             });
         for client in session.arbiter.clients().to_vec() {
             let drives = driver == Some(client);
-            let mut by = used_by.clone().filter(|_| !drives);
-            if self.is_legacy(client)
-                && let Some(by) = &mut by
-            {
-                by.kind = by.kind.and_then(DeviceKind::for_legacy);
-            }
+            let by = used_by.clone().filter(|_| !drives);
             self.send(
                 client,
                 &ServerMessage::Resized {
@@ -884,12 +866,12 @@ impl Core {
         self.networks.insert(name, reach);
         for client in self.clients() {
             if self.client_has(client, TERMINAL) {
-                self.send_named(client, "networks", json!({ "_0": self.networks }));
+                self.send_named(client, "networks", json!({ "networks": self.networks }));
             }
         }
     }
 
-    fn device_list(&self, to: ClientId) -> ServerMessage {
+    fn device_list(&self) -> ServerMessage {
         let connected: HashSet<&str> = self
             .clients
             .values()
@@ -898,12 +880,7 @@ impl Core {
                 _ => None,
             })
             .collect();
-        let mut devices = self.devices.list(|id| connected.contains(id));
-        if self.is_legacy(to) {
-            devices
-                .iter_mut()
-                .for_each(|device| device.kind = device.kind.and_then(DeviceKind::for_legacy));
-        }
+        let devices = self.devices.list(|id| connected.contains(id));
         ServerMessage::Devices { devices }
     }
 
@@ -911,7 +888,7 @@ impl Core {
     fn broadcast_devices(&mut self) {
         for client in self.clients() {
             if self.is_owner(client) {
-                self.send(client, &self.device_list(client));
+                self.send(client, &self.device_list());
             }
         }
     }
@@ -947,4 +924,10 @@ fn load_folders(file: &std::path::Path) -> io::Result<Vec<String>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error),
     }
+}
+
+/// The name of a message, never what it held. A client chose it, so it may be anything.
+fn loggable(name: &str) -> &str {
+    let is_name = name.len() <= 40 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.');
+    if is_name { name } else { "(not a name)" }
 }

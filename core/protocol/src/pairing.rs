@@ -42,17 +42,12 @@ pub struct PairingLink {
 
 impl PairingLink {
     pub fn to_url(&self, channel: Channel) -> String {
-        // AgentTerm 0.15.2 reads a host and a port, and knows `ws` only.
-        let place = match self
-            .url
-            .strip_prefix("ws://")
-            .and_then(|address| address.rsplit_once(':'))
-        {
-            Some((host, port)) => format!("host={}&port={port}", escape(host)),
-            None => format!("url={}", escape(&self.url)),
-        };
-        let (scheme, code, name) = (channel.link_scheme(), escape(&self.code), escape(&self.name));
-        format!("{scheme}://pair?{place}&code={code}&name={name}")
+        let (scheme, url) = (channel.link_scheme(), escape(&self.url));
+        format!(
+            "{scheme}://pair?url={url}&code={}&name={}",
+            escape(&self.code),
+            escape(&self.name)
+        )
     }
 
     /// Reads a link of either channel: a development app may pair with a released host.
@@ -69,10 +64,7 @@ impl PairingLink {
                     .filter(|v| !v.is_empty())
             })
         };
-        let url = match value("url") {
-            Some(url) => url,
-            None => format!("ws://{}:{}", value("host")?, value("port")?.parse::<u16>().ok()?),
-        };
+        let url = value("url")?;
         let name = value("name").unwrap_or_else(|| url.clone());
         Some(Self {
             code: value("code")?,
@@ -131,26 +123,16 @@ mod tests {
     }
 
     #[test]
-    fn a_released_app_reads_a_link_to_a_private_network() {
-        let link = PairingLink {
-            url: "ws://pc.ts.net:7717".into(),
-            code: "c".into(),
-            name: "PC".into(),
-        };
-        assert_eq!(
-            link.to_url(Channel::Release),
-            "agentterm://pair?host=pc.ts.net&port=7717&code=c&name=PC"
-        );
-    }
-
-    #[test]
     fn a_link_that_lacks_something_is_no_link() {
-        assert_eq!(PairingLink::parse("agentterm://pair?host=pc&port=7717"), None);
-        assert_eq!(PairingLink::parse("agentterm://pair?host=pc&port=x&code=1"), None);
-        assert_eq!(PairingLink::parse("https://pair?host=pc&port=7717&code=1"), None);
         assert_eq!(
-            PairingLink::parse("agentterm://pair?host=%G1&port=7717&code=1"),
+            PairingLink::parse("agentterm://pair?url=ws%3A%2F%2Fpc%3A7717"),
             None
         );
+        assert_eq!(PairingLink::parse("agentterm://pair?code=1"), None);
+        assert_eq!(
+            PairingLink::parse("https://pair?url=ws%3A%2F%2Fpc%3A7717&code=1"),
+            None
+        );
+        assert_eq!(PairingLink::parse("agentterm://pair?url=%G1&code=1"), None);
     }
 }

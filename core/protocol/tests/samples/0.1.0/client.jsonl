@@ -1,12 +1,12 @@
-{"hello":{"token":"t","client":"iPhone Air","kind":"iphone"}}
-{"pair":{"code":"c","device":"iPhone Air","kind":"iphone"}}
+{"hello":{"token":"t","client":"iPhone Air","kind":"iphone","features":["terminal"]}}
+{"pair":{"code":"c","device":"iPhone Air","kind":"iphone","features":["terminal"]}}
 {"createPairingCode":{}}
 {"cancelPairingCode":{}}
 {"listDevices":{}}
 {"revokeDevice":{"id":"D1"}}
 {"list":{}}
-{"create":{"_0":{"command":"claude","cwd":"C:/Users/me/app","title":"Claude Code","size":{"cols":48,"rows":30}}}}
-{"create":{"_0":{"size":{"cols":80,"rows":24},"requestID":7}}}
+{"create":{"request":{"command":"claude","cwd":"C:/Users/me/app","title":"Claude Code","size":{"cols":48,"rows":30}}}}
+{"create":{"request":{"size":{"cols":80,"rows":24},"requestID":7}}}
 {"attach":{"session":1,"size":{"cols":48,"rows":30}}}
 {"attach":{"session":1,"size":{"cols":48,"rows":30},"have":1200,"history":500}}
 {"detach":{"session":1}}

@@ -55,11 +55,7 @@ fn every_released_host_is_still_read() {
         let Ok(HostMessage::Core(message)) = ServerMessage::decode(line.as_bytes()) else {
             panic!("{release}: no longer read: {line}")
         };
-        let mut sample: Value = serde_json::from_str(&line).unwrap();
-        // Said by the Mac's host only, and read by nobody here.
-        if let Some(welcome) = sample.get_mut("welcome").and_then(Value::as_object_mut) {
-            welcome.remove("revision");
-        }
+        let sample: Value = serde_json::from_str(&line).unwrap();
         let written: Value = serde_json::from_slice(&message.encode()).unwrap();
         assert!(contains(&written, &sample), "{release}: {line} became {written}");
     }
@@ -73,7 +69,7 @@ fn what_a_later_release_adds_is_ignored() {
     };
     assert_eq!(kind, Some(DeviceKind::Other));
     let ours = Features::new([TERMINAL, "git"]);
-    assert_eq!(ours.shared_with(&features.unwrap()), Features::new([TERMINAL]));
+    assert_eq!(ours.shared_with(&features), Features::new([TERMINAL]));
 
     let unknown = ClientMessage::decode(br#"{"teleport":{"to":"moon"}}"#).unwrap();
     assert_eq!(

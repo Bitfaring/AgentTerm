@@ -87,7 +87,7 @@ impl Agents {
 
 fn list(agents: &[Found]) -> Value {
     let said = |agent: &Found| json!({ "id": agent.id, "name": agent.name, "path": agent.path.as_deref().map(to_wire) });
-    json!({ "_0": agents.iter().map(said).collect::<Vec<_>>() })
+    json!({ "agents": agents.iter().map(said).collect::<Vec<_>>() })
 }
 
 impl Plugin for Agents {
@@ -107,8 +107,10 @@ impl Plugin for Agents {
         }
     }
 
-    /// Every release has this message, so 0.15.2 is told as well.
     fn on_client(&mut self, core: &mut Core, client: ClientId) {
+        if !core.client_has(client, FEATURE) {
+            return;
+        }
         self.on_message(core, client, MESSAGE, Value::Null);
     }
 

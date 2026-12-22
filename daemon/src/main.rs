@@ -108,7 +108,7 @@ fn pair() -> io::Result<()> {
 
 /// `None` while no network has said anything yet.
 fn reachable_at(networks: &serde_json::Value) -> Option<io::Result<String>> {
-    let said: Vec<_> = networks["_0"].as_object()?.iter().collect();
+    let said: Vec<_> = networks["networks"].as_object()?.iter().collect();
     if let Some(url) = said.iter().find_map(|(_, reach)| reach["ready"]["url"].as_str()) {
         return Some(Ok(url.to_owned()));
     }

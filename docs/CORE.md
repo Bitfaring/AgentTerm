@@ -43,8 +43,8 @@ A protocol number made every change a new version for everything. It is replaced
 `core/protocol/tests/samples` holds what each released app sends. A folder is added with every release and never edited. If a
 later change cannot read one, `cargo test` fails: nobody has to remember.
 
-AgentTerm 0.15.2 compares one number, 45, and cannot read a message it does not know. A client that names no features is taken
-to be that release: it is told 45, and is sent only what 0.15.2 has. The 45 never moves again.
+Nothing is owed to AgentTerm 0.15.2 and earlier, which speak another protocol: the owner decided on 2026-12-22 that their apps are
+replaced, not served. The rules bind from the first release of this core. Until then the samples may be edited.
 
 ## Plugins
 

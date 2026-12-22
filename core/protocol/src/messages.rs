@@ -3,10 +3,6 @@ use serde_json::{Map, Value};
 
 use crate::{Features, SessionId};
 
-/// What `welcome` says for AgentTerm 0.15.2 and earlier, which compare one number for everything.
-/// Frozen: those releases are answered as they always were, and newer ones go by [`Features`].
-pub const LEGACY_PROTOCOL: u32 = 45;
-
 /// The size of a terminal in cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TermSize {
@@ -43,13 +39,6 @@ pub enum DeviceKind {
     Android,
     #[serde(other)]
     Other,
-}
-
-impl DeviceKind {
-    /// AgentTerm 0.15.2 cannot read a message that names any other kind.
-    pub fn for_legacy(self) -> Option<Self> {
-        matches!(self, Self::Mac | Self::Iphone | Self::Ipad).then_some(self)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -130,8 +119,7 @@ pub struct Refusal {
 }
 
 /// The core's messages from a client. In JSON each is an object with one key, its name, holding
-/// its values by name; a value without a name is `_0`. That is how Swift's `Codable` writes an
-/// enum, which the released apps are built on.
+/// its values by name, so that a value can be added to any of them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum KnownClientMessage {
@@ -140,16 +128,16 @@ enum KnownClientMessage {
         client: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<DeviceKind>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        features: Option<Features>,
+        #[serde(default)]
+        features: Features,
     },
     Pair {
         code: String,
         device: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<DeviceKind>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        features: Option<Features>,
+        #[serde(default)]
+        features: Features,
     },
     CreatePairingCode {},
     CancelPairingCode {},
@@ -159,7 +147,6 @@ enum KnownClientMessage {
     },
     List {},
     Create {
-        #[serde(rename = "_0")]
         request: CreateRequest,
     },
     Attach {
@@ -207,13 +194,13 @@ pub enum ClientMessage {
         token: String,
         client: String,
         kind: Option<DeviceKind>,
-        features: Option<Features>,
+        features: Features,
     },
     Pair {
         code: String,
         device: String,
         kind: Option<DeviceKind>,
-        features: Option<Features>,
+        features: Features,
     },
     CreatePairingCode,
     CancelPairingCode,
@@ -360,24 +347,19 @@ convert_client_messages! {
 #[serde(rename_all = "camelCase")]
 pub enum ServerMessage {
     Welcome {
-        version: u32,
         host: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        release: Option<String>,
+        release: String,
         /// What this host and its plugins can do.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        features: Option<Features>,
+        #[serde(default)]
+        features: Features,
     },
     Sessions {
-        #[serde(rename = "_0")]
         sessions: Vec<SessionInfo>,
     },
     Folders {
-        #[serde(rename = "_0")]
         folders: Vec<String>,
     },
     Attached {
-        #[serde(rename = "_0")]
         session: SessionInfo,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<i64>,
@@ -404,7 +386,6 @@ pub enum ServerMessage {
         status: i32,
     },
     Error {
-        #[serde(rename = "_0")]
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<i64>,
@@ -419,16 +400,13 @@ pub enum ServerMessage {
         expires_at: f64,
     },
     Devices {
-        #[serde(rename = "_0")]
         devices: Vec<DeviceInfo>,
     },
     Directory {
-        #[serde(rename = "_0")]
         listing: DirectoryListing,
     },
     /// Only to a client that knows features.
     Refused {
-        #[serde(rename = "_0")]
         refusal: Refusal,
     },
 }

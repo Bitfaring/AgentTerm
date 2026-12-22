@@ -6,7 +6,6 @@ mod connection;
 mod devices;
 mod files;
 mod hub;
-mod legacy;
 mod network;
 mod plugin;
 mod reply;

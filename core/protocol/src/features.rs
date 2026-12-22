@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-/// The core's own feature. A client that names no features at all is AgentTerm 0.15.2 or earlier.
+/// The core's own feature.
 pub const TERMINAL: &str = "terminal";
 
 /// The names of what one side can do, said once by each side when it connects.

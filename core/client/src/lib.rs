@@ -1,5 +1,4 @@
-//! A connection to an AgentTerm host, on this computer or another. AgentTerm 0.15.2 on a Mac is
-//! one as well: it ignores the features it is told of, and names none.
+//! A connection to an AgentTerm host, on this computer or another.
 
 use std::{
     io,
@@ -105,7 +104,7 @@ impl Connection {
             next_message: 0,
         };
         let Identity { name, kind, features } = identity;
-        let (kind, features) = (Some(kind), Some(features));
+        let kind = Some(kind);
         connection.send(&match credential {
             Credential::Token(token) => ClientMessage::Hello {
                 token,
