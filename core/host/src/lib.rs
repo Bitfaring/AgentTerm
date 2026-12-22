@@ -22,7 +22,7 @@ use std::{
 
 pub use arbiter::ClientId;
 pub use files::{from_wire, to_wire};
-pub use plugins::{Included, market_entry};
+pub use plugins::Included;
 pub use shell::{Shell, find_program};
 
 use agentterm_plugin::HookCommand;

@@ -1,0 +1,55 @@
+name: Market
+
+# Builds every plugin in plugins/ and puts the files on GitHub Pages, with the
+# list AgentTerm installs them from. See docs/PLUGINS.md.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - plugins/**
+      - market/**
+      - core/plugin/**
+      - core/protocol/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/market.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, and never half of one.
+concurrency:
+  group: market
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the plugins
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Add the plugins' target
+        run: rustup target add wasm32-unknown-unknown
+      - name: Build
+        run: cargo run --locked -p agentterm-market -- "$RUNNER_TEMP/site/market"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}market/plugins.json
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

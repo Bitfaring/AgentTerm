@@ -16,7 +16,6 @@ use serde_json::{Value, json};
 
 pub use runner::{Asked, Code, Start};
 use runner::{Place, Runner};
-pub use store::entry as market_entry;
 use store::{Found, Offer, Store};
 
 use crate::{

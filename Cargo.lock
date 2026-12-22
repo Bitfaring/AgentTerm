@@ -125,6 +125,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentterm-market"
+version = "0.1.0"
+dependencies = [
+ "agentterm-plugin",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "agentterm-mcp"
 version = "0.1.0"
 dependencies = [

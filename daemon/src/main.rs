@@ -5,14 +5,13 @@ mod hook;
 use std::{
     env,
     io::{self, ErrorKind, Write},
-    path::Path,
     process::ExitCode,
     sync::mpsc::Receiver,
     time::{Duration, Instant},
 };
 
 use agentterm_client::{Connection, Credential, Event, Identity, address_for_others, local};
-use agentterm_host::{Config, Host, Included, Shell, market_entry, to_wire};
+use agentterm_host::{Config, Host, Included, Shell, to_wire};
 use agentterm_plugin::HookCommand;
 use agentterm_protocol::{
     Channel, ClientMessage, DeviceInfo, DeviceKind, Features, HostMessage, PairingLink, ServerMessage,
@@ -39,16 +38,14 @@ Usage: agenttermd [command]
   plugins market         List those that can be installed
   plugins add <what>     Install one, from a file or by its id from the market
   plugins remove <id>    Remove one
-  plugins on|off <id>    Let one run, or stop it
-  plugins entry <file> [address]
-                         Say what a market lists for a plugin's file";
+  plugins on|off <id>    Let one run, or stop it";
 
 /// Every plugin this build comes with, as a file that could as well be installed. `build.rs` makes
 /// them.
 const PLUGINS: &[&[u8]] = include!(concat!(env!("OUT_DIR"), "/plugins.rs"));
 
 /// The list of plugins that can be installed. `plugins.json` in the host's folder names another.
-const MARKET: &str = "https://raw.githubusercontent.com/Bitfaring/AgentTerm/main/market/plugins.json";
+const MARKET: &str = "https://bitfaring.github.io/AgentTerm/market/plugins.json";
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -60,8 +57,6 @@ fn main() -> ExitCode {
         ["plugins"] => list_plugins(),
         ["plugins", "market"] => market(),
         ["plugins", "add", what] => add_plugin(what),
-        ["plugins", "entry", file] => entry(file, None),
-        ["plugins", "entry", file, address] => entry(file, Some(address)),
         ["plugins", "remove", id] => change_plugin(id, FromClient::PluginRemove { id: id.into() }),
         ["plugins", how @ ("on" | "off"), id] => {
             let is_on = how == "on";
@@ -85,14 +80,6 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-fn entry(file: &str, address: Option<&str>) -> io::Result<()> {
-    let file = Path::new(file);
-    let name = file.file_name().unwrap_or_default().to_string_lossy();
-    let entry = market_entry(file, address.unwrap_or(&name)).map_err(io::Error::other)?;
-    println!("{entry:#}");
-    Ok(())
 }
 
 fn run() -> io::Result<()> {

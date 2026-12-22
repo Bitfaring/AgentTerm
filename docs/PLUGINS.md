@@ -151,14 +151,14 @@ runs in releases older and newer than its own, except where it needs what one do
 
 ## The market
 
-A market is a list, `market/plugins.json` in this repository, that names each plugin's file and its SHA-256. A file that is not
-the listed one is not installed. Nobody but the list's keeper changes what a listed plugin is: a new version is a new entry.
+The code of every plugin in the market is in this repository, in `plugins`. The files are not: `.github/workflows/market.yml` builds
+them whenever `main` changes and puts them on GitHub Pages, with the list AgentTerm reads:
+<https://bitfaring.github.io/AgentTerm/market/plugins.json>. The list names each file and its SHA-256, and a file that is not the
+listed one is not installed.
 
-To have a plugin listed, publish its `.wasm` file where it stays (a GitHub release), and open a pull request that adds what this
-prints:
+To have a plugin in the market, open a pull request that adds its folder to `plugins`. The folder's name is the plugin's id, and the
+crate is `agentterm-<id>`. To publish a change, raise `version` in `plugin.json`: AgentTerm offers a version newer than the one that is
+installed, also of a plugin it came with.
 
-```
-agenttermd plugins entry hello.wasm https://github.com/you/hello/releases/download/v0.1.0/hello.wasm
-```
-
-`"market"` in `plugins.json`, in the host's folder, names another list: an `https` address, or a file. A company can so keep its own.
+`cargo run -p agentterm-market` builds the same into `target/market`. `"market"` in `plugins.json`, in the host's folder, names
+another list, by an `https` address or as a file: that one to try it, or a company's own.

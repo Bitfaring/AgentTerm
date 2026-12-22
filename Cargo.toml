@@ -1,7 +1,7 @@
 # Everything but client/apple, which is the released Swift app: see docs/ARCHITECTURE.md.
 [workspace]
 resolver = "3"
-members = ["core/*", "core/plugin/example", "plugins/*", "daemon", "client/android/bridge", "client/windows"]
+members = ["core/*", "core/plugin/example", "plugins/*", "market", "daemon", "client/android/bridge", "client/windows"]
 
 [workspace.package]
 edition = "2024"

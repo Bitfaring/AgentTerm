@@ -118,7 +118,7 @@ released app's.
 |---|---|
 | `core/` | The terminal, sessions and remote access, without a window |
 | `plugins/` | One crate for each plugin it comes with: the agents, Git, files, MCP servers, Tailscale |
-| `market/` | The list of plugins that can be installed |
+| `market/` | Builds the market, where plugins are installed from |
 | `daemon/` | `agenttermd`, the host that keeps the sessions |
 | `client/` | The apps: `windows`, `android`, and `apple` with the released Swift app and all that belongs to it |
 | `scripts/` | What the core and the apps on it need to build |

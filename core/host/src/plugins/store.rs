@@ -261,20 +261,6 @@ pub fn offer_file(file: &Path) -> Result<Offer, String> {
     offer(fs::read(file).map_err(|error| error.to_string())?)
 }
 
-/// What a market lists for the file. `address` is where it will be: beside the list, or with https.
-pub fn entry(file: &Path, address: &str) -> Result<serde_json::Value, String> {
-    let Offer { manifest, sha256, .. } = offer_file(file)?;
-    Ok(serde_json::json!({
-        "id": manifest.id,
-        "name": manifest.name,
-        "version": manifest.version,
-        "description": manifest.description,
-        "needs": manifest.needs,
-        "file": address,
-        "sha256": sha256,
-    }))
-}
-
 fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
