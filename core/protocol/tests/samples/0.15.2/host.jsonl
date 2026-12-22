@@ -1,0 +1,13 @@
+{"welcome":{"version":45,"host":"MacBook Pro","release":"0.15.2","revision":"abc"}}
+{"sessions":{"_0":[{"id":1,"title":"claude","cwd":"/Users/me/app","size":{"cols":80,"rows":24},"createdAt":1766400000.5,"agent":"claude","state":{"working":{"since":1766400001}}}]}}
+{"folders":{"_0":["/Users/me/app"]}}
+{"attached":{"_0":{"id":1,"title":"zsh","cwd":"/","size":{"cols":80,"rows":24},"createdAt":1},"request":7}}
+{"replaying":{"session":1,"from":-20,"above":100}}
+{"replayed":{"session":1}}
+{"resized":{"session":1,"size":{"cols":48,"rows":30},"driver":false,"by":{"name":"iPhone Air","kind":"iphone"}}}
+{"exited":{"session":1,"status":0}}
+{"error":{"_0":"no such session"}}
+{"paired":{"device":"D1","token":"t"}}
+{"pairingCode":{"code":"c","expiresAt":1766400300}}
+{"devices":{"_0":[{"id":"D1","name":"iPhone Air","pairedAt":1,"isConnected":true,"kind":"iphone"}]}}
+{"directory":{"_0":{"path":"/Users/me","parent":"/Users","folders":["app"],"isHome":true}}}

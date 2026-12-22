@@ -1,0 +1,15 @@
+[package]
+name = "agentterm-client"
+description = "A connection to an AgentTerm host, on this computer or another"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+agentterm-protocol.workspace = true
+agentterm-websocket.workspace = true
+
+[lints]
+workspace = true

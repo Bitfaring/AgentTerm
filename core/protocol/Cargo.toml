@@ -1,0 +1,15 @@
+[package]
+name = "agentterm-protocol"
+description = "What an AgentTerm host and its clients say to each other"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

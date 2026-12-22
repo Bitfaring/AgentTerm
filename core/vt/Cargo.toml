@@ -1,0 +1,12 @@
+[package]
+name = "agentterm-vt"
+description = "A terminal emulator without a window: libghostty-vt behind a small safe interface"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+links = "ghostty-vt"
+
+[lints]
+workspace = true

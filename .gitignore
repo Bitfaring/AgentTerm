@@ -21,3 +21,7 @@ fastlane/README.md
 relay/.wrangler/
 relay/node_modules/
 relay/.dev.vars
+
+# The Rust core: build output, and the native libraries scripts/fetch-native.ps1 downloads.
+/target/
+/.native/
