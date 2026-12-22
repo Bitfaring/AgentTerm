@@ -49,4 +49,4 @@ forward its port to the internet or to a network you do not control.**
 - **No protection against flooding** of the port by something already on the
   tailnet.
 
-The design behind this is in [docs/DESIGN.md](docs/DESIGN.md).
+The design behind this is in [client/apple/docs/DESIGN.md](client/apple/docs/DESIGN.md).

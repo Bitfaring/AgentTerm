@@ -9,9 +9,25 @@ updates:
         patterns: ['*']
 
   - package-ecosystem: swift
-    directory: /
+    directory: /client/apple
     schedule:
       interval: weekly
     groups:
       swift:
+        patterns: ['*']
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns: ['*']
+
+  - package-ecosystem: gradle
+    directory: /client/android
+    schedule:
+      interval: weekly
+    groups:
+      gradle:
         patterns: ['*']

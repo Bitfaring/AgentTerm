@@ -26,10 +26,13 @@ A light, fast terminal on every platform, whose sessions can be used from any ot
 | `core/model` | What a window shows and does, without the window: paired computers, the connection, the session on screen |
 | `networks/*` | One crate for each way devices reach a computer: Tailscale for now |
 | `plugins/*` | One crate each. They depend on `core/host`; nothing in `core` depends on them or on a network |
-| `android` | The Android app: Kotlin over `android/bridge`, which gives it the model |
 | `daemon` | `agenttermd`: the host with the plugins it is built with |
+| `client/windows` | The Windows app: Win32, Direct2D and DirectWrite over the model |
+| `client/android` | The Android app: Kotlin over `client/android/bridge`, which gives it the model |
+| `client/apple` | The released app for macOS and iOS, in Swift, with its own scripts, docs and release files |
 
-All of it is Rust. The Swift app beside it is AgentTerm for macOS and iOS as released; it moves onto this core later.
+What is the same on every platform is written once, in `core`. An app holds only what its platform needs. All but `client/apple`
+builds on the core; the Swift app moves onto it later.
 Each platform's window is native and thin: Win32, SwiftUI and AppKit, GTK, Android views.
 
 ## Compatibility without a version number
@@ -98,20 +101,8 @@ What others have solved is taken from them: the emulator (libghostty-vt), the ps
 (Tailscale), encryption. What is written here is what joins them: sessions that outlive a connection, several devices in one
 session, native apps on each platform, and plugins that show agents and their work.
 
-## Native libraries
+## The Windows app
 
-`scripts/fetch-native.ps1` downloads libghostty-vt and ConPTY for Windows, each pinned by version and SHA-256, into
-`.native/`. For Android there is no official build: `scripts/build-android-native.ps1` makes one from the official source, with
-a pinned Zig and the Android NDK. macOS and Linux are not set up yet.
-
-## The Android app
-
-Needs JDK 21, the Android SDK with NDK 30, and Rust's `aarch64-linux-android` target.
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build-android-native.ps1   # once
-cd android
-.\gradlew.bat installDebug
-```
-
-A debug build is "AgentTerm Dev" and pairs with a development host.
+The window is only a view. When no host answers, it starts `agenttermd run` from its own folder, without a console, and talks
+to it as any other device does. Closing the window ends no session: opening it again shows them as they were. It draws when
+something changed, not all the time.

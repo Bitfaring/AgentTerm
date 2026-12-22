@@ -4,7 +4,7 @@
 //! The core knows terminals and remote access only. Every other message (Git, files, agents...)
 //! belongs to a plugin and passes through here unread, as [`ClientMessage::Other`].
 //!
-//! Both sides keep working when they are of different releases, by three rules (docs/CORE.md):
+//! Both sides keep working when they are of different releases, by three rules (docs/ARCHITECTURE.md):
 //! what is not known is ignored, what exists is never changed, and what is new is a named feature
 //! that is used only when the other side says it has it ([`Features`]).
 

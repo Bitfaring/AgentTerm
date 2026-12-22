@@ -5,22 +5,22 @@ xcuserdata/
 DerivedData/
 .DS_Store
 dist/
-iOS/AgentTerm/Info.plist
-iOS/Version.xcconfig
-# Put there for a release build only; see docs/RELEASE.md.
-iOS/AgentTerm/GoogleService-Info.plist
+client/apple/iOS/AgentTerm/Info.plist
+client/apple/iOS/Version.xcconfig
+# Put there for a release build only; see client/apple/docs/RELEASE.md.
+client/apple/iOS/AgentTerm/GoogleService-Info.plist
 
 # fastlane
-fastlane/report.xml
-fastlane/README.md
+client/apple/fastlane/report.xml
+client/apple/fastlane/README.md
 *.ipa
 *.dSYM.zip
 
-# The push relay (relay/README.md): wrangler's own state, packages, and the
+# The push relay (client/apple/relay/README.md): wrangler's own state, packages, and the
 # secrets `wrangler dev` reads, which never belong here.
-relay/.wrangler/
-relay/node_modules/
-relay/.dev.vars
+client/apple/relay/.wrangler/
+client/apple/relay/node_modules/
+client/apple/relay/.dev.vars
 
 # The Rust core: build output, and the native libraries scripts/fetch-native.ps1 downloads.
 /target/

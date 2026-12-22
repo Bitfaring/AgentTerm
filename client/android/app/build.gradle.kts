@@ -77,7 +77,7 @@ val hostTag = when {
 val linkerName = "aarch64-linux-android26-clang" + if (hostTag.startsWith("windows")) ".cmd" else ""
 
 val cargoBuild = tasks.register<CargoBuild>("cargoBuild") {
-    workspace.set(rootProject.layout.projectDirectory.dir(".."))
+    workspace.set(rootProject.layout.projectDirectory.dir("../.."))
     linker.set(androidComponents.sdkComponents.ndkDirectory.map { it.file("toolchains/llvm/prebuilt/$hostTag/bin/$linkerName") })
     outputs.upToDateWhen { false }
 }

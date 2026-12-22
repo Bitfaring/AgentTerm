@@ -10,7 +10,7 @@
 ![Platforms](https://img.shields.io/badge/platforms-macOS%2014%2B%20%7C%20iOS%2017%2B-lightgrey)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/Ksagmsd6j)
 
-<img src="docs/screenshots/mac.png" alt="AgentTerm on macOS: an agent beside the page it opened in AgentTerm's browser and the shell it runs commands in" width="900">
+<img src="client/apple/docs/screenshots/mac.png" alt="AgentTerm on macOS: an agent beside the page it opened in AgentTerm's browser and the shell it runs commands in" width="900">
 
 </div>
 
@@ -33,10 +33,10 @@ your iPhone reaches the same sessions over [Tailscale](https://tailscale.com).
   made for prompts.
 
 <p>
-<img src="fastlane/screenshots/en-US/01-sessions.png" alt="Sessions on iPhone" width="190">
-<img src="fastlane/screenshots/en-US/02-terminal.png" alt="Terminal on iPhone" width="190">
-<img src="fastlane/screenshots/en-US/04-git.png" alt="Git changes on iPhone" width="190">
-<img src="fastlane/screenshots/en-US/07-browser.png" alt="The Mac's browser on iPhone" width="190">
+<img src="client/apple/fastlane/screenshots/en-US/01-sessions.png" alt="Sessions on iPhone" width="190">
+<img src="client/apple/fastlane/screenshots/en-US/02-terminal.png" alt="Terminal on iPhone" width="190">
+<img src="client/apple/fastlane/screenshots/en-US/04-git.png" alt="Git changes on iPhone" width="190">
+<img src="client/apple/fastlane/screenshots/en-US/07-browser.png" alt="The Mac's browser on iPhone" width="190">
 </p>
 
 ## Install
@@ -99,15 +99,41 @@ Use the Mac app and the iPhone app from the same row, and restart the host when 
 
 Details in [SECURITY.md](SECURITY.md) and the [privacy policy](https://bitfaring.com/products/agentterm/privacy/).
 
+## What is being built
+
+The next AgentTerm is one light core in Rust for every platform, with everything beyond the terminal and remote access as a
+plugin. It lives beside the released app until it replaces it, and is not released yet. The features above are the
+released app's.
+
+| | State |
+|---|---|
+| Windows | The window, the terminal, tabs, pairing |
+| Android | The remote: pairing, sessions, the terminal |
+| macOS, iOS | The released Swift app; it moves onto the core later |
+| Linux | Planned |
+
+## Layout
+
+| Folder | Holds |
+|---|---|
+| `core/` | The terminal, sessions and remote access, without a window |
+| `networks/` | One crate for each way devices reach a computer |
+| `plugins/` | One crate for each thing added to the terminal, such as the agents |
+| `daemon/` | `agenttermd`, the host that keeps the sessions |
+| `client/` | The apps: `windows`, `android`, and `apple` with the released Swift app and all that belongs to it |
+| `scripts/` | What the core and the apps on it need to build |
+| `docs/` | The architecture, and the rules for working here |
+
 ## Documentation
 
-- [docs/SPEC.md](docs/SPEC.md): everything the product does
-- [docs/DESIGN.md](docs/DESIGN.md): architecture and protocol
-- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): build from source, tests, code layout, contributing
-- [docs/TESTING.md](docs/TESTING.md) and [docs/RELEASE.md](docs/RELEASE.md): how it is tested and released
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the core, plugins, networks and the protocol
+- [docs/BUILD.md](docs/BUILD.md): building and testing the core, Windows and Android
+- The released app: [what it does](client/apple/docs/SPEC.md), [design](client/apple/docs/DESIGN.md),
+  [development](client/apple/docs/DEVELOPMENT.md), [testing](client/apple/docs/TESTING.md) and
+  [releasing](client/apple/docs/RELEASE.md)
 - [Issues](https://github.com/Bitfaring/AgentTerm/issues), [support](https://bitfaring.com/products/agentterm/support/)
   and [Discord](https://discord.gg/Ksagmsd6j): questions, bugs and ideas
 
 ## License
 
-[MIT](LICENSE). Third-party software is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). Third-party software is listed in [THIRD_PARTY_NOTICES.md](client/apple/THIRD_PARTY_NOTICES.md).

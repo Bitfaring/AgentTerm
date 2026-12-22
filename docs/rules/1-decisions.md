@@ -7,7 +7,7 @@ When the work reaches a decision that matters, first look at the design principl
 A decision matters when it is any of these:
 
 - **What the app does.** Adding, removing or changing a behaviour the user can see, or trading one behaviour for another: a fix that makes one case work by giving up another is a decision, not a fix.
-- **Design.** A new protocol message or a change to one, a new dependency, a new component, where data is kept, anything `docs/DESIGN.md` would have to describe differently.
+- **Design.** A new protocol message or a change to one, a new dependency, a new component, where data is kept, anything `client/apple/docs/DESIGN.md` would have to describe differently.
 
 These are always asked, whatever a principle says:
 

@@ -1,6 +1,6 @@
 # Third-party notices
 
-AgentTerm is released under the [MIT License](LICENSE). It is built with the
+AgentTerm is released under the [MIT License](../../LICENSE). It is built with the
 open source software below, each under its own license. The versions are the
 ones `Package.resolved` pins.
 

@@ -4,7 +4,7 @@ Part of the rules in [`CLAUDE.md`](../../CLAUDE.md), which says when this file i
 
 ## At the start
 
-Read `README.md`, and no other document in full. `docs/SPEC.md` (what the app does), `docs/DESIGN.md` (how it is built) and `docs/TESTING.md` (how it is tested) are too long to be read whole: together they fill a large part of a session before any work is done. Of each, read the list of its headings (`grep -n '^##' docs/DESIGN.md`), then only the sections the issue being worked on names under `## Read` (rule 5), by their line range. A section that turns out to be needed and was not named is read then, and added to the issue.
+Read `README.md`, and no other document in full. `client/apple/docs/SPEC.md` (what the app does), `client/apple/docs/DESIGN.md` (how it is built) and `client/apple/docs/TESTING.md` (how it is tested) are too long to be read whole: together they fill a large part of a session before any work is done. Of each, read the list of its headings (`grep -n '^##' client/apple/docs/DESIGN.md`), then only the sections the issue being worked on names under `## Read` (rule 5), by their line range. A section that turns out to be needed and was not named is read then, and added to the issue.
 
 ## One group, one session
 

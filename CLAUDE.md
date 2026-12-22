@@ -4,6 +4,12 @@ Guidance for Claude Code, and any other coding agent, working in this repository
 
 What is planned is in the GitHub issues and milestones, and what was decided is written in the issue it was decided for.
 
+## Where things are
+
+The Rust workspace (`core`, `networks`, `plugins`, `daemon`, `client/windows`, `client/android`) is the next AgentTerm: read `docs/ARCHITECTURE.md` before changing it, and where it disagrees with an older document or a principle below, it wins. `docs/BUILD.md` says how to build it. `client/apple` is the released Swift app, whole: its sources, scripts, documents and release files. Its commands are run in that folder.
+
+What is the same on every platform is written once in `core`; an app under `client/` holds only what its platform needs.
+
 ## Design principles
 
 How the owner decides. When one of these answers a question, decide by it and go on, and say in the report what was decided and by which principle. In full: `docs/rules/principles.md`, read before a principle is used to decide.

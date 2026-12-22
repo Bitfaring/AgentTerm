@@ -1,4 +1,4 @@
-//! What a plugin is written to. See docs/CORE.md.
+//! What a plugin is written to. See docs/ARCHITECTURE.md.
 
 use agentterm_protocol::{CreateRequest, SessionId};
 use agentterm_pty::Launch;

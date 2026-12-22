@@ -26,6 +26,10 @@ concurrency:
   group: metadata
   cancel-in-progress: true
 
+defaults:
+  run:
+    working-directory: client/apple
+
 jobs:
   app-store:
     name: App Store listing

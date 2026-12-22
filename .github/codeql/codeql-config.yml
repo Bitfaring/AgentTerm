@@ -4,6 +4,6 @@ name: AgentTerm
 # checks out are other projects' code, some of it build tooling that never
 # ships in the app; findings there are theirs to act on.
 paths-ignore:
-  - .build
-  - iOS/build
+  - client/apple/.build
+  - client/apple/iOS/build
   - "**/Resources/mermaid.min.js"

@@ -1,6 +1,6 @@
 name: CI
 
-# Checks the code's formatting, builds the package and runs its tests on every push and pull request.
+# Checks the code's formatting, builds everything and runs the tests on every push and pull request.
 
 on:
   push:
@@ -19,11 +19,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  rust:
+    name: Core, plugins and the Windows app
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            .native
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'scripts/fetch-native.ps1') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - name: Fetch the native libraries
+        run: ./scripts/fetch-native.ps1
+      - name: Lint
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace
+
+  # The released app for macOS and iOS.
+  apple:
     name: Build and test
     # The same Xcode as local development, on the `xcode-27` runner.
     runs-on: xcode-27
     timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: client/apple
     steps:
       - uses: actions/checkout@v7
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
@@ -37,8 +64,8 @@ jobs:
       # compiled against its headers. Kept between runs.
       - uses: actions/cache@v6
         with:
-          path: .build/cef
-          key: cef-${{ runner.arch }}-${{ hashFiles('scripts/fetch-cef.sh') }}
+          path: client/apple/.build/cef
+          key: cef-${{ runner.arch }}-${{ hashFiles('client/apple/scripts/fetch-cef.sh') }}
       - name: Fetch CEF
         run: ./scripts/fetch-cef.sh
       - name: Build

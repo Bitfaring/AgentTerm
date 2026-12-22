@@ -1,7 +1,7 @@
-# Makes windows/assets/app.ico from the iPhone app's icon, with round corners.
+# Makes client/windows/assets/app.ico from the iPhone app's icon, with round corners.
 Add-Type -AssemblyName System.Drawing
 $root = Split-Path $PSScriptRoot
-$source = [System.Drawing.Image]::FromFile("$root/iOS/AgentTerm/Assets.xcassets/AppIcon.appiconset/icon-1024.png")
+$source = [System.Drawing.Image]::FromFile("$root/client/apple/iOS/AgentTerm/Assets.xcassets/AppIcon.appiconset/icon-1024.png")
 $sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
 $pictures = foreach ($size in $sizes) {
     $bitmap = New-Object System.Drawing.Bitmap $size, $size
@@ -35,4 +35,4 @@ for ($i = 0; $i -lt $sizes.Count; $i++) {
     $offset += $pictures[$i].Length
 }
 foreach ($picture in $pictures) { $writer.Write([byte[]]$picture) }
-[System.IO.File]::WriteAllBytes("$root/windows/assets/app.ico", $file.ToArray())
+[System.IO.File]::WriteAllBytes("$root/client/windows/assets/app.ico", $file.ToArray())
