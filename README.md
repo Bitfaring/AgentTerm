@@ -107,8 +107,8 @@ released app's.
 
 | | State |
 |---|---|
-| Windows | The window, the terminal, tabs, pairing, a mark on the tab of an agent that waits |
-| Android | The remote: pairing, sessions, the terminal, notifications that can be answered |
+| Windows | The window, the terminal, tabs, pairing, plugins in panels around the terminal, installing them |
+| Android | The remote: pairing, sessions, the terminal, a page for each plugin's view, notifications that can be answered |
 | macOS, iOS | The released Swift app; it moves onto the core later |
 | Linux | Planned |
 
@@ -117,8 +117,8 @@ released app's.
 | Folder | Holds |
 |---|---|
 | `core/` | The terminal, sessions and remote access, without a window |
-| `networks/` | One crate for each way devices reach a computer |
-| `plugins/` | One crate for each thing added to the terminal, such as the agents |
+| `plugins/` | One crate for each plugin it comes with: the agents, Git, files, MCP servers, Tailscale |
+| `market/` | The list of plugins that can be installed |
 | `daemon/` | `agenttermd`, the host that keeps the sessions |
 | `client/` | The apps: `windows`, `android`, and `apple` with the released Swift app and all that belongs to it |
 | `scripts/` | What the core and the apps on it need to build |
@@ -127,6 +127,7 @@ released app's.
 ## Documentation
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the core, plugins, networks and the protocol
+- [docs/PLUGINS.md](docs/PLUGINS.md): using, writing and publishing plugins
 - [docs/BUILD.md](docs/BUILD.md): building and testing the core, Windows and Android
 - The released app: [what it does](client/apple/docs/SPEC.md), [design](client/apple/docs/DESIGN.md),
   [development](client/apple/docs/DEVELOPMENT.md), [testing](client/apple/docs/TESTING.md) and

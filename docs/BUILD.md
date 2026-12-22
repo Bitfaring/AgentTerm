@@ -8,6 +8,7 @@ The released app for macOS and iOS is built from `client/apple`: see
 Needs Windows 10 or 11, Rust and the Visual Studio C++ build tools.
 
 ```powershell
+rustup target add wasm32-unknown-unknown                             # once
 powershell -ExecutionPolicy Bypass -File scripts\fetch-native.ps1   # once
 cargo build -p agenttermd -p agentterm-windows
 .\target\debug\AgentTerm.exe
@@ -15,6 +16,9 @@ cargo build -p agenttermd -p agentterm-windows
 
 `fetch-native.ps1` downloads libghostty-vt and ConPTY, each pinned by version and SHA-256, into `.native/`. The build puts them
 beside the programs, which need them there.
+
+The build of `agenttermd` builds the plugins too, for WebAssembly, into `target/plugins`, and puts them in the program. Another plugin
+to come with it is a folder in `plugins` and a name in `daemon/build.rs`. [PLUGINS.md](PLUGINS.md) says how one is written.
 
 A build is a development build: port 7718 and the folder `AgentTerm Dev` in `%LOCALAPPDATA%`. With
 `--features agenttermd/release-channel,agentterm-windows/release-channel` it is a release, on port 7717 and in `AgentTerm`. The two

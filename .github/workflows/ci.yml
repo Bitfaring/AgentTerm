@@ -33,6 +33,8 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'scripts/fetch-native.ps1') }}
           restore-keys: cargo-${{ runner.os }}-
+      - name: Add the plugins' target
+        run: rustup target add wasm32-unknown-unknown
       - name: Fetch the native libraries
         run: ./scripts/fetch-native.ps1
       - name: Lint

@@ -6,7 +6,7 @@ What is planned is in the GitHub issues and milestones, and what was decided is 
 
 ## Where things are
 
-The Rust workspace (`core`, `networks`, `plugins`, `daemon`, `client/windows`, `client/android`) is the next AgentTerm: read `docs/ARCHITECTURE.md` before changing it, and where it disagrees with an older document or a principle below, it wins. `docs/BUILD.md` says how to build it. `client/apple` is the released Swift app, whole: its sources, scripts, documents and release files. Its commands are run in that folder.
+The Rust workspace (`core`, `plugins`, `daemon`, `client/windows`, `client/android`) is the next AgentTerm: read `docs/ARCHITECTURE.md` before changing it, and where it disagrees with an older document or a principle below, it wins. `docs/BUILD.md` says how to build it, and `docs/PLUGINS.md` what a plugin is. `client/apple` is the released Swift app, whole: its sources, scripts, documents and release files. Its commands are run in that folder.
 
 What is the same on every platform is written once in `core`; an app under `client/` holds only what its platform needs.
 

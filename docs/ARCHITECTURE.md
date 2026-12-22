@@ -21,12 +21,13 @@ A light, fast terminal on every platform, whose sessions can be used from any ot
 | `core/websocket` | The part of WebSocket that is used, over any blocking stream |
 | `core/vt` | The terminal emulator (libghostty-vt) behind a small safe interface |
 | `core/pty` | Starting a program on a pseudo terminal: ConPTY on Windows |
-| `core/host` | Sessions, clients, pairing, sizes, and the interfaces plugins and networks are written to |
+| `core/host` | Sessions, clients, pairing, sizes, and running plugins |
 | `core/client` | A connection to a host, on this computer or another |
-| `core/model` | What a window shows and does, without the window: paired computers, the connection, the session on screen |
-| `networks/*` | One crate for each way devices reach a computer: Tailscale for now |
-| `plugins/*` | One crate each. They depend on `core/host`; nothing in `core` depends on them or on a network |
-| `daemon` | `agenttermd`: the host with the plugins it is built with |
+| `core/model` | What a window shows and does, without the window: paired computers, the connection, the session on screen, views |
+| `core/plugin` | What a plugin is written with, and an example |
+| `plugins/*` | One crate for each plugin AgentTerm comes with, and `agent-kit` for what agents share. They depend on `core/plugin`; nothing in `core` depends on them |
+| `market` | The list of plugins that can be installed |
+| `daemon` | `agenttermd`: the host, with the files of the plugins it comes with |
 | `client/windows` | The Windows app: Win32, Direct2D and DirectWrite over the model |
 | `client/android` | The Android app: Kotlin over `client/android/bridge`, which gives it the model |
 | `client/apple` | The released app for macOS and iOS, in Swift, with its own scripts, docs and release files |
@@ -53,23 +54,21 @@ replaced, not served. The rules bind from the first release of this core. Until 
 
 ## Plugins
 
-A plugin is a Rust crate that implements `Plugin` and is given to the host when it starts. It may:
+A plugin is one WebAssembly file, for every platform. The host runs it with an interpreter (wasmi), each on a thread of its own.
+[PLUGINS.md](PLUGINS.md) says how one is used and written. Why it is so:
 
-- take messages by name: one the core does not know goes to the plugin that claimed it;
-- change how a session is started (its command, its environment) and add fields to what is said of a session;
-- hear when a session starts and ends;
-- write to a session, send messages to clients, and work off the host's thread;
-- show views in the areas of the window.
-
-**Areas.** As in VS Code, a window has fixed places: `left`, `right`, `top`, `bottom` and `center`. A plugin says which
-view goes where; the user may move it. On a phone each area is a page.
-
-**Views are described, not drawn.** A plugin says what a view holds (a list, a tree, text, a diff, a form, buttons) and hears what
-the user does in it. Each app draws it with its own controls. One plugin so works on every platform, looks native, and cannot
-slow the terminal's drawing. What a description can hold is settled with the first app that draws one.
-
-Plugins are built in for now. They talk to the host only through this interface, so that one can later run as a process of
-its own without being rewritten.
+- **WebAssembly, not a library or a program**: one file for Windows, macOS, Linux and both kinds of processor; nothing it can do
+  that the host did not give it; and one that breaks takes nothing with it. An interpreter is slower than compiled code, and that
+  does not matter: a plugin never touches what is typed or drawn.
+- **Those AgentTerm comes with are the same kind of file.** They have no way in that others lack, and each can be removed. When
+  something cannot be done as a plugin, what a plugin can do is extended.
+- **What it may do is asked of the user**, from its manifest, before it is installed. What is agreed to is named by the file's
+  SHA-256, so what is installed is what was looked at.
+- **Views are described, not drawn.** A plugin says what a view holds and hears what the user does in it; each app draws it with
+  its own controls. One plugin so works on every platform, looks native, and cannot slow the terminal's drawing.
+- **Areas**, as in VS Code: `left`, `right`, `top`, `bottom` and `center`. The user may move a view. On a phone each is a page.
+- **Plugins do not know each other.** They say things of a subject, and hear of those they name.
+- **Only the owner manages plugins**, on the computer itself. A paired device cannot install what runs on another computer.
 
 **Bytes that are not a terminal's** (a file being copied, a web page of the other computer) are not built yet. JSON is the wrong
 place for them, and they must never hold up what is typed. The core will give plugins channels: a new kind of binary frame,
@@ -77,24 +76,29 @@ each channel with a limit on what is under way, sent after terminal output. A re
 
 ## Agents
 
-`plugins/agents` says which agents are installed, which one a session runs, and what it is doing. That is never guessed from the
-screen: an agent says it itself, through its hooks.
+Each agent is a plugin, over `plugins/agent-kit`. What an agent does is never guessed from the screen: it says it itself. The user's
+own settings of an agent are not touched, so each is told how when it is started, with a file or words of AgentTerm's own.
 
-- Claude Code is started with `--settings` and a file of the host's own, on top of the user's settings, which are not touched. A
-  session whose command has `--settings` already, or in which the user types `claude`, says nothing.
+| Agent | How it says what it does | Answered from |
+|---|---|---|
+| Claude Code | Hooks, in a file given with `--settings` | Any device |
+| Codex | Notifications it rings in the terminal (OSC 9), turned on with `-c` | Its session |
+| Copilot CLI | Hooks, in a plugin of its own given with `--plugin-dir` | Its session |
+| Antigravity | It does not: its hooks can be set only in the user's files | Its session |
+
 - A hook is `agenttermd hook`. It tells the host over the loopback port with the owner's token, and a paired device cannot
   speak for an agent. Whatever goes wrong in it, the agent goes on.
-- When the agent asks something, its hook waits, and brings back the answer that any device gives (`agentReply`). The question
-  is on the terminal's screen meanwhile: whoever answers first is heard. An answer names its question by its time, so a late
-  one reaches nobody. Nothing is typed blindly.
-- A device shows `agentState` as it likes. The phone gives leave from a notification only for what it shows whole.
+- When Claude Code asks something, its hook waits, and brings back the answer that any device gives. The question is on the
+  terminal's screen meanwhile: whoever answers first is heard. A late answer reaches nobody. Nothing is typed blindly.
+- A device offers to give leave only where it shows the whole of what is agreed to.
 
-Tried with Claude Code 2.1.355. Codex, Antigravity and Copilot CLI start, but do not say yet what they do.
+Tried with Claude Code 2.1.355. Codex, Copilot CLI and Antigravity are written from their documentation and not tried with the
+real programs yet.
 
 ## Networks
 
-The host does not know how a device reaches it. A network is a crate that implements `Network`: it hands the host connections,
-each a `Stream` of bytes, and says at which URL the computer is reached. What the bytes went through is its own business:
+The host does not know how a device reaches it. That is a plugin with the need `network`: it asks the host to listen at an address
+of this computer (`Host::listen`), and says at which URL that is reached (`Host::set_reach`).
 
 | Network | How | State |
 |---|---|---|
@@ -109,7 +113,7 @@ Two rules hold for every one of them:
   computer's own token is good only on the host's own loopback port.
 - **No server in the middle may read a session.** Tailscale encrypts from end to end. A tunnel or relay that ends the
   encryption itself could read the terminal and the tokens, so none ships before sessions are encrypted from device to host.
-  That goes around `Stream`, with an established protocol and library, never one of our own making.
+  That is the core's work, with an established protocol and library, never one of our own making.
 
 ## What is ours and what is not
 
