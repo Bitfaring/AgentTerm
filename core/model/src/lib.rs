@@ -91,6 +91,8 @@ struct Inner {
     /// What this window has room for.
     size: TermSize,
     next_request: i64,
+    /// The session was opened here, and is used here unless somebody else uses it.
+    wants_size: bool,
 }
 
 struct Shared {
@@ -125,6 +127,7 @@ impl App {
             session: None,
             size: TermSize::DEFAULT,
             next_request: 1,
+            wants_size: false,
         };
         Self(Arc::new(Shared {
             inner: Mutex::new(inner),
@@ -203,6 +206,7 @@ impl App {
         self.update(|inner| {
             inner.close();
             let size = inner.size;
+            inner.wants_size = true;
             inner.send(&ClientMessage::Attach {
                 session,
                 size,
@@ -428,6 +432,9 @@ impl Inner {
                 self.state.used_by = by.map(|by| by.name);
                 if let Some(open) = &mut self.session {
                     open.resize(size);
+                }
+                if std::mem::take(&mut self.wants_size) && !driver && self.state.used_by.is_none() {
+                    self.take_control();
                 }
             }
             ServerMessage::Exited { session, .. } if self.state.open == Some(session) => {

@@ -136,7 +136,18 @@ fn fail(app: &App, attempt: u64, reason: String) {
 /// False when the connection is over, or is not wanted any more.
 fn take(app: &App, attempt: u64, event: Event) -> bool {
     match event {
-        Event::Message(message) => change(app, attempt, |inner| inner.received(message)),
+        Event::Message(message) => {
+            let is_seen = matches!(
+                message,
+                HostMessage::Core(ServerMessage::Attached { .. } | ServerMessage::Resized { .. })
+            );
+            let is_wanted = change(app, attempt, |inner| inner.received(message));
+            if is_wanted && is_seen {
+                // The program may write nothing at its new size.
+                (app.0.changed)(Change::Screen);
+            }
+            is_wanted
+        }
         Event::Output { session, bytes } => {
             {
                 let mut inner = app.lock();
@@ -151,6 +162,10 @@ fn take(app: &App, attempt: u64, event: Event) -> bool {
         Event::Closed => {
             change(app, attempt, |inner| {
                 inner.connection = None;
+                // Not lost for good: asked for again with the session, when nobody else took it.
+                inner.wants_size |= inner.state.is_ours;
+                inner.state.is_ours = false;
+                inner.state.used_by = None;
                 inner.state.status = Status::Connecting;
             });
             false

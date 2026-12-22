@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.text.InputType
 import android.view.GestureDetector
@@ -42,6 +43,7 @@ class TerminalView(context: Context, private val heldKeys: HeldKeys) : View(cont
     private var clusters: List<String> = emptyList()
     private val run = StringBuilder()
     private var scrolled = 0f
+    private var hadFocus = false
 
     init {
         isFocusable = true
@@ -63,10 +65,13 @@ class TerminalView(context: Context, private val heldKeys: HeldKeys) : View(cont
         super.onAttachedToWindow()
         Core.onScreen = { read(false) }
         read(true)
+        // A keyboard that is already up types here from now on.
+        post { requestFocus() }
     }
 
     override fun onDetachedFromWindow() {
         Core.onScreen = null
+        context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
         super.onDetachedFromWindow()
     }
 
@@ -76,10 +81,23 @@ class TerminalView(context: Context, private val heldKeys: HeldKeys) : View(cont
         invalidate()
     }
 
-    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) = fit()
+    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
+        // Android takes the focus from a view that has no room, as while the phone is turned.
+        if (hadFocus && !isFocused) requestFocus()
+        fit()
+    }
+
+    override fun onFocusChanged(isFocused: Boolean, direction: Int, from: Rect?) {
+        super.onFocusChanged(isFocused, direction, from)
+        if (height > 0) hadFocus = isFocused
+        invalidate()
+    }
 
     private fun fit() {
-        if (width > 0 && height > 0) Core.resize((width / cellWidth).toInt(), (height / cellHeight).toInt())
+        val cols = (width / cellWidth).toInt()
+        val rows = (height / cellHeight).toInt()
+        // Less is only on the way to another size.
+        if (cols >= MIN_COLS && rows >= MIN_ROWS) Core.resize(cols, rows)
     }
 
     // Drawing
@@ -333,6 +351,8 @@ class TerminalView(context: Context, private val heldKeys: HeldKeys) : View(cont
         private const val CURSOR = 0xFF7EE787.toInt()
         private const val FONT_SIZE = "fontSize"
         private const val DEFAULT_FONT_SIZE = 13f
+        private const val MIN_COLS = 10
+        private const val MIN_ROWS = 2
 
         // As the core lays a screen out.
         private const val HEADER = 5

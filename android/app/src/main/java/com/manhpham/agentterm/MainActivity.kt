@@ -53,6 +53,8 @@ private fun AgentTermTheme(content: @Composable () -> Unit) {
         onPrimary = Color(0xFF04260F),
         primaryContainer = Color(0xFF1B3A26),
         onPrimaryContainer = Color(0xFFB8F5C2),
+        secondaryContainer = Color(0xFF1B3A26),
+        onSecondaryContainer = Color(0xFFB8F5C2),
         background = Color(TerminalView.BACKGROUND),
         surface = Color(TerminalView.BACKGROUND),
         surfaceContainer = Color(0xFF161B22),

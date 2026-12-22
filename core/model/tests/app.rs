@@ -3,9 +3,12 @@
 
 use std::{
     fs,
-    net::{Ipv4Addr, TcpListener},
+    net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
     path::PathBuf,
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -176,6 +179,78 @@ fn from_pairing_to_a_session_that_outlives_the_connection() {
     wait(&app, "the loss", |state| state.status == Status::Connecting);
     let _host = test.host();
     wait(&app, "the way back", |state| state.status == Status::Connected);
+}
+
+/// Stands between the app and the host, and can cut every connection.
+struct Relay {
+    port: u16,
+    sockets: Arc<Mutex<Vec<TcpStream>>>,
+}
+
+impl Relay {
+    fn to(host: u16) -> Self {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let sockets = Arc::new(Mutex::new(Vec::new()));
+        let kept = sockets.clone();
+        thread::spawn(move || {
+            for from in listener.incoming().flatten() {
+                let to = TcpStream::connect((Ipv4Addr::LOCALHOST, host)).unwrap();
+                for (mut from, mut to) in [(&from, &to), (&to, &from)]
+                    .map(|(a, b)| (a.try_clone().unwrap(), b.try_clone().unwrap()))
+                {
+                    thread::spawn(move || std::io::copy(&mut from, &mut to));
+                }
+                kept.lock().unwrap().extend([from, to]);
+            }
+        });
+        Self { port, sockets }
+    }
+
+    fn cut(&self) {
+        for socket in self.sockets.lock().unwrap().drain(..) {
+            _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+#[test]
+fn the_size_is_ours_again_after_the_connection_was_lost() {
+    let test = Test::new();
+    let _host = test.host();
+    let relay = Relay::to(test.port);
+    let app = test.app();
+    app.resize(50, 20);
+    app.pair(
+        &test
+            .link()
+            .replace(&test.port.to_string(), &relay.port.to_string()),
+    );
+    wait(&app, "the connection", |state| state.status == Status::Connected);
+    app.create(None, None, None);
+    wait(&app, "the session", |state| state.is_ours);
+    app.text("x", Modifiers::default());
+    let mut screen = Screen::new().unwrap();
+    wait_shown(&app, &mut screen, ">x");
+
+    relay.cut();
+    wait(&app, "the loss", |state| state.status == Status::Connecting);
+    assert!(!app.state().is_ours);
+    wait(&app, "the size", |state| state.is_ours);
+    app.resize(90, 12);
+    let deadline = Instant::now() + PATIENCE;
+    while screen.cols != 90 {
+        assert!(Instant::now() < deadline, "still {} columns", screen.cols);
+        thread::sleep(Duration::from_millis(5));
+        app.draw(&mut screen);
+    }
+
+    // Put away and opened again, as nobody else uses it.
+    let session = app.state().open.unwrap();
+    app.close();
+    app.resize(44, 18);
+    app.open(session);
+    wait(&app, "the size once more", |state| state.is_ours);
 }
 
 #[test]
