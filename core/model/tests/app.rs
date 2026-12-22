@@ -184,7 +184,8 @@ fn from_pairing_to_a_session_that_outlives_the_connection() {
 /// Stands between the app and the host, and can cut every connection.
 struct Relay {
     port: u16,
-    sockets: Arc<Mutex<Vec<TcpStream>>>,
+    /// The app's and the host's side of each connection so far.
+    sockets: Arc<Mutex<Vec<(TcpStream, TcpStream)>>>,
 }
 
 impl Relay {
@@ -201,16 +202,24 @@ impl Relay {
                 {
                     thread::spawn(move || std::io::copy(&mut from, &mut to));
                 }
-                kept.lock().unwrap().extend([from, to]);
+                kept.lock().unwrap().push((from, to));
             }
         });
         Self { port, sockets }
     }
 
-    fn cut(&self) {
-        for socket in self.sockets.lock().unwrap().drain(..) {
-            _ = socket.shutdown(Shutdown::Both);
+    /// The app loses its connection. The host learns of it only when `tells_host`.
+    fn cut(&self, tells_host: bool) {
+        for (app, host) in self.sockets.lock().unwrap().iter() {
+            _ = app.shutdown(Shutdown::Both);
+            if tells_host {
+                _ = host.shutdown(Shutdown::Both);
+            }
         }
+    }
+
+    fn connections(&self) -> usize {
+        self.sockets.lock().unwrap().len()
     }
 }
 
@@ -233,10 +242,12 @@ fn the_size_is_ours_again_after_the_connection_was_lost() {
     let mut screen = Screen::new().unwrap();
     wait_shown(&app, &mut screen, ">x");
 
-    relay.cut();
-    wait(&app, "the loss", |state| state.status == Status::Connecting);
-    assert!(!app.state().is_ours);
-    wait(&app, "the size", |state| state.is_ours);
+    for tells_host in [true, false] {
+        let before = relay.connections();
+        relay.cut(tells_host);
+        wait(&app, "another connection", |_| relay.connections() > before);
+        wait(&app, "the size", |state| state.is_ours);
+    }
     app.resize(90, 12);
     let deadline = Instant::now() + PATIENCE;
     while screen.cols != 90 {

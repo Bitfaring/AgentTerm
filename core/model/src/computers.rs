@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    fmt, fs,
     io::{self, ErrorKind},
     path::PathBuf,
 };
@@ -7,7 +7,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 /// A computer this device is paired with.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Computer {
     pub id: String,
     pub name: String,
@@ -15,6 +15,17 @@ pub struct Computer {
     /// Never said to the window.
     #[serde(skip)]
     pub token: String,
+}
+
+impl fmt::Debug for Computer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Without the token, which must reach no log.
+        f.debug_struct("Computer")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("url", &self.url)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Serialize, Deserialize)]

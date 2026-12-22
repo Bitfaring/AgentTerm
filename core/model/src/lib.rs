@@ -93,6 +93,8 @@ struct Inner {
     next_request: i64,
     /// The session was opened here, and is used here unless somebody else uses it.
     wants_size: bool,
+    /// This device's name.
+    device: String,
 }
 
 struct Shared {
@@ -128,6 +130,7 @@ impl App {
             size: TermSize::DEFAULT,
             next_request: 1,
             wants_size: false,
+            device: device.clone(),
         };
         Self(Arc::new(Shared {
             inner: Mutex::new(inner),
@@ -433,7 +436,9 @@ impl Inner {
                 if let Some(open) = &mut self.session {
                     open.resize(size);
                 }
-                if std::mem::take(&mut self.wants_size) && !driver && self.state.used_by.is_none() {
+                // The computer may not know yet that this device's connection of before is lost.
+                let is_free = self.state.used_by.as_ref().is_none_or(|by| *by == self.device);
+                if std::mem::take(&mut self.wants_size) && !driver && is_free {
                     self.take_control();
                 }
             }
