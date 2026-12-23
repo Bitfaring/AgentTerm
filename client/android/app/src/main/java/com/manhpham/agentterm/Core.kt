@@ -70,7 +70,8 @@ object Core {
 }
 
 data class Computer(val id: String, val name: String)
-data class Session(val id: Int, val title: String, val cwd: String, val isBusy: Boolean) {
+/** How it looks is what a plugin says of it. */
+data class Session(val id: Int, val title: String, val cwd: String, val isBusy: Boolean, val icon: String, val color: String?) {
     val folder get() = cwd.trimEnd('/').substringAfterLast('/')
 }
 
@@ -86,7 +87,7 @@ data class Notice(
     val since: Double,
 )
 /** Without a command it is a shell. */
-data class Launcher(val title: String, val command: String?)
+data class Launcher(val title: String, val command: String?, val icon: String = "terminal", val color: String? = null)
 
 data class State(
     val computers: List<Computer> = emptyList(),
@@ -121,7 +122,15 @@ data class State(
             isPairing = json.optJSONObject("adding")?.isNull("problem") == true,
             pairProblem = json.optJSONObject("adding")?.text("problem"),
             sessions = json.list("sessions") {
-                Session(it.getInt("id"), it.getString("title"), it.getString("cwd"), it.optJSONObject("look")?.optBoolean("isBusy") == true)
+                val look = it.optJSONObject("look")
+                Session(
+                    id = it.getInt("id"),
+                    title = it.getString("title"),
+                    cwd = it.getString("cwd"),
+                    isBusy = look?.optBoolean("isBusy") == true,
+                    icon = look?.optString("icon") ?: "terminal",
+                    color = look?.optString("color"),
+                )
             },
             notices = json.list("notices") {
                 Notice(
@@ -135,8 +144,8 @@ data class State(
                     since = it.getDouble("since"),
                 )
             },
-            launchers = json.list("launchers") { Launcher(it.getString("title"), it.getString("command")) },
-            views = json.list("views") { View(it.getString("id"), it.getString("title"), it.getString("area") == "center") },
+            launchers = json.list("launchers") { Launcher(it.getString("title"), it.getString("command"), it.optString("icon"), it.optString("color")) },
+            views = json.list("views") { View(it.getString("id"), it.getString("title"), it.optString("icon"), it.getString("area") == "center") },
             contents = json.getJSONObject("contents").let { all ->
                 all.keys().asSequence().associateWith { view -> readParts(all.getJSONArray(view)) }
             },

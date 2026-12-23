@@ -9,12 +9,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,7 +21,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -92,9 +88,9 @@ fun FoldersScreen(state: State) {
             if (recent.isNotEmpty()) {
                 item { ListTitle(stringResource(R.string.recent)) }
                 items(recent, key = { "recent/$it" }) { folder ->
-                    FolderRow(R.drawable.ic_folder, nameOf(folder), folder, { Folders.choose(computer.id, folder) }) {
+                    FolderRow("folder", nameOf(folder), folder, { Folders.choose(computer.id, folder) }) {
                         val forget = stringResource(R.string.forget_folder)
-                        TextButton({ Preferences.forgetFolder(computer.id, folder) }, Modifier.semantics { contentDescription = forget }) { Text("✕") }
+                        TextButton({ Preferences.forgetFolder(computer.id, folder) }, Modifier.semantics { contentDescription = forget }) { Icons.Named("close", Palette.Dim, 16.dp) }
                     }
                 }
             }
@@ -103,18 +99,18 @@ fun FoldersScreen(state: State) {
                 listing == null -> item { Hint(stringResource(R.string.loading_folders)) }
                 else -> {
                     listing.parent?.let { parent ->
-                        item(key = "parent") { FolderRow(R.drawable.ic_up, stringResource(R.string.enclosing), null, { Core.act("listFolders", parent) }) }
+                        item(key = "parent") { FolderRow("up", stringResource(R.string.enclosing), null, { Core.act("listFolders", parent) }) }
                     }
                     if (listing.folders.isEmpty()) item { Hint(stringResource(R.string.no_folders)) }
                     items(listing.folders, key = { "in/$it" }) { name ->
-                        FolderRow(R.drawable.ic_folder, name, null, { Core.act("lookInto", name) })
+                        FolderRow("folder", name, null, { Core.act("lookInto", name) })
                     }
                 }
             }
         }
         Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.End) {
             val path = listing?.path.orEmpty()
-            Button({ Folders.choose(computer.id, path) }, Modifier.fillMaxWidth().height(52.dp), enabled = path.isNotEmpty()) {
+            MainButton({ Folders.choose(computer.id, path) }, Modifier.fillMaxWidth().height(52.dp), enabled = path.isNotEmpty()) {
                 Text(stringResource(R.string.open_this), maxLines = 1)
             }
         }
@@ -135,12 +131,12 @@ private fun ListTitle(text: String) = Text(
 private fun Hint(text: String) = Text(text, Modifier.padding(horizontal = 20.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-private fun FolderRow(icon: Int, name: String, detail: String?, onClick: () -> Unit, end: @Composable () -> Unit = {}) {
+private fun FolderRow(icon: String, name: String, detail: String?, onClick: () -> Unit, end: @Composable () -> Unit = {}) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 52.dp).padding(start = 20.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painterResource(icon), null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icons.Named(icon, Palette.Blue, 22.dp)
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis)
             detail?.let {

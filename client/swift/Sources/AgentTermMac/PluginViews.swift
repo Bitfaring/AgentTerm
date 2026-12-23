@@ -108,7 +108,7 @@ private struct PartView: View {
                     toggle.title,
                     isOn: Binding(get: { toggle.isOn }, set: { model.act(in: view, toggle.action, isOn: $0) })
                 )
-                .toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                .toggleStyle(.switch).tint(Theme.blue).controlSize(.mini).labelsHidden()
             }
             .padding(.horizontal, Self.side).padding(.vertical, 6)
         case .code(let lines): CodeView(lines: lines)

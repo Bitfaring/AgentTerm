@@ -296,6 +296,8 @@ impl Trial {
         self.wait_for("the sessions are there again", || self.find("SESSIONS").is_some());
         self.picture("sessions");
         self.window.show_view(&view.id);
+        // What it held went while it was not seen.
+        self.wait("the view has something in it again", has_row);
         // A file is read in the terminal's place.
         let action = self.window.with(|data| {
             let mut parts = data.state.contents[&view.id].0.iter();

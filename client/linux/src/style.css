@@ -95,7 +95,7 @@ entry { min-height: 28px; padding: 0 8px; }
 textview, textview text { background: transparent; }
 textview.field { padding: 6px; }
 switch { background: rgba(255, 255, 255, 0.16); border: none; }
-switch:checked { background: #4a74da; }
+switch:checked { background: #85affa; }
 switch > slider { background: #e6e8f0; border: none; box-shadow: none; }
 spinbutton { background: #14161d; color: #e6e8f0; border: 1px solid #2e3240; border-radius: 5px; box-shadow: none; }
 spinbutton > text { background: none; min-height: 26px; }

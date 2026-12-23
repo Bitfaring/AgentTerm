@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The icon of the other apps, as client/apple/scripts/make-icons.swift draws it. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:strokeColor="#7EE787" android:strokeWidth="7" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M36,40 L50,54 L36,68" />
-    <path android:strokeColor="#E6EDF3" android:strokeWidth="7" android:strokeLineCap="round" android:pathData="M56,69 L74,69" />
+    <path android:fillColor="#E59A70" android:pathData="M30.24,33.12 a2.16,2.16 0 1 0 4.32,0 a2.16,2.16 0 1 0 -4.32,0" />
+    <path android:fillColor="#78D1C4" android:pathData="M37.08,33.12 a2.16,2.16 0 1 0 4.32,0 a2.16,2.16 0 1 0 -4.32,0" />
+    <path android:fillColor="#85AFFA" android:pathData="M43.92,33.12 a2.16,2.16 0 1 0 4.32,0 a2.16,2.16 0 1 0 -4.32,0" />
+    <path android:fillColor="#C5A5F7" android:pathData="M50.76,33.12 a2.16,2.16 0 1 0 4.32,0 a2.16,2.16 0 1 0 -4.32,0" />
+    <path android:strokeColor="#EDF0F7" android:strokeWidth="6.12" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M33.84,46.8 L48.24,59.04 L33.84,71.28" />
+    <path android:strokeColor="#85AFFA" android:strokeWidth="6.12" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M56.88,71.28 L74.16,71.28" />
 </vector>

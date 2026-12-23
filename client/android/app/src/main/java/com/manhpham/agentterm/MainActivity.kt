@@ -8,14 +8,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 
 class MainActivity : ComponentActivity() {
@@ -66,29 +62,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val SESSION = "session"
     }
-}
-
-@Composable
-private fun AgentTermTheme(content: @Composable () -> Unit) {
-    val colors = darkColorScheme(
-        primary = Color(0xFF7EE787),
-        onPrimary = Color(0xFF04260F),
-        primaryContainer = Color(0xFF1B3A26),
-        onPrimaryContainer = Color(0xFFB8F5C2),
-        secondaryContainer = Color(0xFF1B3A26),
-        onSecondaryContainer = Color(0xFFB8F5C2),
-        background = Color(TerminalView.BACKGROUND),
-        surface = Color(TerminalView.BACKGROUND),
-        surfaceContainer = Color(0xFF161B22),
-        surfaceContainerHigh = Color(0xFF1C232C),
-        surfaceContainerHighest = Color(0xFF242C37),
-        onBackground = Color(0xFFE6EDF3),
-        onSurface = Color(0xFFE6EDF3),
-        onSurfaceVariant = Color(0xFF9BA7B4),
-        outline = Color(0xFF3B4552),
-        outlineVariant = Color(0xFF262E38),
-    )
-    MaterialTheme(colorScheme = colors) { Surface(color = colors.background, content = content) }
 }
 
 @Composable

@@ -478,10 +478,10 @@ class TerminalView(context: Context, private val heldKeys: HeldKeys) : View(cont
             (if (event.isAltPressed) Core.ALT else 0)
 
     companion object {
-        const val BACKGROUND = 0xFF0E1116.toInt()
-        private const val FOREGROUND = 0xFFE6EDF3.toInt()
-        private const val CURSOR = 0xFF7EE787.toInt()
-        private const val SELECTION = 0xFF2F5F9E.toInt()
+        const val BACKGROUND = 0xFF14161D.toInt()
+        private const val FOREGROUND = 0xFFDFE2EA.toInt()
+        const val CURSOR = 0xFF85AFFA.toInt()
+        private const val SELECTION = 0xFF34466B.toInt()
         private const val BLINK = 530L
 
         /** Farther than any fling goes. */

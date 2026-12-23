@@ -6,12 +6,14 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,11 +32,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -54,7 +55,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -67,8 +67,6 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.manhpham.agentterm.Core.Key
-
-val Waiting = Color(0xFFE3B341)
 
 @Composable
 private fun Title(text: String, style: TextStyle = MaterialTheme.typography.headlineMedium) =
@@ -83,7 +81,7 @@ fun SectionTitle(text: String) = Text(
 )
 
 @Composable
-private fun Item(title: String, detail: String?, onClick: () -> Unit, mark: Pair<String, Color>? = null, end: @Composable () -> Unit = {}) {
+private fun Item(title: String, detail: String?, onClick: () -> Unit, icon: Pair<String, Color>, mark: Pair<String, Color>? = null, end: @Composable () -> Unit = {}) {
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -91,7 +89,8 @@ private fun Item(title: String, detail: String?, onClick: () -> Unit, mark: Pair
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Row(Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+            Icons.Named(icon.first, icon.second, 24.dp)
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 mark?.let { (text, color) -> Text(text, style = MaterialTheme.typography.bodyMedium, color = color) }
                 detail?.let {
@@ -111,7 +110,7 @@ private fun Item(title: String, detail: String?, onClick: () -> Unit, mark: Pair
 
 /** A menu of one action, which is asked about before it is done. */
 @Composable
-private fun CarefulMenu(action: String, question: String, onConfirm: () -> Unit) {
+private fun CarefulMenu(action: String, question: String, detail: String, onConfirm: () -> Unit) {
     var isOpen by remember { mutableStateOf(false) }
     var isAsking by remember { mutableStateOf(false) }
     val more = stringResource(R.string.more)
@@ -126,7 +125,8 @@ private fun CarefulMenu(action: String, question: String, onConfirm: () -> Unit)
             onDismissRequest = { isAsking = false },
             confirmButton = { TextButton({ isAsking = false; onConfirm() }) { Text(action) } },
             dismissButton = { TextButton({ isAsking = false }) { Text(stringResource(R.string.cancel)) } },
-            text = { Text(question) },
+            title = { Text(question) },
+            text = { Text(detail) },
         )
     }
 }
@@ -144,8 +144,9 @@ fun ComputersScreen(state: State) {
         if (state.computers.isNotEmpty()) {
             SectionTitle(stringResource(R.string.computers))
             state.computers.forEach { computer ->
-                Item(computer.name, null, { Core.act("connect", computer.id) }) {
-                    CarefulMenu(stringResource(R.string.forget), stringResource(R.string.forget_question, computer.name)) {
+                Item(computer.name, null, { Core.act("connect", computer.id) }, "computer" to Palette.Blue) {
+                    val name = computer.name
+                    CarefulMenu(stringResource(R.string.forget), stringResource(R.string.forget_question, name), stringResource(R.string.forget_warning, name)) {
                         Core.act("forget", computer.id)
                         Preferences.forgetComputer(computer.id)
                     }
@@ -159,7 +160,7 @@ fun ComputersScreen(state: State) {
 
 @Composable
 private fun OptionsButton() = IconButton({ Options.isOpen = true }) {
-    Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.settings), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    Icons.Named("settings", Palette.Blue, 24.dp, label = stringResource(R.string.settings))
 }
 
 @Composable
@@ -169,7 +170,7 @@ private fun PairCard(isPairing: Boolean) {
     Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.pair_steps), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(
+            MainButton(
                 onClick = {
                     val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
                     GmsBarcodeScanning.getClient(context, options).startScan()
@@ -178,7 +179,10 @@ private fun PairCard(isPairing: Boolean) {
                 },
                 enabled = !isPairing,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-            ) { Text(stringResource(if (isPairing) R.string.connecting else R.string.scan)) }
+            ) {
+                Icons.Named("qr", Color.White, 20.dp, Modifier.padding(end = 10.dp))
+                Text(stringResource(if (isPairing) R.string.pairing else R.string.scan))
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(link, { link = it }, Modifier.weight(1f), singleLine = true, label = { Text(stringResource(R.string.paste_link)) })
                 TextButton({ Core.act("pair", link); link = "" }, enabled = link.isNotBlank() && !isPairing) { Text(stringResource(R.string.pair)) }
@@ -194,7 +198,7 @@ fun ComputerScreen(state: State) {
             Column(Modifier.weight(1f)) {
                 Title(state.computer?.name.orEmpty(), MaterialTheme.typography.headlineSmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val color = if (state.isConnected) MaterialTheme.colorScheme.primary else Waiting
+                    val color = if (state.isConnected) Palette.Green else Palette.Orange
                     Surface(Modifier.size(8.dp), CircleShape, color) {}
                     val status = if (state.isConnected) stringResource(R.string.connected) else state.message ?: stringResource(R.string.connecting)
                     Text(status, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -206,6 +210,7 @@ fun ComputerScreen(state: State) {
         ViewChips(state, null, Modifier.padding(horizontal = 20.dp))
         LazyColumn(Modifier.weight(1f).padding(horizontal = 20.dp)) {
             if (state.isConnected && Notices.isWanted && !Notices.isAllowed) item { NoticesCard() }
+            items(Questions.of(state), key = { "question/${it.id}" }) { QuestionCard(it, Modifier.padding(top = 12.dp)) }
             item { SectionTitle(stringResource(R.string.sessions)) }
             if (state.sessions.isEmpty()) {
                 item { Text(stringResource(R.string.no_sessions), color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -213,12 +218,14 @@ fun ComputerScreen(state: State) {
             items(state.sessions, key = { it.id }) { session ->
                 val notice = state.notices.firstOrNull { it.session == session.id }
                 val mark = when {
-                    notice != null -> notice.title to if (notice.isQuestion) Waiting else MaterialTheme.colorScheme.primary
+                    notice != null -> notice.title to if (notice.isQuestion) Palette.Yellow else Palette.Green
                     session.isBusy -> stringResource(R.string.is_working) to MaterialTheme.colorScheme.onSurfaceVariant
                     else -> null
                 }
-                Item(session.title, session.cwd, { Core.open(session.id) }, mark) {
-                    CarefulMenu(stringResource(R.string.end_session), stringResource(R.string.end_question, session.title)) { Core.end(session.id) }
+                Item(session.title, session.cwd, { Core.open(session.id) }, session.icon to (Palette.named(session.color) ?: Palette.Dim), mark) {
+                    CarefulMenu(
+                        stringResource(R.string.end_session), stringResource(R.string.end_question, session.title), stringResource(R.string.end_warning),
+                    ) { Core.end(session.id) }
                 }
             }
         }
@@ -277,16 +284,26 @@ fun NoticesSwitch() {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StartPanel(state: State) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
+    Surface(color = Palette.Chrome) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val folder = state.current?.let { Preferences.folderOn(it) }
-            Text(stringResource(R.string.start), style = MaterialTheme.typography.titleMedium)
             FolderButton(folder)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val terminal = stringResource(R.string.terminal)
-                Button({ Folders.start(Launcher(terminal, null), folder) }) { Text(terminal) }
+                MainButton({ Folders.start(Launcher(terminal, null), folder) }) {
+                    Icons.Named("terminal", Color.White, 18.dp, Modifier.padding(end = 8.dp))
+                    Text(terminal)
+                }
                 state.launchers.forEach { launcher ->
-                    FilledTonalButton({ Folders.start(launcher, folder) }) { Text(launcher.title) }
+                    val tint = Palette.named(launcher.color) ?: Palette.Dim
+                    FilledTonalButton(
+                        { Folders.start(launcher, folder) },
+                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = tint.copy(alpha = 0.25f)),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                    ) {
+                        Icons.Named(launcher.icon, Palette.Text, 18.dp, Modifier.padding(end = 8.dp))
+                        Text(launcher.title)
+                    }
                 }
             }
         }
@@ -300,10 +317,10 @@ private fun FolderButton(folder: String?) {
         onClick = { Folders.open() },
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        color = Palette.Raised,
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.ic_folder), null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+            Icons.Named("folder", Palette.Blue, 22.dp)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(folder?.let(::nameOf) ?: stringResource(R.string.open_folder), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 folder?.let {
@@ -316,7 +333,7 @@ private fun FolderButton(folder: String?) {
                     )
                 }
             }
-            Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icons.Named("right", Palette.Dim, 16.dp)
         }
     }
 }
@@ -334,7 +351,7 @@ fun TerminalScreen(state: State) {
             TextButton({ Core.act("close", null) }, Modifier.semantics { contentDescription = back }) { Text("‹", style = MaterialTheme.typography.titleLarge) }
             Text(session?.title.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!state.isConnected) {
-                Text(stringResource(R.string.connecting), Modifier.padding(end = 16.dp), color = Waiting, style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.connecting), Modifier.padding(end = 16.dp), color = Palette.Orange, style = MaterialTheme.typography.bodySmall)
             }
             ViewMenu(state)
         }
@@ -348,14 +365,20 @@ fun TerminalScreen(state: State) {
                 TextButton({ Core.act("takeControl", null) }) { Text(stringResource(R.string.use_here)) }
             }
         }
-        AndroidView(
-            factory = { context ->
-                TerminalView(context, object : TerminalView.HeldKeys {
-                    override fun take() = held.also { held = 0 }
-                })
-            },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-        )
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            AndroidView(
+                factory = { context ->
+                    TerminalView(context, object : TerminalView.HeldKeys {
+                        override fun take() = held.also { held = 0 }
+                    })
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            // Over it: a terminal of another size each time something is asked would be in the way.
+            Questions.of(state).firstOrNull()?.let { question ->
+                QuestionCard(question, Modifier.align(Alignment.TopCenter).widthIn(max = 480.dp).padding(8.dp))
+            }
+        }
         KeyRow(held, { held = held xor it }, { held.also { held = 0 } })
     }
 }
@@ -365,7 +388,7 @@ fun TerminalScreen(state: State) {
 private fun KeyRow(held: Int, onHold: (Int) -> Unit, take: () -> Int) {
     val context = LocalContext.current
     val paste = stringResource(R.string.paste)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(Modifier.fillMaxWidth().background(Palette.Chrome).horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         KeyButton("esc") { Core.press(Key.ESCAPE, take()) }
         KeyButton("tab") { Core.press(Key.TAB, take()) }
         KeyButton("⇧tab") { Core.press(Key.TAB, take() or Core.SHIFT) }
@@ -393,7 +416,7 @@ private fun KeyButton(label: String, isHeld: Boolean = false, onClick: () -> Uni
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(10.dp),
-        color = if (isHeld) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = if (isHeld) Palette.Main else Palette.Raised,
     ) {
         Box(Modifier.height(42.dp).widthIn(min = 44.dp).padding(horizontal = 10.dp), Alignment.Center) {
             Text(label, style = MaterialTheme.typography.labelLarge)

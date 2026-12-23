@@ -23,6 +23,7 @@ struct Dialog: View {
         .padding(24)
         .background(Theme.panel)
         .foregroundStyle(Theme.text)
+        .tint(Theme.main)
         .font(.system(size: 13))
         .preferredColorScheme(.dark)
     }
@@ -264,6 +265,7 @@ struct OptionsDialog: View {
             }
         }
         .formStyle(.grouped)
+        .tint(Theme.blue)
         .scrollContentBackground(.hidden)
         .frame(width: 540, height: 520)
         .onChange(of: host?.startup, initial: true) { _, saved in startup = saved ?? "" }
@@ -307,7 +309,7 @@ struct PluginsDialog: View {
                 ForEach(state.plugins) { plugin in
                     About(plugin: plugin) {
                         Toggle(plugin.name, isOn: Binding(get: { plugin.isOn }, set: { turn(plugin, $0) }))
-                            .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                            .toggleStyle(.switch).tint(Theme.blue).controlSize(.small).labelsHidden()
                         IconButton(symbol: "trash", label: Words.remove) { model.askRemove(plugin) }
                     }
                 }

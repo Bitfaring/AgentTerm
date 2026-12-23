@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -54,7 +53,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** A view of a plugin's: a page here. One of the center is only led to from another. */
-data class View(val id: String, val title: String, val isOfCenter: Boolean)
+data class View(val id: String, val title: String, val icon: String, val isOfCenter: Boolean)
 
 /** What a view holds, from top to bottom. */
 sealed interface Part {
@@ -63,6 +62,7 @@ sealed interface Part {
     data class Line(
         val title: String,
         val detail: String,
+        val icon: String,
         val color: Color?,
         val badge: String,
         val depth: Int,
@@ -80,32 +80,18 @@ sealed interface Part {
 data class Act(val title: String, val action: String, val isMain: Boolean, val ask: String?)
 data class CodeLine(val text: String, val kind: String, val number: Int?)
 
-private val Red = Color(0xFFFF7B72)
-private val Green = Color(0xFF7EE787)
-private val Blue = Color(0xFF79C0FF)
-
-private fun color(name: String?): Color? = when (name) {
-    null -> null
-    "red" -> Red
-    "orange" -> Color(0xFFFFA657)
-    "yellow" -> Waiting
-    "green" -> Green
-    "blue" -> Blue
-    "purple" -> Color(0xFFD2A8FF)
-    else -> Color(0xFF9BA7B4)
-}
-
 /** A part this release does not know is left out. */
 fun readParts(all: JSONArray): List<Part> = all.list { it }.mapNotNull { json ->
     val kind = json.keys().next()
     val part = json.getJSONObject(kind)
     when (kind) {
         "heading" -> Part.Heading(part.getString("text"))
-        "text" -> Part.Paragraph(part.getString("text"), color(part.text("color")))
+        "text" -> Part.Paragraph(part.getString("text"), Palette.named(part.text("color")))
         "row" -> Part.Line(
             title = part.getString("title"),
             detail = part.optString("detail"),
-            color = color(part.text("color")),
+            icon = part.optString("icon"),
+            color = Palette.named(part.text("color")),
             badge = part.optString("badge"),
             depth = part.getInt("depth"),
             isOpen = if (part.has("isOpen")) part.getBoolean("isOpen") else null,
@@ -191,7 +177,7 @@ fun ViewChips(state: State, shown: View?, modifier: Modifier = Modifier) {
     val views = state.views.filter { !it.isOfCenter }
     if (views.isEmpty()) return
     Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        views.forEach { view -> FilterChip(view == shown, { Pages.show(view.id) }, { Text(view.title) }) }
+        views.forEach { view -> FilterChip(view == shown, { Pages.show(view.id) }, { Text(view.title) }, leadingIcon = { Icons.Named(view.icon, Palette.Text, 18.dp) }) }
     }
 }
 
@@ -209,10 +195,12 @@ fun ViewMenu(state: State) {
                 DropdownMenuItem(
                     { Text(launcher.title) },
                     { isOpen = false; Core.create(launcher.command, launcher.title.takeIf { launcher.command != null }, null) },
-                    leadingIcon = { Text("+") },
+                    leadingIcon = { Icons.Named(launcher.icon, Palette.named(launcher.color) ?: Palette.Text) },
                 )
             }
-            state.views.filter { !it.isOfCenter }.forEach { view -> DropdownMenuItem({ Text(view.title) }, { isOpen = false; Pages.show(view.id) }) }
+            state.views.filter { !it.isOfCenter }.forEach { view -> 
+                DropdownMenuItem({ Text(view.title) }, { isOpen = false; Pages.show(view.id) }, leadingIcon = { Icons.Named(view.icon, Palette.Dim) })
+            }
         }
     }
 }
@@ -228,7 +216,7 @@ fun ViewScreen(state: State, view: View) {
             TextButton({ Pages.back() }, Modifier.semantics { contentDescription = back }) { Text("‹", style = MaterialTheme.typography.titleLarge) }
             Text(view.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!state.isConnected) {
-                Text(stringResource(R.string.connecting), Modifier.padding(end = 16.dp), color = Waiting, style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.connecting), Modifier.padding(end = 16.dp), color = Palette.Orange, style = MaterialTheme.typography.bodySmall)
             }
         }
         if (!view.isOfCenter) ViewChips(state, view, Modifier.padding(horizontal = 16.dp))
@@ -258,7 +246,7 @@ private fun LazyListScope.part(view: String, parts: List<Part>, part: Part, perf
         is Part.Buttons -> item {
             FlowRow(inset, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 part.buttons.forEach { act ->
-                    if (act.isMain) Button({ perform(act) }) { Text(act.title) } else FilledTonalButton({ perform(act) }) { Text(act.title) }
+                    if (act.isMain) MainButton({ perform(act) }) { Text(act.title) } else FilledTonalButton({ perform(act) }) { Text(act.title) }
                 }
             }
         }
@@ -293,13 +281,14 @@ private fun LazyListScope.part(view: String, parts: List<Part>, part: Part, perf
 
 @Composable
 private fun LineRow(line: Part.Line, onAct: (String) -> Unit, perform: (Act) -> Unit) {
-    val back = if (line.isChosen) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
+    val back = if (line.isChosen) Palette.Chosen else Color.Transparent
     val click = line.action?.let { action -> Modifier.clickable { onAct(action) } } ?: Modifier
     Row(
         Modifier.fillMaxWidth().background(back).then(click).heightIn(min = 48.dp).padding(start = 16.dp + 16.dp * line.depth.coerceAtMost(12)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        line.isOpen?.let { Text(if (it) "▾" else "▸", Modifier.width(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        line.isOpen?.let { Icons.Named(if (it) "down" else "right", Palette.Dim, 14.dp, Modifier.padding(end = 6.dp)) }
+        if (line.icon.isNotEmpty()) Icons.Named(line.icon, line.color ?: Palette.Dim, 20.dp, Modifier.padding(end = 10.dp))
         Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
             Text(line.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (line.detail.isNotEmpty()) {
@@ -329,8 +318,8 @@ private fun LineMenu(buttons: List<Act>, perform: (Act) -> Unit) {
 @Composable
 private fun CodeRow(line: CodeLine, digits: Int) {
     val back = when (line.kind) {
-        "added" -> Green.copy(alpha = 0.16f)
-        "removed" -> Red.copy(alpha = 0.16f)
+        "added" -> Palette.Green.copy(alpha = 0.16f)
+        "removed" -> Palette.Red.copy(alpha = 0.16f)
         else -> Color.Transparent
     }
     Row(Modifier.fillMaxWidth().background(back).padding(horizontal = 8.dp)) {
@@ -345,7 +334,7 @@ private fun CodeRow(line: CodeLine, digits: Int) {
                 textAlign = TextAlign.End,
             )
         }
-        val tint = if (line.kind == "heading") Blue else MaterialTheme.colorScheme.onSurface
+        val tint = if (line.kind == "heading") Palette.Blue else MaterialTheme.colorScheme.onSurface
         Text(line.text.replace("\t", "    "), color = tint, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp)
     }
 }

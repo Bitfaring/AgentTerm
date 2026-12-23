@@ -6,12 +6,12 @@
     <string name="scan">Scan the code</string>
     <string name="paste_link">Or paste the link</string>
     <string name="pair">Pair</string>
+    <string name="pairing">Pairing…</string>
     <string name="computers">Computers</string>
     <string name="connecting">Connecting…</string>
     <string name="connected">Connected</string>
     <string name="sessions">Sessions</string>
     <string name="no_sessions">Nothing is running. Start a terminal or an agent below.</string>
-    <string name="start">Start</string>
     <string name="terminal">Terminal</string>
     <string name="open_folder">Open folder…</string>
     <string name="folder_on">Open a folder on %1$s</string>
@@ -25,7 +25,7 @@
     <string name="open_this">Open this folder</string>
     <string name="forget_folder">Take off this list</string>
     <string name="settings">Settings</string>
-    <string name="font_size">Font size</string>
+    <string name="font_size">Size</string>
     <string name="smaller">Smaller</string>
     <string name="larger">Larger</string>
     <string name="cursor">Cursor</string>
@@ -44,9 +44,11 @@
     <string name="cancel">Cancel</string>
     <string name="back">Back</string>
     <string name="end_session">End session</string>
-    <string name="end_question">End “%1$s”? The program in it stops.</string>
+    <string name="end_question">End “%1$s”?</string>
+    <string name="end_warning">The program in it stops.</string>
     <string name="forget">Forget computer</string>
-    <string name="forget_question">Forget “%1$s”? It has to be paired again to be used.</string>
+    <string name="forget_question">Forget “%1$s”?</string>
+    <string name="forget_warning">Sessions keep running on %1$s. To use it from here again you pair with it once more.</string>
     <string name="switch_computer">Switch computer</string>
     <string name="paste">Paste</string>
     <string name="use_here">Use here</string>
@@ -65,5 +67,7 @@
     <string name="not_sent">Your answer was not sent</string>
     <string name="not_sent_reason">The computer is not connected. Open the app to try again.</string>
     <string name="ok">OK</string>
+    <string name="hide">Hide</string>
+    <string name="send">Send</string>
     <string name="more">More</string>
 </resources>

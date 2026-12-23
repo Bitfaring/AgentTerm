@@ -38,6 +38,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // The icons, which the Linux app has too: client/icons.
+    sourceSets["main"].assets.srcDir("../../icons")
+
     buildFeatures {
         compose = true
         resValues = true

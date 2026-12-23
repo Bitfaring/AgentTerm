@@ -168,7 +168,7 @@ The core calls back on any thread. `Core` in `AgentTermKit` brings that to the m
 It does what the Windows app does, in the same words and places, and as Linux has it where the two differ:
 
 - It needs GTK 4.14, that of Ubuntu 24.04, and no library of GNOME's or KDE's: the controls are GTK's own in the app's colors, and
-  the icons are drawn by the app. Dialogs are layers in the window; folders and files are chosen in the desktop's own dialogs.
+  the icons are lines drawn by the app, and are written once for it and the Android app in `client/icons`. Dialogs are layers in the window; folders and files are chosen in the desktop's own dialogs.
 - What is held with Control alone is the program's, as in every terminal there: copying and pasting are `Ctrl+Shift+C` and `V`, a
   new terminal is `Ctrl+Shift+T`. What is selected is pasted with the middle button.
 - GTK's input methods, which IBus and Fcitx are, hear each key first. What they compose is drawn at the cursor.

@@ -162,7 +162,7 @@ object Notices {
             .build()
     }
 
-    private fun notice(channel: String) = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_notice).setColor(0xFF7EE787.toInt())
+    private fun notice(channel: String) = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_notice).setColor(TerminalView.CURSOR)
 }
 
 /** The buttons of a notification. */

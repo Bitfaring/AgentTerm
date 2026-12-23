@@ -435,7 +435,7 @@ impl Painter<'_> {
     pub fn push_button(&mut self, label: &str, rect: Rect, is_main: bool, action: Action) {
         let style = self.style(TEXT).aligned(Align::Middle);
         let (back, text) = if is_main {
-            (theme::BLUE, theme::TERMINAL)
+            (theme::MAIN, theme::WHITE)
         } else {
             (theme::EDGE, theme::TEXT)
         };

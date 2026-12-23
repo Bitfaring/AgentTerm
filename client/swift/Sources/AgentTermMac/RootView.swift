@@ -41,6 +41,7 @@ struct RootView: View {
         }
         .background(Theme.canvas)
         .foregroundStyle(Theme.text)
+        .tint(Theme.main)
         .font(.system(size: 13))
         .preferredColorScheme(.dark)
         .ignoresSafeArea()

@@ -40,8 +40,8 @@ jobs:
         run: |
           core='core/|plugins/|Cargo\.|rustfmt\.toml|scripts/|\.github/workflows/ci\.yml'
           {
-            echo "rust=$(scripts/has-changed.sh "^($core|daemon/|market/|client/(windows|linux|android/bridge|swift)/)")"
-            echo "android=$(scripts/has-changed.sh "^($core|client/android/)")"
+            echo "rust=$(scripts/has-changed.sh "^($core|daemon/|market/|client/(windows|linux|android/bridge|swift)/|client/icons/)")"
+            echo "android=$(scripts/has-changed.sh "^($core|client/android/|client/icons/)")"
             echo "apple=$(scripts/has-changed.sh '^(client/apple/|\.github/workflows/ci\.yml)')"
           } | tee -a "$GITHUB_OUTPUT"
 
