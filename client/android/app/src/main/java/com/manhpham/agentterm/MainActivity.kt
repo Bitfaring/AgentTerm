@@ -110,11 +110,16 @@ private fun Root() {
         else -> ComputersScreen(state)
     }
     // While it is connecting, why it cannot is said on the screen itself.
-    state.message?.takeIf { state.status != "connecting" || state.computer == null }?.let { message ->
-        AlertDialog(
-            onDismissRequest = { Core.act("dismiss", null) },
-            confirmButton = { TextButton({ Core.act("dismiss", null) }) { Text(stringResource(R.string.ok)) } },
-            text = { Text(message) },
-        )
-    }
+    state.message?.takeIf { state.status != "connecting" || state.computer == null }?.let { Said(it, "dismiss") }
+    state.pairProblem?.let { Said(it, "cancelPair") }
+}
+
+/** [done] is what the core is told once it was read. */
+@Composable
+private fun Said(message: String, done: String) {
+    AlertDialog(
+        onDismissRequest = { Core.act(done, null) },
+        confirmButton = { TextButton({ Core.act(done, null) }) { Text(stringResource(R.string.ok)) } },
+        text = { Text(message) },
+    )
 }

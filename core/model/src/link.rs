@@ -2,47 +2,93 @@
 
 use super::*;
 
+/// On a connection of its own: the computer in use stays until the other one is paired.
 pub fn pair(app: &App, link: PairingLink) {
-    let attempt = begin(app, None);
+    let mut number = 0;
+    app.update(|inner| {
+        inner.stop_adding();
+        inner.state.adding = Some(Adding::default());
+        number = inner.adding;
+    });
     let app = app.clone();
     thread::spawn(move || {
+        let name = &link.name;
+        let failed = |problem: String| {
+            app.update(|inner| {
+                if inner.adding == number {
+                    inner.adding_with = None;
+                    inner.state.adding = Some(Adding {
+                        problem: Some(problem),
+                    });
+                }
+            });
+        };
         let credential = Credential::Code(link.code.clone());
         let (connection, events) = match Connection::open(&link.url, credential, app.identity()) {
             Ok(opened) => opened,
-            Err(error) => return fail(&app, attempt, format!("{} cannot be reached: {error}", link.name)),
+            Err(error) => {
+                return failed(format!(
+                    "{name} cannot be reached: {error}. Check that both computers are on the same Tailscale \
+                     network, then try again."
+                ));
+            }
         };
-        if !keep(&app, attempt, connection) {
-            return;
+        {
+            let mut inner = app.lock();
+            if inner.adding != number {
+                return;
+            }
+            inner.adding_with = Some(connection);
         }
-        let mut computer = None;
         for event in events {
-            if let Event::Message(HostMessage::Core(ServerMessage::Paired { device, token })) = &event {
-                let (name, url) = (link.name.clone(), link.url.clone());
-                let paired = Computer {
-                    id: device.clone(),
-                    name,
-                    url,
-                    token: token.clone(),
-                    is_here: false,
-                };
-                computer = Some(paired.clone());
-                app.update(|inner| {
-                    inner.state.current = Some(paired.id.clone());
-                    inner.state.message = inner.computers.add(paired).err().map(|error| error.to_string());
-                    inner.state.computers = inner.computers.list().to_vec();
-                });
-                continue;
-            }
-            if !take(&app, attempt, event) {
-                break;
+            match event {
+                Event::Message(HostMessage::Core(ServerMessage::Paired { device, token })) => {
+                    let paired = Computer {
+                        id: device,
+                        name: link.name.clone(),
+                        url: link.url.clone(),
+                        token,
+                        is_here: false,
+                    };
+                    return added(&app, number, paired);
+                }
+                Event::Message(HostMessage::Core(ServerMessage::Error { text, .. })) => {
+                    return failed(match text.as_str() {
+                        "invalid pairing code" => {
+                            "That link has expired or was already used. Make another code on the other \
+                             computer, and try again."
+                                .into()
+                        }
+                        _ => text,
+                    });
+                }
+                Event::Closed => break,
+                _ => {}
             }
         }
-        match computer {
-            Some(computer) if is_current(&app, attempt) => stay(&app, attempt, &computer),
-            Some(_) => {}
-            None => fail(&app, attempt, String::new()),
+        failed(format!("{name} ended the connection. Try again."));
+    });
+}
+
+/// Goes over to it, unless that was given up while the last word was on its way.
+fn added(app: &App, number: u64, computer: Computer) {
+    let mut is_wanted = false;
+    app.update(|inner| {
+        is_wanted = inner.adding == number;
+        let kept = inner.computers.add(computer.clone());
+        inner.state.computers = inner.computers.list().to_vec();
+        if let Err(error) = kept {
+            is_wanted = false;
+            let name = &computer.name;
+            inner.state.message = Some(format!(
+                "{name} is paired, but only until this is closed: it could not be kept: {error}"
+            ));
+            inner.stop_adding();
         }
     });
+    if is_wanted {
+        connect(app, computer);
+    }
 }
 
 pub fn connect(app: &App, computer: Computer) {

@@ -114,6 +114,14 @@ pub struct State {
     pub pairing: Option<Pairing>,
     /// The device that was paired with it.
     pub paired: Option<String>,
+    /// Pairing with another computer, until that is in use. The one in use stays meanwhile.
+    pub adding: Option<Adding>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Adding {
+    /// Why it failed; it is under way without.
+    pub problem: Option<String>,
 }
 
 /// Who a held mouse button belongs to, from the press to the release.
@@ -129,6 +137,9 @@ struct Inner {
     connection: Option<Connection>,
     /// Counts the connections asked for: a thread that serves an earlier one stops.
     attempt: u64,
+    /// The same for pairing with another computer, and the connection that does it.
+    adding: u64,
+    adding_with: Option<Connection>,
     session: Option<OpenSession>,
     /// What this window has room for.
     size: TermSize,
@@ -197,6 +208,8 @@ impl App {
             computers,
             connection: None,
             attempt: 0,
+            adding: 0,
+            adding_with: None,
             session: None,
             size: TermSize::DEFAULT,
             next_request: 1,
@@ -221,13 +234,24 @@ impl App {
         self.lock().state.clone()
     }
 
-    /// Pairs with the computer a scanned or pasted link leads to.
+    /// Pairs with the computer a scanned or pasted link leads to, and goes over to it.
     pub fn pair(&self, link: &str) {
         match PairingLink::parse(link.trim()) {
             Some(link) => link::pair(self, link),
-            None => self
-                .update(|inner| inner.state.message = Some("That is not an AgentTerm pairing link.".into())),
+            None => self.update(|inner| {
+                inner.stop_adding();
+                let reason = "That is not a pairing link. On the other computer, open “Pair a device” and copy \
+                              the link under the code.";
+                inner.state.adding = Some(Adding {
+                    problem: Some(reason.into()),
+                });
+            }),
         }
+    }
+
+    /// Gives up pairing, or leaves why it failed.
+    pub fn cancel_pair(&self) {
+        self.update(Inner::stop_adding);
     }
 
     pub fn connect(&self, computer: &str) {
@@ -597,7 +621,14 @@ impl Inner {
         self.state.used_by = None;
     }
 
+    fn stop_adding(&mut self) {
+        self.adding += 1;
+        self.adding_with = None;
+        self.state.adding = None;
+    }
+
     fn leave(&mut self) {
+        self.stop_adding();
         self.attempt += 1;
         self.close();
         self.connection = None;

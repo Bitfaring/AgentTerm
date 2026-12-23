@@ -32,6 +32,8 @@ pub struct Field {
     pub is_shown: bool,
     /// What Return does.
     pub main: Option<Action>,
+    /// It takes the keys when it comes, and Escape closes the dialog.
+    pub is_in_dialog: bool,
 }
 
 pub fn color(color: ui::Color) -> Color {
@@ -307,6 +309,7 @@ impl Drawing<'_> {
             is_long,
             is_shown,
             main: self.main.clone(),
+            is_in_dialog: false,
         });
         y - top + height + p.px(8.0)
     }

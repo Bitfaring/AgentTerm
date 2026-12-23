@@ -86,6 +86,9 @@ data class State(
     val current: String? = null,
     val status: String = "idle",
     val message: String? = null,
+    /** Pairing with another computer is under way, or why it failed. */
+    val isPairing: Boolean = false,
+    val pairProblem: String? = null,
     val sessions: List<Session> = emptyList(),
     val notices: List<Notice> = emptyList(),
     val launchers: List<Launcher> = emptyList(),
@@ -106,6 +109,8 @@ data class State(
             current = json.text("current"),
             status = json.getString("status"),
             message = json.text("message"),
+            isPairing = json.optJSONObject("adding")?.isNull("problem") == true,
+            pairProblem = json.optJSONObject("adding")?.text("problem"),
             sessions = json.list("sessions") {
                 Session(it.getInt("id"), it.getString("title"), it.getString("cwd"), it.optJSONObject("look")?.optBoolean("isBusy") == true)
             },

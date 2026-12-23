@@ -153,6 +153,10 @@ unsafe fn make(parent: HWND, field: &Field, text: &str, font: HFONT) -> Option<H
         );
         place(handle, field, font);
         show(parent, handle, field.is_shown);
+        if field.is_in_dialog {
+            _ = SetFocus(Some(handle));
+            SendMessageW(handle, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+        }
         Some(handle)
     }
 }
@@ -200,6 +204,15 @@ pub fn written_in(view: &str) -> Map<String, Value> {
     })
 }
 
+/// What is written in one field, or nothing while it is not there.
+pub fn text_in(view: &str, id: &str) -> String {
+    FIELDS.with_borrow(|fields| {
+        let mut made = fields.made.iter();
+        let it = made.find(|made| (made.field.view.as_str(), made.field.id.as_str()) == (view, id));
+        it.map(|made| text_of(made.handle)).unwrap_or_default()
+    })
+}
+
 /// The colors of a field, when Windows is about to draw one.
 pub fn paint(w: WPARAM) -> LRESULT {
     let context = HDC(w.0 as *mut _);
@@ -243,6 +256,7 @@ pub fn key(message: &MSG) -> Option<Key> {
     unsafe {
         let is_control = GetKeyState(VK_CONTROL.0.into()) < 0;
         match VIRTUAL_KEY(message.wParam.0 as u16) {
+            VK_ESCAPE if field.is_in_dialog => return Some(Key::Act(Action::ClosePopup)),
             VK_ESCAPE => _ = SetFocus(GetParent(message.hwnd).ok()),
             VK_TAB => _ = SetFocus(next),
             VK_A if is_control => {

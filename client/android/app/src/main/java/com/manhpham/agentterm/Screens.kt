@@ -145,7 +145,7 @@ fun ComputersScreen(state: State) {
             }
         }
         SectionTitle(stringResource(R.string.pair_title))
-        PairCard(isPairing = state.status == "connecting")
+        PairCard(state.isPairing)
         if (state.computers.isNotEmpty()) NoticesSwitch()
     }
 }

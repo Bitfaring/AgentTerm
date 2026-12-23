@@ -4,7 +4,15 @@ pub const APP: &str = "AgentTerm";
 pub const TAGLINE: &str = "Your terminals go on when this window is closed.";
 pub const SESSIONS: &str = "Sessions";
 pub const PANEL: &str = "Side panel";
-pub const ADD_COMPUTER: &str = "Add a computer";
+pub const THIS_COMPUTER: &str = "This computer";
+pub const ADD_COMPUTER: &str = "Pair with another computer…";
+pub const ADD_TITLE: &str = "Pair with another computer";
+pub const ADD_STEPS: &str = "On the other computer, open AgentTerm and choose “Pair a device”. Copy the link under \
+     the code and paste it here. This window then shows that computer's sessions, as the phone's app does.";
+pub const ADD_NETWORK: &str =
+    "Both computers have to reach each other: on the same Tailscale network, as for a phone.";
+pub const ADDING: &str = "Pairing…";
+pub const ADD: &str = "Pair";
 pub const START: &str = "Start";
 pub const TERMINAL: &str = "Terminal";
 pub const NEW_TERMINAL: &str = "New terminal";
@@ -26,8 +34,6 @@ pub const CONNECTED: &str = "Connected";
 pub const CONNECTING: &str = "Connecting…";
 pub const USE_HERE: &str = "Use here";
 pub const NEW_TERMINAL_KEYS: &str = "Ctrl+Shift+T";
-pub const NO_LINK: &str =
-    "Copy a pairing link on the other computer first: “Pair a device” there, then “Copy the link”.";
 
 pub const PLUGINS: &str = "Plugins";
 pub const MARKET: &str = "Can be installed";
@@ -76,7 +82,9 @@ pub fn forget_question(name: &str) -> String {
     format!("Forget “{name}”?")
 }
 
-pub const FORGET_WARNING: &str = "It has to be paired again to be used.";
+pub fn forget_warning(name: &str) -> String {
+    format!("Sessions keep running on {name}. To use it from here again you pair with it once more.")
+}
 
 pub fn used_by(name: &str) -> String {
     format!("In use on {name}")

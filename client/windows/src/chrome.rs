@@ -13,6 +13,7 @@ use qrcodegen::{QrCode, QrCodeEcc};
 
 use crate::{
     draw::{Align, Rect, Renderer, Style},
+    fields,
     host::CHANNEL,
     settings::Settings,
     theme::{self, Color},
@@ -47,6 +48,8 @@ pub enum Action {
     AskForget(String),
     Forget(String),
     AddComputer,
+    /// With the link that is written in the dialog.
+    PairWithIt,
     PairDevice,
     CopyLink,
     RemoveDevice(String),
@@ -107,6 +110,8 @@ pub struct Item {
     pub label: String,
     pub keys: &'static str,
     pub action: Action,
+    /// A line is drawn above it.
+    pub is_apart: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -116,12 +121,18 @@ pub enum Popup {
         items: Vec<Item>,
     },
     Pair,
+    AddComputer {
+        /// Found in the clipboard.
+        link: String,
+        /// Which time the dialog is there: each starts anew.
+        time: u32,
+    },
     Plugins,
     /// The plugin is in the state.
     Offer,
     Ask {
         title: String,
-        text: &'static str,
+        text: String,
         yes: String,
         action: Action,
     },
@@ -387,6 +398,16 @@ impl Painter<'_> {
         rect.x - self.px(8.0)
     }
 
+    /// A button that is of no use yet.
+    fn idle_button(&mut self, label: &str, right: f32, y: f32) -> f32 {
+        let width = self.push_button_width(label);
+        let rect = Rect::new(right - width, y, width, self.px(32.0));
+        let style = self.style(TEXT).aligned(Align::Middle);
+        self.to.round(rect, self.px(5.0), theme::EDGE.faded(0.6));
+        self.to.text(label, rect, style, theme::FAINT);
+        rect.x - self.px(8.0)
+    }
+
     pub fn push_button(&mut self, label: &str, rect: Rect, is_main: bool, action: Action) {
         let style = self.style(TEXT).aligned(Align::Middle);
         let (back, text) = if is_main {
@@ -427,6 +448,7 @@ pub fn start_items(state: &State) -> Vec<Item> {
         label: label.into(),
         keys,
         action: Action::Start { launcher },
+        is_apart: false,
     };
     let shell = item(
         icons::TERMINAL,
@@ -443,7 +465,7 @@ pub fn start_items(state: &State) -> Vec<Item> {
     launchers.chain([shell]).collect()
 }
 
-/// The computers there are, and what can be done with the one in use.
+/// The computers there are, pairing with another, and forgetting one.
 pub fn computer_items(state: &State) -> Vec<Item> {
     let item = |icon, color, label: &str, action| Item {
         icon,
@@ -451,33 +473,42 @@ pub fn computer_items(state: &State) -> Vec<Item> {
         label: label.into(),
         keys: "",
         action,
+        is_apart: false,
     };
     let current = current_computer(state);
-    let mut items: Vec<_> = state
-        .computers
-        .iter()
-        .map(|computer| {
-            let color = match state.status {
-                _ if current != Some(computer) => theme::FAINT,
-                Status::Connected => theme::GREEN,
-                _ => theme::ORANGE,
-            };
-            let action = Action::Connect(computer.id.clone());
-            item(icons::COMPUTER, color, &computer.name, action)
-        })
-        .collect();
-    items.push(item(
-        icons::ADD,
-        theme::DIM,
-        words::ADD_COMPUTER,
-        Action::AddComputer,
-    ));
-    if let Some(computer) = current.filter(|computer| !computer.is_here) {
+    let known = state.computers.iter().map(|computer| {
+        let (icon, color) = match state.status {
+            _ if current != Some(computer) => (icons::COMPUTER, theme::DIM),
+            Status::Connected => (icons::DONE, theme::GREEN),
+            _ => (icons::DONE, theme::ORANGE),
+        };
+        item(
+            icon,
+            color,
+            name_of(computer),
+            Action::Connect(computer.id.clone()),
+        )
+    });
+    let mut items: Vec<_> = known.collect();
+    items.push(Item {
+        is_apart: true,
+        ..item(icons::ADD, theme::DIM, words::ADD_COMPUTER, Action::AddComputer)
+    });
+    let others = state.computers.iter().filter(|computer| !computer.is_here);
+    items.extend(others.map(|computer| {
         let label = words::forget(&computer.name);
         let action = Action::AskForget(computer.id.clone());
-        items.push(item(icons::REMOVE, theme::DIM, &label, action));
-    }
+        item(icons::REMOVE, theme::DIM, &label, action)
+    }));
     items
+}
+
+fn name_of(computer: &Computer) -> &str {
+    if computer.is_here {
+        words::THIS_COMPUTER
+    } else {
+        &computer.name
+    }
 }
 
 fn current_computer(state: &State) -> Option<&Computer> {
@@ -683,7 +714,8 @@ struct Pill {
     icon: char,
     color: Color,
     label: String,
-    is_main: bool,
+    /// What it is filled with, when it is more than one more button.
+    back: Option<Color>,
     /// Its label is the last to go when there is little room.
     keeps_label: bool,
     has_menu: bool,
@@ -703,13 +735,13 @@ impl Pill {
 
     fn draw(self, p: &mut Painter, rect: Rect, is_labelled: bool) {
         let radius = p.px(6.0);
-        let (back, text) = if self.is_main {
-            (theme::MAIN, theme::WHITE)
+        let text = if self.back.is_some() {
+            theme::WHITE
         } else {
-            (theme::RAISED, theme::TEXT)
+            theme::TEXT
         };
-        p.to.round(rect, radius, back);
-        if !self.is_main {
+        p.to.round(rect, radius, self.back.unwrap_or(theme::RAISED));
+        if self.back.is_none() {
             p.to.outline(rect, radius, p.px(1.0), theme::EDGE);
         }
         if p.is_under(rect) {
@@ -741,8 +773,13 @@ fn pills(state: &State) -> Vec<Vec<Pill>> {
         groups.push(vec![Pill {
             icon: icons::COMPUTER,
             color: if is_connected { theme::WHITE } else { theme::ORANGE },
-            label: computer.name.clone(),
-            is_main: is_connected,
+            label: name_of(computer).into(),
+            // Another color for another computer, which is hard to miss.
+            back: is_connected.then_some(if computer.is_here {
+                theme::MAIN
+            } else {
+                theme::AWAY
+            }),
             keeps_label: true,
             has_menu: true,
             action: Action::ShowComputers,
@@ -753,7 +790,7 @@ fn pills(state: &State) -> Vec<Vec<Pill>> {
             icon: item.icon,
             color: item.color,
             label: item.label,
-            is_main: false,
+            back: None,
             keeps_label: false,
             has_menu: false,
             action: item.action,
@@ -770,7 +807,7 @@ fn pills(state: &State) -> Vec<Vec<Pill>> {
                 theme::WHITE
             },
             label: connected.map_or(words::PAIR, |device| &device.name).into(),
-            is_main: connected.is_none(),
+            back: connected.is_none().then_some(theme::MAIN),
             keeps_label: true,
             has_menu: false,
             action: Action::PairDevice,
@@ -838,7 +875,7 @@ pub fn title_bar(p: &mut Painter, state: &State, settings: &Settings, area: Rect
                 icon: icons::ADD,
                 color: theme::TEXT,
                 label: words::START.into(),
-                is_main: false,
+                back: None,
                 keeps_label: false,
                 has_menu: true,
                 action: Action::ShowStartMenu,
@@ -1249,18 +1286,22 @@ pub fn menu(p: &mut Painter, at: (f32, f32), items: &[Item], window: Rect) {
         .fold(0.0, f32::max);
     let width = (widest + p.px(92.0)).max(p.px(200.0));
     let row = p.px(ROW);
-    let height = items.len() as f32 * row + p.px(8.0);
+    let apart = p.px(9.0);
+    let lines = items.iter().filter(|item| item.is_apart).count() as f32;
+    let height = items.len() as f32 * row + lines * apart + p.px(8.0);
     let x = at.0.min(window.right() - width - p.px(6.0)).max(0.0);
     let y = at.1.min(window.bottom() - height - p.px(6.0)).max(0.0);
     let rect = Rect::new(x.round(), y.round(), width, height);
     panel(p, rect);
-    for (index, item) in items.iter().enumerate() {
-        let line = Rect::new(
-            rect.x + p.px(4.0),
-            rect.y + p.px(4.0) + index as f32 * row,
-            rect.w - p.px(8.0),
-            row,
-        );
+    let mut y = rect.y + p.px(4.0);
+    for item in items {
+        if item.is_apart {
+            let line = Rect::new(rect.x, y + p.px(4.0), rect.w, p.px(1.0));
+            p.to.fill(line, theme::EDGE);
+            y += apart;
+        }
+        let line = Rect::new(rect.x + p.px(4.0), y, rect.w - p.px(8.0), row);
+        y += row;
         if p.is_under(line) {
             p.to.round(line, p.px(5.0), theme::HOVER);
         }
@@ -1303,6 +1344,78 @@ pub fn ask(p: &mut Painter, window: Rect, title: &str, text: &str, yes: &str, ac
     let y = area.bottom() - p.px(32.0);
     let next = p.button(yes, area.right(), y, true, action.clone());
     p.button(words::CANCEL, next, y, false, Action::ClosePopup);
+}
+
+/// The field of the dialog, by its view and id.
+pub const LINK: (&str, &str) = ("window/add", "link");
+
+/// Pairs with another computer, by the link that shows.
+pub fn add_computer(p: &mut Painter, window: Rect, state: &State, link: &str, time: u32) {
+    let width = p.px(480.0).min(window.w - p.px(16.0));
+    let room = width - p.px(48.0);
+    let (text, small) = (p.style(TEXT).wrapped(), p.style(SMALL).wrapped());
+    let steps = p.to.measure(words::ADD_STEPS, text, room).1;
+    let network = p.to.measure(words::ADD_NETWORK, small, room).1;
+    let problem = state.adding.as_ref().and_then(|adding| adding.problem.as_deref());
+    let is_adding = state.adding.is_some() && problem.is_none();
+    let mark = p.px(24.0);
+    let said = problem.map_or(0.0, |problem| {
+        p.to.measure(problem, text, room - mark).1 + p.px(12.0)
+    });
+    let height = p.px(40.0 + 26.0 + 8.0 + 14.0 + 34.0 + 12.0 + 20.0 + 32.0) + steps + said + network;
+    let area = dialog(p, window, width, height);
+    let line = Rect::new(area.x, area.y, area.w, p.px(26.0));
+    p.to.text(words::ADD_TITLE, line, p.style(16.0).strong(), theme::TEXT);
+    let mut y = line.bottom() + p.px(8.0);
+    p.to.text(
+        words::ADD_STEPS,
+        Rect::new(area.x, y, area.w, steps),
+        text,
+        theme::DIM,
+    );
+    y += steps + p.px(14.0);
+    let field = Rect::new(area.x, y, area.w, p.px(34.0));
+    p.to.round(field, p.px(5.0), theme::TERMINAL);
+    p.to.outline(field, p.px(5.0), p.px(1.0), theme::EDGE);
+    let is_written = !fields::text_in(LINK.0, LINK.1).trim().is_empty();
+    let can_pair = is_written && !is_adding;
+    p.fields.push(Field {
+        view: LINK.0.into(),
+        id: LINK.1.into(),
+        rect: field.inset(p.px(10.0), p.px(7.0)),
+        value: link.into(),
+        revision: time,
+        hint: format!("{}://pair?…", CHANNEL.link_scheme()),
+        is_long: false,
+        is_shown: true,
+        main: Some(if can_pair {
+            Action::PairWithIt
+        } else {
+            Action::Nothing
+        }),
+        is_in_dialog: true,
+    });
+    y = field.bottom() + p.px(12.0);
+    if let Some(problem) = problem {
+        let sign = Rect::new(area.x, y, p.px(16.0), p.px(18.0));
+        p.icon(icons::named("warning"), sign, 14.0, theme::ORANGE);
+        let place = Rect::new(area.x + mark, y, area.w - mark, said);
+        p.to.text(problem, place, text, theme::ORANGE);
+        y += said;
+    }
+    let place = Rect::new(area.x, y, area.w, network);
+    p.to.text(words::ADD_NETWORK, place, small, theme::FAINT);
+    let foot = area.bottom() - p.px(32.0);
+    let next = if can_pair {
+        p.button(words::ADD, area.right(), foot, true, Action::PairWithIt)
+    } else {
+        p.idle_button(words::ADD, area.right(), foot)
+    };
+    p.button(words::CANCEL, next, foot, false, Action::ClosePopup);
+    if is_adding {
+        let place = Rect::new(area.x, foot, p.px(200.0), p.px(32.0));
+        p.to.text(words::ADDING, place, p.style(TEXT), theme::DIM);
+    }
 }
 
 pub fn now() -> f64 {

@@ -121,6 +121,7 @@ pub extern "system" fn Java_com_manhpham_agentterm_Core_act(
         "disconnect" => app.disconnect(),
         "forget" => app.forget(given),
         "dismiss" => app.dismiss_message(),
+        "cancelPair" => app.cancel_pair(),
         "close" => app.close(),
         "paste" => app.paste(given),
         "takeControl" => app.take_control(),

@@ -29,6 +29,8 @@ pub const CHROME: Color = Color::rgb(0x1A1C23);
 pub const RAISED: Color = Color(0x1CFF_FFFF);
 /// Under the main buttons of the tool bar.
 pub const MAIN: Color = Color::rgb(0x4A74DA);
+/// The same while the window is on another computer.
+pub const AWAY: Color = Color::rgb(0xD0701A);
 pub const PANEL: Color = Color::rgb(0x252834);
 pub const EDGE: Color = Color::rgb(0x2E3240);
 pub const HOVER: Color = Color(0x14FF_FFFF);

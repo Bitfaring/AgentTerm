@@ -164,11 +164,13 @@ struct Window {
     half: Option<u16>,
     is_copied: bool,
     is_full_screen: bool,
-    /// The computer was chosen just now: its last session is opened once it answers.
+    /// The window went over to the computer just now: its last session is opened once it answers.
     is_new_here: bool,
     /// The session that was on screen, and where among the tabs.
     last: Option<(SessionId, usize)>,
     title: String,
+    /// How many times the dialog that adds a computer was opened.
+    adds: u32,
     started: Instant,
     /// The views opened in the place of the terminal, and the one that is there now.
     opened: Vec<String>,
@@ -329,7 +331,11 @@ fn with_window<T>(act: impl FnOnce(&mut Window) -> T) -> Option<T> {
                 After::Place(rect) => move_to(handle, rect, SWP_FRAMECHANGED),
                 After::Title(title) => _ = SetWindowTextW(handle, &HSTRING::from(title)),
                 After::FullScreen(is_full) => full_screen(handle, is_full),
-                After::Fields(wanted, size) => fields::arrange(handle, wanted, size),
+                After::Fields(wanted, size) => {
+                    fields::arrange(handle, wanted, size);
+                    // What is drawn may depend on what is written in them.
+                    _ = InvalidateRect(Some(handle), None, false);
+                }
                 After::Focus => _ = SetFocus(Some(handle)),
                 After::ChoosePluginFile => {
                     if let Some(file) = choose_plugin_file(handle) {
@@ -505,6 +511,7 @@ impl Window {
             is_new_here: true,
             last: None,
             title: words::APP.into(),
+            adds: 0,
             started: Instant::now(),
             opened: Vec::new(),
             center: None,
@@ -649,6 +656,7 @@ impl Window {
                 let turned = f32::from((w.0 >> 16) as i16);
                 self.turned(self.to_client(point(l)), turned);
             }
+            WM_COMMAND if (w.0 >> 16) as u32 == EN_CHANGE => self.redraw(),
             WM_CHAR => self.typed(w.0 as u16),
             // Without it Alt alone goes to a menu this window does not have, and takes the next key.
             WM_SYSKEYUP if w.0 as u16 == VK_MENU.0 => {}
@@ -676,6 +684,14 @@ impl Window {
         self.signal.is_posted.store(false, Ordering::Release);
         if self.signal.has_state.swap(false, Ordering::AcqRel) {
             let before = std::mem::replace(&mut self.state, Rc::new(self.app.state()));
+            if self.state.current != before.current {
+                self.is_new_here = true;
+                self.last = None;
+                self.screen_of = None;
+                if matches!(self.popup, Some(Popup::AddComputer { .. })) {
+                    self.popup = None;
+                }
+            }
             self.follow();
             self.follow_views(&before);
             let is_news = |notice: &Notice| !before.notices.contains(notice);
@@ -1050,6 +1066,9 @@ impl Window {
             None => {}
             Some(Popup::Menu { at, items }) => chrome::menu(&mut painter, *at, items, window),
             Some(Popup::Pair) => chrome::pair(&mut painter, window, &state, self.is_copied),
+            Some(Popup::AddComputer { link, time }) => {
+                chrome::add_computer(&mut painter, window, &state, link, *time);
+            }
             Some(Popup::Ask {
                 title,
                 text,
@@ -1792,7 +1811,7 @@ impl Window {
                     Some(session) if session.look().is_some_and(|look| look.is_careful) => {
                         self.popup = Some(Popup::Ask {
                             title: words::end_question(&session.title),
-                            text: words::END_WARNING,
+                            text: words::END_WARNING.into(),
                             yes: words::END.into(),
                             action: Action::End(id),
                         });
@@ -1814,9 +1833,6 @@ impl Window {
             }
             Action::Connect(computer) => {
                 if self.state.current.as_deref() != Some(&computer) {
-                    self.is_new_here = true;
-                    self.last = None;
-                    self.screen_of = None;
                     self.app.connect(&computer);
                 }
             }
@@ -1824,7 +1840,7 @@ impl Window {
                 if let Some(computer) = self.state.computers.iter().find(|computer| computer.id == id) {
                     self.popup = Some(Popup::Ask {
                         title: words::forget_question(&computer.name),
-                        text: words::FORGET_WARNING,
+                        text: words::forget_warning(&computer.name),
                         yes: words::FORGET.into(),
                         action: Action::Forget(id),
                     });
@@ -1839,16 +1855,17 @@ impl Window {
                 }
             }
             Action::AddComputer => {
-                let link = clipboard::read(self.handle);
-                match link.filter(|text| PairingLink::parse(text.trim()).is_some()) {
-                    Some(link) => {
-                        self.is_new_here = true;
-                        self.last = None;
-                        self.screen_of = None;
-                        self.app.pair(&link);
-                    }
-                    None => self.app.say(words::NO_LINK),
-                }
+                self.adds += 1;
+                let copied = clipboard::read(self.handle).unwrap_or_default();
+                let link = Some(copied.trim()).filter(|text| PairingLink::parse(text).is_some());
+                self.popup = Some(Popup::AddComputer {
+                    link: link.unwrap_or_default().into(),
+                    time: self.adds,
+                });
+            }
+            Action::PairWithIt => {
+                let (view, id) = chrome::LINK;
+                self.app.pair(&fields::text_in(view, id));
             }
             Action::PairDevice => {
                 self.is_copied = false;
@@ -1886,9 +1903,9 @@ impl Window {
                 self.popup = Some(Popup::Ask {
                     title,
                     text: if is_removal {
-                        words::REMOVE_PLUGIN_WARNING
+                        words::REMOVE_PLUGIN_WARNING.into()
                     } else {
-                        ""
+                        String::new()
                     },
                     yes,
                     action: *action,
@@ -1925,6 +1942,7 @@ impl Window {
                     self.act(Action::ShowPlugins);
                 }
                 Some(Popup::Pair) => self.app.end_pairing(),
+                Some(Popup::AddComputer { .. }) => self.app.cancel_pair(),
                 _ => {}
             },
             Action::Minimize => self.after.push(After::Show(SW_MINIMIZE)),
@@ -1948,6 +1966,7 @@ impl Window {
             label: label.into(),
             keys: "",
             action,
+            is_apart: false,
         };
         let places = [
             (Area::Left, words::MOVE_LEFT),

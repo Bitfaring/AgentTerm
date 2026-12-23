@@ -556,11 +556,11 @@ fn the_size_is_ours_again_after_the_connection_was_lost() {
 fn what_does_not_work_is_said() {
     let test = Test::new();
     let app = test.app();
+    let problem = |state: &State| state.adding.as_ref().and_then(|adding| adding.problem.clone());
     app.pair("https://example.com");
-    assert_eq!(
-        app.state().message.as_deref(),
-        Some("That is not an AgentTerm pairing link.")
-    );
+    assert!(problem(&app.state()).unwrap().contains("not a pairing link"));
+    app.cancel_pair();
+    assert_eq!(app.state().adding, None);
 
     let _host = test.host();
     let link = test.link();
@@ -573,10 +573,19 @@ fn what_does_not_work_is_said() {
         |_| {},
     );
     second.pair(&link);
-    let state = wait(&second, "the refusal", |state| state.message.is_some());
-    assert_eq!(state.message.as_deref(), Some("invalid pairing code"));
-    let state = wait(&second, "the end", |state| state.status == Status::Idle);
-    assert!(state.computers.is_empty());
+    let state = wait(&second, "the refusal", |state| problem(state).is_some());
+    assert!(problem(&state).unwrap().contains("already used"));
+    assert!(state.computers.is_empty() && state.status == Status::Idle);
+
+    // The computer in use stays while another is tried in vain.
+    app.pair(&link);
+    let state = wait(&app, "the refusal", |state| problem(state).is_some());
+    assert_eq!(state.status, Status::Connected);
+    assert!(state.current.is_some() && state.computers.len() == 1);
+    app.pair(&test.link());
+    let current = state.current.clone();
+    let state = wait(&app, "the other pairing", |state| state.current != current);
+    assert_eq!(state.adding, None);
 
     app.forget(&app.state().computers[0].id);
     assert!(test.app().state().computers.is_empty());
