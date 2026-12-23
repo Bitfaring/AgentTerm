@@ -108,6 +108,8 @@ pub const CELL_WIDE: c_int = 1;
 pub const SCROLL_BOTTOM: c_int = 1;
 pub const SCROLL_DELTA: c_int = 2;
 pub const KEY_PRESS: c_int = 1;
+pub const KEY_ENCODER_OPTION_AS_ALT: c_int = 7;
+pub const OPTION_AS_ALT_TRUE: c_int = 1;
 
 pub const SCREEN_ALTERNATE: c_int = 1;
 pub const POINT_VIEWPORT: c_int = 1;
@@ -354,6 +356,7 @@ unsafe extern "C" {
 
     pub fn ghostty_key_encoder_new(allocator: *const c_void, out: *mut KeyEncoder) -> c_int;
     pub fn ghostty_key_encoder_free(encoder: KeyEncoder);
+    pub fn ghostty_key_encoder_set(encoder: KeyEncoder, option: c_int, value: *const c_void) -> c_int;
     pub fn ghostty_key_encoder_set_from_terminal(encoder: KeyEncoder, terminal: Terminal) -> c_int;
     pub fn ghostty_key_encoder_encode(encoder: KeyEncoder, event: KeyEvent, out: *mut u8, cap: usize, len: *mut usize) -> c_int;
     pub fn ghostty_key_event_new(allocator: *const c_void, out: *mut KeyEvent) -> c_int;

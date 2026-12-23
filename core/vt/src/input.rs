@@ -81,6 +81,13 @@ impl Terminal {
                 check(sys::ghostty_key_encoder_new(ptr::null(), &mut encoder))?;
                 check(sys::ghostty_key_event_new(ptr::null(), &mut event))?;
                 check(sys::ghostty_key_encoder_set_from_terminal(encoder, self.handle))?;
+                // After the terminal's, which put it back. On Apple's systems an Option key is not
+                // Alt unless this says so; whether it is, the app decided before it came here.
+                check(sys::ghostty_key_encoder_set(
+                    encoder,
+                    sys::KEY_ENCODER_OPTION_AS_ALT,
+                    ptr::from_ref(&sys::OPTION_AS_ALT_TRUE).cast(),
+                ))?;
                 check(sys::ghostty_key_event_set_action(event, sys::KEY_PRESS))?;
                 check(sys::ghostty_key_event_set_key(event, key))?;
                 check(sys::ghostty_key_event_set_mods(event, modifiers.bits()))?;
