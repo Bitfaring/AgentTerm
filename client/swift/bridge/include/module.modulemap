@@ -1,0 +1,4 @@
+module AgentTermCore {
+    header "agentterm.h"
+    export *
+}

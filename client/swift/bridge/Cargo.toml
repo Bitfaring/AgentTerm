@@ -1,0 +1,25 @@
+[package]
+name = "agentterm-swift"
+description = "The model, for the apps in Swift: what include/agentterm.h declares"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "agentterm_swift"
+crate-type = ["staticlib", "lib"]
+
+[features]
+# A released build, as of `agenttermd`: both are built with it or neither.
+release-channel = []
+
+[dependencies]
+agentterm-client.workspace = true
+agentterm-model.workspace = true
+agentterm-protocol.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -30,6 +30,7 @@ A light, fast terminal on every platform, whose sessions can be used from any ot
 | `daemon` | `agenttermd`: the host, with the files of the plugins it comes with |
 | `client/windows` | The Windows app: Win32, Direct2D and DirectWrite over the model |
 | `client/android` | The Android app: Kotlin over `client/android/bridge`, which gives it the model |
+| `client/swift/bridge` | The model as C functions, for the Mac and iPhone apps over this core, which are planned |
 | `client/apple` | The released app for macOS and iOS, in Swift, with its own scripts, docs and release files |
 
 What is the same on every platform is written once, in `core`. An app holds only what its platform needs. All but `client/apple`

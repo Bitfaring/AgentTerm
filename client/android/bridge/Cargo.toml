@@ -15,7 +15,6 @@ crate-type = ["cdylib"]
 agentterm-model.workspace = true
 agentterm-protocol.workspace = true
 jni = "0.21"
-serde.workspace = true
 serde_json.workspace = true
 
 [lints]

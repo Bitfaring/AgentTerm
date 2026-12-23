@@ -1,6 +1,7 @@
 //! What an AgentTerm window shows and does, without the window. Each platform's app draws
 //! [`State`] and [`Screen`] with its own controls, and tells this what the user did.
 
+mod acts;
 mod computers;
 mod link;
 mod plugins;

@@ -13,8 +13,6 @@ use jni::{
     objects::{GlobalRef, JClass, JObject, JString, JValue},
     sys::{jboolean, jfloat, jint, jintArray, jlong, jstring},
 };
-use serde::Deserialize;
-use serde_json::{Map, Value};
 
 /// Cells follow this many numbers: columns, rows, and the cursor's column, row and style, or -1.
 const HEADER: usize = 5;
@@ -22,24 +20,6 @@ const NUMBERS_PER_CELL: usize = 4;
 
 static APP: OnceLock<App> = OnceLock::new();
 static SCREEN: Mutex<Option<Screen>> = Mutex::new(None);
-
-/// What the user answers from a notification.
-#[derive(Deserialize)]
-struct Answer {
-    notice: String,
-    action: Option<String>,
-    text: Option<String>,
-}
-
-/// What the user did in a view.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Act {
-    view: String,
-    action: String,
-    is_on: Option<bool>,
-    inputs: Map<String, Value>,
-}
 
 fn app() -> Option<&'static App> {
     APP.get()
@@ -132,49 +112,8 @@ pub extern "system" fn Java_com_manhpham_agentterm_Core_act(
         return;
     };
     let value = text(&mut env, &value);
-    let given = value.as_deref().unwrap_or_default();
-    match action.as_str() {
-        "pair" => app.pair(given),
-        "connect" => app.connect(given),
-        "disconnect" => app.disconnect(),
-        "forget" => app.forget(given),
-        "dismiss" => app.dismiss_message(),
-        "cancelPair" => app.cancel_pair(),
-        "close" => app.close(),
-        "paste" => app.paste(given),
-        "takeControl" => app.take_control(),
-        "listFolders" => app.list_folders(value.as_deref()),
-        "lookInto" => {
-            if let Some(listing) = app.state().listing {
-                app.list_folders(Some(&listing.path_of(given)));
-            }
-        }
-        "endListing" => app.end_listing(),
-        "selectAll" => app.select_all(),
-        "clearSelection" => app.clear_selection(),
-        "setCursor" => {
-            if let Ok(style) = given.parse() {
-                app.set_cursor(style);
-            }
-        }
-        "inFront" => app.set_in_front(given == "true"),
-        "showViews" => {
-            if let Ok(views) = serde_json::from_str::<Vec<String>>(given) {
-                app.show_views(&views);
-            }
-        }
-        "inView" => {
-            if let Ok(act) = serde_json::from_str::<Act>(given) {
-                app.act(&act.view, &act.action, act.is_on, act.inputs);
-            }
-        }
-        "answer" => {
-            if let Ok(answer) = serde_json::from_str::<Answer>(given) {
-                app.answer(&answer.notice, answer.action.as_deref(), answer.text.as_deref());
-            }
-        }
-        _ => debug_assert!(false, "no such action: {action}"),
-    }
+    let is_known = app.act_by_name(&action, value.as_deref());
+    debug_assert!(is_known, "not an action, or not its value: {action}");
 }
 
 #[unsafe(no_mangle)]
