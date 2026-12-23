@@ -112,6 +112,10 @@ public struct Notice: Decodable, Equatable, Identifiable, Sendable {
     public let text: String
     public let isQuestion: Bool
     public let buttons: [Button]
+    /// It takes a text as well. This is what is said where that is written.
+    public let input: String?
+    /// In seconds since 1970.
+    public let since: Double
 }
 
 public struct Plugin: Decodable, Equatable, Identifiable, Sendable {

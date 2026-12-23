@@ -11,7 +11,7 @@ final class TerminalView: NSView {
     private static let scrollEvery: TimeInterval = 0.04
 
     private let model: WindowModel
-    private var grid: Grid
+    private var grid: GridPainter
     private var screen: Screen?
     /// The session `screen` was read from, and the one that is to be.
     private var screenOf: SessionID?
@@ -32,7 +32,7 @@ final class TerminalView: NSView {
     init(model: WindowModel) {
         self.model = model
         fontOf = (model.settings.font, model.settings.fontSize, 2)
-        grid = Grid(family: fontOf.0, size: fontOf.1, scale: fontOf.2)
+        grid = GridPainter(family: fontOf.0, size: fontOf.1, scale: fontOf.2)
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
@@ -131,7 +131,7 @@ final class TerminalView: NSView {
         let font = (settings.font, settings.fontSize, window?.backingScaleFactor ?? 2)
         if font != fontOf {
             fontOf = font
-            grid = Grid(family: font.0, size: font.1, scale: font.2)
+            grid = GridPainter(family: font.0, size: font.1, scale: font.2)
         }
         layer?.contentsScale = font.2
         needsDisplay = true
@@ -414,23 +414,7 @@ final class TerminalView: NSView {
 
     override func accessibilityValue() -> Any? { text }
 
-    /// What is in view.
-    var text: String {
-        guard let screen, screen.info.cols > 0, let cells = screen.info.cells else { return "" }
-        let cols = Int(screen.info.cols)
-        let rows = (0..<(screen.info.count / cols)).map { y in
-            var row = ""
-            var x = 0
-            while x < cols {
-                let cell = cells[y * cols + x]
-                let one = cell.codepoint == 0 ? " " : Unicode.Scalar(cell.codepoint).map { String(Character($0)) }
-                row += screen.cluster(y * cols + x) ?? one ?? " "
-                x += cell.flags & 1 << 16 != 0 ? 2 : 1
-            }
-            return row.replacingOccurrences(of: " +$", with: "", options: .regularExpression)
-        }
-        return rows.joined(separator: "\n")
-    }
+    var text: String { screen?.text ?? "" }
 }
 
 /// What an input method composes, as Telex does for Vietnamese.

@@ -42,7 +42,25 @@ AgentTerm itself. For a trial, `OUT` and `IDENTIFIER` make a copy elsewhere with
 with `AGENTTERM_PORT` and `AGENTTERM_STATE_DIR`.
 
 `scripts/test-mac.sh` tests it with a real host in a folder of its own; `SHOTS=/some/folder` leaves pictures of the window there.
-What goes in `client/swift` is formatted with `xcrun swift-format format -i -r Package.swift Sources Tests`, in that folder.
+What goes in `client/swift` is formatted with `xcrun swift-format format -i -r Package.swift Sources Tests iOS/AgentTerm iOS/Tests`, in that
+folder.
+
+## The iPhone app
+
+Needs what the Mac app needs, an Xcode with iOS, and `brew install xcodegen`: the Xcode project is made from
+`client/swift/iOS/project.yml` and is not kept in Git.
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim   # once
+scripts/fetch-native.sh                                     # once
+cd client/swift/iOS && xcodegen && open AgentTerm.xcodeproj
+```
+
+Xcode builds the core by itself, with `scripts/build-ios-core.sh`. For an iPhone, choose a team under Signing & Capabilities. A
+debug build is "AgentTerm Dev" and pairs with a development host.
+
+`scripts/test-ios.sh` uses the app as a user would, in a simulator that it makes for itself and with a real host in a folder of its
+own. Tailscale has to be on. `SHOTS=/some/folder` leaves pictures, and `DEVICE_TYPE="iPad mini (A17 Pro)"` tries another device.
 
 ## The host on macOS and Linux
 
@@ -85,7 +103,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-On a Mac, after a change of the Mac app or of the core, also `scripts/test-mac.sh`.
+On a Mac, after a change of the Mac app or of the core, also `scripts/test-mac.sh`; of the iPhone app or of what it shares
+with the Mac's, `scripts/test-ios.sh`.
 
-CI does the same on Windows, macOS and Linux, tests the Mac app, builds the Android app, and lints the workflows and `scripts/*.sh`. A pull request
+CI does the same on Windows, macOS and Linux, tests the Mac app, builds the iPhone and Android apps, and lints the workflows and `scripts/*.sh`. A pull request
 runs only the jobs that its files can break; `main` runs all of them.

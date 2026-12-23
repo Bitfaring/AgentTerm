@@ -43,7 +43,7 @@ final class WindowModel {
     /// The notices the user has put away here.
     private(set) var hidden: Set<String> = []
     /// What is written in the views, by view and then by field.
-    private(set) var written: [String: [String: Written]] = [:]
+    private(set) var written = Written()
     /// Whether the window is the one in use.
     var isActive = false { didSet { tellWhatIsSeen() } }
     /// Of the session on screen.
@@ -57,11 +57,6 @@ final class WindowModel {
     @ObservationIgnored private(set) var wanted: Wanted?
     /// The session that was on screen, and where among the tabs.
     @ObservationIgnored private var last: (session: SessionID, place: Int)?
-
-    struct Written: Equatable {
-        var text: String
-        var revision: Int
-    }
 
     /// The core keeps what it has to in `folder`.
     init(folder: URL) {
@@ -343,30 +338,14 @@ final class WindowModel {
         }
         if let center, !opened.contains(center) { self.center = nil }
         if state.revealed != before.revealed, let revealed = state.revealed { show(revealed.view) }
-        if state.contents != before.contents { takeInputs() }
+        if state.contents != before.contents { written.follow(state.contents) }
         if state.views != before.views || state.current != before.current { tellViews() }
     }
 
-    /// What is written is the user's, whatever else in the view changes. A new number replaces it.
-    private func takeInputs() {
-        for (view, parts) in state.contents {
-            for case .input(let input) in parts where written[view]?[input.id]?.revision != input.revision {
-                written[view, default: [:]][input.id] = Written(text: input.value, revision: input.revision)
-            }
-        }
-    }
-
-    func write(_ text: String, in field: String, of view: String) { written[view]?[field]?.text = text }
+    func write(_ text: String, in field: String, of view: String) { written.write(text, in: field, of: view) }
 
     func act(in view: String, _ action: String, isOn: Bool? = nil) {
-        struct InView: Encodable {
-            let view: String
-            let action: String
-            let isOn: Bool?
-            let inputs: [String: String]
-        }
-        let inputs = (written[view] ?? [:]).mapValues(\.text)
-        core?.act("inView", json: InView(view: view, action: action, isOn: isOn, inputs: inputs))
+        core?.act("inView", json: InView(view: view, action: action, isOn: isOn, inputs: written.all(of: view)))
     }
 
     func act(in view: String, _ button: Part.Button) {

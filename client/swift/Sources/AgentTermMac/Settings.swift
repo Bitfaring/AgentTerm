@@ -1,19 +1,6 @@
 import AgentTermKit
 import Foundation
 
-enum CursorShape: String, Codable, CaseIterable {
-    case block, underline, bar
-
-    /// The core's number for it.
-    var style: Int {
-        switch self {
-        case .bar: 0
-        case .block: 1
-        case .underline: 2
-        }
-    }
-}
-
 /// What the window remembers of itself, in `window.json` of the build's folder.
 struct Settings: Codable, Equatable {
     static let usualFontSize = 13.0
@@ -115,30 +102,4 @@ struct Settings: Codable, Equatable {
         default: found
         }
     }
-}
-
-extension Comparable {
-    func clamped(to range: ClosedRange<Self>) -> Self { min(max(self, range.lowerBound), range.upperBound) }
-}
-
-enum Folders {
-    /// As it is said to a host, and written the same however it was chosen.
-    static func written(_ folder: String) -> String {
-        var short = folder.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\\", with: "/")
-        while short.hasSuffix("/") { short.removeLast() }
-        // `C:/` and `/` are whole as they are.
-        return short.isEmpty || short.hasSuffix(":") ? short + "/" : short
-    }
-
-    static func isSame(_ one: String, _ other: String) -> Bool {
-        written(one).lowercased() == written(other).lowercased()
-    }
-
-    /// The last part of a path, by which people know a folder.
-    static func name(_ path: String) -> String {
-        path.split(separator: "/").last.map(String.init) ?? path
-    }
-
-    /// With `~` for the user's own.
-    static func shortened(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
 }

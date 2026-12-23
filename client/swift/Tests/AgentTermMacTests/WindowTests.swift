@@ -42,6 +42,21 @@ import Testing
     }
 }
 
+@Suite struct LineTests {
+    @Test func whatAKeyboardChangesIsRubbedOut() {
+        var line = Line()
+        #expect(line.change(to: "vie") == (0, "vie"))
+        // Telex, after another "e" and a "j".
+        #expect(line.change(to: "viê") == (1, "ê"))
+        #expect(line.change(to: "việt") == (1, "ệt"))
+        #expect(line.change(to: "việt") == (0, ""))
+        #expect(line.change(to: "") == (4, ""))
+        // A letter with its accent apart is two to a shell.
+        #expect(line.change(to: "e\u{302}") == (0, "e\u{302}"))
+        #expect(line.change(to: "e") == (1, ""))
+    }
+}
+
 @Suite struct StateTests {
     @Test func whatPluginsShowIsRead() throws {
         let json = """
@@ -258,6 +273,8 @@ import Testing
         model.open(folder: Self.home)
         try await wait("a session is on screen") { model.state.open != nil }
         let shell = try #require(model.state.open)
+        // Found by the computer's shell, which takes its time on a busy one.
+        try await wait("Claude Code can be started") { model.state.launchers.contains { $0.id == "claude/claude" } }
         let claude = try #require(model.state.launchers.first { $0.id == "claude/claude" })
         model.start(claude)
         try await wait("it has its own tab") { model.state.open != nil && model.state.open != shell }

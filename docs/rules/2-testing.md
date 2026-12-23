@@ -14,6 +14,7 @@ Nothing is reported as done before it has been tested, and the report says what 
   |---|---|
   | The core, a plugin, the host, the Windows app | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`; `docs/BUILD.md` says how |
   | The next Mac app (`client/swift`), or `core/model` | `scripts/test-mac.sh` in the root folder |
+  | The next iPhone app (`client/swift/iOS`), `AgentTermKit`, or `core/model` | `scripts/test-ios.sh` in the root folder, and once with an iPad |
   | The Android app, or `core/model` | `gradlew assembleDebug` in `client/android`, then a look at it on a phone |
   | Anything in `client/apple` | `swift build` and `swift test` |
   | The Mac app, or anything it uses | `scripts/test-mac.sh` |

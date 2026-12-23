@@ -113,16 +113,26 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked --no-fail-fast
-      - name: Lint the Mac app
+      - name: Lint the Mac and iPhone apps
         if: runner.os == 'macOS'
         working-directory: client/swift
-        run: xcrun swift-format lint --strict --recursive Package.swift Sources Tests
+        run: xcrun swift-format lint --strict --recursive Package.swift Sources Tests iOS/AgentTerm iOS/Tests
       - name: Test the Mac app
         if: runner.os == 'macOS'
         run: scripts/test-mac.sh
       - name: Bundle the Mac app
         if: runner.os == 'macOS'
         run: scripts/bundle-mac.sh
+      # Its tests need Tailscale, to pair: scripts/test-ios.sh is run by hand.
+      - name: Build the iPhone app and its tests
+        if: runner.os == 'macOS'
+        working-directory: client/swift/iOS
+        run: |
+          rustup target add aarch64-apple-ios-sim
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen --quiet
+          xcodebuild -project AgentTerm.xcodeproj -scheme AgentTerm -quiet CODE_SIGNING_ALLOWED=NO \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/ios" build-for-testing
       - name: Build the market
         if: runner.os == 'Linux'
         run: cargo run --locked -p agentterm-market

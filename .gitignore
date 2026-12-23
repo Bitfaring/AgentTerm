@@ -25,3 +25,4 @@ client/apple/relay/.dev.vars
 # The Rust core: build output, and the native libraries scripts/fetch-native.ps1 downloads.
 /target/
 /.native/
+client/swift/iOS/AgentTerm/Info.plist

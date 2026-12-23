@@ -392,7 +392,11 @@ impl App {
 
     /// Takes the session off the screen. It goes on.
     pub fn close(&self) {
-        self.update(Inner::close);
+        self.update(|inner| {
+            inner.close();
+            // What it asked while it was looked at is still to be answered.
+            inner.look_at_notices();
+        });
     }
 
     pub fn end(&self, session: SessionId) {

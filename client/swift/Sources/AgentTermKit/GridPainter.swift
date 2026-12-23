@@ -1,6 +1,12 @@
 import AgentTermCore
-import AgentTermKit
+import CoreText
+import Foundation
+
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 
 private enum Flags {
     static let bold: UInt32 = 1
@@ -17,19 +23,21 @@ private enum Flags {
 }
 
 /// What is drawn over the terminal's own cells.
-struct Over {
-    var hasFocus = false
+public struct Over {
+    public var hasFocus = false
     /// Whether a blinking cursor is lit.
-    var isLit = true
+    public var isLit = true
     /// What an input method is composing, not typed yet.
-    var composing = ""
+    public var composing = ""
+
+    public init() {}
 }
 
 /// Draws a terminal's screen. Text in the terminal's own font goes out a run at a time, with the
 /// numbers of its glyphs kept; what that font lacks is laid out by Core Text, and kept too. Inside
 /// all is in pixels.
 @MainActor
-final class Grid {
+public final class GridPainter {
     private final class Face {
         let font: CTFont
         var glyphs: [UInt32: CGGlyph] = [:]
@@ -60,7 +68,7 @@ final class Grid {
     /// More characters of other fonts than are on a few full screens.
     private static let placedKept = 4096
 
-    let scale: CGFloat
+    public let scale: CGFloat
     private let faces: [Face]
     private let width: CGFloat
     private let height: CGFloat
@@ -73,22 +81,17 @@ final class Grid {
     private var colors: [UInt64: CGColor] = [:]
 
     /// Of a cell, in points.
-    var cell: CGSize { CGSize(width: width / scale, height: height / scale) }
+    public var cell: CGSize { CGSize(width: width / scale, height: height / scale) }
 
     /// Of `family`, or of the system's own when that is empty or gone.
-    init(family: String, size: CGFloat, scale: CGFloat) {
+    public init(family: String, size: CGFloat, scale: CGFloat) {
         let pixels = size * scale
-        let usual = NSFont.monospacedSystemFont(ofSize: pixels, weight: .regular)
-        let chosen =
-            family.isEmpty
-            ? usual
-            : NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: pixels) ?? usual
+        let chosen = Self.font(family, pixels)
         faces = (0..<4).map { bits in
             var traits: CTFontSymbolicTraits = []
             if UInt32(bits) & Flags.bold != 0 { traits.insert(.traitBold) }
             if UInt32(bits) & Flags.italic != 0 { traits.insert(.traitItalic) }
-            let font = chosen as CTFont
-            return Face(CTFontCreateCopyWithSymbolicTraits(font, pixels, nil, traits, [.traitBold, .traitItalic]) ?? font)
+            return Face(CTFontCreateCopyWithSymbolicTraits(chosen, pixels, nil, traits, [.traitBold, .traitItalic]) ?? chosen)
         }
         let font = faces[0].font
         var (zero, glyph, advance) = (UniChar(48), CGGlyph(0), CGSize.zero)
@@ -104,12 +107,21 @@ final class Grid {
         strike = (baseline - CTFontGetXHeight(font) / 2).rounded()
     }
 
+    private static func font(_ family: String, _ size: CGFloat) -> CTFont {
+        #if canImport(AppKit)
+        let chosen = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: size)
+        return (family.isEmpty ? nil : chosen) ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        #else
+        return UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        #endif
+    }
+
     private func rect(_ x: Int, _ y: Int) -> CGRect {
         CGRect(x: CGFloat(x) * width, y: CGFloat(y) * height, width: width, height: height)
     }
 
     /// Into a context with its start at the top left, in points; `origin` is the first cell's corner.
-    func draw(_ screen: Screen, in context: CGContext, at origin: CGPoint, over: Over) {
+    public func draw(_ screen: Screen, in context: CGContext, at origin: CGPoint, over: Over) {
         let info = screen.info
         let cols = Int(info.cols)
         guard cols > 0, let start = info.cells else { return }

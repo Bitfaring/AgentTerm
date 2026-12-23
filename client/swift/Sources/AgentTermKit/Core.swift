@@ -176,6 +176,25 @@ public final class Screen {
     public var info: ATScreenInfo { at_screen_info(handle) }
     /// All of a character of several code points.
     public func cluster(_ cell: Int) -> String? { taken(at_screen_cluster(handle, UInt32(cell))) }
+
+    /// What is in view, as text.
+    public var text: String {
+        let info = info
+        guard info.cols > 0, let cells = info.cells else { return "" }
+        let cols = Int(info.cols)
+        let rows = (0..<(info.count / cols)).map { y in
+            var row = ""
+            var x = 0
+            while x < cols {
+                let cell = cells[y * cols + x]
+                let one = cell.codepoint == 0 ? " " : Unicode.Scalar(cell.codepoint).map { String(Character($0)) }
+                row += cluster(y * cols + x) ?? one ?? " "
+                x += cell.flags & UInt32(ATWide) != 0 ? 2 : 1
+            }
+            return row.replacingOccurrences(of: " +$", with: "", options: .regularExpression)
+        }
+        return rows.joined(separator: "\n")
+    }
 }
 
 /// Reads a text the core gave, and gives it back.

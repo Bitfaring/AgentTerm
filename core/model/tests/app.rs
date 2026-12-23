@@ -423,6 +423,12 @@ fn an_agent_is_answered_from_afar() {
         .map(|button| button.title.as_str())
         .collect();
     assert_eq!(titles, ["Deny"]);
+
+    // On screen it is asked there. Who leaves without an answer is still asked.
+    app.set_in_front(true);
+    assert_eq!(app.state().notices, []);
+    app.close();
+    assert_eq!(app.state().notices, state.notices);
 }
 
 #[test]

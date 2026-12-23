@@ -30,7 +30,7 @@ A light, fast terminal on every platform, whose sessions can be used from any ot
 | `daemon` | `agenttermd`: the host, with the files of the plugins it comes with |
 | `client/windows` | The Windows app: Win32, Direct2D and DirectWrite over the model |
 | `client/android` | The Android app: Kotlin over `client/android/bridge`, which gives it the model |
-| `client/swift` | The Mac app over this core: SwiftUI and AppKit, and Core Text for the terminal. `AgentTermKit` in it is for an iPhone app too, which is planned. `bridge` gives them the model as C functions |
+| `client/swift` | The Mac app over this core: SwiftUI and AppKit, and Core Text for the terminal. `AgentTermKit` in it is what the iPhone app in `iOS` has in common with it. `bridge` gives them the model as C functions |
 | `client/apple` | The released app for macOS and iOS, in Swift, with its own scripts, docs and release files |
 
 What is the same on every platform is written once, in `core`. An app holds only what its platform needs. All but `client/apple`
@@ -162,13 +162,27 @@ the processor while nothing happens; after two million lines of output the windo
 
 The core calls back on any thread. `Core` in `AgentTermKit` brings that to the main one, many changes at once as one.
 
+## The iPhone app
+
+It does what the Android app does, in the same words, on iPhone and iPad: `client/swift/iOS`. A phone runs no host and no plugin:
+it shows the views that the computer's plugins describe, each as a page, and sends back what is touched.
+
+- The terminal is drawn as on the Mac, by the same code. A tap brings the keyboard, a drag scrolls, two fingers change the size of
+  the text, and a long press selects words.
+- Its keyboard is told only of the line that is being typed. One that changes what it has typed, as Telex does, makes the app rub
+  out what is different and type the rest.
+- iOS pauses an app some 30 seconds after it was left. Until then a question of an agent is a notification that can be answered
+  where it is; after that nothing is heard until the app is opened. More would need a relay that pushes, as the released app has.
+- A pairing link that is opened never pairs by itself: the user is asked, with the computer's name.
+- The tokens of paired computers are in the app's own folder, which is left out of backups.
+
 ## The folder to work in
 
 The Windows and Mac apps open as VS Code does: first a folder is chosen, and only then is there a terminal, in that folder. Each new
 terminal and agent starts there, whatever folder another terminal went to since. It is asked at every start, with the last eight
 of that computer to choose from; sessions that still run are tabs meanwhile, and opening one takes its folder.
 
-The Android app asks for a folder before the first thing is started on a computer, and keeps it for that computer until another is
+The Android and iPhone apps ask for a folder before the first thing is started on a computer, and keep it for that computer until another is
 chosen: a phone ends apps by itself all the time, and to be asked each time would be in the way.
 
 The folder belongs to the window, not to the host, which only knows where each session is. On this computer it is chosen in

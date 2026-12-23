@@ -117,7 +117,7 @@ private struct PartView: View {
 
     @ViewBuilder private func field(_ input: Part.Input) -> some View {
         let text = Binding(
-            get: { model.written[view]?[input.id]?.text ?? input.value },
+            get: { model.written.text(input.id, of: view) ?? input.value },
             set: { model.write($0, in: input.id, of: view) })
         VStack(alignment: .leading, spacing: 4) {
             if input.lines > 1 {
@@ -186,67 +186,5 @@ private struct RowView: View {
         .accessibilityLabel(row.title)
         .accessibilityAddTraits(row.action == nil ? [] : .isButton)
         .accessibilityAction { if let action = row.action { model.act(in: view, action) } }
-    }
-}
-
-/// Text in the terminal's font, line by line: a file, or what was changed in it.
-private struct CodeView: View {
-    let lines: [Part.Line]
-
-    var body: some View {
-        let last = lines.compactMap(\.number).max()
-        let gutter = last.map { CGFloat(String($0).count) * 7.6 + 10 }
-        LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                HStack(spacing: 12) {
-                    if let gutter {
-                        Text(line.number.map(String.init) ?? "").foregroundStyle(Theme.faint)
-                            .frame(width: gutter, alignment: .trailing)
-                    }
-                    Text(line.text.isEmpty ? " " : line.text.replacingOccurrences(of: "\t", with: "    "))
-                        .foregroundStyle(line.kind == .heading ? Theme.blue : Theme.text.opacity(0.88))
-                        .lineLimit(1)
-                }
-                .padding(.leading, gutter == nil ? 10 : 0)
-                .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .leading)
-                .background(back(of: line))
-            }
-        }
-        .font(.system(size: 12, design: .monospaced))
-        .textSelection(.enabled)
-    }
-
-    private func back(of line: Part.Line) -> Color {
-        switch line.kind {
-        case .added: Theme.green.opacity(0.16)
-        case .removed: Theme.red.opacity(0.16)
-        default: .clear
-        }
-    }
-}
-
-/// Side by side, and on a line below when they do not fit.
-private struct Flow: Layout {
-    private static let gap: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let places = places(subviews, proposal.width ?? .infinity)
-        return CGSize(width: places.map(\.maxX).max() ?? 0, height: places.map(\.maxY).max() ?? 0)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (view, place) in zip(subviews, places(subviews, bounds.width)) {
-            view.place(at: CGPoint(x: bounds.minX + place.minX, y: bounds.minY + place.minY), proposal: .unspecified)
-        }
-    }
-
-    private func places(_ subviews: Subviews, _ room: CGFloat) -> [CGRect] {
-        var (x, y, height) = (CGFloat(0), CGFloat(0), CGFloat(0))
-        return subviews.map { view in
-            let size = view.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > room { (x, y, height) = (0, y + height + Self.gap, 0) }
-            defer { (x, height) = (x + size.width + Self.gap, max(height, size.height)) }
-            return CGRect(origin: CGPoint(x: x, y: y), size: size)
-        }
     }
 }

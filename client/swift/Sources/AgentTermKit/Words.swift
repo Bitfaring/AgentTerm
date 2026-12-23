@@ -94,6 +94,45 @@ public enum Words {
     public static let mayNothing = "It can only show things here, and keep notes of its own."
     public static let hide = "Hide"
 
+    // The phone's
+    public static let phoneTagline = "Your computer's terminal, wherever you are."
+    public static let pairComputer = "Pair a computer"
+    public static let pairComputerSteps =
+        "On the computer, open AgentTerm and press “Pair a device”. Both need the same Tailscale network."
+    public static let scan = "Scan the code"
+    public static let scanHint = "Point the camera at the code on the computer."
+    public static let cannotScan = "The camera cannot be used here. Paste the link instead."
+    public static let cameraRefused =
+        "AgentTerm may not use the camera. Allow it in Settings, or paste the link instead."
+    public static let pasteLink = "Or paste the link"
+    public static let computers = "Computers"
+    public static let start = "Start"
+    public static let noSessions = "Nothing is running. Start a terminal or an agent below."
+    public static let working = "Working"
+    public static let folders = "Folders"
+    public static let smaller = "Smaller"
+    public static let larger = "Larger"
+    public static let more = "More"
+    public static let copy = "Copy"
+    public static let selectAll = "Select all"
+    public static let openLink = "Open link"
+    public static let copyTheLink = "Copy link"
+    public static let hideKeyboard = "Hide keyboard"
+    public static let anotherDevice = "another device"
+    public static let answer = "Answer"
+    public static let send = "Send"
+    public static let views = "Views"
+    public static let notices = "Notifications"
+    public static let noticesTitle = "Be told when an agent needs you"
+    public static let noticesReason =
+        "When an agent asks something or is done, for a short while after you leave this app: iOS then pauses it. You "
+        + "can answer from the notification."
+    public static let turnOn = "Turn on"
+    public static let notNow = "Not now"
+    public static let openSystemSettings = "Open Settings"
+    public static let notSent = "Your answer was not sent"
+    public static let notSentReason = "The computer is not connected. Open the app to try again."
+
     public static func move(to area: Area) -> String {
         switch area {
         case .left: "Move to the left"
@@ -123,6 +162,8 @@ public enum Words {
         "Sessions keep running on \(name). To use it from here again you pair with it once more."
     }
     public static func usedBy(_ name: String) -> String { "In use on \(name)" }
+    public static func pairQuestion(_ name: String) -> String { "Pair with “\(name)”?" }
+    public static let pairWarning = "Only do this with a link you asked for. This device then shows that computer's sessions."
     public static func paired(_ name: String) -> String { "\(name) is paired." }
     public static func good(for seconds: Int) -> String {
         "The code is good once, for \(seconds / 60):\(String(format: "%02d", seconds % 60))."

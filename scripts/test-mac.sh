@@ -25,29 +25,11 @@ mkdir -p "$trial/home/bin"
 export TRIAL_HOME="$trial/home"
 # Without this file zsh asks questions first.
 echo "export PATH=\"$trial/home/bin:\$PATH\"" >"$trial/home/.zshrc"
-# In the place of Claude Code: asks as it does, through the hook it was given, and says the answer.
-cat >"$trial/home/bin/claude" <<'AGENT'
-#!/usr/bin/env python3
-import json, subprocess, sys
-
-settings = json.load(open(sys.argv[sys.argv.index("--settings") + 1]))
-
-
-def tell(event, **what):
-    hook = settings["hooks"][event][0]["hooks"][0]
-    told = json.dumps({"hook_event_name": event, "session_id": "trial", **what})
-    return subprocess.run([hook["command"], *hook["args"]], input=told, capture_output=True, text=True).stdout
-
-
-answer = tell("PermissionRequest", tool_name="Bash", tool_input={"command": "rm -r build"})
-print("heard:", json.loads(answer)["hookSpecificOutput"]["decision"]["behavior"], flush=True)
-tell("Stop", last_assistant_message="It is built.")
-input()
-AGENT
-chmod +x "$trial/home/bin/claude"
+cp scripts/stand-in-claude.py "$trial/home/bin/claude"
 export AGENTTERM_STATE_DIR="$trial/state" AGENTTERM_PORT="${AGENTTERM_PORT:-7791}"
 mkdir "$AGENTTERM_STATE_DIR"
-HOME="$trial/home" target/debug/agenttermd run 2>"$trial/host.log" &
+# The shell is named: a runner's account may have another, that does not read the file above.
+HOME="$trial/home" SHELL=/bin/zsh target/debug/agenttermd run 2>"$trial/host.log" &
 host=$!
 for _ in $(seq 100); do
   if [ -f "$AGENTTERM_STATE_DIR/token" ] && nc -z 127.0.0.1 "$AGENTTERM_PORT"; then break; fi

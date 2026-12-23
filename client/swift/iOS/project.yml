@@ -1,0 +1,97 @@
+# The Xcode project of the iPhone app over the Rust core: `xcodegen` makes it, as scripts/test-ios.sh
+# does. It is not kept in Git.
+name: AgentTerm
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 1
+packages:
+  AgentTerm:
+    path: ..
+targets:
+  AgentTerm:
+    type: application
+    platform: iOS
+    sources:
+      - AgentTerm
+      # The icon is the released app's.
+      - ../../apple/iOS/AgentTerm/Assets.xcassets
+    dependencies:
+      - package: AgentTerm
+        product: AgentTermKit
+    preBuildScripts:
+      - name: Build the Rust core
+        script: '"$SRCROOT/../../../scripts/build-ios-core.sh"'
+        # Cargo knows by itself what has changed.
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        PRODUCT_NAME: AgentTerm
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Where build-ios-core.sh leaves the core.
+        LIBRARY_SEARCH_PATHS: $(inherited) $(BUILT_PRODUCTS_DIR)/core
+        # Cargo writes outside of what a sandbox would let it.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        # The official libghostty-vt has no other for the simulator.
+        ARCHS: arm64
+      # A build made on a developer's machine is an app of its own beside the released one.
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.manhpham.agentterm.dev
+          APP_DISPLAY_NAME: AgentTerm Dev
+          APP_LINK_SCHEME: agentterm-dev
+        Release:
+          PRODUCT_BUNDLE_IDENTIFIER: com.manhpham.agentterm
+          APP_DISPLAY_NAME: AgentTerm
+          APP_LINK_SCHEME: agentterm
+    info:
+      path: AgentTerm/Info.plist
+      properties:
+        CFBundleDisplayName: $(APP_DISPLAY_NAME)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: Launch
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: AgentTerm uses the camera to scan the pairing code shown on your computer.
+        NSLocalNetworkUsageDescription: AgentTerm connects to the computers you pair it with.
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).pair
+            CFBundleURLSchemes:
+              - $(APP_LINK_SCHEME)
+  AgentTermUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - Tests
+    dependencies:
+      - target: AgentTerm
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.manhpham.agentterm.dev.uitests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  AgentTerm:
+    build:
+      targets:
+        AgentTerm: all
+        AgentTermUITests: [test]
+    test:
+      targets:
+        - AgentTermUITests

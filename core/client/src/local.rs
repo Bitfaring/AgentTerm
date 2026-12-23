@@ -26,7 +26,8 @@ pub fn folder(channel: Channel) -> io::Result<PathBuf> {
 }
 
 fn data_folder() -> Option<PathBuf> {
-    if cfg!(target_os = "macos") {
+    // On an iPhone too, in the app's own home.
+    if cfg!(target_vendor = "apple") {
         return Some(home().ok()?.join("Library/Application Support"));
     }
     env::var_os("XDG_DATA_HOME")
