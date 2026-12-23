@@ -1,6 +1,6 @@
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
 };
 
@@ -130,12 +130,7 @@ impl Shell {
     /// own, for what a shell has to read from a file.
     #[cfg(unix)]
     pub fn of_the_user(folder: &Path) -> Vec<Self> {
-        let usual = env::var_os("SHELL")
-            .map(PathBuf::from)
-            .or_else(shell_of_the_account)
-            .filter(|program| is_program(program))
-            .unwrap_or_else(|| "/bin/sh".into());
-        let mut shells = vec![Self::unix(usual, folder)];
+        let mut shells = vec![Self::unix(usual_shell(), folder)];
         for name in ["zsh", "bash", "fish"] {
             if shells[0].name != name
                 && let Some(program) = find_program(name)
@@ -199,13 +194,24 @@ fn write_zshenv(folder: &Path) -> std::io::Result<PathBuf> {
     Ok(folder)
 }
 
+/// The one the user has chosen for the account. Looked for once.
+#[cfg(unix)]
+pub fn usual_shell() -> PathBuf {
+    static USUAL: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let look = || {
+        env::var_os("SHELL")
+            .map(PathBuf::from)
+            .or_else(shell_of_the_account)
+            .filter(|program| is_program(program))
+            .unwrap_or_else(|| "/bin/sh".into())
+    };
+    USUAL.get_or_init(look).clone()
+}
+
 /// For a host that was started without `SHELL`.
 #[cfg(unix)]
 fn shell_of_the_account() -> Option<PathBuf> {
-    use std::{
-        ffi::{CStr, OsStr},
-        os::unix::ffi::OsStrExt,
-    };
+    use std::{ffi::CStr, os::unix::ffi::OsStrExt};
     // SAFETY: what it gives is good until the next such call, and is copied before. Shells are
     // looked for once, before the host has other threads.
     let shell = unsafe {
@@ -229,7 +235,10 @@ fn find_git_bash() -> Option<PathBuf> {
 
 /// A program by its name, as a shell finds it.
 pub fn find_program(name: &str) -> Option<PathBuf> {
-    let path = env::var_os("PATH")?;
+    find_program_in(&env::var_os("PATH")?, name)
+}
+
+pub fn find_program_in(path: &OsStr, name: &str) -> Option<PathBuf> {
     let endings: Vec<String> = if cfg!(windows) {
         // Scripts of npm's come as both `x.cmd` and `x`, which only Git Bash can run.
         let known = env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
@@ -241,7 +250,7 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
     } else {
         vec![String::new()]
     };
-    env::split_paths(&path)
+    env::split_paths(path)
         .filter(|folder| folder.is_absolute())
         .flat_map(|folder| {
             endings

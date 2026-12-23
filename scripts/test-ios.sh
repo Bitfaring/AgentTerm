@@ -10,7 +10,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 kind="${DEVICE_TYPE:-iPhone 18 Pro}"
 name="AgentTerm Trial, $kind"
-app=com.manhpham.agentterm.dev
 cargo build --locked -p agenttermd
 cargo run --locked -p agentterm-market
 
@@ -31,7 +30,7 @@ echo "export PATH=\"$trial/home/bin:\$PATH\"" >"$trial/home/.zshrc"
 echo "the first line" >"$trial/home/project/notes.txt"
 cp scripts/stand-in-claude.py "$trial/home/bin/claude"
 export AGENTTERM_STATE_DIR="$trial/state" AGENTTERM_PORT="${AGENTTERM_PORT:-7792}"
-HOME="$trial/home" SHELL=/bin/zsh target/debug/agenttermd run 2>"$trial/host.log" &
+HOME="$trial/home" SHELL=/bin/zsh PATH=/usr/bin:/bin:/usr/sbin:/sbin target/debug/agenttermd run 2>"$trial/host.log" &
 host=$!
 for _ in $(seq 100); do
   if [ -f "$AGENTTERM_STATE_DIR/token" ] && nc -z 127.0.0.1 "$AGENTTERM_PORT"; then break; fi
@@ -41,11 +40,16 @@ done
 
 echo y | target/debug/agenttermd plugins add target/market/files-*.wasm >/dev/null
 
-# The one of an earlier run, without the app and what it kept.
+# Made by an earlier run of this script, if there is one.
 device="$(xcrun simctl list devices available | grep -F "$name (" | grep -Eo '[0-9A-F-]{36}' | head -1 || true)"
-if [ -z "$device" ]; then device="$(xcrun simctl create "$name" "$kind")"; fi
+if [ -z "$device" ]; then
+  device="$(xcrun simctl create "$name" "$kind")"
+else
+  # As new: it would remember what the user allowed the app, which is asked only once.
+  xcrun simctl shutdown "$device" 2>/dev/null || true
+  xcrun simctl erase "$device"
+fi
 xcrun simctl bootstatus "$device" -b >/dev/null
-xcrun simctl uninstall "$device" "$app"
 # A keyboard that changes what it has typed.
 xcrun simctl spawn "$device" defaults write .GlobalPreferences AppleKeyboards -array \
   "en_US@sw=QWERTY;hw=Automatic" "vi_VN-Telex@sw=QWERTY;hw=Automatic"

@@ -27,7 +27,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::wasm::Instance;
-use crate::{connection, files, find_program, hub::Event};
+use crate::{connection, files, hub::Event, programs::find};
 
 const LONGEST_RUN: Duration = Duration::from_secs(120);
 const LARGEST_TEXT: u64 = 8 * 1024 * 1024;
@@ -218,7 +218,7 @@ impl Desk {
         match call {
             Call::Find { program } => {
                 self.may_run(&program)?;
-                ok(find(&program).map(|file| files::to_wire(&file)))
+                ok(find(&program).map(|found| files::to_wire(&found.file)))
             }
             Call::Run(wanted) => {
                 self.may_run(&wanted.program)?;
@@ -391,19 +391,11 @@ impl Drop for Listening {
     }
 }
 
-/// A program by its name, or by its whole path.
-fn find(program: &str) -> Option<PathBuf> {
-    let path = Path::new(program);
-    if path.is_absolute() {
-        return Some(path.to_owned()).filter(|file| file.is_file());
-    }
-    find_program(program)
-}
-
 pub fn run(wanted: Run) -> Result<Output, String> {
-    let program = find(&wanted.program).ok_or_else(|| format!("{} is not installed.", wanted.program))?;
-    let mut command = Command::new(program);
+    let found = find(&wanted.program).ok_or_else(|| format!("{} is not installed.", wanted.program))?;
+    let mut command = Command::new(found.file);
     command
+        .envs(found.path.map(|path| ("PATH", path)))
         .args(&wanted.args)
         .envs(wanted.env)
         .stdin(Stdio::piped())

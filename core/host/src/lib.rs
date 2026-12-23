@@ -8,6 +8,7 @@ mod devices;
 mod files;
 mod hub;
 mod plugins;
+mod programs;
 mod rang;
 mod reply;
 mod session;

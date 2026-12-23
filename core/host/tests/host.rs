@@ -985,12 +985,13 @@ fn a_session_and_the_views_beside_it_follow_its_shell() {
     let (print, inmost) = (system::PRINT, system::INMOST);
     let line = format!("{print} \"{}\"\rcd {inmost}\r", printed.display());
     window.connection.input(session, line.as_bytes());
-    window.wait_text(" printed");
+    // The next folder that is told, which may come before the text that was printed.
     let next = window.wait(|message| match message {
         ServerMessage::Sessions { sessions } => Some(sessions[0].cwd.clone()),
         _ => None,
     });
     assert_eq!(next, system::inmost());
+    window.wait_text(" printed");
 }
 
 /// Its own files are read as if it were started without us, and what it runs hears nothing of it.
