@@ -31,7 +31,52 @@ pub enum Action {
     Move = 2,
 }
 
+/// What an address on the screen does not go on through: blanks, quotes and the lines of boxes.
+const AROUND_LINKS: &[char] = &[
+    '\0', ' ', '\t', '\u{a0}', '"', '`', '<', '>', '|', '│', '┃', '║', '“', '”',
+];
+
+/// The address in a word of the screen, without what belongs to the sentence around it.
+fn address_in(word: &str) -> Option<&str> {
+    let start = [word.find("https://"), word.find("http://")];
+    let mut link = &word[start.into_iter().flatten().min()?..];
+    loop {
+        let last = link.chars().next_back()?;
+        let is_open = |open: char, close: char| {
+            last == close && link.matches(close).count() > link.matches(open).count()
+        };
+        let is_around =
+            ".,;:!?'’*…".contains(last) || is_open('(', ')') || is_open('[', ']') || is_open('{', '}');
+        if !is_around {
+            break;
+        }
+        link = &link[..link.len() - last.len_utf8()];
+    }
+    is_web(link).then_some(link)
+}
+
+/// A program can name any address: only the web's are opened, never a file or a program.
+fn is_web(link: &str) -> bool {
+    let rest = link.strip_prefix("https://").or(link.strip_prefix("http://"));
+    rest.is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
+        && !link.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+
+/// Said by the program with OSC 8.
+fn given_link(cell: &sys::GridRef) -> Option<String> {
+    let mut len = 0;
+    // SAFETY: a cell of a terminal that does not change meanwhile; first only the size is asked.
+    let result = unsafe { sys::ghostty_grid_ref_hyperlink_uri(cell, ptr::null_mut(), 0, &mut len) };
+    if result != sys::OUT_OF_SPACE {
+        return None;
+    }
+    let mut link = vec![0; len];
+    // SAFETY: as above, with as much room as was asked for.
+    let result = unsafe { sys::ghostty_grid_ref_hyperlink_uri(cell, link.as_mut_ptr(), len, &mut len) };
+    (result == sys::SUCCESS).then(|| String::from_utf8(link).ok())?
+}
 
 impl Terminal {
     fn columns(&self) -> u16 {
@@ -137,6 +182,29 @@ impl Terminal {
             check(unsafe { sys::ghostty_selection_gesture_new(ptr::null(), &mut self.gesture) })?;
         }
         Ok(self.gesture)
+    }
+
+    /// The web address at a place: the one a program gave its text, or one that is written there.
+    pub fn link_at(&self, place: Place) -> Option<String> {
+        let cell = self.cell_at(place).ok()?;
+        if let Some(link) = given_link(&cell) {
+            return is_web(&link).then_some(link);
+        }
+        let boundaries: Vec<u32> = AROUND_LINKS.iter().map(|c| u32::from(*c)).collect();
+        let options = sys::SelectWord {
+            size: size_of::<sys::SelectWord>(),
+            at: cell,
+            boundaries: boundaries.as_ptr(),
+            boundary_count: boundaries.len(),
+        };
+        let mut selection = sys::Selection::NONE;
+        // SAFETY: a valid handle; the selection is used before the terminal changes.
+        let result = unsafe { sys::ghostty_terminal_select_word(self.handle, &options, &mut selection) };
+        if result != sys::SUCCESS {
+            return None;
+        }
+        let word = String::from_utf8(self.format_selection(&selection).ok()?).ok()?;
+        address_in(&word).map(Into::into)
     }
 
     pub fn select_all(&mut self) -> Result<(), Error> {

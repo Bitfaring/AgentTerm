@@ -100,6 +100,15 @@ pub fn about(version: &str) -> String {
     format!("{APP} {version}")
 }
 
+/// Whole where it fits a line: where it leads is what the user goes by.
+pub fn open_link(link: &str) -> String {
+    const MOST: usize = 80;
+    match link.char_indices().nth(MOST) {
+        Some((end, _)) => format!("Open {}…", &link[..end]),
+        None => format!("Open {link}"),
+    }
+}
+
 pub fn no_browser(link: &str) -> String {
     format!("No browser could be opened for {link}")
 }

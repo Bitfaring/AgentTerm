@@ -88,7 +88,8 @@ pub fn list_folders(path: &str) -> io::Result<Listing> {
         .filter(is_shown)
         .filter_map(|entry| entry.file_name().into_string().ok())
         .collect();
-    folders.sort_by_cached_key(|name| name.to_lowercase());
+    // Those of programs, as `.cargo`, are many in the user's own folder, and seldom gone to.
+    folders.sort_by_cached_key(|name| (name.starts_with('.'), name.to_lowercase()));
     let above = if cfg!(windows) { Some(String::new()) } else { None };
     Ok(Listing {
         path: to_wire(&folder),

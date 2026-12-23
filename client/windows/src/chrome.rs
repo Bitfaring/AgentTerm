@@ -113,6 +113,7 @@ pub enum Action {
 pub enum Pointer {
     Arrow,
     Text,
+    Hand,
     Resize,
     ResizeHeight,
 }

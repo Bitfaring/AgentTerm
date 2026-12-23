@@ -569,6 +569,27 @@ mod tests {
     }
 
     #[test]
+    fn a_link_is_found_where_it_is() {
+        let link = |text: &str, x: f64, y: f64| shown(text.as_bytes()).link_at(place(x, y));
+        let said = "see (https://a.dev/b_(c)?d=1).";
+        assert_eq!(link(said, 12.5, 0.5).as_deref(), Some("https://a.dev/b_(c)?d=1"));
+        assert_eq!(link(said, 1.5, 0.5), None);
+        assert_eq!(link(said, 30.5, 3.5), None);
+        assert_eq!(link("│http://a.dev│", 5.5, 0.5).as_deref(), Some("http://a.dev"));
+        assert_eq!(link("https://", 2.5, 0.5), None);
+        // Over the end of a line, from either part.
+        let long = format!("https://a.dev/{}", "x".repeat(90));
+        assert_eq!(link(&long, 3.5, 0.5).as_deref(), Some(long.as_str()));
+        assert_eq!(link(&long, 3.5, 1.5).as_deref(), Some(long.as_str()));
+        // Given by the program, and never one that is not the web's.
+        let given = |uri: &str| format!("\x1b]8;;{uri}\x1b\\here\x1b]8;;\x1b\\ not");
+        let there = given("https://a.dev/there");
+        assert_eq!(link(&there, 1.5, 0.5).as_deref(), Some("https://a.dev/there"));
+        assert_eq!(link(&there, 6.5, 0.5), None);
+        assert_eq!(link(&given("file:///C:/Windows/notepad.exe"), 1.5, 0.5), None);
+    }
+
+    #[test]
     fn a_double_click_selects_a_word_and_a_third_the_line() {
         let mut terminal = shown(b"cargo test --all");
         let mut click = |millis: u64| {

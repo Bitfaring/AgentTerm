@@ -159,6 +159,8 @@ struct Window {
     scale: f32,
     hits: Vec<Hit>,
     popup: Option<Popup>,
+    /// What a click opens, while Control is held.
+    link: Option<String>,
     /// A menu over the dialog, where it is and how far it is scrolled, and can be.
     choices: Option<((f32, f32), Vec<Item>)>,
     chosen_from: (f32, f32),
@@ -522,6 +524,7 @@ impl Window {
             scale: scale_of(handle),
             hits: Vec::new(),
             popup: None,
+            link: None,
             choices: None,
             chosen_from: (0.0, 0.0),
             pointer: None,
@@ -644,6 +647,7 @@ impl Window {
                 let shape = match self.pointer_shape() {
                     Pointer::Arrow => IDC_ARROW,
                     Pointer::Text => IDC_IBEAM,
+                    Pointer::Hand => IDC_HAND,
                     Pointer::Resize => IDC_SIZEWE,
                     Pointer::ResizeHeight => IDC_SIZENS,
                 };
@@ -665,6 +669,7 @@ impl Window {
             }
             WM_MOUSELEAVE | WM_NCMOUSELEAVE => {
                 self.pointer = None;
+                self.link = None;
                 self.redraw();
             }
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
@@ -1171,6 +1176,13 @@ impl Window {
         if let Some(text) = &state.message {
             chrome::message(&mut painter, text, free, window);
         }
+        if let (Some(link), Some(at)) = (&self.link, self.pointer) {
+            let side = painter.px(12.0);
+            painter.explain(
+                Rect::new(at.0 - side, at.1 - side, side * 2.0, side * 2.0),
+                &words::open_link(link),
+            );
+        }
         chrome::tip(&mut painter, window);
         let fields = std::mem::take(&mut painter.fields);
         self.scrolled.0 = self.scrolled.0.min(self.can_scroll.0);
@@ -1365,6 +1377,7 @@ impl Window {
         }
         let found = self.pointer.and_then(|at| self.hit_at(at));
         match found.map(|hit| &hit.action) {
+            Some(Action::Terminal) if self.link.is_some() => Pointer::Hand,
             Some(Action::Terminal) => Pointer::Text,
             Some(Action::ListEdge | Action::RightEdge) => Pointer::Resize,
             Some(Action::BottomEdge) => Pointer::ResizeHeight,
@@ -1428,6 +1441,11 @@ impl Window {
             }
             None => {}
         }
+        let link = self.link_under(at);
+        if link != self.link {
+            self.link = link;
+            self.redraw();
+        }
         let found = self.hit_at(at).cloned();
         if found.as_ref().map(|hit| &hit.action) == Some(&Action::Terminal) {
             self.mouse(Press::Move, None, at);
@@ -1459,6 +1477,11 @@ impl Window {
         match hit.action {
             Action::Terminal => {
                 self.touch();
+                if button == Button::Left
+                    && let Some(link) = self.link_under(at)
+                {
+                    return self.browse(&link);
+                }
                 if button != Button::Left && !self.wants_mouse() {
                     return if button == Button::Right {
                         self.copy_or_paste();
@@ -1518,6 +1541,25 @@ impl Window {
         if let Some(action) = pressed.filter(|action| found.as_ref() == Some(action)) {
             self.act(action);
         }
+    }
+
+    /// `link` is of the web: anything else Windows would run.
+    fn browse(&self, link: &str) {
+        let (verb, wide) = (w!("open"), HSTRING::from(link));
+        // SAFETY: a plain call; Windows opens the user's browser.
+        let done = unsafe { ShellExecuteW(Some(self.handle), verb, &wide, None, None, SW_SHOWNORMAL) };
+        // As it says a failure, for want of anything better.
+        if done.0 as usize <= 32 {
+            self.app.say(&words::no_browser(link));
+        }
+    }
+
+    /// The one in the terminal under the pointer, while Control is held.
+    fn link_under(&self, at: (f32, f32)) -> Option<String> {
+        if !keys::modifiers().control || self.hit_at(at)?.action != Action::Terminal {
+            return None;
+        }
+        self.app.link_at(self.place(at)?)
     }
 
     fn wants_mouse(&self) -> bool {
@@ -2118,16 +2160,7 @@ impl Window {
                     self.app.say(&error.to_string());
                 }
             }
-            Action::OpenLink(link) => {
-                let (verb, wide) = (w!("open"), HSTRING::from(link));
-                // SAFETY: a plain call; Windows opens the user's browser.
-                let done =
-                    unsafe { ShellExecuteW(Some(self.handle), verb, &wide, None, None, SW_SHOWNORMAL) };
-                // As it says a failure, for want of anything better.
-                if done.0 as usize <= 32 {
-                    self.app.say(&words::no_browser(link));
-                }
-            }
+            Action::OpenLink(link) => self.browse(link),
             Action::ShowPlugins => {
                 self.scrolled.1 = 0.0;
                 self.popup = Some(Popup::Plugins);

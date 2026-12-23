@@ -64,6 +64,7 @@ pub type Formatter = *mut FormatterImpl;
 pub type Decoder = *mut DecoderImpl;
 
 pub const SUCCESS: c_int = 0;
+pub const OUT_OF_SPACE: c_int = -3;
 pub const NO_VALUE: c_int = -4;
 
 pub const OPT_USERDATA: c_int = 1;
@@ -175,6 +176,14 @@ pub struct GridRef {
     pub node: *mut c_void,
     pub x: u16,
     pub y: u16,
+}
+
+#[repr(C)]
+pub struct SelectWord {
+    pub size: usize,
+    pub at: GridRef,
+    pub boundaries: *const u32,
+    pub boundary_count: usize,
 }
 
 #[repr(C)]
@@ -306,6 +315,8 @@ unsafe extern "C" {
 
     pub fn ghostty_terminal_scroll_viewport(terminal: Terminal, behavior: Scroll) -> c_int;
 
+    pub fn ghostty_terminal_select_word(terminal: Terminal, options: *const SelectWord, out: *mut Selection) -> c_int;
+    pub fn ghostty_grid_ref_hyperlink_uri(at: *const GridRef, buffer: *mut u8, len: usize, written: *mut usize) -> c_int;
     pub fn ghostty_terminal_select_all(terminal: Terminal, out: *mut Selection) -> c_int;
     pub fn ghostty_selection_gesture_new(allocator: *const c_void, out: *mut Gesture) -> c_int;
     pub fn ghostty_selection_gesture_free(gesture: Gesture, terminal: Terminal);

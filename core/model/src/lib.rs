@@ -539,6 +539,11 @@ impl App {
         }
     }
 
+    /// The web address at a place, to be opened on this device.
+    pub fn link_at(&self, place: Place) -> Option<String> {
+        self.lock().session.as_ref()?.terminal.link_at(place)
+    }
+
     /// Whether clicks are the program's.
     pub fn wants_mouse(&self) -> bool {
         self.lock()
