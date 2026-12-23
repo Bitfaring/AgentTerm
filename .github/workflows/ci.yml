@@ -1,6 +1,7 @@
 name: CI
 
-# Checks the code's formatting, builds everything and runs the tests on every push and pull request.
+# Checks the formatting, builds everything and runs the tests, on every push to main and every pull
+# request. A pull request runs only the jobs that what it changes can break; main runs all of them.
 
 on:
   push:
@@ -13,42 +14,140 @@ permissions:
 
 env:
   XCODE_VERSION: "27.0"  # keep in sync with release.yml
+  # Nothing here is built twice from the same folder, and nobody attaches a debugger: smaller and faster.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.changed.outputs.rust }}
+      android: ${{ steps.changed.outputs.android }}
+      apple: ${{ steps.changed.outputs.apple }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2  # a pull request is checked out merged: its first parent is the base
+      - id: changed
+        run: |
+          core='core/|plugins/|Cargo\.|rustfmt\.toml|scripts/|\.github/workflows/ci\.yml'
+          {
+            echo "rust=$(scripts/has-changed.sh "^($core|daemon/|market/|client/(windows|android/bridge)/)")"
+            echo "android=$(scripts/has-changed.sh "^($core|client/android/)")"
+            echo "apple=$(scripts/has-changed.sh '^(client/apple/|\.github/workflows/ci\.yml)')"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  # What needs no build, said within a minute.
+  style:
+    name: Formatting, scripts and workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust
+        run: cargo fmt --all --check
+      - name: Shell scripts
+        run: shellcheck scripts/*.sh
+      - name: Workflows
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
   rust:
-    name: Core, plugins and the Windows app
-    runs-on: windows-latest
+    name: Core and plugins (${{ matrix.system }})
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: Windows, runner: windows-latest, fetch: ./scripts/fetch-native.ps1 }
+          - { system: macOS, runner: macos-latest, fetch: ./scripts/fetch-native.sh }
+          - { system: Linux, runner: ubuntu-latest, fetch: ./scripts/fetch-native.sh }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             .native
             target
-          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'scripts/fetch-native.ps1') }}
-          restore-keys: cargo-${{ runner.os }}-
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'scripts/fetch-native.*') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
       - name: Add the plugins' target
         run: rustup target add wasm32-unknown-unknown
       - name: Fetch the native libraries
-        run: ./scripts/fetch-native.ps1
-      - name: Lint
+        run: ${{ matrix.fetch }}
+      # The shell of a Mac, which has it. Without a file of the user's it would ask questions first.
+      - name: Install zsh
+        if: runner.os == 'Linux'
         run: |
-          cargo fmt --all --check
-          cargo clippy --workspace --all-targets -- -D warnings
+          sudo apt-get update -q && sudo apt-get install -y --no-install-recommends zsh
+          touch ~/.zshrc
+      # On each, as each has code of its own.
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
       - name: Build the market
-        run: cargo run -p agentterm-market
+        if: runner.os == 'Linux'
+        run: cargo run --locked -p agentterm-market
+
+  android:
+    name: Android app
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            .native
+            target
+          key: cargo-android-${{ hashFiles('Cargo.lock', 'scripts/fetch-native.sh') }}
+          restore-keys: cargo-android-
+      # The one the app names, so that the two cannot differ.
+      - name: Install the NDK
+        run: |
+          ndk=$(sed -n 's/^ *ndkVersion = "\(.*\)"$/\1/p' client/android/app/build.gradle.kts)
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${ndk:?is not in build.gradle.kts}" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >>"$GITHUB_ENV"
+      - name: Add the processor's target
+        run: rustup target add aarch64-linux-android
+      - name: Build the native library
+        run: scripts/fetch-native.sh android
+      - name: Build and lint
+        working-directory: client/android
+        run: ./gradlew assembleDebug lintDebug --stacktrace
 
   # The released app for macOS and iOS.
   apple:
-    name: Build and test
+    name: Released Apple app
+    needs: changes
+    if: needs.changes.outputs.apple == 'true'
     # The same Xcode as local development, on the `xcode-27` runner.
     runs-on: xcode-27
     timeout-minutes: 30
@@ -56,7 +155,7 @@ jobs:
       run:
         working-directory: client/apple
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
           xcode-version: ${{ env.XCODE_VERSION }}
@@ -66,7 +165,7 @@ jobs:
         run: make lint
       # The browser's Chromium (#76), pinned in the script: the package is
       # compiled against its headers. Kept between runs.
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: client/apple/.build/cef
           key: cef-${{ runner.arch }}-${{ hashFiles('client/apple/scripts/fetch-cef.sh') }}

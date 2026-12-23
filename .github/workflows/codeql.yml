@@ -35,7 +35,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The workflows, the fastlane lanes and the small C target need no build.
+  # The workflows, the fastlane lanes, the small C target and Rust need no build.
   scripts:
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
@@ -43,20 +43,36 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [actions, ruby, c-cpp]
+        language: [actions, ruby, c-cpp, rust]
     steps:
-      - uses: actions/checkout@v7
-      - uses: github/codeql-action/init@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: none
           config-file: .github/codeql/codeql-config.yml
-      - uses: github/codeql-action/analyze@v4
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
 
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      swift: ${{ steps.changed.outputs.swift }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: changed
+        run: echo "swift=$(scripts/has-changed.sh '^(client/apple/|\.github/(workflows/codeql\.yml|codeql/))')" >>"$GITHUB_OUTPUT"
+
+  # Half an hour and more, so only for a pull request that changes Swift. Main and every week always.
   swift:
     name: Analyze (swift)
+    needs: changes
+    if: needs.changes.outputs.swift == 'true'
     runs-on: macos-latest
     # A run with nothing kept builds everything under the tracer, which is
     # slow; one with the build folder restored takes a fraction of this.
@@ -67,21 +83,21 @@ jobs:
         ~/Library/Caches/org.swift.swiftpm
         ~/Library/org.swift.swiftpm
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The build folder of the last watched build on main, and what
       # SwiftPM remembers of the packages' manifests. A pull request that
       # changes the dependencies starts from the nearest one there is.
       - name: Restore what the last watched build left
         id: kept
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.KEPT }}
           key: codeql-watched-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('client/apple/Package.resolved') }}
           restore-keys: |
             codeql-watched-${{ runner.os }}-${{ runner.arch }}-
 
-      - uses: github/codeql-action/init@v4
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: swift
           build-mode: manual
@@ -101,11 +117,11 @@ jobs:
       # fails: the build is what took the time.
       - name: Keep what was built
         if: always() && github.ref == 'refs/heads/main' && steps.kept.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.KEPT }}
           key: codeql-watched-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('client/apple/Package.resolved') }}
 
-      - uses: github/codeql-action/analyze@v4
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:swift
