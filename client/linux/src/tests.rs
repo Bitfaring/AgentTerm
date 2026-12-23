@@ -150,6 +150,8 @@ impl Trial {
         self.wait("those of before are gone", |data| data.state.sessions.is_empty());
         self.window.open_folder(&self.home);
         self.wait("a session is on screen", |data| data.state.open.is_some());
+        // There is no desktop here to say that the window has the keys.
+        self.window.terminal().focus_changed();
         self.wait_text("the shell is ready", |text| !text.trim().is_empty());
     }
 
@@ -284,9 +286,45 @@ impl Trial {
         self.wait("the view has something in it", has_row);
         self.wait_for("it is on screen", || self.find("a folder").is_some());
         self.picture("plugin");
+        let list = self.window.with(|data| data.settings.list_width);
+        let row = self.find("a folder").unwrap();
+        assert!(
+            row.width() < list as i32,
+            "the list is no wider than it was dragged"
+        );
+        self.window.show_sessions();
+        self.wait_for("the sessions are there again", || self.find("SESSIONS").is_some());
+        self.picture("sessions");
+        self.window.show_view(&view.id);
+        // A file is read in the terminal's place.
+        let action = self.window.with(|data| {
+            let mut parts = data.state.contents[&view.id].0.iter();
+            parts.find_map(|part| match part {
+                Part::Row(row) if row.title == ".zshrc" => row.action.clone(),
+                _ => None,
+            })
+        });
+        self.window
+            .act(&view.id, &action.expect("a file can be read"), None);
+        self.wait("it is in the terminal's place", |data| data.center.is_some());
+        self.wait("it has something in it", |data| {
+            let content = data
+                .center
+                .as_ref()
+                .and_then(|view| data.state.contents.get(view));
+            content.is_some_and(|content| !content.0.is_empty())
+        });
+        self.picture("file");
+        self.press(gdk::Key::W, BOTH);
         // Elsewhere, and in the terminal's place.
         self.window.move_view(&view.id, Area::Right);
         self.go_on(Duration::from_millis(100));
+        // Words of the tool bar go where there is no room.
+        self.window.win().set_default_size(620, 500);
+        self.picture("narrow");
+        assert!(self.find(words::PAIR).is_none());
+        self.window.win().set_default_size(1180, 760);
+        self.wait_for("they are back", || self.find(words::PAIR).is_some());
         assert!(self.window.with(|data| data.settings.is_panel_open));
         self.window.move_view(&view.id, Area::Center);
         assert!(!self.window.is_terminal_seen());

@@ -35,19 +35,19 @@ button.push.main:hover { background: #5c84e4; }
 button.push:disabled { opacity: 0.5; }
 button.push.wide { padding: 11px; }
 
-.pill { background: rgba(255, 255, 255, 0.11); border: 1px solid #2e3240; border-radius: 6px; padding: 3px 10px; font-size: 12.5px; font-weight: 600; }
-.pill:hover { background: rgba(255, 255, 255, 0.17); }
-.pill.main { background: #4a74da; border-color: #4a74da; color: white; }
-.pill.main:hover { background: #5c84e4; }
-.pill.away { background: #d0701a; border-color: #d0701a; color: white; }
-.pill.away:hover { background: #dd8130; }
+button.pill { background: rgba(255, 255, 255, 0.11); border: 1px solid #2e3240; border-radius: 6px; padding: 3px 10px; font-size: 12.5px; font-weight: 600; }
+button.pill:hover { background: rgba(255, 255, 255, 0.17); }
+button.pill.main { background: #4a74da; border-color: #4a74da; color: white; }
+button.pill.main:hover { background: #5c84e4; }
+button.pill.away { background: #d0701a; border-color: #d0701a; color: white; }
+button.pill.away:hover { background: #dd8130; }
 .divider { background: #3a3f50; min-width: 1px; margin: 6px 0; }
 .line { background: #2e3240; min-height: 1px; }
 
 .places { background: #13141a; min-width: 46px; padding: 6px 0; }
-button.place { min-width: 44px; min-height: 40px; color: #969bad; border-left: 2px solid transparent; }
+button.place { min-width: 44px; min-height: 40px; color: #969bad; }
 button.place:hover { color: #d2d6e2; }
-button.place.shown { color: #e6e8f0; border-left-color: #85affa; }
+button.place.shown { color: #e6e8f0; box-shadow: inset 2px 0 #85affa; }
 
 .list, .panel, .tabs, .status { background: #1a1c23; }
 .list-head { min-height: 37px; padding: 0 8px 0 14px; }
@@ -94,7 +94,13 @@ entry, textview.field { background: #14161d; color: #e6e8f0; border: 1px solid #
 entry { min-height: 28px; padding: 0 8px; }
 textview, textview text { background: transparent; }
 textview.field { padding: 6px; }
+switch { background: rgba(255, 255, 255, 0.16); border: none; }
 switch:checked { background: #4a74da; }
+switch > slider { background: #e6e8f0; border: none; box-shadow: none; }
+spinbutton { background: #14161d; color: #e6e8f0; border: 1px solid #2e3240; border-radius: 5px; box-shadow: none; }
+spinbutton > text { background: none; min-height: 26px; }
+spinbutton > button { background: rgba(255, 255, 255, 0.06); border: none; color: #e6e8f0; min-height: 26px; }
+spinbutton > button:hover { background: rgba(255, 255, 255, 0.14); }
 dropdown > button { background: rgba(255, 255, 255, 0.11); border: 1px solid #2e3240; box-shadow: none; min-height: 26px; padding: 0 8px; color: #e6e8f0; }
 .segment { padding: 5px 14px; }
 .segments { background: #2e3240; border-radius: 6px; padding: 2px; }

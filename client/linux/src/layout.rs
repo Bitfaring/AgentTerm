@@ -66,7 +66,9 @@ impl Shown {
             None => ("terminal", "dim"),
         };
         let icon = Icon::new(name, 15);
-        icon.add_css_class(tint);
+        if !tint.is_empty() {
+            icon.add_css_class(tint);
+        }
         if self.look.as_ref().is_some_and(|look| look.is_busy) {
             icon.add_css_class("busy");
         }
@@ -269,6 +271,9 @@ impl Layout {
         bar.pack_end(&self.panel_button);
         window.win().set_titlebar(Some(&bar));
 
+        // What grows in them is not to make them wider than they were dragged.
+        self.list.set_hexpand(false);
+        self.right.whole.set_hexpand(false);
         self.list.append(&self.list_head.holder);
         let scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -403,7 +408,9 @@ impl Layout {
                         }
                         let inside = row(6, &[]);
                         let icon = Icon::new(icon, 15);
-                        icon.add_css_class(tint);
+                        if !tint.is_empty() {
+                            icon.add_css_class(tint);
+                        }
                         inside.append(&icon);
                         let text = label(name, &[]);
                         text.set_max_width_chars(28);
@@ -589,6 +596,7 @@ impl Layout {
                         open = Some(tab.clone());
                     }
                     tab.set_valign(gtk::Align::Center);
+                    tab.set_hexpand(false);
                     tab.set_tooltip_text(Some(&session.cwd));
                     tab.append(&session.icon());
                     let title = label(&session.title, &[]);
@@ -607,6 +615,7 @@ impl Layout {
                         open = Some(tab.clone());
                     }
                     tab.set_valign(gtk::Align::Center);
+                    tab.set_hexpand(false);
                     let icon = Icon::new(&view.icon, 15);
                     icon.add_css_class("blue");
                     tab.append(&icon);
@@ -841,7 +850,9 @@ fn show_what_starts(window: &Window, middle: &gtk::Box, launchers: &[Launcher]) 
 fn choice(icon: &str, tint: &str, name: &str, keys: &str) -> gtk::Box {
     let line = row(10, &["choice", "pressable"]);
     let icon = Icon::new(icon, 17);
-    icon.add_css_class(tint);
+    if !tint.is_empty() {
+        icon.add_css_class(tint);
+    }
     line.append(&icon);
     let name = label(name, &[]);
     name.set_ellipsize(gtk::pango::EllipsizeMode::Start);

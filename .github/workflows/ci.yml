@@ -78,7 +78,8 @@ jobs:
           - { system: Windows, runner: windows-latest, fetch: ./scripts/fetch-native.ps1 }
           # The same Xcode as local development, for the Mac app.
           - { system: macOS, runner: xcode-27, fetch: ./scripts/fetch-native.sh }
-          - { system: Linux, runner: ubuntu-latest, fetch: ./scripts/fetch-native.sh }
+          # The oldest Ubuntu the app is for: what is built there runs on later ones, and not the other way.
+          - { system: Linux, runner: ubuntu-24.04, version: "-24.04", fetch: ./scripts/fetch-native.sh }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -89,8 +90,8 @@ jobs:
             ~/.cargo/registry
             .native
             target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'scripts/fetch-native.*') }}
-          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+          key: cargo-${{ runner.os }}${{ matrix.version }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'scripts/fetch-native.*') }}
+          restore-keys: cargo-${{ runner.os }}${{ matrix.version }}-${{ runner.arch }}-
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         if: runner.os == 'macOS'
         with:

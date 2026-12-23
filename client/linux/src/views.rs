@@ -141,7 +141,7 @@ fn draw(window: &Window, data: &Data, view: &str, part: &Part) -> Drawn {
             said.upcast()
         }
         Part::Text { text: said, color } => {
-            let said = text(said, &[color.map_or("", theme::tint)]);
+            let said = text(said, color.map(theme::tint).as_slice());
             said.set_selectable(true);
             margins(&said, 4, 4);
             said.upcast()
