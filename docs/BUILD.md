@@ -26,9 +26,27 @@ never share anything. `AGENTTERM_PORT` and `AGENTTERM_STATE_DIR` give a trial a 
 
 A program that runs cannot be written over: stop the host first, or build elsewhere with `CARGO_TARGET_DIR`.
 
+## The Mac app
+
+Needs macOS 14 or later, Xcode and Rust. With Homebrew's `rustup`, its programs are in `/opt/homebrew/opt/rustup/bin`.
+
+```sh
+rustup target add wasm32-unknown-unknown   # once
+scripts/fetch-native.sh                    # once
+scripts/bundle-mac.sh                      # builds dist/mac/AgentTerm Dev.app
+open "dist/mac/AgentTerm Dev.app"
+```
+
+It is signed ad hoc, which is enough on the Mac that built it. `CONFIG=release` optimizes it, and `CHANNEL=release` makes it
+AgentTerm itself. For a trial, `OUT` and `IDENTIFIER` make a copy elsewhere with an identifier of its own, whose program is started
+with `AGENTTERM_PORT` and `AGENTTERM_STATE_DIR`.
+
+`scripts/test-mac.sh` tests it with a real host in a folder of its own; `SHOTS=/some/folder` leaves pictures of the window there.
+What goes in `client/swift` is formatted with `xcrun swift-format format -i -r Package.swift Sources Tests`, in that folder.
+
 ## The host on macOS and Linux
 
-There is no window for them yet: only `agenttermd`, which a phone or the Windows app can be paired with. Needs Rust, and on a Mac
+Linux has no window yet: only `agenttermd`, which a phone or another computer's app can be paired with. Needs Rust, and on a Mac
 Xcode's command line tools.
 
 ```sh
@@ -67,5 +85,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-CI does the same on Windows, macOS and Linux, builds the Android app, and lints the workflows and `scripts/*.sh`. A pull request
+On a Mac, after a change of the Mac app or of the core, also `scripts/test-mac.sh`.
+
+CI does the same on Windows, macOS and Linux, tests the Mac app, builds the Android app, and lints the workflows and `scripts/*.sh`. A pull request
 runs only the jobs that its files can break; `main` runs all of them.

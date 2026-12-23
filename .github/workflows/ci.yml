@@ -76,7 +76,8 @@ jobs:
       matrix:
         include:
           - { system: Windows, runner: windows-latest, fetch: ./scripts/fetch-native.ps1 }
-          - { system: macOS, runner: macos-latest, fetch: ./scripts/fetch-native.sh }
+          # The same Xcode as local development, for the Mac app.
+          - { system: macOS, runner: xcode-27, fetch: ./scripts/fetch-native.sh }
           - { system: Linux, runner: ubuntu-latest, fetch: ./scripts/fetch-native.sh }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -90,6 +91,10 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'scripts/fetch-native.*') }}
           restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        if: runner.os == 'macOS'
+        with:
+          xcode-version: ${{ env.XCODE_VERSION }}
       - name: Add the plugins' target
         run: rustup target add wasm32-unknown-unknown
       - name: Fetch the native libraries
@@ -108,6 +113,16 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked --no-fail-fast
+      - name: Lint the Mac app
+        if: runner.os == 'macOS'
+        working-directory: client/swift
+        run: xcrun swift-format lint --strict --recursive Package.swift Sources Tests
+      - name: Test the Mac app
+        if: runner.os == 'macOS'
+        run: scripts/test-mac.sh
+      - name: Bundle the Mac app
+        if: runner.os == 'macOS'
+        run: scripts/bundle-mac.sh
       - name: Build the market
         if: runner.os == 'Linux'
         run: cargo run --locked -p agentterm-market

@@ -25,6 +25,13 @@ struct InView {
     inputs: Map<String, Value>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Switch {
+    id: String,
+    is_on: bool,
+}
+
 impl App {
     /// `value` is a text, or JSON where there is more than one thing to say. False for a name or a
     /// value that is not known, which is a mistake of the app's.
@@ -44,7 +51,12 @@ impl App {
                 Ok(change) => self.change_settings(change),
                 Err(_) => return false,
             },
+            "say" => self.say(given),
             "close" => self.close(),
+            "scroll" => match given.parse() {
+                Ok(lines) => self.scroll(lines),
+                Err(_) => return false,
+            },
             "paste" => self.paste(given),
             "takeControl" => self.take_control(),
             "listFolders" => self.list_folders(value),
@@ -69,6 +81,15 @@ impl App {
                 Ok(act) => self.act(&act.view, &act.action, act.is_on, act.inputs),
                 Err(_) => return false,
             },
+            "switchPlugin" => match serde_json::from_str::<Switch>(given) {
+                Ok(switch) => self.switch_plugin(&switch.id, switch.is_on),
+                Err(_) => return false,
+            },
+            "removePlugin" => self.remove_plugin(given),
+            "visitMarket" => self.visit_market(),
+            "lookAtPlugin" => self.look_at_plugin(None, Some(given)),
+            "lookAtPluginFile" => self.look_at_plugin(Some(given), None),
+            "takeOffer" => self.take_offer(given == "true"),
             "answer" => match serde_json::from_str::<Answer>(given) {
                 Ok(answer) => {
                     self.answer(&answer.notice, answer.action.as_deref(), answer.text.as_deref());

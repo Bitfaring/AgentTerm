@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use agentterm_client::local;
+use agentterm_client::{local, start};
 use agentterm_model::{Action, App, Button, Cell, Change, Here, Key, Modifiers, Place, Screen};
 use agentterm_protocol::{Channel, DeviceKind};
 
@@ -143,13 +143,26 @@ pub unsafe extern "C" fn at_start(
         1 => DeviceKind::Iphone,
         _ => DeviceKind::Ipad,
     };
-    let here = has_host.then(|| Box::new(|| local::access(CHANNEL)) as Here);
+    let here = has_host.then(|| Box::new(|| start::reach(CHANNEL)) as Here);
     let context = Context(context);
     let app = App::on_a_host(PathBuf::from(folder), device.into(), kind, here, move |change| {
         context.tell(changed, change)
     });
     // Never freed: a thread of it may tell of a change at any time.
     Box::into_raw(Box::new(app))
+}
+
+/// Where this build keeps what it has to, or null when the account has no folder for it.
+#[unsafe(no_mangle)]
+pub extern "C" fn at_folder() -> *mut c_char {
+    let folder = local::folder(CHANNEL).ok();
+    given(folder.map(|folder| folder.to_string_lossy().into_owned()))
+}
+
+/// Null when the host runs, else why it does not.
+#[unsafe(no_mangle)]
+pub extern "C" fn at_start_host() -> *mut c_char {
+    given(start::reach(CHANNEL).err().map(|error| error.to_string()))
 }
 
 // Each function below takes the app that `at_start` gave, which lives for ever, and texts as for
@@ -167,6 +180,13 @@ pub unsafe extern "C" fn at_state(app: &App) -> *mut c_char {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn at_pairing_link(app: &App) -> *mut c_char {
     given(app.state().pairing.map(|pairing| pairing.link.to_url(CHANNEL)))
+}
+
+/// # Safety
+/// As the header says.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_pairing_ends(app: &App) -> f64 {
+    app.state().pairing.map_or(0.0, |pairing| pairing.expires_at)
 }
 
 /// # Safety

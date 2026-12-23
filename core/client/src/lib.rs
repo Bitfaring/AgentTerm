@@ -1,6 +1,7 @@
 //! A connection to an AgentTerm host, on this computer or another.
 
 pub mod local;
+pub mod start;
 
 use std::{
     io,

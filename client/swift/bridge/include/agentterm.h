@@ -77,8 +77,15 @@ typedef struct {
     uint64_t lines, lines_above, lines_in_view;
 } ATScreenInfo;
 
+/// Where this build keeps what it has to. A development build has a folder of its own.
+char *at_folder(void);
+/// Starts the computer's own host, `agenttermd` beside the app, when none runs. It goes on when the
+/// app ends. NULL when it answers, else why it does not. It blocks until then.
+char *at_start_host(void);
+
 /// Starts the core. It is there until the program ends, and so must `context` be. `folder` holds
-/// what it keeps. With `has_host` the computer's own host is among the computers, with the id "here".
+/// what it keeps. With `has_host` the computer's own host is among the computers, with the id "here",
+/// and is started when it is connected to.
 ATApp *at_start(const char *folder, const char *device, ATDevice kind, bool has_host, void *context,
                 ATChanged changed);
 
@@ -86,6 +93,8 @@ ATApp *at_start(const char *folder, const char *device, ATDevice kind, bool has_
 char *at_state(const ATApp *app);
 /// The link that pairs another device, while one is asked for with "startPairing"; or NULL.
 char *at_pairing_link(const ATApp *app);
+/// Until when it is good, in seconds since 1970; 0 without one.
+double at_pairing_ends(const ATApp *app);
 /// What the user did: the names are in core/model/src/acts.rs. False for one that is not there.
 bool at_act(const ATApp *app, const char *name, const char *value);
 
