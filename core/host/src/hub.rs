@@ -339,10 +339,11 @@ impl Hub {
                 started.pending_typed = typed;
                 started.pending_startup = startup;
                 self.sessions.insert(session, started);
+                // First, so that nobody has a session open that is not in their list.
+                self.broadcast_sessions();
                 if let Some(client) = client {
                     self.attach(client, session, size, None, None, request);
                 }
-                self.broadcast_sessions();
                 self.plugins_hear_start(session);
             }
             Err(error) => {
