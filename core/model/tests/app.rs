@@ -99,13 +99,23 @@ impl Plugin for Beside {
     }
 }
 
+/// A program that is being started on Unix has, until it runs, all that is open here: also a port that
+/// another test lets go of and takes again. So there they go one after another.
+#[cfg(unix)]
+static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct Test {
     folder: PathBuf,
     port: u16,
+    #[cfg(unix)]
+    _alone: std::sync::MutexGuard<'static, ()>,
 }
 
 impl Test {
     fn new() -> Self {
+        // One that failed is no reason for the others to.
+        #[cfg(unix)]
+        let alone = ALONE.lock().unwrap_or_else(|failed| failed.into_inner());
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let folder = std::env::temp_dir().join(format!("agentterm-model-{}-{number}", std::process::id()));
@@ -114,7 +124,12 @@ impl Test {
             .local_addr()
             .unwrap()
             .port();
-        Self { folder, port }
+        Self {
+            folder,
+            port,
+            #[cfg(unix)]
+            _alone: alone,
+        }
     }
 
     fn host(&self) -> Host {

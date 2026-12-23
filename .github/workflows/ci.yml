@@ -17,6 +17,7 @@ env:
   # Nothing here is built twice from the same folder, and nobody attaches a debugger: smaller and faster.
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  RUST_BACKTRACE: "1"
 
 concurrency:
   group: ci-${{ github.ref }}
