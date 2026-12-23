@@ -25,6 +25,8 @@ const CHANNEL: Channel = if cfg!(feature = "release-channel") {
 } else {
     Channel::Dev
 };
+/// The message that says how devices reach the computer.
+const NETWORKS: &str = "networks";
 const PATIENCE: Duration = Duration::from_secs(10);
 const USAGE: &str = "\
 Usage: agenttermd [command]
@@ -113,12 +115,15 @@ fn run() -> io::Result<()> {
 
 fn pair() -> io::Result<()> {
     let mut host = Local::connect()?;
-    let url = host
-        .ask(None, |message| match message {
-            HostMessage::Other { name, body } if name == "networks" => address_for_others(body),
+    // A network that is not ready yet is said once it is.
+    let url = match host.address.take() {
+        Some(url) => url,
+        None => host.ask(None, |message| match message {
+            HostMessage::Other { name, body } if name == NETWORKS => address_for_others(body),
             _ => None,
-        })?
-        .map_err(io::Error::other)?;
+        })?,
+    }
+    .map_err(io::Error::other)?;
     let code = host.ask(Some(ClientMessage::CreatePairingCode), |message| match message {
         HostMessage::Core(ServerMessage::PairingCode { code, .. }) => Some(code.clone()),
         _ => None,
@@ -279,6 +284,8 @@ struct Local {
     events: Receiver<Event>,
     /// As it was when this came.
     plugins: Vec<PluginInfo>,
+    /// Where other devices reach it, or why they do not, as it was said last.
+    address: Option<Result<String, String>>,
 }
 
 impl Local {
@@ -305,6 +312,7 @@ impl Local {
             connection,
             events,
             plugins: Vec::new(),
+            address: None,
         };
         // What the host says by itself comes first, the plugins last of it.
         local.plugins = local.plugins_said(None)?;
@@ -357,6 +365,11 @@ impl Local {
                     return Err(io::Error::other(text));
                 }
                 Ok(Event::Message(message)) => {
+                    if let HostMessage::Other { name, body } = &message
+                        && name == NETWORKS
+                    {
+                        self.address = address_for_others(body);
+                    }
                     if let Some(answer) = answer(&message) {
                         return Ok(answer);
                     }
