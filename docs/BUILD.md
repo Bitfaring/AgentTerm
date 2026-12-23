@@ -39,6 +39,10 @@ cd client\android
 There is no official libghostty-vt for Android: the script builds one from the official source, with a pinned Zig and the NDK.
 A debug build is "AgentTerm Dev" and pairs with a development host.
 
+For the emulator on a PC, once: `rustup target add x86_64-linux-android` and
+`scripts\build-android-native.ps1 -Architectures x86_64`. From then on a debug build holds both processors; a release is for arm64
+only. In Android Studio, open the folder `client\android`.
+
 ## Before a commit
 
 ```powershell

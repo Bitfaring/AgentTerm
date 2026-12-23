@@ -16,7 +16,6 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
-        ndk { abiFilters += "arm64-v8a" }
     }
 
     buildTypes {
@@ -50,22 +49,31 @@ abstract class CargoBuild @Inject constructor(private val exec: ExecOperations) 
     @get:Internal
     abstract val workspace: DirectoryProperty
 
+    /** Of the NDK's compilers. */
     @get:Internal
-    abstract val linker: RegularFileProperty
+    abstract val compilers: DirectoryProperty
+
+    /** Android's name of each processor, by the name Rust has for it. */
+    @get:Input
+    abstract val processors: MapProperty<String, String>
 
     @get:OutputDirectory
     abstract val libraries: DirectoryProperty
 
     @TaskAction
     fun build() {
-        val target = "aarch64-linux-android"
-        exec.exec {
-            workingDir = workspace.get().asFile
-            environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", linker.get().asFile.path)
-            commandLine("cargo", "build", "--release", "-p", "agentterm-android", "--target", target)
+        val suffix = if (System.getProperty("os.name").startsWith("Windows")) ".cmd" else ""
+        for ((processor, abi) in processors.get()) {
+            val target = "$processor-linux-android"
+            val linker = compilers.file("${target}26-clang$suffix").get().asFile
+            exec.exec {
+                workingDir = workspace.get().asFile
+                environment("CARGO_TARGET_${processor.uppercase()}_LINUX_ANDROID_LINKER", linker.path)
+                commandLine("cargo", "build", "--release", "-p", "agentterm-android", "--target", target)
+            }
+            val built = workspace.file("target/$target/release/libagentterm.so").get().asFile
+            built.copyTo(libraries.file("$abi/libagentterm.so").get().asFile, overwrite = true)
         }
-        val built = workspace.file("target/$target/release/libagentterm.so").get().asFile
-        built.copyTo(libraries.file("arm64-v8a/libagentterm.so").get().asFile, overwrite = true)
     }
 }
 
@@ -74,16 +82,23 @@ val hostTag = when {
     System.getProperty("os.name").startsWith("Mac") -> "darwin-x86_64"
     else -> "linux-x86_64"
 }
-val linkerName = "aarch64-linux-android26-clang" + if (hostTag.startsWith("windows")) ".cmd" else ""
-
-val cargoBuild = tasks.register<CargoBuild>("cargoBuild") {
-    workspace.set(rootProject.layout.projectDirectory.dir("../.."))
-    linker.set(androidComponents.sdkComponents.ndkDirectory.map { it.file("toolchains/llvm/prebuilt/$hostTag/bin/$linkerName") })
-    outputs.upToDateWhen { false }
-}
+val root: Directory = rootProject.layout.projectDirectory.dir("../..")
 
 androidComponents {
-    onVariants { it.sources.jniLibs?.addGeneratedSourceDirectory(cargoBuild, CargoBuild::libraries) }
+    onVariants { variant ->
+        val isForEmulator = variant.buildType == "debug" &&
+            root.file(".native/ghostty-vt-android/x86_64/libghostty-vt.a").asFile.exists()
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        val cargoBuild = tasks.register<CargoBuild>("cargoBuild$name") {
+            workspace.set(root)
+            compilers.set(sdkComponents.ndkDirectory.map { it.dir("toolchains/llvm/prebuilt/$hostTag/bin") })
+            processors.put("aarch64", "arm64-v8a")
+            // For the emulator of a PC, when its library was built.
+            if (isForEmulator) processors.put("x86_64", "x86_64")
+            outputs.upToDateWhen { false }
+        }
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(cargoBuild, CargoBuild::libraries)
+    }
 }
 
 dependencies {
