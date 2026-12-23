@@ -5,8 +5,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use agentterm_protocol::DirectoryListing;
-
 /// Written whole or not at all.
 pub fn write(file: &Path, contents: &[u8]) -> io::Result<()> {
     if let Some(folder) = file.parent() {
@@ -64,76 +62,16 @@ pub fn from_wire(path: &str) -> PathBuf {
     }
 }
 
-/// The folders inside one, or inside home. `/` holds the drives on Windows.
-pub fn list_folder(path: Option<&str>, home: &Path) -> io::Result<DirectoryListing> {
-    if cfg!(windows) && path == Some("/") {
-        let drives = (b'A'..=b'Z').map(|letter| format!("{}:", letter as char));
-        let folders = drives
-            .filter(|drive| Path::new(&format!("{drive}/")).is_dir())
-            .collect();
-        return Ok(DirectoryListing {
-            path: "/".into(),
-            parent: None,
-            folders,
-            is_home: false,
-        });
-    }
-    let folder = path.map_or_else(|| home.to_owned(), from_wire);
-    let mut folders: Vec<String> = fs::read_dir(&folder)?
-        .flatten()
-        .filter(|entry| fs::metadata(entry.path()).is_ok_and(|found| found.is_dir()) && !is_hidden(entry))
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .collect();
-    folders.sort_by_cached_key(|name| name.to_lowercase());
-    let parent = match folder.parent() {
-        Some(parent) => Some(to_wire(parent)),
-        None if cfg!(windows) => Some("/".into()),
-        None => None,
-    };
-    Ok(DirectoryListing {
-        path: to_wire(&folder),
-        parent,
-        folders,
-        is_home: folder == home,
-    })
-}
-
-fn is_hidden(entry: &fs::DirEntry) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
-        if entry
-            .metadata()
-            .is_ok_and(|found| found.file_attributes() & HIDDEN_OR_SYSTEM != 0)
-        {
-            return true;
-        }
-    }
-    entry.file_name().to_string_lossy().starts_with('.')
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[cfg(windows)]
     #[test]
-    fn a_client_can_go_from_home_to_any_drive_and_back() {
-        let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
-        let mut listing = list_folder(None, &home).unwrap();
-        assert!(listing.is_home && !listing.path.contains('\\'), "{listing:?}");
-        while let Some(parent) = listing.parent.clone() {
-            listing = list_folder(Some(&parent), &home).unwrap();
+    fn paths_are_the_same_there_and_back() {
+        for (said, meant) in [("/C:", "C:/"), ("C:", "C:/"), ("C:/Windows", "C:/Windows")] {
+            assert_eq!(to_wire(&from_wire(said)), meant);
         }
-        assert_eq!(listing.path, "/");
-        assert!(listing.folders.contains(&"C:".to_owned()));
-        // As the iPhone joins a folder to the one it is in.
-        let drive = list_folder(Some("/C:"), &home).unwrap();
-        assert_eq!((drive.path.as_str(), drive.parent.as_deref()), ("C:/", Some("/")));
-        assert!(drive.folders.contains(&"Windows".to_owned()));
-        assert!(!drive.folders.contains(&"$Recycle.Bin".to_owned()));
-        let inside = list_folder(Some("C:/Windows"), &home).unwrap();
-        assert_eq!(inside.parent.as_deref(), Some("C:/"));
+        assert_eq!(to_wire(Path::new("C:\\Windows")), "C:/Windows");
     }
 }

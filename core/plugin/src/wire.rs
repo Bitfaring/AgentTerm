@@ -71,7 +71,6 @@ pub enum Event {
         from: String,
         value: Option<Value>,
     },
-    FoldersChanged {},
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -197,9 +196,8 @@ pub enum Call {
         session: SessionId,
         look: Look,
     },
-    // Sessions and folders
+    // Sessions
     Sessions {},
-    Folders {},
     Paste {
         session: SessionId,
         text: String,

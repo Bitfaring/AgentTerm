@@ -197,14 +197,22 @@ fun ViewChips(state: State, shown: View?, modifier: Modifier = Modifier) {
 
 @Composable
 fun ViewMenu(state: State) {
-    val views = state.views.filter { !it.isOfCenter }
-    if (views.isEmpty()) return
+    if (!state.isConnected) return
     var isOpen by remember { mutableStateOf(false) }
     val more = stringResource(R.string.more)
     Box {
         TextButton({ isOpen = true }, Modifier.semantics { contentDescription = more }) { Text("⋮") }
         DropdownMenu(isOpen, { isOpen = false }) {
-            views.forEach { view -> DropdownMenuItem({ Text(view.title) }, { isOpen = false; Pages.show(view.id) }) }
+            // Beside this session: they start in the folder it is in.
+            val terminal = Launcher(stringResource(R.string.terminal), null)
+            (listOf(terminal) + state.launchers).forEach { launcher ->
+                DropdownMenuItem(
+                    { Text(launcher.title) },
+                    { isOpen = false; Core.create(launcher.command, launcher.title.takeIf { launcher.command != null }) },
+                    leadingIcon = { Text("+") },
+                )
+            }
+            state.views.filter { !it.isOfCenter }.forEach { view -> DropdownMenuItem({ Text(view.title) }, { isOpen = false; Pages.show(view.id) }) }
         }
     }
 }

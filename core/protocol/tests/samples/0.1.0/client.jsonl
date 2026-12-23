@@ -13,8 +13,3 @@
 {"resize":{"session":1,"size":{"cols":90,"rows":20}}}
 {"takeControl":{"session":1,"size":{"cols":48,"rows":30}}}
 {"kill":{"session":1}}
-{"addFolder":{"path":"C:/src"}}
-{"removeFolder":{"path":"C:/src"}}
-{"moveFolder":{"path":"C:/src","before":"C:/other"}}
-{"listDirectory":{}}
-{"listDirectory":{"path":"C:/"}}

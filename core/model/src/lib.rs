@@ -16,8 +16,8 @@ use std::{
 
 use agentterm_client::{Connection, Credential, Event, Identity, address_for_others};
 use agentterm_protocol::{
-    ClientMessage, CreateRequest, DeviceInfo, DeviceKind, DirectoryListing, Features, HostMessage,
-    PairingLink, ServerMessage, SessionId, SessionInfo, TERMINAL, TermSize,
+    ClientMessage, CreateRequest, DeviceInfo, DeviceKind, Features, HostMessage, PairingLink, ServerMessage,
+    SessionId, SessionInfo, TERMINAL, TermSize,
     ui::{Launcher, Notice, PLUGINS, PluginInfo, View},
 };
 pub use agentterm_vt::{Action, Button, Cell, Cursor, Key, Modifiers, Place, Screen, Scroll, flags};
@@ -84,7 +84,6 @@ pub struct State {
     /// Why it is not connected, or what the computer refused, in words.
     pub message: Option<String>,
     pub sessions: Vec<SessionInfo>,
-    pub folders: Vec<String>,
     /// What plugins start, beside a shell.
     pub launchers: Vec<Launcher>,
     /// Those there are. [`App::show_views`] says which the window shows.
@@ -99,8 +98,6 @@ pub struct State {
     pub market: Option<Market>,
     /// The plugin the user is asked about.
     pub offered: Option<PluginInfo>,
-    /// The folder being looked at, when one is being chosen.
-    pub directory: Option<DirectoryListing>,
     /// The session on screen.
     pub open: Option<SessionId>,
     /// The one asked for, until it is there.
@@ -296,12 +293,18 @@ impl App {
             .send(&ClientMessage::RevokeDevice { id: device.into() });
     }
 
-    /// Starts a session, a shell without a command, and puts it on screen.
-    pub fn create(&self, command: Option<&str>, title: Option<&str>, cwd: Option<&str>) {
+    /// Starts a session, a shell without a command, and puts it on screen. It starts in the folder
+    /// of the one that is on screen, and in the user's own when there is none.
+    pub fn create(&self, command: Option<&str>, title: Option<&str>) {
         self.update(|inner| {
+            let state = &inner.state;
+            let beside = state
+                .sessions
+                .iter()
+                .find(|session| state.open == Some(session.id));
             let request = CreateRequest {
                 command: command.map(Into::into),
-                cwd: cwd.map(Into::into),
+                cwd: beside.map(|session| session.cwd.clone()),
                 title: title.map(Into::into),
                 size: inner.size,
                 typed: None,
@@ -335,25 +338,6 @@ impl App {
 
     pub fn end(&self, session: SessionId) {
         self.lock().send(&ClientMessage::Kill { session });
-    }
-
-    pub fn list_directory(&self, path: Option<&str>) {
-        self.lock().send(&ClientMessage::ListDirectory {
-            path: path.map(Into::into),
-        });
-    }
-
-    pub fn leave_directory(&self) {
-        self.update(|inner| inner.state.directory = None);
-    }
-
-    pub fn add_folder(&self, path: &str) {
-        self.lock().send(&ClientMessage::AddFolder { path: path.into() });
-    }
-
-    pub fn remove_folder(&self, path: &str) {
-        self.lock()
-            .send(&ClientMessage::RemoveFolder { path: path.into() });
     }
 
     // The terminal
@@ -661,7 +645,6 @@ impl Inner {
                 // They follow the welcome: whoever sees a connection sees what runs there too.
                 self.state.status = Status::Connected;
             }
-            ServerMessage::Folders { folders } => self.state.folders = folders,
             ServerMessage::Devices { devices } => {
                 let is_new = |device: &&DeviceInfo| !self.state.devices.iter().any(|old| old.id == device.id);
                 if self.state.pairing.is_some()
@@ -684,7 +667,6 @@ impl Inner {
                     self.state.unreachable.get_or_insert_with(|| reason.into());
                 }
             },
-            ServerMessage::Directory { listing } => self.state.directory = Some(listing),
             ServerMessage::Attached { session, .. } => match &mut self.session {
                 Some(open) if open.id == session.id => open.resize(session.size),
                 _ => match OpenSession::new(&session) {
@@ -692,6 +674,11 @@ impl Inner {
                         self.close();
                         self.state.open = Some(session.id);
                         self.session = Some(open);
+                        // The window became another size while the session was on its way.
+                        if self.size != session.size {
+                            let (session, size) = (session.id, self.size);
+                            self.send(&ClientMessage::Resize { session, size });
+                        }
                         self.look_at_notices();
                     }
                     Err(error) => self.state.message = Some(error.to_string()),

@@ -14,7 +14,12 @@ use agentterm_protocol::{SessionId, SessionInfo, TermSize};
 use agentterm_pty::{Launch, Process, Started};
 use agentterm_vt::Terminal;
 
-use crate::{arbiter::SizeArbiter, hub::Event, rang::Ringing};
+use crate::{
+    arbiter::SizeArbiter,
+    files,
+    hub::Event,
+    rang::{Heard, Ringing},
+};
 
 /// Raw output kept for a client that was away for a moment.
 const OUTPUT_KEPT: usize = 1024 * 1024;
@@ -61,7 +66,13 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn start(info: SessionInfo, launch: &Launch, events: Sender<Event>) -> io::Result<Self> {
+    /// `mark` is what the shell says with its folder: see [`crate::shell`].
+    pub fn start(
+        info: SessionInfo,
+        mark: String,
+        launch: &Launch,
+        events: Sender<Event>,
+    ) -> io::Result<Self> {
         let terminal = Terminal::new(launch.cols, launch.rows, LINES_KEPT).map_err(io::Error::other)?;
         let Started {
             process,
@@ -93,7 +104,7 @@ impl Session {
             input: sender,
             terminal,
             flow,
-            ringing: Ringing::default(),
+            ringing: Ringing::new(mark),
             output: VecDeque::new(),
             written: 0,
         })
@@ -130,8 +141,9 @@ impl Session {
         }
     }
 
-    /// Takes what the program wrote, and says what it has the user told.
-    pub fn record(&mut self, bytes: &[u8]) -> Vec<String> {
+    /// Takes what the program wrote, and says what it has the user told, and whether its shell is
+    /// in another folder than before.
+    pub fn record(&mut self, bytes: &[u8]) -> (Vec<String>, bool) {
         self.flow.take(bytes.len());
         self.terminal.feed(bytes);
         let replies = self.terminal.take_replies();
@@ -143,7 +155,15 @@ impl Session {
         self.output.extend(bytes);
         let excess = self.output.len().saturating_sub(OUTPUT_KEPT);
         self.output.drain(..excess);
-        self.ringing.hear(bytes)
+        let mut rang = Vec::new();
+        let before = self.info.cwd.clone();
+        for heard in self.ringing.hear(bytes) {
+            match heard {
+                Heard::Text(text) => rang.push(text),
+                Heard::Folder(folder) => self.info.cwd = files::to_wire(&folder),
+            }
+        }
+        (rang, self.info.cwd != before)
     }
 
     pub fn written(&self) -> i64 {

@@ -85,7 +85,9 @@ impl Plugin for Echo {
     fn on_event(&mut self, event: Told) {
         match event {
             Told::Shown(shown) => {
-                let beside = shown.session.map(|session| session.title);
+                let beside = shown
+                    .session
+                    .map(|session| format!("{} in {}", session.title, session.cwd));
                 self.text(shown.pane, format!("{} beside {beside:?}", shown.view));
             }
             Told::Action(action) => match action.action.as_str() {
@@ -156,17 +158,23 @@ impl TestHost {
     }
 
     fn in_folder(folder: PathBuf, plugins: Vec<Included>) -> Self {
+        let shell = Shell {
+            program: "C:\\Windows\\System32\\cmd.exe".into(),
+            // It says its folder in its prompt, as PowerShell does in its own way.
+            interactive: vec!["/k".into(), "prompt $E]7703;<mark>;$P$E\\$G".into()],
+            command: vec!["/c".into()],
+        };
+        Self::with_shell(folder, plugins, shell)
+    }
+
+    fn with_shell(folder: PathBuf, plugins: Vec<Included>, shell: Shell) -> Self {
         let config = Config {
             folder: folder.clone(),
             port: 0,
             name: "Test PC".into(),
             release: "9.9".into(),
             home: "C:\\Windows".into(),
-            shell: Shell {
-                program: "C:\\Windows\\System32\\cmd.exe".into(),
-                interactive: vec!["/k".into(), "prompt $G".into()],
-                command: vec!["/c".into()],
-            },
+            shell,
             plugins,
             market: Some(folder.join("market.json").to_str().unwrap().into()),
             hook: None,
@@ -375,6 +383,13 @@ impl Client {
         }
     }
 
+    fn wait_folder(&mut self, wanted: &str) {
+        self.wait(|message| match message {
+            ServerMessage::Sessions { sessions } => sessions.iter().any(|s| s.cwd == wanted).then_some(()),
+            _ => None,
+        });
+    }
+
     fn wait_size(&mut self, wanted: TermSize, drives: bool) {
         self.wait(|message| match message {
             ServerMessage::Resized { size, driver, .. } if *size == wanted && *driver == drives => Some(()),
@@ -511,7 +526,7 @@ fn a_device_has_its_own_token_and_only_the_owner_manages_devices() {
 
     drop(phone);
     let mut phone = host.through_tunnel(Credential::Token(token.clone()));
-    phone.wait(|message| matches!(message, ServerMessage::Folders { .. }).then_some(()));
+    phone.wait(|message| matches!(message, ServerMessage::Sessions { .. }).then_some(()));
     window.connection.send(&ClientMessage::RevokeDevice { id });
     phone.wait_closed();
     assert_eq!(
@@ -563,7 +578,7 @@ fn a_plugin_shows_starts_asks_and_is_answered() {
     window.connection.input(session, b"hi");
     assert_eq!(
         window.open_view(1, "echo/list", Some(session)),
-        "list beside Some(\"parrot\")"
+        "list beside Some(\"parrot in C:/Windows\")"
     );
     window.act(1, "greet");
     assert_eq!(window.view_text(1), "greet Polly");
@@ -874,6 +889,7 @@ fn no_program_outlives_the_host() {
         .collect();
     for folder in &folders {
         fs::create_dir(folder).unwrap();
+        owner.seen.clear();
         owner.connection.send(&ClientMessage::Create(CreateRequest {
             command: None,
             cwd: Some(folder.to_str().unwrap().into()),
@@ -884,6 +900,8 @@ fn no_program_outlives_the_host() {
             extra: Map::new(),
         }));
         owner.wait(|message| matches!(message, ServerMessage::Attached { .. }).then_some(()));
+        // It is in its folder once it runs, which is later than it was started.
+        owner.wait_text(">");
     }
     assert!(
         fs::remove_dir(&folders[0]).is_err(),
@@ -896,29 +914,53 @@ fn no_program_outlives_the_host() {
 }
 
 #[test]
-fn folders_are_kept_for_the_next_start() {
+fn a_session_and_the_views_beside_it_follow_its_shell() {
     let host = TestHost::start();
     let mut window = host.owner();
-    let folders = |message: &ServerMessage| match message {
-        ServerMessage::Folders { folders } => Some(folders.clone()),
-        _ => None,
-    };
-    assert_eq!(window.wait(folders), Vec::<String>::new());
-    window.connection.send(&ClientMessage::AddFolder {
-        path: "C:\\Windows\\System32".into(),
-    });
-    assert_eq!(window.wait(folders), ["C:/Windows/System32"]);
-    let saved = fs::read_to_string(host.folder.join("folders.json")).unwrap();
-    assert_eq!(saved, r#"["C:/Windows/System32"]"#);
-    window
-        .connection
-        .send(&ClientMessage::ListDirectory { path: None });
-    let home = window.wait(|message| match message {
-        ServerMessage::Directory { listing } => Some(listing.clone()),
-        _ => None,
-    });
-    assert!(
-        home.is_home && home.path == "C:/Windows" && home.folders.contains(&"System32".into()),
-        "{home:?}"
+    let session = window.create(None, None);
+    window.wait_text(">");
+    assert_eq!(
+        window.open_view(1, "echo/list", Some(session)),
+        "list beside Some(\"cmd in C:/Windows\")"
     );
+    window.connection.input(session, b"cd System32\r");
+    window.wait_folder("C:/Windows/System32");
+    assert_eq!(
+        window.view_text(1),
+        "list beside Some(\"cmd in C:/Windows/System32\")"
+    );
+
+    // What is only printed moves nothing: it does not know the shell's mark.
+    let printed = host.folder.join("printed.txt");
+    fs::write(&printed, "\x1b]7703;<mark>;C:\\Users\x07 printed").unwrap();
+    let line = format!("type \"{}\"\rcd drivers\r", printed.display());
+    window.connection.input(session, line.as_bytes());
+    window.wait_text(" printed");
+    let next = window.wait(|message| match message {
+        ServerMessage::Sessions { sessions } => Some(sessions[0].cwd.clone()),
+        _ => None,
+    });
+    assert_eq!(next, "C:/Windows/System32/drivers");
+}
+
+#[test]
+fn powershell_says_its_folder_and_keeps_the_users_own_prompt() {
+    let mut shell = Shell::of_the_user();
+    let script = shell.interactive.pop().unwrap().into_string().unwrap();
+    // As a profile would, before it: one that shows how the last command went.
+    let own = "function prompt { 'own ' + $? + ' ' + $LASTEXITCODE + '> ' }";
+    shell.interactive.insert(0, "-NoProfile".into());
+    shell.interactive.push(format!("{own}; {script}").into());
+    let folder = std::env::temp_dir().join(format!("agentterm-test-{}-powershell", std::process::id()));
+    let host = TestHost::with_shell(folder, Vec::new(), shell);
+    let mut window = host.owner();
+    let session = window.create(None, None);
+    window.wait_text("own True");
+    window.connection.input(session, b"cmd /c exit 3\r");
+    window.wait_text("own False 3> ");
+    window.connection.input(session, b"cd System32\r");
+    window.wait_folder("C:/Windows/System32");
+    window.wait_text("own True 3> ");
+    window.connection.input(session, b"cd HKLM:\\\r");
+    window.wait_text("own True 3> ");
 }

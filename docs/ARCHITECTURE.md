@@ -126,3 +126,28 @@ session, native apps on each platform, and plugins that show agents and their wo
 The window is only a view. When no host answers, it starts `agenttermd run` from its own folder, without a console, and talks
 to it as any other device does. Closing the window ends no session: opening it again shows them as they were. It draws when
 something changed, not all the time.
+
+It is laid out as the Mac app was: a tool bar with the computer in use, what can be started and pairing; a narrow bar of places
+at the left, whose list is shut at first; tabs over the terminal; and a panel at the right for what plugins show. It opens as
+little more than a terminal.
+
+**Opening is kept light.** The processor draws (Direct3D's WARP) until there is much to draw, 40 pictures a second for two
+seconds; only then is the graphics card's driver loaded, on another thread. Measured on 2026-12-23 with a release build on
+Windows 11, an RTX 5070 Ti and a warm start:
+
+| | Card from the start | Processor first |
+|---|---|---|
+| The window is there after | 160 ms | 30 to 50 ms |
+| Private memory of the window's program | 62 MB | 13 MB |
+| Processor during a flood of output, 3440 × 1400 at 144 Hz | 0.8 cores | 3.8 cores, 1.2 with the card taken over |
+
+The host answers 130 ms after the program is started, and holds 9.5 MB.
+
+## Where a session is
+
+A session has the folder its shell is in, not only the one it was started in: a new session starts in the folder of the one on
+screen, and the views beside it follow. PowerShell is started with a prompt around the user's own that says the folder to the
+host first (`ESC ] 7703 ; mark ; folder BEL`). The mark is a random secret of that session. Without it, text that is merely
+printed could name a folder, and Git runs in it by itself. A shell that says nothing keeps the folder it was started in.
+
+There is no list of folders to choose from: the terminal is where one goes to a folder.

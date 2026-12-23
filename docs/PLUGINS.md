@@ -6,7 +6,7 @@ plugin, and those it comes with are built, removed and put back as any other.
 
 ## Using them
 
-In the Windows app: **Plugins** at the right end of the status bar. In a terminal:
+In the Windows app: **Plugins**, at the bottom of the bar at the left. In a terminal:
 
 ```
 agenttermd plugins                 those that are installed
@@ -122,7 +122,8 @@ A view says what it holds as a list of parts, from top to bottom, and each app d
 `Action`, with all that is written in the view's inputs.
 
 `Event::Shown` begins a look at a view, by one device; `Event::Hidden` ends it. Two devices may look at once, beside different
-sessions: keep what is shown for each `pane`.
+sessions: keep what is shown for each `pane`. When the session goes to another folder the look ends and begins again, with the same
+`pane` and the new `cwd`.
 
 Icons go by name: `agent`, `terminal`, `computer`, `folder`, `phone`, `add`, `remove`, `close`, `check`, `up`, `home`, `file`, `refresh`,
 `undo`, `edit`, `search`, `settings`, `book`, `server`, `link`, `history`, `star`, `warning`, `bolt`, `branch`, `download`, `upload`, `open`.

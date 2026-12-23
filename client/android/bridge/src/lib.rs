@@ -122,10 +122,6 @@ pub extern "system" fn Java_com_manhpham_agentterm_Core_act(
         "forget" => app.forget(given),
         "dismiss" => app.dismiss_message(),
         "close" => app.close(),
-        "listDirectory" => app.list_directory(value.as_deref()),
-        "leaveDirectory" => app.leave_directory(),
-        "addFolder" => app.add_folder(given),
-        "removeFolder" => app.remove_folder(given),
         "paste" => app.paste(given),
         "takeControl" => app.take_control(),
         "inFront" => app.set_in_front(given == "true"),
@@ -154,15 +150,10 @@ pub extern "system" fn Java_com_manhpham_agentterm_Core_create(
     _: JClass,
     command: JString,
     title: JString,
-    cwd: JString,
 ) {
     let Some(app) = app() else { return };
-    let (command, title, cwd) = (
-        text(&mut env, &command),
-        text(&mut env, &title),
-        text(&mut env, &cwd),
-    );
-    app.create(command.as_deref(), title.as_deref(), cwd.as_deref());
+    let (command, title) = (text(&mut env, &command), text(&mut env, &title));
+    app.create(command.as_deref(), title.as_deref());
 }
 
 #[unsafe(no_mangle)]

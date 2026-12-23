@@ -103,10 +103,6 @@ private fun Root() {
             BackHandler { Core.act("close", null) }
             TerminalScreen(state)
         }
-        state.directory != null -> {
-            BackHandler { Core.act("leaveDirectory", null) }
-            DirectoryScreen(state.directory)
-        }
         state.computer != null -> {
             BackHandler(state.computers.size > 1) { Core.act("disconnect", null) }
             ComputerScreen(state)

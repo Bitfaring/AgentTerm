@@ -56,7 +56,8 @@ pub struct SizeDriver {
 pub struct SessionInfo {
     pub id: SessionId,
     pub title: String,
-    /// Where it was started, with `/` between folders on every system.
+    /// The folder its shell is in, or where it was started when the shell does not say. With `/`
+    /// between folders on every system.
     pub cwd: String,
     pub size: TermSize,
     /// Seconds since 1970, as every date here.
@@ -108,16 +109,6 @@ pub struct DeviceInfo {
     pub is_connected: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<DeviceKind>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DirectoryListing {
-    pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent: Option<String>,
-    pub folders: Vec<String>,
-    pub is_home: bool,
 }
 
 /// A request the host does not do, said to clients that know features.
@@ -181,21 +172,6 @@ enum KnownClientMessage {
     Kill {
         session: SessionId,
     },
-    AddFolder {
-        path: String,
-    },
-    RemoveFolder {
-        path: String,
-    },
-    MoveFolder {
-        path: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        before: Option<String>,
-    },
-    ListDirectory {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        path: Option<String>,
-    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -240,19 +216,6 @@ pub enum ClientMessage {
     Kill {
         session: SessionId,
     },
-    AddFolder {
-        path: String,
-    },
-    RemoveFolder {
-        path: String,
-    },
-    MoveFolder {
-        path: String,
-        before: Option<String>,
-    },
-    ListDirectory {
-        path: Option<String>,
-    },
     /// Not the core's: a plugin's, or one of another release.
     Other {
         name: String,
@@ -266,7 +229,7 @@ pub struct Malformed {
     pub name: Option<String>,
 }
 
-const CORE_MESSAGES: [&str; 17] = [
+const CORE_MESSAGES: [&str; 13] = [
     "hello",
     "pair",
     "createPairingCode",
@@ -280,10 +243,6 @@ const CORE_MESSAGES: [&str; 17] = [
     "resize",
     "takeControl",
     "kill",
-    "addFolder",
-    "removeFolder",
-    "moveFolder",
-    "listDirectory",
 ];
 
 impl ClientMessage {
@@ -346,10 +305,6 @@ convert_client_messages! {
     Resize { session, size },
     TakeControl { session, size },
     Kill { session },
-    AddFolder { path },
-    RemoveFolder { path },
-    MoveFolder { path, before },
-    ListDirectory { path },
 }
 
 /// The core's messages from the host, in the same shape.
@@ -365,9 +320,6 @@ pub enum ServerMessage {
     },
     Sessions {
         sessions: Vec<SessionInfo>,
-    },
-    Folders {
-        folders: Vec<String>,
     },
     Attached {
         session: SessionInfo,
@@ -412,9 +364,6 @@ pub enum ServerMessage {
     Devices {
         devices: Vec<DeviceInfo>,
     },
-    Directory {
-        listing: DirectoryListing,
-    },
     /// Only to a client that knows features.
     Refused {
         refusal: Refusal,
@@ -440,10 +389,9 @@ impl ServerMessage {
 
     /// A message that is not the core's is a plugin's, or one of another release: not an error.
     pub fn decode(json: &[u8]) -> Result<HostMessage, Malformed> {
-        const KNOWN: [&str; 14] = [
+        const KNOWN: [&str; 12] = [
             "welcome",
             "sessions",
-            "folders",
             "attached",
             "replaying",
             "replayed",
@@ -453,7 +401,6 @@ impl ServerMessage {
             "paired",
             "pairingCode",
             "devices",
-            "directory",
             "refused",
         ];
         let (name, body) = named_object(json)?;

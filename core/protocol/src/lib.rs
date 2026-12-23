@@ -17,7 +17,7 @@ pub mod ui;
 pub use features::{Features, TERMINAL};
 pub use frame::{Frame, FrameKind, HEADER_LEN, Joiner, MAX_FRAME, SessionId, split_message};
 pub use messages::{
-    ClientMessage, CreateRequest, DeviceInfo, DeviceKind, DirectoryListing, HostMessage, Malformed, Refusal,
-    ServerMessage, SessionInfo, SizeDriver, TermSize, encode_named,
+    ClientMessage, CreateRequest, DeviceInfo, DeviceKind, HostMessage, Malformed, Refusal, ServerMessage,
+    SessionInfo, SizeDriver, TermSize, encode_named,
 };
 pub use pairing::{Channel, PairingLink};

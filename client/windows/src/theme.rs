@@ -21,7 +21,14 @@ pub const TERMINAL_TEXT: Color = Color::rgb(0xDFE2EA);
 pub const SELECTION: Color = Color::rgb(0x34466B);
 pub const CURSOR: Color = Color::rgb(0x85AFFA);
 
-pub const CHROME: Color = Color::rgb(0x1C1E28);
+/// The tool bar, the bar of places a shade under the panels, and the panels.
+pub const BAR: Color = Color::rgb(0x262932);
+pub const PLACES: Color = Color::rgb(0x13141A);
+pub const CHROME: Color = Color::rgb(0x1A1C23);
+/// Under what stands out a little: a button of the tool bar, the open tab.
+pub const RAISED: Color = Color(0x1CFF_FFFF);
+/// Under the main buttons of the tool bar.
+pub const MAIN: Color = Color::rgb(0x4A74DA);
 pub const PANEL: Color = Color::rgb(0x252834);
 pub const EDGE: Color = Color::rgb(0x2E3240);
 pub const HOVER: Color = Color(0x14FF_FFFF);

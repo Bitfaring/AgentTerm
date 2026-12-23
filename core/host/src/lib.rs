@@ -30,7 +30,7 @@ use hub::{Event, Hub};
 use serde::Serialize;
 
 pub struct Config {
-    /// Where the token, the paired devices and the folders are kept.
+    /// Where the token and the paired devices are kept.
     pub folder: PathBuf,
     /// 0 for any that is free.
     pub port: u16,

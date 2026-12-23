@@ -2,8 +2,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs, io,
-    path::PathBuf,
+    io,
     sync::mpsc::{Receiver, Sender},
     thread,
     time::{Duration, Instant, SystemTime},
@@ -84,6 +83,8 @@ pub struct Launching {
     typed: Option<String>,
     pub launch: Launch,
     pub info: SessionInfo,
+    /// What its shell says with its folder.
+    pub mark: String,
 }
 
 pub struct Hub {
@@ -96,7 +97,6 @@ pub struct Hub {
     pub sessions: BTreeMap<SessionId, Session>,
     pub launching: BTreeMap<SessionId, Launching>,
     next_session: SessionId,
-    pub folders: Vec<String>,
     /// How devices reach this computer, by the plugin that lets them in.
     networks: BTreeMap<String, Reach>,
     pub plugins: Plugins,
@@ -105,7 +105,6 @@ pub struct Hub {
 impl Hub {
     pub fn new(mut config: Config, port: u16, events: Sender<Event>) -> io::Result<Self> {
         let devices = Devices::load(&config.folder)?;
-        let folders = load_folders(&config.folder.join("folders.json"))?;
         let included = std::mem::take(&mut config.plugins);
         let plugins = Plugins::load(&config.folder, config.market.take(), included, config.hook.take())?;
         Ok(Self {
@@ -117,7 +116,6 @@ impl Hub {
             sessions: BTreeMap::new(),
             launching: BTreeMap::new(),
             next_session: 1,
-            folders,
             networks: BTreeMap::new(),
             plugins,
         })
@@ -238,9 +236,19 @@ impl Hub {
         let (cols, rows) = cells(size);
         let session = self.next_session;
         self.next_session += 1;
+        let mark = match crate::devices::random_token() {
+            Ok(mark) => mark,
+            Err(error) => {
+                eprintln!("agenttermd: a session's folder will not be followed: {error}");
+                String::new()
+            }
+        };
         let launch = Launch {
             program: self.config.shell.program.clone(),
-            args: self.config.shell.arguments(command),
+            args: match command {
+                Some(command) => self.config.shell.to_run(command),
+                None => self.config.shell.to_type_in(&mark),
+            },
             env: self.environment(session),
             cwd: cwd.unwrap_or_else(|| self.config.home.clone()),
             cols,
@@ -270,6 +278,7 @@ impl Hub {
             typed: request.typed.clone().filter(|typed| !typed.is_empty()),
             launch,
             info,
+            mark,
         };
         match command {
             Some(command) if self.prepare(session, command, &folder) => {
@@ -286,9 +295,10 @@ impl Hub {
             typed,
             launch,
             info,
+            mark,
         } = launching;
         let (session, size) = (info.id, info.size);
-        match Session::start(info, &launch, self.events.clone()) {
+        match Session::start(info, mark, &launch, self.events.clone()) {
             Ok(mut started) => {
                 started.pending_typed = typed;
                 self.sessions.insert(session, started);
@@ -524,12 +534,6 @@ impl Hub {
         };
         self.send(id, &welcome);
         self.send(id, &self.session_list());
-        self.send(
-            id,
-            &ServerMessage::Folders {
-                folders: self.folders.clone(),
-            },
-        );
         self.broadcast_devices();
     }
 
@@ -606,40 +610,6 @@ impl Hub {
                 if let Some(session) = self.sessions.get(&session) {
                     session.hang_up();
                 }
-            }
-            Say::AddFolder { path } => {
-                let folder = files::from_wire(&path);
-                if !folder.is_dir() {
-                    return self.error(id, "That folder is not on this computer.", None);
-                }
-                let path = files::to_wire(&folder);
-                if !self.folders.contains(&path) {
-                    self.folders.push(path);
-                    self.folders_changed(id);
-                }
-            }
-            Say::RemoveFolder { path } => {
-                self.folders.retain(|folder| *folder != path);
-                self.folders_changed(id);
-            }
-            Say::MoveFolder { path, before } => {
-                let Some(from) = self.folders.iter().position(|folder| *folder == path) else {
-                    return;
-                };
-                let folder = self.folders.remove(from);
-                let to = before.and_then(|before| self.folders.iter().position(|folder| *folder == before));
-                self.folders.insert(to.unwrap_or(self.folders.len()), folder);
-                self.folders_changed(id);
-            }
-            Say::ListDirectory { path } => {
-                let home = self.config.home.clone();
-                self.background(
-                    move || files::list_folder(path.as_deref(), &home),
-                    move |hub, listing| match listing {
-                        Ok(listing) => hub.send(id, &ServerMessage::Directory { listing }),
-                        Err(error) => hub.error(id, &format!("That folder cannot be opened: {error}"), None),
-                    },
-                );
             }
             Say::Hello { .. } | Say::Pair { .. } | Say::Create(_) | Say::Other { .. } => {}
         }
@@ -760,8 +730,12 @@ impl Hub {
             return;
         };
         let before = session.written();
-        let rang = session.record(bytes);
+        let (rang, is_elsewhere) = session.record(bytes);
         self.plugins_hear_rang(id, rang);
+        if is_elsewhere {
+            self.broadcast_sessions();
+            self.plugins_hear_move(id);
+        }
         let Some(session) = self.sessions.get_mut(&id) else {
             return;
         };
@@ -893,7 +867,7 @@ impl Hub {
         }
     }
 
-    // Devices, networks and folders
+    // Devices and networks
 
     pub fn network_changed(&mut self, name: String, reach: Reach) {
         if self.networks.get(&name) == Some(&reach) {
@@ -947,39 +921,6 @@ impl Hub {
                 self.send(client, &self.device_list());
             }
         }
-    }
-
-    fn folders_changed(&mut self, by: ClientId) {
-        let file: PathBuf = self.config.folder.join("folders.json");
-        let saved = serde_json::to_vec(&self.folders)
-            .map_err(io::Error::from)
-            .and_then(|json| files::write(&file, &json));
-        if let Err(error) = saved {
-            self.error(
-                by,
-                &format!("The list of folders could not be saved: {error}"),
-                None,
-            );
-        }
-        for client in self.clients() {
-            self.send(
-                client,
-                &ServerMessage::Folders {
-                    folders: self.folders.clone(),
-                },
-            );
-        }
-        self.plugins_hear_folders();
-    }
-}
-
-fn load_folders(file: &std::path::Path) -> io::Result<Vec<String>> {
-    match fs::read(file) {
-        Ok(json) => serde_json::from_slice(&json).map_err(|error| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("{}: {error}", file.display()))
-        }),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(error),
     }
 }
 

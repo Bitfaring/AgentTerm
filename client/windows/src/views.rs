@@ -56,12 +56,19 @@ pub fn views_in<'a>(state: &'a State, settings: &Settings, area: Area) -> Vec<&'
     state.views.iter().filter(is_there).collect()
 }
 
-/// The view an area shows: the one chosen last, while it is there.
+/// The view an area shows: the one chosen last, while it is there. The panel at the right has one
+/// whenever it is open.
 pub fn shown_in<'a>(state: &'a State, settings: &Settings, area: Area) -> Option<&'a View> {
-    let chosen = settings.shown.get(&area)?;
-    views_in(state, settings, area)
-        .into_iter()
-        .find(|view| view.id == *chosen)
+    let views = views_in(state, settings, area);
+    let chosen = settings.shown.get(&area);
+    let found = views.iter().find(|view| Some(&view.id) == chosen).copied();
+    match area {
+        Area::Left => found.filter(|_| settings.is_list_open),
+        Area::Right => found
+            .or(views.first().copied())
+            .filter(|_| settings.is_panel_open),
+        _ => found,
+    }
 }
 
 /// Draws the view from `y` down, as wide as `area`, and returns where it ends. Only what is in
@@ -378,41 +385,46 @@ pub fn panel(
 ) -> f32 {
     p.to.fill(area, theme::CHROME);
     p.hit(area, Action::Nothing);
-    let head = Rect::new(area.x, area.y, area.w, p.px(34.0));
+    let head = Rect::new(area.x, area.y, area.w, p.px(37.0));
+    let line = p.px(1.0);
+    p.to.fill(Rect::new(head.x, head.bottom() - line, head.w, line), theme::EDGE);
+    let size = p.px(26.0);
     let close = Rect::new(
-        head.right() - p.px(32.0),
-        head.y + p.px(4.0),
-        p.px(26.0),
-        p.px(26.0),
+        head.right() - size - p.px(6.0),
+        head.y + (head.h - size) / 2.0,
+        size,
+        size,
     );
-    let mut x = head.x + p.px(8.0);
+    let start = head.x + p.px(8.0);
     let style = p.style(SMALL).strong();
-    let width_of = |p: &Painter, view: &View| p.to.measure(&view.title, style, f32::MAX).0 + p.px(16.0);
-    // The others are in the status bar as well: the one that is shown always has its place.
-    let mut kept = width_of(p, shown);
+    let width_of =
+        |p: &Painter, view: &View| p.to.measure(&view.title, style, f32::MAX).0.ceil() + p.px(40.0);
+    // Without room for all the names only the one that is shown has its own.
+    let has_names = views.iter().map(|view| width_of(p, view)).sum::<f32>() <= close.x - start;
+    let mut x = start;
     for view in views {
         let is_shown = view.id == shown.id;
-        let width = width_of(p, view);
-        if is_shown {
-            kept = 0.0;
-        } else if x + width + kept > close.x {
-            continue;
+        let is_named = has_names || is_shown;
+        let width = if is_named { width_of(p, view) } else { p.px(30.0) };
+        let rect = Rect::new(x, head.y + p.px(5.0), width, head.h - p.px(10.0));
+        let is_under = p.is_under(rect);
+        if is_shown || is_under {
+            let back = if is_shown { theme::RAISED } else { theme::HOVER };
+            p.to.round(rect, p.px(6.0), back);
         }
-        let rect = Rect::new(x, head.y, width, head.h);
-        let tint = match (is_shown, p.is_under(rect)) {
-            (true, _) => theme::TEXT,
-            (false, true) => theme::TEXT.faded(0.8),
-            (false, false) => theme::FAINT,
+        let tint = if is_shown || is_under {
+            theme::TEXT
+        } else {
+            theme::DIM
         };
-        p.to.text(&view.title, rect, style.aligned(Align::Middle), tint);
-        if is_shown {
-            let line = Rect::new(
-                rect.x + p.px(8.0),
-                head.bottom() - p.px(3.0),
-                width - p.px(16.0),
-                p.px(2.0),
-            );
-            p.to.fill(line, theme::BLUE);
+        let icon = Rect::new(rect.x + p.px(6.0), rect.y, p.px(18.0), rect.h);
+        p.icon(icons::named(&view.icon), icon, 13.0, tint);
+        if is_named {
+            let left = icon.right() + p.px(5.0);
+            let label = Rect::new(left, rect.y, rect.right() - left, rect.h);
+            p.to.text(&view.title, label, style, tint);
+        } else {
+            p.explain(rect, &view.title);
         }
         p.hit(rect, Action::ShowView(view.id.clone()));
         x += width;

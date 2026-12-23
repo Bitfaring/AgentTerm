@@ -174,7 +174,7 @@ fn new_local_token(file: &std::path::Path) -> io::Result<String> {
     Ok(token)
 }
 
-fn random_token() -> io::Result<String> {
+pub fn random_token() -> io::Result<String> {
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))

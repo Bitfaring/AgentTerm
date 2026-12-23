@@ -8,7 +8,9 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicIsize, Ordering},
+        mpsc::{self, Receiver},
     },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -37,7 +39,7 @@ use windows::{
 use crate::{
     chrome::{self, Action, Areas, Center, Hit, Item, Layout, Painter, Pointer, Popup, icons},
     clipboard,
-    draw::{Rect, Renderer},
+    draw::{Card, Pace, Rect, Renderer},
     fields,
     grid::{Grid, Over},
     host::{self, CHANNEL},
@@ -95,7 +97,7 @@ enum Drag {
     Terminal,
     /// Where on the thumb it is held.
     Scrollbar(f32),
-    Sidebar,
+    List,
     Right,
     Bottom,
 }
@@ -130,6 +132,11 @@ struct Window {
     signal: Arc<Signal>,
     state: Rc<State>,
     renderer: Option<Renderer>,
+    /// What draws, once there was much to draw.
+    card: Option<Card>,
+    /// The card, while it is made ready, or how that failed.
+    loading: Option<Receiver<Result<Card>>>,
+    pace: Pace,
     grid: Option<Grid>,
     screen: Screen,
     /// The session `screen` was read from.
@@ -143,7 +150,7 @@ struct Window {
     pointer: Option<(f32, f32)>,
     pressed: Option<Action>,
     drag: Option<Drag>,
-    /// How far the side bar and the dialog's list are scrolled, and can be.
+    /// How far the list at the left and the dialog's list are scrolled, and can be.
     scrolled: (f32, f32),
     can_scroll: (f32, f32),
     wheel: f32,
@@ -469,6 +476,9 @@ impl Window {
             app,
             signal,
             renderer: None,
+            card: None,
+            loading: None,
+            pace: Pace::default(),
             grid: None,
             screen: Screen::new().map_err(|error| failed(&error.to_string()))?,
             screen_of: None,
@@ -514,7 +524,8 @@ impl Window {
         // SAFETY: a valid place for the result.
         unsafe { GetClientRect(self.handle, &mut client)? };
         let (width, height) = (client.right.max(1), client.bottom.max(1));
-        let renderer = Renderer::new(self.handle, width as u32, height as u32)?;
+        let card = self.card.as_ref();
+        let renderer = Renderer::new(self.handle, width as u32, height as u32, card)?;
         self.grid = Some(Grid::new(&renderer, self.settings.font_size, self.scale)?);
         self.renderer = Some(renderer);
         self.size = (width as f32, height as f32);
@@ -695,7 +706,7 @@ impl Window {
             self.is_new_here = false;
             match state.sessions.last() {
                 Some(session) => self.app.open(session.id),
-                None if state.current.as_deref() == Some(App::HERE) => self.app.create(None, None, None),
+                None if state.current.as_deref() == Some(App::HERE) => self.app.create(None, None),
                 None => {}
             }
         } else if let (None, None, Some((ended, place))) = (state.open, state.opening, self.last)
@@ -759,8 +770,13 @@ impl Window {
         };
         match area {
             Area::Left => {
-                self.settings.has_sidebar = true;
-                self.settings.unfolded.insert(id.into());
+                self.settings.is_list_open = true;
+                self.settings.shown.insert(area, id.into());
+                self.scrolled.0 = 0.0;
+            }
+            Area::Right => {
+                self.settings.is_panel_open = true;
+                self.settings.shown.insert(area, id.into());
             }
             Area::Center => {
                 if !self.opened.iter().any(|known| known == id) {
@@ -774,8 +790,17 @@ impl Window {
     }
 
     fn hide_view(&mut self, id: &str) {
-        self.settings.unfolded.remove(id);
-        self.settings.shown.retain(|_, shown| shown != id);
+        let is_shown = |area| {
+            let shown = views::shown_in(&self.state, &self.settings, area);
+            shown.is_some_and(|view| view.id == id)
+        };
+        // They remember what they showed, for when they are opened again.
+        let (is_in_list, is_in_panel) = (is_shown(Area::Left), is_shown(Area::Right));
+        self.settings.is_list_open &= !is_in_list;
+        self.settings.is_panel_open &= !is_in_panel;
+        self.settings
+            .shown
+            .retain(|area, shown| matches!(area, Area::Left | Area::Right) || shown != id);
         self.opened.retain(|known| known != id);
         if self.center.as_deref() == Some(id) {
             self.center = None;
@@ -819,25 +844,19 @@ impl Window {
         let areas = Areas {
             // Until it was drawn once nobody knows how high it is.
             top: is_there(&top, self.top_height.max(1.0)),
+            left: if self.settings.is_list_open {
+                self.settings.list_width
+            } else {
+                0.0
+            },
             right: is_there(&right, self.settings.right_width),
             bottom: is_there(&bottom, self.settings.bottom_height),
         };
-        self.layout = Layout::new(
-            width,
-            height,
-            self.scale,
-            &self.settings,
-            areas,
-            self.is_full_screen,
-        );
+        self.layout = Layout::new(width, height, self.scale, areas, self.is_full_screen);
         let mut seen: Vec<String> = Vec::new();
         if !self.is_full_screen {
-            seen.extend([top, right, bottom].into_iter().flatten());
-            if self.settings.has_sidebar {
-                let left = views::views_in(&state, &self.settings, Area::Left).into_iter();
-                let open = left.filter(|view| self.settings.unfolded.contains(&view.id));
-                seen.extend(open.map(|view| view.id.clone()));
-            }
+            let left = shown(Area::Left);
+            seen.extend([top, right, bottom, left].into_iter().flatten());
         }
         seen.extend(self.center.clone());
         self.app.show_views(&seen);
@@ -878,24 +897,56 @@ impl Window {
     }
 
     fn paint(&mut self) {
+        self.take_card();
         if self.renderer.is_none()
             && let Err(error) = self.set_up()
         {
             eprintln!("AgentTerm: the window cannot be drawn: {error}");
+            // Without the card it still can.
+            if self.card.take().is_some() {
+                self.redraw();
+            }
             return;
         }
         self.read_screen();
         match self.draw() {
-            Ok(true) => {}
-            // Anew with the next picture.
+            Ok(true) => {
+                if self.loading.is_none() && self.pace.is_much(Instant::now()) {
+                    self.load_card();
+                }
+            }
+            // Anew with the next picture, and with the card once there is much to draw again.
             Ok(false) => {
-                self.renderer = None;
+                (self.renderer, self.card, self.loading) = (None, None, None);
+                self.pace = Pace::default();
                 self.redraw();
             }
             Err(error) => {
                 eprintln!("AgentTerm: a picture could not be drawn: {error}");
                 self.renderer = None;
             }
+        }
+    }
+
+    fn load_card(&mut self) {
+        let (sender, receiver) = mpsc::channel();
+        let signal = self.signal.clone();
+        self.loading = Some(receiver);
+        thread::spawn(move || {
+            _ = sender.send(Card::load());
+            signal.say(Change::Screen);
+        });
+    }
+
+    /// Goes over to the card as soon as it is ready.
+    fn take_card(&mut self) {
+        // It stays when there is no card, so that none is looked for again.
+        let Some(Ok(loaded)) = self.loading.as_ref().map(Receiver::try_recv) else {
+            return;
+        };
+        match loaded {
+            Ok(card) => (self.card, self.renderer) = (Some(card), None),
+            Err(error) => eprintln!("AgentTerm: there is no graphics card to draw with: {error}"),
         }
     }
 
@@ -959,15 +1010,15 @@ impl Window {
         if !self.is_full_screen {
             // SAFETY: a plain call.
             let is_maximized = unsafe { IsZoomed(self.handle).as_bool() };
-            let has_sidebar = self.settings.has_sidebar;
             chrome::title_bar(
                 &mut painter,
                 &state,
+                &self.settings,
                 self.layout.title,
-                &center,
-                has_sidebar,
                 is_maximized,
             );
+            chrome::places(&mut painter, &state, &self.settings, self.layout.places);
+            chrome::tabs(&mut painter, &state, self.layout.tabs, &center);
             let rows = self.screen.cells.len() / usize::from(self.screen.cols.max(1));
             let size = is_shown.then_some((self.screen.cols, rows));
             chrome::status_bar(
@@ -979,15 +1030,10 @@ impl Window {
                 size,
             );
             self.panels(&mut painter, &state, &mut turned);
-            if has_sidebar {
+            if self.settings.is_list_open {
                 let scrolled = self.scrolled.0;
-                self.can_scroll.0 = chrome::sidebar(
-                    &mut painter,
-                    &state,
-                    &self.settings,
-                    self.layout.sidebar,
-                    scrolled,
-                );
+                self.can_scroll.0 =
+                    chrome::list(&mut painter, &state, &self.settings, self.layout.list, scrolled);
             }
         }
         let shown = state.open.filter(|_| self.is_active && self.center.is_none());
@@ -1004,9 +1050,6 @@ impl Window {
             None => {}
             Some(Popup::Menu { at, items }) => chrome::menu(&mut painter, *at, items, window),
             Some(Popup::Pair) => chrome::pair(&mut painter, window, &state, self.is_copied),
-            Some(Popup::Folder) => {
-                self.can_scroll.1 = chrome::folder(&mut painter, window, &state, self.scrolled.1);
-            }
             Some(Popup::Ask {
                 title,
                 text,
@@ -1213,14 +1256,14 @@ impl Window {
 
     fn pointer_shape(&self) -> Pointer {
         match self.drag {
-            Some(Drag::Sidebar | Drag::Right) => return Pointer::Resize,
+            Some(Drag::List | Drag::Right) => return Pointer::Resize,
             Some(Drag::Bottom) => return Pointer::ResizeHeight,
             _ => {}
         }
         let found = self.pointer.and_then(|at| self.hit_at(at));
         match found.map(|hit| &hit.action) {
             Some(Action::Terminal) => Pointer::Text,
-            Some(Action::SidebarEdge | Action::RightEdge) => Pointer::Resize,
+            Some(Action::ListEdge | Action::RightEdge) => Pointer::Resize,
             Some(Action::BottomEdge) => Pointer::ResizeHeight,
             _ => Pointer::Arrow,
         }
@@ -1262,8 +1305,9 @@ impl Window {
         match self.drag {
             Some(Drag::Terminal) => return self.mouse(Press::Move, None, at),
             Some(Drag::Scrollbar(held)) => return self.scroll_to(at.1, held),
-            Some(Drag::Sidebar) => {
-                self.settings.set_sidebar_width(at.0 / self.scale);
+            Some(Drag::List) => {
+                let width = (at.0 - self.layout.list.x) / self.scale;
+                self.settings.set_list_width(width);
                 self.arrange();
                 return self.redraw();
             }
@@ -1300,7 +1344,7 @@ impl Window {
             return;
         };
         if button == Button::Right
-            && let Action::ShowView(view) | Action::HideView(view) | Action::FoldView(view) = hit.action
+            && let Action::ShowView(view) | Action::HideView(view) = hit.action
         {
             return self.act(Action::ShowViewMenu(view));
         }
@@ -1336,7 +1380,7 @@ impl Window {
                     self.scroll_to(at.1, held);
                 }
             }
-            Action::SidebarEdge => self.hold(Drag::Sidebar),
+            Action::ListEdge => self.hold(Drag::List),
             Action::RightEdge => self.hold(Drag::Right),
             Action::BottomEdge => self.hold(Drag::Bottom),
             // A tab is there on the press, as everywhere; a button does its work on the release.
@@ -1407,8 +1451,8 @@ impl Window {
             }
             return self.redraw();
         }
-        let is_in_list = matches!(self.popup, Some(Popup::Folder | Popup::Plugins));
-        if is_in_list || at.0 < self.layout.sidebar.w {
+        let is_in_list = self.popup == Some(Popup::Plugins);
+        if is_in_list || self.popup.is_none() && self.layout.list.contains(at) {
             let step = self.wheel * self.px(12.0);
             self.wheel = 0.0;
             let (place, most) = if is_in_list {
@@ -1504,10 +1548,7 @@ impl Window {
             }
         };
         match shortcut {
-            Shortcut::NewTerminal => self.act(Action::Start {
-                launcher: None,
-                folder: None,
-            }),
+            Shortcut::NewTerminal => self.act(Action::Start { launcher: None }),
             Shortcut::CloseTab => {
                 if let Some(view) = self.center.clone() {
                     self.act(Action::HideView(view));
@@ -1524,7 +1565,7 @@ impl Window {
             Shortcut::Larger => self.change_font(self.settings.font_size + 1.0),
             Shortcut::Smaller => self.change_font(self.settings.font_size - 1.0),
             Shortcut::UsualSize => self.change_font(FONT_SIZE),
-            Shortcut::Sidebar => self.act(Action::ToggleSidebar),
+            Shortcut::List => self.act(Action::ToggleList),
             Shortcut::FullScreen => {
                 self.is_full_screen = !self.is_full_screen;
                 self.after.push(After::FullScreen(self.is_full_screen));
@@ -1718,13 +1759,24 @@ impl Window {
             Action::Nothing
             | Action::Terminal
             | Action::Scrollbar
-            | Action::SidebarEdge
+            | Action::ListEdge
             | Action::RightEdge
             | Action::BottomEdge => {}
-            Action::ToggleSidebar => {
-                self.settings.has_sidebar = !self.settings.has_sidebar;
+            Action::ToggleList => {
+                self.settings.is_list_open = !self.settings.is_list_open;
                 self.arrange();
             }
+            Action::ShowSessions => {
+                let has_view = self.settings.shown.remove(&Area::Left).is_some();
+                self.settings.is_list_open = has_view || !self.settings.is_list_open;
+                self.scrolled.0 = 0.0;
+                self.arrange();
+            }
+            Action::TogglePanel => {
+                self.settings.is_panel_open = !self.settings.is_panel_open;
+                self.arrange();
+            }
+            Action::ShowComputers => self.menu(chrome::computer_items(&self.state)),
             Action::Open(session) => {
                 if self.center.take().is_some() {
                     self.arrange();
@@ -1752,39 +1804,13 @@ impl Window {
                 self.popup = None;
                 self.app.end(session);
             }
-            Action::ShowStartMenu => self.menu(chrome::start_items(&self.state, None)),
-            Action::Start { launcher, folder } => {
+            Action::ShowStartMenu => self.menu(chrome::start_items(&self.state)),
+            Action::Start { launcher } => {
                 if self.center.take().is_some() {
                     self.arrange();
                 }
                 let (command, name) = launcher.unzip();
-                self.app
-                    .create(command.as_deref(), name.as_deref(), folder.as_deref());
-            }
-            Action::ShowFolderMenu(folder) => {
-                let mut items = chrome::start_items(&self.state, Some(&folder));
-                items.push(Item {
-                    icon: icons::CLOSE,
-                    color: theme::DIM,
-                    label: words::REMOVE_FOLDER.into(),
-                    keys: "",
-                    action: Action::RemoveFolder(folder),
-                });
-                self.menu(items);
-            }
-            Action::RemoveFolder(folder) => self.app.remove_folder(&folder),
-            Action::ChooseFolder => {
-                self.scrolled.1 = 0.0;
-                self.popup = Some(Popup::Folder);
-                self.app.list_directory(None);
-            }
-            Action::ListFolder(folder) => {
-                self.scrolled.1 = 0.0;
-                self.app.list_directory(folder.as_deref());
-            }
-            Action::AddFolder(folder) => {
-                self.app.add_folder(&folder);
-                self.act(Action::ClosePopup);
+                self.app.create(command.as_deref(), name.as_deref());
             }
             Action::Connect(computer) => {
                 if self.state.current.as_deref() != Some(&computer) {
@@ -1840,18 +1866,14 @@ impl Window {
             Action::RemoveDevice(device) => self.app.remove_device(&device),
             Action::TakeControl => self.app.take_control(),
             Action::DismissMessage => self.app.dismiss_message(),
-            Action::FoldView(view) => {
-                if self.settings.unfolded.contains(&view) {
-                    self.hide_view(&view);
-                } else {
-                    self.show_view(&view);
-                }
-            }
             Action::ShowView(view) => self.show_view(&view),
             Action::HideView(view) => self.hide_view(&view),
             Action::ShowViewMenu(view) => self.menu(self.places_for(&view)),
             Action::MoveView(view, area) => {
+                // The panel stays for the others that are in it.
+                let is_panel_open = self.settings.is_panel_open;
                 self.hide_view(&view);
+                self.settings.is_panel_open = is_panel_open;
                 self.settings.places.insert(view.clone(), area);
                 self.show_view(&view);
             }
@@ -1903,7 +1925,6 @@ impl Window {
                     self.act(Action::ShowPlugins);
                 }
                 Some(Popup::Pair) => self.app.end_pairing(),
-                Some(Popup::Folder) => self.app.leave_directory(),
                 _ => {}
             },
             Action::Minimize => self.after.push(After::Show(SW_MINIMIZE)),

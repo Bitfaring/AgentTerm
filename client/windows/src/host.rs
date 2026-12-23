@@ -4,7 +4,7 @@
 use std::{
     env, fs,
     io::{self, ErrorKind},
-    net::{Ipv4Addr, SocketAddr, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     os::windows::process::CommandExt,
     process::{Command, Stdio},
     sync::Mutex,
@@ -23,7 +23,9 @@ pub const CHANNEL: Channel = if cfg!(feature = "release-channel") {
 
 const PROGRAM: &str = "agenttermd.exe";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const ANSWER: Duration = Duration::from_millis(300);
+/// Windows does not refuse a connection to a port nobody has at once, but tries again for seconds.
+/// One that somebody has is there right away.
+const ANSWER: Duration = Duration::from_millis(20);
 const PATIENCE: Duration = Duration::from_secs(8);
 
 /// Its address and the owner's secret, once it answers.
@@ -32,7 +34,7 @@ pub fn reach() -> io::Result<(String, String)> {
     static STARTING: Mutex<()> = Mutex::new(());
     let _one = STARTING.lock().unwrap();
     let port = local::port(CHANNEL)?;
-    if !answers(port) {
+    if is_free(port) {
         start()?;
         let deadline = Instant::now() + PATIENCE;
         while !answers(port) {
@@ -41,10 +43,15 @@ pub fn reach() -> io::Result<(String, String)> {
                 let said = format!("{PROGRAM} did not start. What it said is in {}", log.display());
                 return Err(io::Error::new(ErrorKind::TimedOut, said));
             }
-            thread::sleep(Duration::from_millis(30));
+            thread::sleep(Duration::from_millis(5));
         }
     }
     local::access(CHANNEL)
+}
+
+/// Known at once, which [`answers`] is not. Only before the host is started: it needs the port.
+fn is_free(port: u16) -> bool {
+    TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
 }
 
 fn answers(port: u16) -> bool {

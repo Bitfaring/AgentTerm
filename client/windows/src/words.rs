@@ -2,22 +2,17 @@
 
 pub const APP: &str = "AgentTerm";
 pub const TAGLINE: &str = "Your terminals go on when this window is closed.";
-pub const COMPUTERS: &str = "Computers";
+pub const SESSIONS: &str = "Sessions";
+pub const PANEL: &str = "Side panel";
 pub const ADD_COMPUTER: &str = "Add a computer";
 pub const START: &str = "Start";
 pub const TERMINAL: &str = "Terminal";
-pub const FOLDERS: &str = "Folders";
-pub const ADD_FOLDER: &str = "Add a folder";
-pub const HOME: &str = "Home";
-pub const USE_FOLDER: &str = "Use this folder";
-pub const PARENT: &str = "Up one folder";
-pub const NO_FOLDERS: &str = "No folders in here.";
+pub const NEW_TERMINAL: &str = "New terminal";
 pub const CANCEL: &str = "Cancel";
 pub const OK: &str = "OK";
 pub const END: &str = "End session";
 pub const END_WARNING: &str = "The program in it stops.";
 pub const FORGET: &str = "Forget computer";
-pub const REMOVE_FOLDER: &str = "Remove from this list";
 pub const PAIR: &str = "Pair a device";
 pub const PAIR_STEPS: &str =
     "Scan the code with AgentTerm on your phone. Both devices need the same Tailscale network.";
@@ -71,6 +66,10 @@ pub fn version(version: &str, old: Option<&str>) -> String {
 
 pub fn end_question(title: &str) -> String {
     format!("End “{title}”?")
+}
+
+pub fn forget(name: &str) -> String {
+    format!("Forget “{name}”…")
 }
 
 pub fn forget_question(name: &str) -> String {

@@ -33,7 +33,7 @@ object Core {
 
     @JvmStatic external fun start(folder: String, device: String)
     @JvmStatic external fun act(action: String, value: String?)
-    @JvmStatic external fun create(command: String?, title: String?, cwd: String?)
+    @JvmStatic external fun create(command: String?, title: String?)
     @JvmStatic external fun open(session: Int)
     @JvmStatic external fun end(session: Int)
     @JvmStatic external fun resize(cols: Int, rows: Int)
@@ -78,10 +78,8 @@ data class Notice(
     val input: String?,
     val since: Double,
 )
-data class Launcher(val title: String, val command: String)
-data class Directory(val path: String, val parent: String?, val folders: List<String>) {
-    fun child(name: String) = if (path.endsWith("/")) path + name else "$path/$name"
-}
+/** Without a command it is a shell. */
+data class Launcher(val title: String, val command: String?)
 
 data class State(
     val computers: List<Computer> = emptyList(),
@@ -90,13 +88,11 @@ data class State(
     val message: String? = null,
     val sessions: List<Session> = emptyList(),
     val notices: List<Notice> = emptyList(),
-    val folders: List<String> = emptyList(),
     val launchers: List<Launcher> = emptyList(),
     val views: List<View> = emptyList(),
     val contents: Map<String, List<Part>> = emptyMap(),
     /** The view a plugin wants seen, and which time that is. */
     val revealed: Pair<Int, String>? = null,
-    val directory: Directory? = null,
     val open: Int? = null,
     val isOurs: Boolean = false,
     val usedBy: String? = null,
@@ -125,17 +121,12 @@ data class State(
                     since = it.getDouble("since"),
                 )
             },
-            folders = json.getJSONArray("folders").let { all -> List(all.length()) { all.getString(it) } },
             launchers = json.list("launchers") { Launcher(it.getString("title"), it.getString("command")) },
             views = json.list("views") { View(it.getString("id"), it.getString("title"), it.getString("area") == "center") },
             contents = json.getJSONObject("contents").let { all ->
                 all.keys().asSequence().associateWith { view -> readParts(all.getJSONArray(view)) }
             },
             revealed = json.optJSONArray("revealed")?.let { it.getInt(0) to it.getString(1) },
-            directory = json.optJSONObject("directory")?.let {
-                val folders = it.getJSONArray("folders")
-                Directory(it.getString("path"), it.text("parent"), List(folders.length()) { n -> folders.getString(n) })
-            },
             open = if (json.isNull("open")) null else json.getInt("open"),
             isOurs = json.getBoolean("isOurs"),
             usedBy = json.text("usedBy"),

@@ -1,14 +1,18 @@
 //! Direct2D on a swap chain, with only what this window draws. Everything is in the window's own
 //! pixels; what is sized for people is scaled by the caller.
 
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use windows::{
     Win32::{
         Foundation::{D2DERR_RECREATE_TARGET, HMODULE, HWND},
         Graphics::{
             Direct2D::{Common::*, *},
-            Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP},
+            Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP},
             Direct3D11::*,
             DirectWrite::*,
             Dxgi::{Common::*, *},
@@ -130,6 +134,7 @@ impl Style {
 }
 
 pub struct Renderer {
+    device: ID3D11Device,
     pub write: IDWriteFactory2,
     factory: ID2D1Factory1,
     pub context: ID2D1DeviceContext,
@@ -142,10 +147,14 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub fn new(window: HWND, width: u32, height: u32) -> Result<Self> {
+    /// Without a card the processor draws.
+    pub fn new(window: HWND, width: u32, height: u32, card: Option<&Card>) -> Result<Self> {
         // SAFETY: plain calls into Windows, with values that live as long as each needs.
         unsafe {
-            let device = device()?;
+            let device = match card {
+                Some(Card(device)) => device.clone(),
+                None => device(D3D_DRIVER_TYPE_WARP)?,
+            };
             let dxgi: IDXGIDevice1 = device.cast()?;
             // A frame is shown as soon as it can be: what is typed is waited for.
             dxgi.SetMaximumFrameLatency(1)?;
@@ -177,6 +186,7 @@ impl Renderer {
                 installed(&write, &crate::grid::FAMILIES)?,
             );
             let mut renderer = Self {
+                device,
                 write,
                 factory,
                 context,
@@ -440,27 +450,81 @@ impl Renderer {
     }
 }
 
-/// The graphics card, or Windows' own drawing where there is none, as in a virtual machine.
-fn device() -> Result<ID3D11Device> {
-    let make = |kind| {
-        let mut device = None;
-        // SAFETY: a valid place for the result.
+impl Drop for Renderer {
+    /// A window has one swap chain at a time, and Direct3D lets go of one only when told to.
+    fn drop(&mut self) {
+        // SAFETY: plain calls.
         unsafe {
-            D3D11CreateDevice(
-                None,
-                kind,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                None,
-            )?;
+            self.context.SetTarget(None);
+            self.target = None;
+            if let Ok(context) = self.device.GetImmediateContext() {
+                context.ClearState();
+                context.Flush();
+            }
         }
-        Ok(device.unwrap())
-    };
-    make(D3D_DRIVER_TYPE_HARDWARE).or_else(|_: windows::core::Error| make(D3D_DRIVER_TYPE_WARP))
+    }
+}
+
+/// The graphics card, ready to draw. Its driver takes some 50 MB, and a while to load, which for a
+/// terminal that mostly stands still is a lot: the processor draws until there is much to draw.
+pub struct Card(ID3D11Device);
+
+// SAFETY: Direct3D 11's devices can be used from any thread. Only the window's draws with it.
+unsafe impl Send for Card {}
+
+impl Card {
+    /// Not for the window's thread, which it would hold up. It fails where there is none, as in a
+    /// virtual machine.
+    pub fn load() -> Result<Self> {
+        device(D3D_DRIVER_TYPE_HARDWARE).map(Self)
+    }
+}
+
+fn device(kind: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
+    let mut device = None;
+    // SAFETY: a valid place for the result.
+    unsafe {
+        D3D11CreateDevice(
+            None,
+            kind,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )?;
+    }
+    Ok(device.unwrap())
+}
+
+/// Tells when there is much to draw: many pictures a second, for a while.
+#[derive(Default)]
+pub struct Pace {
+    /// When the second that is counted began.
+    since: Option<Instant>,
+    pictures: u32,
+    busy_seconds: u32,
+}
+
+impl Pace {
+    const MANY: u32 = 40;
+    const A_WHILE: u32 = 2;
+
+    /// For each picture that is drawn.
+    pub fn is_much(&mut self, now: Instant) -> bool {
+        let since = *self.since.get_or_insert(now);
+        self.pictures += 1;
+        let passed = now - since;
+        if passed >= Duration::from_secs(1) {
+            // A picture after a rest is counted with the rest.
+            let is_busy = self.pictures as f32 / passed.as_secs_f32() >= Self::MANY as f32;
+            self.busy_seconds = if is_busy { self.busy_seconds + 1 } else { 0 };
+            (self.since, self.pictures) = (Some(now), 0);
+        }
+        self.busy_seconds >= Self::A_WHILE
+    }
 }
 
 /// The first of the families this Windows has, or the last.
@@ -489,5 +553,24 @@ fn native(color: Color) -> D2D1_COLOR_F {
         g: part(8),
         b: part(0),
         a: part(24),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_many_pictures_for_a_while_are_much() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        // A clock in the corner, and a burst after a rest.
+        let mut pace = Pace::default();
+        let slow = (0..100).map(|n| n * 100);
+        let burst = (0..60).map(|n| 60_000 + n * 16);
+        assert!(!slow.chain(burst).any(|ms| pace.is_much(at(ms))));
+        let mut pace = Pace::default();
+        let first = (0..1000).map(|n| n * 16).find(|ms| pace.is_much(at(*ms)));
+        assert!(first.is_some_and(|ms| (2000..2100).contains(&ms)), "{first:?}");
     }
 }

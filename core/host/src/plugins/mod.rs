@@ -66,6 +66,9 @@ struct Pane {
     client: ClientId,
     number: u32,
     plugin: String,
+    view: String,
+    /// The one it is beside.
+    session: Option<SessionId>,
 }
 
 pub struct Plugins {
@@ -383,7 +386,7 @@ impl Hub {
         };
         if let Some(prepared) = prepared {
             if let Some(command) = prepared.command {
-                launching.launch.args = self.config.shell.arguments(Some(&command));
+                launching.launch.args = self.config.shell.to_run(&command);
             }
             let env = prepared.env.into_iter();
             launching
@@ -434,8 +437,27 @@ impl Hub {
         }
     }
 
-    pub(crate) fn plugins_hear_folders(&self) {
-        self.plugins.tell_all(&Told::FoldersChanged {});
+    /// The session's shell is in another folder. To a plugin, the views beside it are new ones:
+    /// each does what it does for a folder it has not seen, and none can forget to.
+    pub(crate) fn plugins_hear_move(&self, id: SessionId) {
+        let Some(session) = self.sessions.get(&id) else {
+            return;
+        };
+        let beside = self
+            .plugins
+            .panes
+            .iter()
+            .filter(|(_, pane)| pane.session == Some(id));
+        for (number, pane) in beside {
+            let shown = agentterm_plugin::Shown {
+                pane: *number,
+                view: pane.view.clone(),
+                window: pane.client,
+                session: Some(session.info.clone()),
+            };
+            self.plugins.tell(&pane.plugin, Told::Hidden { pane: *number });
+            self.plugins.tell(&pane.plugin, Told::Shown(shown));
+        }
     }
 
     // What clients say
@@ -678,6 +700,8 @@ impl Hub {
                 client,
                 number,
                 plugin: plugin.clone(),
+                view: view.to_owned(),
+                session,
             },
         );
         let session = session.and_then(|id| Some(self.sessions.get(&id)?.info.clone()));
@@ -781,7 +805,6 @@ impl Hub {
                 self.describe(session, LOOK, Some(json!(look)));
             }
             Call::Sessions {} => return Ok(json!(self.sessions().collect::<Vec<_>>())),
-            Call::Folders {} => return Ok(json!(self.folders)),
             Call::Paste { session, text } => {
                 if !needs.sessions && !owns(self, &session) {
                     return Err(NOT_ITS.into());

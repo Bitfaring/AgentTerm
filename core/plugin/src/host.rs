@@ -67,15 +67,10 @@ impl Host {
         self.tell(&Call::Look { session, look });
     }
 
-    // Sessions and folders
+    // Sessions
 
     pub fn sessions(&self) -> Vec<SessionInfo> {
         self.ask(&Call::Sessions {}).unwrap_or_default()
-    }
-
-    /// Those the user has added.
-    pub fn folders(&self) -> Vec<String> {
-        self.ask(&Call::Folders {}).unwrap_or_default()
     }
 
     /// Puts a text into a session as pasting does: no line of it runs by itself.

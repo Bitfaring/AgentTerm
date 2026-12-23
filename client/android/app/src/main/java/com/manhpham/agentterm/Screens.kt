@@ -6,7 +6,6 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,7 +34,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -58,7 +55,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -181,7 +177,6 @@ private fun PairCard(isPairing: Boolean) {
 
 @Composable
 fun ComputerScreen(state: State) {
-    var folder by rememberSaveable(state.current) { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.padding(start = 20.dp, top = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -214,7 +209,7 @@ fun ComputerScreen(state: State) {
                 }
             }
         }
-        if (state.isConnected) StartPanel(state, folder) { folder = it }
+        if (state.isConnected) StartPanel(state)
     }
 }
 
@@ -268,44 +263,17 @@ private fun NoticesSwitch() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StartPanel(state: State, folder: String?, onFolder: (String?) -> Unit) {
+private fun StartPanel(state: State) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.start), style = MaterialTheme.typography.titleMedium)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(folder == null, { onFolder(null) }, { Text(stringResource(R.string.home_folder)) })
-                state.folders.forEach { path ->
-                    FilterChip(folder == path, { onFolder(path) }, { Text(path.trimEnd('/').substringAfterLast('/')) })
-                }
-                FilterChip(false, { Core.act("listDirectory", folder) }, { Text(stringResource(R.string.other_folder)) })
-            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val terminal = stringResource(R.string.terminal)
-                Button({ Core.create(null, null, folder) }) { Text(terminal) }
+                Button({ Core.create(null, null) }) { Text(terminal) }
                 state.launchers.forEach { launcher ->
-                    FilledTonalButton({ Core.create(launcher.command, launcher.title, folder) }) { Text(launcher.title) }
+                    FilledTonalButton({ Core.create(launcher.command, launcher.title) }) { Text(launcher.title) }
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun DirectoryScreen(directory: Directory) {
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp)) {
-        Text(directory.path, Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace)
-        LazyColumn(Modifier.weight(1f)) {
-            directory.parent?.let { parent ->
-                item { Text("..", Modifier.fillMaxWidth().clickable { Core.act("listDirectory", parent) }.padding(vertical = 14.dp)) }
-            }
-            items(directory.folders) { name ->
-                Text(name, Modifier.fillMaxWidth().clickable { Core.act("listDirectory", directory.child(name)) }.padding(vertical = 14.dp))
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.End) {
-            TextButton({ Core.act("leaveDirectory", null) }) { Text(stringResource(R.string.cancel)) }
-            Spacer(Modifier.size(8.dp))
-            Button({ Core.act("addFolder", directory.path); Core.act("leaveDirectory", null) }) { Text(stringResource(R.string.use_folder)) }
         }
     }
 }

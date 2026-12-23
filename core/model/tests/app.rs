@@ -115,7 +115,7 @@ impl Test {
         plugins.push(Included::native::<Beside>(BESIDE));
         let shell = Shell {
             program: "C:\\Windows\\System32\\cmd.exe".into(),
-            interactive: vec!["/k".into(), "prompt $G".into()],
+            interactive: vec!["/k".into(), "prompt $E]7703;<mark>;$P$E\\$G".into()],
             command: vec!["/c".into()],
         };
         let config = Config {
@@ -239,7 +239,7 @@ fn from_pairing_to_a_session_that_outlives_the_connection() {
     assert_eq!(state.current.as_deref(), Some(state.computers[0].id.as_str()));
     assert!(!serde_json::to_string(&state).unwrap().contains("token"));
 
-    app.create(None, None, None);
+    app.create(None, None);
     wait(&app, "the session", |state| state.open.is_some() && state.is_ours);
     let mut screen = Screen::new().unwrap();
     wait_shown(&app, &mut screen, ">");
@@ -248,8 +248,33 @@ fn from_pairing_to_a_session_that_outlives_the_connection() {
     app.key(Key::Enter, Modifiers::default());
     wait_shown(&app, &mut screen, "chào bạn");
 
-    // A second start of the app knows the computer, and finds the session as it was left.
+    // One that is started beside it starts where it is.
     let session = app.state().open.unwrap();
+    app.text("cd System32", Modifiers::default());
+    app.key(Key::Enter, Modifiers::default());
+    let is_there = |cwd: &str| cwd == "C:/Windows/System32";
+    wait(&app, "the other folder", |state| {
+        state.sessions.iter().any(|s| is_there(&s.cwd))
+    });
+    app.create(None, None);
+    app.resize(70, 25);
+    let state = wait(&app, "the session beside it", |state| {
+        state.sessions.len() == 2 && state.open != Some(session)
+    });
+    // The window became another size while it was on its way.
+    let deadline = Instant::now() + PATIENCE;
+    while screen.cols != 70 {
+        assert!(Instant::now() < deadline, "it stays {} wide", screen.cols);
+        thread::sleep(Duration::from_millis(20));
+        app.draw(&mut screen);
+    }
+    assert!(state.sessions.iter().all(|s| is_there(&s.cwd)));
+    app.end(state.open.unwrap());
+    wait(&app, "its end", |state| state.sessions.len() == 1);
+    app.open(session);
+    wait(&app, "the first", |state| state.open == Some(session));
+
+    // A second start of the app knows the computer, and finds the session as it was left.
     app.disconnect();
     assert_eq!(app.state().status, Status::Idle);
     let app = test.app();
@@ -322,7 +347,7 @@ fn pretend(test: &Test) -> (App, u32) {
     let app = test.app();
     app.pair(&test.link());
     wait(&app, "the connection", |state| state.status == Status::Connected);
-    app.create(Some(PRETEND), None, None);
+    app.create(Some(PRETEND), None);
     let state = wait(&app, "the session", |state| state.open.is_some());
     assert!(state.sessions[0].look().is_some_and(|look| look.is_careful));
     (app, state.open.unwrap())
@@ -427,12 +452,12 @@ fn a_view_follows_the_session_on_screen_and_the_connection() {
     };
     app.show_views(&["beside/it".into(), "gone/view".into()]);
     says("None");
-    app.create(None, None, None);
+    app.create(None, None);
     says("Some(1)");
     let written = serde_json::Map::from_iter([("text".into(), json!("hello"))]);
     app.act("beside/it", "say", None, written);
     says("hello");
-    app.create(None, None, None);
+    app.create(None, None);
     says("Some(2)");
 
     drop(host);
@@ -499,7 +524,7 @@ fn the_size_is_ours_again_after_the_connection_was_lost() {
             .replace(&test.port.to_string(), &relay.port.to_string()),
     );
     wait(&app, "the connection", |state| state.status == Status::Connected);
-    app.create(None, None, None);
+    app.create(None, None);
     wait(&app, "the session", |state| state.is_ours);
     app.text("x", Modifiers::default());
     let mut screen = Screen::new().unwrap();
@@ -620,7 +645,7 @@ fn text_is_selected_until_something_is_typed() {
     let app = test.app_here();
     app.resize(60, 20);
     wait(&app, "the host", |state| state.status == Status::Connected);
-    app.create(None, None, None);
+    app.create(None, None);
     let mut screen = Screen::new().unwrap();
     wait_shown(&app, &mut screen, ">");
     app.text("echo one two", Modifiers::default());

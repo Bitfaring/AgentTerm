@@ -14,9 +14,6 @@
     <string name="start">Start</string>
     <string name="terminal">Terminal</string>
     <string name="folder">Folder</string>
-    <string name="home_folder">Home</string>
-    <string name="other_folder">Another folder…</string>
-    <string name="use_folder">Use this folder</string>
     <string name="cancel">Cancel</string>
     <string name="back">Back</string>
     <string name="end_session">End session</string>

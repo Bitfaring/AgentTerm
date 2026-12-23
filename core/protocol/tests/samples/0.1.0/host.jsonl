@@ -1,6 +1,5 @@
 {"welcome":{"host":"MacBook Pro","release":"0.15.2","features":["terminal"]}}
 {"sessions":{"sessions":[{"id":1,"title":"claude","cwd":"/Users/me/app","size":{"cols":80,"rows":24},"createdAt":1766400000.5,"agent":"claude","state":{"working":{"since":1766400001}}}]}}
-{"folders":{"folders":["/Users/me/app"]}}
 {"attached":{"session":{"id":1,"title":"zsh","cwd":"/","size":{"cols":80,"rows":24},"createdAt":1},"request":7}}
 {"replaying":{"session":1,"from":-20,"above":100}}
 {"replayed":{"session":1}}
@@ -10,4 +9,3 @@
 {"paired":{"device":"D1","token":"t"}}
 {"pairingCode":{"code":"c","expiresAt":1766400300}}
 {"devices":{"devices":[{"id":"D1","name":"iPhone Air","pairedAt":1,"isConnected":true,"kind":"iphone"}]}}
-{"directory":{"listing":{"path":"/Users/me","parent":"/Users","folders":["app"],"isHome":true}}}
