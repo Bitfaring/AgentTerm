@@ -103,6 +103,6 @@ case "$wanted" in
     : "${ANDROID_NDK_HOME:?names the folder of the Android NDK}"
     build android aarch64
     ;;
-  *) echo "Usage: scripts/fetch-native.sh [android]. On Windows it is scripts\\fetch-native.ps1" >&2; exit 1 ;;
+  *) echo "Usage: scripts/fetch-native.sh [android]. On Windows it is scripts/fetch-native.ps1" >&2; exit 1 ;;
 esac
 echo "$VERSION" >"$stamp"

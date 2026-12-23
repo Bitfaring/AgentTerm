@@ -93,17 +93,20 @@ jobs:
         run: rustup target add wasm32-unknown-unknown
       - name: Fetch the native libraries
         run: ${{ matrix.fetch }}
-      # The shell of a Mac, which has it. Without a file of the user's it would ask questions first.
+      # The shell of a Mac, which has it. It asks questions first without a file of the user's, and
+      # where anybody may write to the folders of its functions, as on GitHub's runners.
       - name: Install zsh
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q && sudo apt-get install -y --no-install-recommends zsh
           touch ~/.zshrc
+          zsh -fc 'autoload -Uz compaudit; compaudit' 2>/dev/null | xargs -r sudo chmod go-w
+          zsh -fc 'autoload -Uz compaudit; compaudit'
       # On each, as each has code of its own.
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Build the market
         if: runner.os == 'Linux'
         run: cargo run --locked -p agentterm-market

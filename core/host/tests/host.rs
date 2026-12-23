@@ -507,11 +507,17 @@ fn a_client_that_comes_back_is_sent_only_what_it_missed() {
 fn text_is_typed_for_the_user_but_never_run() {
     let host = TestHost::start();
     let mut window = host.owner();
-    let session = window.create(None, Some("echo not%OS%run\r\n"));
-    window.wait_text("echo not%OS%run");
-    assert!(!window.seen.contains("notWindows_NT"));
+    // What it prints is not what it says, or it could not be told whether it ran.
+    let (typed, printed) = if cfg!(windows) {
+        ("echo not%OS%run", "notWindows_NTrun")
+    } else {
+        ("echo not$((40 + 2))run", "not42run")
+    };
+    let session = window.create(None, Some(&format!("{typed}\r\n")));
+    window.wait_text(typed);
+    assert!(!window.seen.contains(printed));
     window.connection.input(session, b"\r");
-    window.wait_text("notWindows_NTrun");
+    window.wait_text(printed);
 }
 
 #[test]
