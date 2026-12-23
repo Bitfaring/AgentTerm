@@ -75,6 +75,9 @@ impl Tailscale {
         let run = Run {
             program: program.into(),
             args: ["status", "--json", "--peers=false"].map(Into::into).to_vec(),
+            // The Mac app's program takes itself for the window when it is not run from a terminal,
+            // as when AgentTerm was opened from the Dock.
+            env: [("TAILSCALE_BE_CLI".into(), "1".into())].into(),
             ..Run::default()
         };
         let answer = serde_json::from_str(&self.host.run(run)?.stdout).unwrap_or_default();

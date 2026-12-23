@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Puts libghostty-vt, which the Rust core links, into .native (ignored by git), for macOS and Linux.
-# On a Mac it is the official build, for macOS, iOS and the iOS simulator. There is none for Linux:
-# there it is built from the official source, with a Zig that is used for nothing else.
+# On a Mac it is the official build, for macOS, iOS and the iOS simulator. There is none for Linux
+# and Android: those are built from the official source, with a Zig that is used for nothing else.
 # Downloads are pinned by SHA-256, so a changed one is never used.
 #
 #   scripts/fetch-native.sh            for this computer (and for iOS, on a Mac)
-#   scripts/fetch-native.sh android    for Android, on Linux
+#   scripts/fetch-native.sh android    for Android, on Linux and on a Mac
 set -euo pipefail
 
 readonly VERSION="1.1.0"
@@ -17,6 +17,7 @@ readonly SOURCE_SHA256="e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a3
 readonly PACKAGES_SHA256="a4165a3ad16193a0740eb77d1b1379d43cfd90f42d42a89bf74ce21794eb5ac8"
 readonly ZIG_X86_64_SHA256="1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026"
 readonly ZIG_AARCH64_SHA256="9e8d11661d4ae3bd57702a3832781e23ad151dde5798e16a5ccd503f65234ff8"
+readonly ZIG_MAC_SHA256="b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a"
 
 native="$(cd "$(dirname "$0")/.." && pwd)/.native"
 work=""
@@ -33,7 +34,8 @@ sha256_of() {
 # download <url> <sha256> <file>
 download() {
   echo "Downloading $1"
-  curl -fsSL --retry 3 -o "$3" "$1"
+  # Goes on where a connection was lost: a slow one never brings the largest of them in one piece.
+  curl -fsSL --retry 20 --retry-all-errors --retry-delay 2 --speed-limit 1000 --speed-time 30 -C - -o "$3" "$1"
   local actual
   actual="$(sha256_of "$3")"
   if [ "$actual" != "$2" ]; then
@@ -69,6 +71,7 @@ build() {
   case "$(uname -s) $(uname -m)" in
     "Linux x86_64") zig=x86_64-linux zig_sha256="$ZIG_X86_64_SHA256" ;;
     "Linux aarch64") zig=aarch64-linux zig_sha256="$ZIG_AARCH64_SHA256" ;;
+    "Darwin arm64") zig=aarch64-macos zig_sha256="$ZIG_MAC_SHA256" ;;
     *) echo "It is not built on $(uname -s) $(uname -m)" >&2; exit 1 ;;
   esac
   zig="zig-$zig-$ZIG_VERSION"

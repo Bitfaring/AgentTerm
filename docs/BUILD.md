@@ -88,7 +88,8 @@ cd client\android
 ```
 
 There is no official libghostty-vt for Android: the script builds one from the official source, with a pinned Zig and the NDK.
-On Linux it is `scripts/fetch-native.sh android`, with `ANDROID_NDK_HOME` set.
+On Linux and on a Mac with Apple's processor it is `scripts/fetch-native.sh android`, with `ANDROID_NDK_HOME` set; then
+`./gradlew installDebug`, with `ANDROID_HOME` and `JAVA_HOME` set (Android Studio brings a JDK in `Contents/jbr/Contents/Home`).
 A debug build is "AgentTerm Dev" and pairs with a development host.
 
 For the emulator on a PC, once: `rustup target add x86_64-linux-android` and

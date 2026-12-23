@@ -29,8 +29,9 @@ cp scripts/stand-in-claude.py "$trial/home/bin/claude"
 export AGENTTERM_STATE_DIR="$trial/state" AGENTTERM_PORT="${AGENTTERM_PORT:-7791}"
 mkdir "$AGENTTERM_STATE_DIR"
 # The shell is named: a runner's account may have another, that does not read the file above.
-# The path is what an app opened from the Dock has.
-HOME="$trial/home" SHELL=/bin/zsh PATH=/usr/bin:/bin:/usr/sbin:/sbin target/debug/agenttermd run 2>"$trial/host.log" &
+# All that an app opened from the Dock has is here, and nothing of the terminal this runs in.
+env -i HOME="$trial/home" USER="$USER" SHELL=/bin/zsh TMPDIR="${TMPDIR:-/tmp}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+  AGENTTERM_STATE_DIR="$AGENTTERM_STATE_DIR" AGENTTERM_PORT="$AGENTTERM_PORT" target/debug/agenttermd run 2>"$trial/host.log" &
 host=$!
 for _ in $(seq 100); do
   if [ -f "$AGENTTERM_STATE_DIR/token" ] && nc -z 127.0.0.1 "$AGENTTERM_PORT"; then break; fi

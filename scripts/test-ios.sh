@@ -30,7 +30,9 @@ echo "export PATH=\"$trial/home/bin:\$PATH\"" >"$trial/home/.zshrc"
 echo "the first line" >"$trial/home/project/notes.txt"
 cp scripts/stand-in-claude.py "$trial/home/bin/claude"
 export AGENTTERM_STATE_DIR="$trial/state" AGENTTERM_PORT="${AGENTTERM_PORT:-7792}"
-HOME="$trial/home" SHELL=/bin/zsh PATH=/usr/bin:/bin:/usr/sbin:/sbin target/debug/agenttermd run 2>"$trial/host.log" &
+# What an app opened from the Dock has, and nothing of the terminal this runs in.
+env -i HOME="$trial/home" USER="$USER" SHELL=/bin/zsh TMPDIR="${TMPDIR:-/tmp}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+  AGENTTERM_STATE_DIR="$AGENTTERM_STATE_DIR" AGENTTERM_PORT="$AGENTTERM_PORT" target/debug/agenttermd run 2>"$trial/host.log" &
 host=$!
 for _ in $(seq 100); do
   if [ -f "$AGENTTERM_STATE_DIR/token" ] && nc -z 127.0.0.1 "$AGENTTERM_PORT"; then break; fi
