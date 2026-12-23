@@ -3,7 +3,7 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc,
@@ -17,7 +17,7 @@ use std::{
 use agentterm_client::local;
 use agentterm_model::{Action as Press, App, Button, Change, Modifiers, Place, Screen, State, Status};
 use agentterm_protocol::{
-    DeviceKind, PairingLink, SessionId,
+    DeviceKind, PairingLink, SessionId, SettingsChange,
     ui::{Area, Notice, View},
 };
 use windows::{
@@ -37,14 +37,15 @@ use windows::{
 };
 
 use crate::{
+    autostart,
     chrome::{self, Action, Areas, Center, Hit, Item, Layout, Painter, Pointer, Popup, icons},
     clipboard,
-    draw::{Card, Pace, Rect, Renderer},
-    fields,
+    draw::{Card, Pace, Rect, Renderer, monospaced},
+    fields, folders,
     grid::{Grid, Over},
     host::{self, CHANNEL},
     keys::{self, Shortcut},
-    manager,
+    manager, options,
     settings::{FONT_SIZE, Settings},
     theme,
     views::{self, Field},
@@ -89,6 +90,17 @@ enum After {
     /// The keys go to the window itself again.
     Focus,
     ChoosePluginFile,
+    /// Where the dialog opens.
+    ChooseFolder(Option<String>),
+}
+
+/// Started as soon as it can be.
+#[derive(Clone, Debug, PartialEq)]
+enum Wanted {
+    /// A command with its title, or a shell.
+    New(Option<(String, String)>),
+    /// The session that is in the folder already, or a shell.
+    InFolder,
 }
 
 /// What the held left button does.
@@ -147,6 +159,9 @@ struct Window {
     scale: f32,
     hits: Vec<Hit>,
     popup: Option<Popup>,
+    /// A menu over the dialog, where it is and how far it is scrolled, and can be.
+    choices: Option<((f32, f32), Vec<Item>)>,
+    chosen_from: (f32, f32),
     pointer: Option<(f32, f32)>,
     pressed: Option<Action>,
     drag: Option<Drag>,
@@ -164,8 +179,10 @@ struct Window {
     half: Option<u16>,
     is_copied: bool,
     is_full_screen: bool,
-    /// The window went over to the computer just now: its last session is opened once it answers.
-    is_new_here: bool,
+    /// Where all that is started here starts. None until one is chosen, or a session is shown.
+    folder: Option<String>,
+    /// What waits for a folder, or for the computer to answer.
+    wanted: Option<Wanted>,
     /// The session that was on screen, and where among the tabs.
     last: Option<(SessionId, usize)>,
     title: String,
@@ -337,6 +354,7 @@ fn with_window<T>(act: impl FnOnce(&mut Window) -> T) -> Option<T> {
                     _ = InvalidateRect(Some(handle), None, false);
                 }
                 After::Focus => _ = SetFocus(Some(handle)),
+                After::ChooseFolder(first) => choose_folder(handle, first.as_deref()),
                 After::ChoosePluginFile => {
                     if let Some(file) = choose_plugin_file(handle) {
                         look_at_plugin_file(&file);
@@ -353,6 +371,15 @@ fn look_at_plugin_file(file: &str) {
         if let Some(window) = window {
             window.app.look_at_plugin(Some(file), None);
         }
+    });
+}
+
+fn choose_folder(handle: HWND, first: Option<&str>) {
+    let chosen = folders::choose(handle, first);
+    with_window(|window| match chosen {
+        Ok(Some(folder)) => window.act(Action::OpenFolder(folder)),
+        Ok(None) => window.wanted = None,
+        Err(error) => window.app.say(&error.message()),
     });
 }
 
@@ -475,6 +502,7 @@ impl Window {
             Some(Box::new(host::reach)),
             move |change| said.say(change),
         );
+        app.set_cursor(settings.cursor.style());
         app.connect(App::HERE);
         let mut window = Self {
             handle,
@@ -494,6 +522,8 @@ impl Window {
             scale: scale_of(handle),
             hits: Vec::new(),
             popup: None,
+            choices: None,
+            chosen_from: (0.0, 0.0),
             pointer: None,
             pressed: None,
             drag: None,
@@ -508,7 +538,8 @@ impl Window {
             half: None,
             is_copied: false,
             is_full_screen: false,
-            is_new_here: true,
+            folder: None,
+            wanted: None,
             last: None,
             title: words::APP.into(),
             adds: 0,
@@ -533,7 +564,12 @@ impl Window {
         let (width, height) = (client.right.max(1), client.bottom.max(1));
         let card = self.card.as_ref();
         let renderer = Renderer::new(self.handle, width as u32, height as u32, card)?;
-        self.grid = Some(Grid::new(&renderer, self.settings.font_size, self.scale)?);
+        self.grid = Some(Grid::new(
+            &renderer,
+            &self.settings.font,
+            self.settings.font_size,
+            self.scale,
+        )?);
         self.renderer = Some(renderer);
         self.size = (width as f32, height as f32);
         self.arrange();
@@ -685,7 +721,8 @@ impl Window {
         if self.signal.has_state.swap(false, Ordering::AcqRel) {
             let before = std::mem::replace(&mut self.state, Rc::new(self.app.state()));
             if self.state.current != before.current {
-                self.is_new_here = true;
+                self.folder = None;
+                self.wanted = None;
                 self.last = None;
                 self.screen_of = None;
                 if matches!(self.popup, Some(Popup::AddComputer { .. })) {
@@ -695,7 +732,7 @@ impl Window {
             self.follow();
             self.follow_views(&before);
             let is_news = |notice: &Notice| !before.notices.contains(notice);
-            if !self.is_active && self.state.notices.iter().any(is_news) {
+            if self.settings.flashes && !self.is_active && self.state.notices.iter().any(is_news) {
                 self.call_the_user();
             }
         }
@@ -718,13 +755,8 @@ impl Window {
     /// Opens what should be on screen after a change.
     fn follow(&mut self) {
         let state = self.state.clone();
-        if state.status == Status::Connected && self.is_new_here {
-            self.is_new_here = false;
-            match state.sessions.last() {
-                Some(session) => self.app.open(session.id),
-                None if state.current.as_deref() == Some(App::HERE) => self.app.create(None, None),
-                None => {}
-            }
+        if state.status == Status::Connected && self.folder.is_some() && self.wanted.is_some() {
+            self.start_wanted();
         } else if let (None, None, Some((ended, place))) = (state.open, state.opening, self.last)
             && !state.sessions.iter().any(|session| session.id == ended)
         {
@@ -748,6 +780,37 @@ impl Window {
         if title != self.title {
             self.title.clone_from(&title);
             self.after.push(After::Title(title));
+        }
+    }
+
+    fn start_wanted(&mut self) {
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        match self.wanted.take() {
+            None => {}
+            Some(Wanted::New(launcher)) => {
+                let (command, title) = launcher.unzip();
+                self.app
+                    .create(command.as_deref(), title.as_deref(), Some(&folder));
+            }
+            Some(Wanted::InFolder) => {
+                let mut sessions = self.state.sessions.iter().rev();
+                match sessions.find(|session| folders::is_same(&session.cwd, &folder)) {
+                    Some(session) => self.act(Action::Open(session.id)),
+                    None => self.app.create(None, None, Some(&folder)),
+                }
+            }
+        }
+    }
+
+    /// Now when there is a folder and the computer answers, and once there is otherwise.
+    fn start(&mut self, wanted: Wanted) {
+        self.wanted = Some(wanted);
+        if self.folder.is_none() {
+            self.act(Action::ChooseFolder);
+        } else if self.state.status == Status::Connected {
+            self.start_wanted();
         }
     }
 
@@ -1020,6 +1083,8 @@ impl Window {
                 view.clone(),
                 views::page(&mut painter, &state, view, self.layout.terminal, scrolled),
             ));
+        } else if self.folder.is_none() {
+            folders::page(&mut painter, &state, &self.settings, self.layout.terminal);
         } else {
             chrome::start_page(&mut painter, &state, self.layout.terminal);
         }
@@ -1030,6 +1095,7 @@ impl Window {
                 &mut painter,
                 &state,
                 &self.settings,
+                self.folder.as_deref(),
                 self.layout.title,
                 is_maximized,
             );
@@ -1061,10 +1127,12 @@ impl Window {
         let mut free = self.layout.terminal;
         let cards = state.notices.iter().filter(is_card);
         free.h = manager::notices(&mut painter, cards, free) + painter.px(12.0) - free.y;
-        painter.is_live = true;
+        painter.is_live = self.choices.is_none();
         match &self.popup {
             None => {}
-            Some(Popup::Menu { at, items }) => chrome::menu(&mut painter, *at, items, window),
+            Some(Popup::Menu { at, items }) => {
+                _ = chrome::menu(&mut painter, *at, items, window, 0.0);
+            }
             Some(Popup::Pair) => chrome::pair(&mut painter, window, &state, self.is_copied),
             Some(Popup::AddComputer { link, time }) => {
                 chrome::add_computer(&mut painter, window, &state, link, *time);
@@ -1075,6 +1143,17 @@ impl Window {
                 yes,
                 action,
             }) => chrome::ask(&mut painter, window, title, text, yes, action),
+            Some(Popup::Folders) => {
+                let mut known = state.computers.iter();
+                let computer = known.find(|known| state.current.as_ref() == Some(&known.id));
+                let name = computer.map_or("", |computer| &computer.name);
+                let listing = state.listing.as_ref();
+                self.can_scroll.1 = folders::browse(&mut painter, window, listing, name, self.scrolled.1);
+            }
+            Some(Popup::Options) => {
+                self.can_scroll.1 =
+                    options::options(&mut painter, window, &state, &self.settings, self.scrolled.1);
+            }
             Some(Popup::Plugins) => {
                 self.can_scroll.1 = manager::plugins(&mut painter, window, &state, self.scrolled.1);
             }
@@ -1084,9 +1163,13 @@ impl Window {
                 }
             }
         }
+        painter.is_live = true;
+        if let Some((at, items)) = &self.choices {
+            self.chosen_from.1 = chrome::menu(&mut painter, *at, items, window, self.chosen_from.0);
+        }
         // Over a dialog too: it may say why what was asked for there cannot be.
         if let Some(text) = &state.message {
-            chrome::message(&mut painter, text, free);
+            chrome::message(&mut painter, text, free, window);
         }
         chrome::tip(&mut painter, window);
         let fields = std::mem::take(&mut painter.fields);
@@ -1197,7 +1280,7 @@ impl Window {
         // SAFETY: plain calls.
         unsafe {
             let pace = GetCaretBlinkTime();
-            if self.has_focus && pace != u32::MAX && pace > 0 {
+            if self.settings.blinks && self.has_focus && pace != u32::MAX && pace > 0 {
                 SetTimer(Some(self.handle), BLINK, pace, None);
             }
         }
@@ -1207,7 +1290,8 @@ impl Window {
     fn tick(&mut self, timer: usize) {
         let is_over = match timer {
             BLINK => {
-                let is_over = !self.has_focus || self.typed_at.elapsed() > BLINKS_FOR;
+                let is_over =
+                    !self.settings.blinks || !self.has_focus || self.typed_at.elapsed() > BLINKS_FOR;
                 self.is_lit = is_over || !self.is_lit;
                 is_over
             }
@@ -1460,6 +1544,12 @@ impl Window {
         // More than anybody means is Windows' way to say a screen at a time.
         self.wheel -= turned / WHEEL_STEP * lines.min(20) as f32;
         let whole = self.wheel.trunc();
+        if self.choices.is_some() {
+            let step = self.wheel * self.px(12.0);
+            self.wheel = 0.0;
+            self.chosen_from.0 = (self.chosen_from.0 + step).clamp(0.0, self.chosen_from.1);
+            return self.redraw();
+        }
         if self.popup.is_none()
             && let Some(view) = self.view_at(at)
         {
@@ -1470,7 +1560,7 @@ impl Window {
             }
             return self.redraw();
         }
-        let is_in_list = self.popup == Some(Popup::Plugins);
+        let is_in_list = matches!(self.popup, Some(Popup::Plugins | Popup::Folders | Popup::Options));
         if is_in_list || self.popup.is_none() && self.layout.list.contains(at) {
             let step = self.wheel * self.px(12.0);
             self.wheel = 0.0;
@@ -1568,6 +1658,7 @@ impl Window {
         };
         match shortcut {
             Shortcut::NewTerminal => self.act(Action::Start { launcher: None }),
+            Shortcut::OpenFolder => self.act(Action::ChooseFolder),
             Shortcut::CloseTab => {
                 if let Some(view) = self.center.clone() {
                     self.act(Action::HideView(view));
@@ -1585,6 +1676,7 @@ impl Window {
             Shortcut::Smaller => self.change_font(self.settings.font_size - 1.0),
             Shortcut::UsualSize => self.change_font(FONT_SIZE),
             Shortcut::List => self.act(Action::ToggleList),
+            Shortcut::Options => self.act(Action::ShowOptions),
             Shortcut::FullScreen => {
                 self.is_full_screen = !self.is_full_screen;
                 self.after.push(After::FullScreen(self.is_full_screen));
@@ -1621,7 +1713,7 @@ impl Window {
     fn change_font(&mut self, size: f32) {
         self.settings.set_font_size(size);
         if let Some(renderer) = &self.renderer
-            && let Ok(grid) = Grid::new(renderer, self.settings.font_size, self.scale)
+            && let Ok(grid) = Grid::new(renderer, &self.settings.font, self.settings.font_size, self.scale)
         {
             self.grid = Some(grid);
         }
@@ -1771,9 +1863,20 @@ impl Window {
         self.popup = Some(Popup::Menu { at, items });
     }
 
+    /// Below what was clicked, over the dialog that has it.
+    fn choose_from(&mut self, items: Vec<Item>) {
+        let at = self.pointer.unwrap_or_default();
+        let hit = self.hit_at(at).map(|hit| hit.rect);
+        self.choices = Some((hit.map_or(at, |rect| (rect.x, rect.bottom())), items));
+        self.chosen_from = (0.0, 0.0);
+    }
+
     fn act(&mut self, action: Action) {
         // What a menu offers closes it; a dialog stays until it is done.
         self.close_menu();
+        if self.choices.take().is_some() && action == Action::ClosePopup {
+            return self.redraw();
+        }
         match action {
             Action::Nothing
             | Action::Terminal
@@ -1803,6 +1906,62 @@ impl Window {
                 if self.state.opening.or(self.state.open) != Some(session) {
                     self.app.open(session);
                 }
+                let found = self.state.sessions.iter().find(|known| known.id == session);
+                if self.folder.is_none()
+                    && let Some(session) = found
+                {
+                    self.folder = Some(session.cwd.clone());
+                }
+            }
+            Action::ShowFolders => {
+                let items = folders::items(&self.state, &self.settings, self.folder.as_deref());
+                if let [only] = &items[..] {
+                    return self.act(only.action.clone());
+                }
+                self.menu(items);
+            }
+            Action::ChooseFolder => {
+                let computer = self.state.current.clone().unwrap_or_default();
+                let last = self.settings.recent_on(&computer).first().cloned();
+                let first = self.folder.clone().or(last);
+                if computer == App::HERE {
+                    self.after.push(After::ChooseFolder(first));
+                } else {
+                    self.scrolled.1 = 0.0;
+                    self.popup = Some(Popup::Folders);
+                    self.app.end_listing();
+                    self.app.list_folders(None);
+                }
+            }
+            Action::LookInto(folder) => {
+                self.scrolled.1 = 0.0;
+                self.app.list_folders(Some(&folder));
+            }
+            Action::ForgetFolder(folder) => {
+                let computer = self.state.current.clone().unwrap_or_default();
+                self.settings.forget_folder(&computer, &folder);
+            }
+            Action::OpenFolder(folder) => {
+                self.popup = None;
+                self.app.end_listing();
+                let (folder, computer) = (
+                    folders::written(&folder),
+                    self.state.current.clone().unwrap_or_default(),
+                );
+                if computer == App::HERE && !Path::new(&folder).is_dir() {
+                    self.settings.forget_folder(&computer, &folder);
+                    self.wanted = None;
+                    self.app.say(&words::no_folder(&folder));
+                } else {
+                    self.settings.opened_folder(&computer, &folder);
+                    self.folder = Some(folder);
+                    self.remember();
+                    if self.center.take().is_some() {
+                        self.arrange();
+                    }
+                    let wanted = self.wanted.take().unwrap_or(Wanted::InFolder);
+                    self.start(wanted);
+                }
             }
             Action::AskEnd(id) => {
                 let found = self.state.sessions.iter().find(|session| session.id == id);
@@ -1828,8 +1987,7 @@ impl Window {
                 if self.center.take().is_some() {
                     self.arrange();
                 }
-                let (command, name) = launcher.unzip();
-                self.app.create(command.as_deref(), name.as_deref());
+                self.start(Wanted::New(launcher));
             }
             Action::Connect(computer) => {
                 if self.state.current.as_deref() != Some(&computer) {
@@ -1865,7 +2023,7 @@ impl Window {
             }
             Action::PairWithIt => {
                 let (view, id) = chrome::LINK;
-                self.app.pair(&fields::text_in(view, id));
+                self.app.pair(&fields::written(view, id).unwrap_or_default());
             }
             Action::PairDevice => {
                 self.is_copied = false;
@@ -1920,6 +2078,56 @@ impl Window {
                     .retain(|id| notices.iter().any(|known| known.id == *id));
                 self.hidden.insert(notice);
             }
+            Action::ShowOptions => {
+                self.scrolled.1 = 0.0;
+                self.popup = Some(Popup::Options);
+            }
+            Action::ChangeHost(change) => self.app.change_settings(change),
+            Action::SaveStartup => {
+                let (view, id) = options::STARTUP;
+                self.app.change_settings(SettingsChange {
+                    startup: fields::written(view, id),
+                    ..Default::default()
+                });
+            }
+            Action::ShowShells => self.choose_from(options::shells(&self.state)),
+            Action::ShowFonts => {
+                let there = self.renderer.as_ref().map(|renderer| monospaced(&renderer.write));
+                match there {
+                    Some(Ok(fonts)) => self.choose_from(options::fonts(&fonts, &self.settings.font)),
+                    Some(Err(error)) => self.app.say(&error.message()),
+                    None => {}
+                }
+            }
+            Action::SetFont(font) => {
+                self.settings.font = font;
+                self.change_font(self.settings.font_size);
+            }
+            Action::FontBy(step) => self.change_font(self.settings.font_size + step as f32),
+            Action::SetCursor(shape) => {
+                self.settings.cursor = shape;
+                self.app.set_cursor(shape.style());
+            }
+            Action::SetBlinks(blinks) => {
+                self.settings.blinks = blinks;
+                self.touch();
+            }
+            Action::SetFlashes(flashes) => self.settings.flashes = flashes,
+            Action::SetAutostart(is_on) => {
+                if let Err(error) = autostart::set(is_on) {
+                    self.app.say(&error.to_string());
+                }
+            }
+            Action::OpenLink(link) => {
+                let (verb, wide) = (w!("open"), HSTRING::from(link));
+                // SAFETY: a plain call; Windows opens the user's browser.
+                let done =
+                    unsafe { ShellExecuteW(Some(self.handle), verb, &wide, None, None, SW_SHOWNORMAL) };
+                // As it says a failure, for want of anything better.
+                if done.0 as usize <= 32 {
+                    self.app.say(&words::no_browser(link));
+                }
+            }
             Action::ShowPlugins => {
                 self.scrolled.1 = 0.0;
                 self.popup = Some(Popup::Plugins);
@@ -1942,6 +2150,11 @@ impl Window {
                     self.act(Action::ShowPlugins);
                 }
                 Some(Popup::Pair) => self.app.end_pairing(),
+                Some(Popup::Options) => self.remember(),
+                Some(Popup::Folders) => {
+                    self.wanted = None;
+                    self.app.end_listing();
+                }
                 Some(Popup::AddComputer { .. }) => self.app.cancel_pair(),
                 _ => {}
             },

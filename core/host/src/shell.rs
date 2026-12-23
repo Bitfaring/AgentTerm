@@ -7,9 +7,13 @@ use std::{
 /// The user's shell, and how it is given a command.
 #[derive(Clone, Debug)]
 pub struct Shell {
+    /// For people to choose it by.
+    pub name: String,
     pub program: PathBuf,
     /// For a shell to type in. [`MARK`] in it stands for the session's own mark.
     pub interactive: Vec<OsString>,
+    /// Set for a shell to type in, with [`MARK`] in it too.
+    pub env: Vec<(String, String)>,
     /// Before a command it is to run.
     pub command: Vec<OsString>,
 }
@@ -45,6 +49,21 @@ impl Shell {
         self.interactive.iter().map(marked).collect()
     }
 
+    pub fn env_to_type_in(&self, mark: &str) -> impl Iterator<Item = (OsString, Option<OsString>)> {
+        let marked = |(name, value): &(String, String)| {
+            let value = value.replace(MARK, mark);
+            (name.into(), Some(value.into()))
+        };
+        self.env.iter().map(marked).collect::<Vec<_>>().into_iter()
+    }
+
+    /// Whether it says its folder, which it does when it is about to take a command.
+    pub fn says_its_folder(&self) -> bool {
+        let args = self.interactive.iter().filter_map(|arg| arg.to_str());
+        let mut said = args.chain(self.env.iter().map(|(_, value)| value.as_str()));
+        said.any(|text| text.contains(MARK))
+    }
+
     pub fn title(&self) -> String {
         self.program
             .file_stem()
@@ -53,13 +72,13 @@ impl Shell {
             .into_owned()
     }
 
-    /// PowerShell 7 where it is installed, the Windows PowerShell every Windows has otherwise.
+    /// Those there are, the usual one first: PowerShell 7 where it is installed, and the Windows
+    /// PowerShell every Windows has otherwise.
     #[cfg(windows)]
-    pub fn of_the_user() -> Self {
+    pub fn of_the_user() -> Vec<Self> {
         let system = PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()));
-        let program = find_program("pwsh")
-            .unwrap_or_else(|| system.join("System32\\WindowsPowerShell\\v1.0\\powershell.exe"));
-        Self {
+        let power_shell = |name: &str, program| Self {
+            name: name.into(),
             program,
             interactive: vec![
                 "-NoLogo".into(),
@@ -67,20 +86,59 @@ impl Shell {
                 "-Command".into(),
                 POWERSHELL_SAYS_ITS_FOLDER.into(),
             ],
+            env: Vec::new(),
             command: vec!["-NoLogo".into(), "-Command".into()],
-        }
+        };
+        let own = system.join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+        // The user's own prompt goes on in it.
+        let prompt = env::var("PROMPT").unwrap_or_else(|_| "$P$G".into());
+        let command_prompt = Self {
+            name: "Command Prompt".into(),
+            program: system.join("System32\\cmd.exe"),
+            interactive: Vec::new(),
+            env: vec![("PROMPT".into(), format!("$E]7703;{MARK};$P$E\\{prompt}"))],
+            command: vec!["/c".into()],
+        };
+        let git_bash = |program| Self {
+            name: "Git Bash".into(),
+            program,
+            interactive: vec!["--login".into(), "-i".into()],
+            // The mark goes to `printf` and never to the screen as text.
+            env: vec![(
+                "PROMPT_COMMAND".into(),
+                format!("printf '\\033]7703;%s;%s\\007' '{MARK}' \"$(pwd -W)\""),
+            )],
+            command: vec!["--login".into(), "-c".into()],
+        };
+        let newer = find_program("pwsh").map(|program| power_shell("PowerShell 7", program));
+        newer
+            .into_iter()
+            .chain([power_shell("Windows PowerShell", own), command_prompt])
+            .chain(find_git_bash().map(git_bash))
+            .collect()
     }
 
     #[cfg(not(windows))]
-    pub fn of_the_user() -> Self {
+    pub fn of_the_user() -> Vec<Self> {
         let program = env::var_os("SHELL").map_or_else(|| "/bin/sh".into(), PathBuf::from);
         let login = || OsString::from("-l");
-        Self {
+        vec![Self {
+            name: "Login shell".into(),
             program,
             interactive: vec![login()],
+            env: Vec::new(),
             command: vec![login(), "-i".into(), "-c".into()],
-        }
+        }]
     }
+}
+
+/// Beside the `git` that is on the path, or where its installer puts it.
+#[cfg(windows)]
+fn find_git_bash() -> Option<PathBuf> {
+    let beside = find_program("git").and_then(|git| Some(git.parent()?.parent()?.to_path_buf()));
+    let usual = env::var_os("ProgramFiles").map(|folder| PathBuf::from(folder).join("Git"));
+    let mut found = [beside, usual].into_iter().flatten();
+    found.find_map(|folder| Some(folder.join("bin\\bash.exe")).filter(|file| file.is_file()))
 }
 
 /// A program by its name, as a shell finds it.

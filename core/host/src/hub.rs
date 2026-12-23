@@ -11,20 +11,21 @@ use std::{
 use agentterm_plugin::Prepared;
 use agentterm_protocol::{
     ClientMessage, CreateRequest, DeviceKind, Features, Frame, FrameKind, Joiner, Malformed, Refusal,
-    ServerMessage, SessionId, SessionInfo, SizeDriver, TERMINAL, TermSize, encode_named, split_message,
-    ui::PLUGINS,
+    ServerMessage, SessionId, SessionInfo, SettingsChange, SizeDriver, TERMINAL, TermSize, encode_named,
+    split_message, ui::PLUGINS,
 };
 use agentterm_pty::Launch;
 use agentterm_websocket::Message;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    ClientId, Config, Reach,
+    ClientId, Config, Reach, awake,
     connection::{Line, MOST_UNSENT},
     devices::{Devices, Identity, seconds},
     files,
     plugins::{Asked, Plugins, Start},
     session::{Session, cells},
+    settings::Settings,
 };
 
 /// A little more than a session is given to end by itself.
@@ -81,6 +82,7 @@ pub struct Launching {
     client: Option<ClientId>,
     request: Option<i64>,
     typed: Option<String>,
+    startup: Option<String>,
     pub launch: Launch,
     pub info: SessionInfo,
     /// What its shell says with its folder.
@@ -100,11 +102,14 @@ pub struct Hub {
     /// How devices reach this computer, by the plugin that lets them in.
     networks: BTreeMap<String, Reach>,
     pub plugins: Plugins,
+    settings: Settings,
+    is_kept_awake: bool,
 }
 
 impl Hub {
     pub fn new(mut config: Config, port: u16, events: Sender<Event>) -> io::Result<Self> {
         let devices = Devices::load(&config.folder)?;
+        let settings = Settings::load(&config.folder);
         let included = std::mem::take(&mut config.plugins);
         let plugins = Plugins::load(&config.folder, config.market.take(), included, config.hook.take())?;
         Ok(Self {
@@ -118,6 +123,8 @@ impl Hub {
             next_session: 1,
             networks: BTreeMap::new(),
             plugins,
+            settings,
+            is_kept_awake: false,
         })
     }
 
@@ -218,16 +225,26 @@ impl Hub {
         if self.client_has(id, TERMINAL) {
             self.send_named(id, "networks", json!({ "networks": self.networks }));
         }
+        // Before the plugins, which are the last of what is said by itself.
+        if self.is_owner(id) {
+            let settings = self.settings.told(&self.config.shells);
+            self.send(id, &ServerMessage::Settings { settings });
+        }
         self.plugins_welcome(id);
     }
 
     /// Without a client nobody opens it yet.
     pub fn create(&mut self, client: Option<ClientId>, request: &CreateRequest) {
-        let cwd = request
-            .cwd
-            .as_deref()
-            .map(files::from_wire)
-            .filter(|folder| folder.is_dir());
+        let cwd = request.cwd.as_deref().filter(|folder| !folder.is_empty());
+        let cwd = cwd.map(files::from_wire);
+        if let Some(folder) = cwd.as_ref().filter(|folder| !folder.is_dir()) {
+            let reason = format!("There is no folder {}.", folder.display());
+            match client {
+                Some(client) => self.error(client, &reason, request.request_id),
+                None => eprintln!("agenttermd: a session was not started: {reason}"),
+            }
+            return;
+        }
         let command = request
             .command
             .as_deref()
@@ -243,13 +260,21 @@ impl Hub {
                 String::new()
             }
         };
+        let mut env = self.environment(session);
+        let shell = match command {
+            Some(_) => &self.config.shells[0],
+            None => self.settings.shell(&self.config.shells),
+        };
+        if command.is_none() {
+            env.extend(shell.env_to_type_in(&mark));
+        }
         let launch = Launch {
-            program: self.config.shell.program.clone(),
+            program: shell.program.clone(),
             args: match command {
-                Some(command) => self.config.shell.to_run(command),
-                None => self.config.shell.to_type_in(&mark),
+                Some(command) => shell.to_run(command),
+                None => shell.to_type_in(&mark),
             },
-            env: self.environment(session),
+            env,
             cwd: cwd.unwrap_or_else(|| self.config.home.clone()),
             cols,
             rows,
@@ -262,9 +287,7 @@ impl Hub {
         };
         let info = SessionInfo {
             id: session,
-            title: title
-                .or_else(fallback)
-                .unwrap_or_else(|| self.config.shell.title()),
+            title: title.or_else(fallback).unwrap_or_else(|| shell.title()),
             cwd: files::to_wire(&launch.cwd),
             size,
             created_at: seconds(SystemTime::now()),
@@ -272,10 +295,22 @@ impl Hub {
             extra: Map::new(),
         };
         let folder = info.cwd.clone();
+        // Never with Return: the user reads it, then runs it or not.
+        let asked = request.typed.iter().flat_map(|typed| typed.chars());
+        let mut typed: String = asked.filter(|c| !matches!(c, '\r' | '\n')).collect();
+        let mut startup = None;
+        if command.is_none() && typed.is_empty() {
+            startup = self.settings.startup();
+            // One that does not say when it is ready is given a moment.
+            if !shell.says_its_folder() {
+                typed = startup.take().unwrap_or_default();
+            }
+        }
         let launching = Launching {
             client,
             request: request.request_id,
-            typed: request.typed.clone().filter(|typed| !typed.is_empty()),
+            typed: Some(typed).filter(|typed| !typed.is_empty()),
+            startup,
             launch,
             info,
             mark,
@@ -293,6 +328,7 @@ impl Hub {
             client,
             request,
             typed,
+            startup,
             launch,
             info,
             mark,
@@ -301,6 +337,7 @@ impl Hub {
         match Session::start(info, mark, &launch, self.events.clone()) {
             Ok(mut started) => {
                 started.pending_typed = typed;
+                started.pending_startup = startup;
                 self.sessions.insert(session, started);
                 if let Some(client) = client {
                     self.attach(client, session, size, None, None, request);
@@ -553,7 +590,11 @@ impl Hub {
     fn handle(&mut self, id: ClientId, message: ClientMessage) {
         use ClientMessage as Say;
         match message {
-            Say::CreatePairingCode | Say::CancelPairingCode | Say::ListDevices | Say::RevokeDevice { .. }
+            Say::CreatePairingCode
+            | Say::CancelPairingCode
+            | Say::ListDevices
+            | Say::RevokeDevice { .. }
+            | Say::ChangeSettings { .. }
                 if !self.is_owner(id) =>
             {
                 self.error(id, "not allowed", None);
@@ -580,6 +621,18 @@ impl Hub {
                 Ok(false) => {}
                 Err(error) => self.error(id, &format!("The device could not be removed: {error}"), None),
             },
+            Say::ChangeSettings { change } => self.change_settings(id, change),
+            Say::ListFolders { path } => {
+                let path = path.unwrap_or_else(|| files::to_wire(&self.config.home));
+                // A drive of the network may take its time.
+                self.background(
+                    move || files::list_folders(&path),
+                    move |hub, found| match found {
+                        Ok(listing) => hub.send(id, &ServerMessage::Folders { listing }),
+                        Err(error) => hub.error(id, &format!("The folder cannot be opened: {error}"), None),
+                    },
+                );
+            }
             Say::List => self.send(id, &self.session_list()),
             Say::Attach {
                 session,
@@ -661,6 +714,41 @@ impl Hub {
         for client in self.clients() {
             self.send(client, &list);
         }
+        self.stay_awake();
+    }
+
+    fn stay_awake(&mut self) {
+        let is_wanted = self.settings.keeps_awake() && !self.sessions.is_empty();
+        if is_wanted == self.is_kept_awake {
+            return;
+        }
+        if awake::set(is_wanted) {
+            self.is_kept_awake = is_wanted;
+        } else {
+            self.tell_owners(&ServerMessage::Error {
+                text: "Windows does not let the computer be kept awake.".into(),
+                request: None,
+            });
+        }
+    }
+
+    fn tell_owners(&mut self, message: &ServerMessage) {
+        for client in self.clients() {
+            if self.is_owner(client) {
+                self.send(client, message);
+            }
+        }
+    }
+
+    fn change_settings(&mut self, id: ClientId, change: SettingsChange) {
+        match self.settings.change(change, &self.config.shells) {
+            Ok(()) => {
+                let settings = self.settings.told(&self.config.shells);
+                self.tell_owners(&ServerMessage::Settings { settings });
+                self.stay_awake();
+            }
+            Err(error) => self.error(id, &format!("The settings were not changed: {error}"), None),
+        }
     }
 
     fn attach(
@@ -741,11 +829,9 @@ impl Hub {
         };
         if let Some(typed) = session.pending_typed.take() {
             let typist = session.typist();
-            // Never with Return: the user reads it, then runs it or not.
-            let text: String = typed.chars().filter(|c| !matches!(c, '\r' | '\n')).collect();
             thread::spawn(move || {
                 thread::sleep(PROMPT_DELAY);
-                _ = typist.send(text.into_bytes());
+                _ = typist.send(typed.into_bytes());
             });
         }
         let frame = Frame {

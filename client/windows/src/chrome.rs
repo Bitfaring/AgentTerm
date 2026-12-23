@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agentterm_model::{App, Computer, State, Status};
 use agentterm_protocol::{
-    SessionId, SessionInfo,
+    SessionId, SessionInfo, SettingsChange,
     ui::{Area, Notice, View},
 };
 use qrcodegen::{QrCode, QrCodeEcc};
@@ -15,7 +15,7 @@ use crate::{
     draw::{Align, Rect, Renderer, Style},
     fields,
     host::CHANNEL,
-    settings::Settings,
+    settings::{CursorShape, Settings},
     theme::{self, Color},
     views::{self, Field},
     words,
@@ -44,6 +44,13 @@ pub enum Action {
         /// The command and title of what a plugin starts, or none for a shell.
         launcher: Option<(String, String)>,
     },
+    /// The folder to work in, from now on.
+    OpenFolder(String),
+    ChooseFolder,
+    ShowFolders,
+    ForgetFolder(String),
+    /// Of another computer, while one is chosen.
+    LookInto(String),
     Connect(String),
     AskForget(String),
     Forget(String),
@@ -77,6 +84,19 @@ pub enum Action {
         action: String,
     },
     HideNotice(String),
+    ShowOptions,
+    ChangeHost(SettingsChange),
+    SaveStartup,
+    ShowShells,
+    ShowFonts,
+    SetFont(String),
+    /// Larger by so much, or smaller.
+    FontBy(i32),
+    SetCursor(CursorShape),
+    SetBlinks(bool),
+    SetFlashes(bool),
+    SetAutostart(bool),
+    OpenLink(&'static str),
     ShowPlugins,
     SwitchPlugin(String, bool),
     RemovePlugin(String),
@@ -127,6 +147,9 @@ pub enum Popup {
         /// Which time the dialog is there: each starts anew.
         time: u32,
     },
+    /// The folders are in the state.
+    Folders,
+    Options,
     Plugins,
     /// The plugin is in the state.
     Offer,
@@ -399,7 +422,7 @@ impl Painter<'_> {
     }
 
     /// A button that is of no use yet.
-    fn idle_button(&mut self, label: &str, right: f32, y: f32) -> f32 {
+    pub fn idle_button(&mut self, label: &str, right: f32, y: f32) -> f32 {
         let width = self.push_button_width(label);
         let rect = Rect::new(right - width, y, width, self.px(32.0));
         let style = self.style(TEXT).aligned(Align::Middle);
@@ -549,9 +572,19 @@ pub fn places(p: &mut Painter, state: &State, settings: &Settings, area: Rect) {
         let rect = Rect::new(area.x, y, area.w, height);
         place(p, icons::named(&view.icon), &view.title, rect, is_shown, action);
     }
+    let last = Rect::new(area.x, area.bottom() - height - p.px(6.0), area.w, height);
+    let gear = icons::named("settings");
+    place(p, gear, words::OPTIONS_KEYS, last, false, Action::ShowOptions);
     if is_here(state) {
-        let last = Rect::new(area.x, area.bottom() - height - p.px(6.0), area.w, height);
-        place(p, icons::PLUGIN, words::PLUGINS, last, false, Action::ShowPlugins);
+        let above = Rect::new(last.x, last.y - height, last.w, height);
+        place(
+            p,
+            icons::PLUGIN,
+            words::PLUGINS,
+            above,
+            false,
+            Action::ShowPlugins,
+        );
     }
 }
 
@@ -766,7 +799,7 @@ impl Pill {
 }
 
 /// Which computer all of the window is about, what can be started on it, and pairing.
-fn pills(state: &State) -> Vec<Vec<Pill>> {
+fn pills(state: &State, folder: Option<&str>) -> Vec<Vec<Pill>> {
     let is_connected = state.status == Status::Connected;
     let mut groups = Vec::new();
     if let Some(computer) = current_computer(state) {
@@ -785,6 +818,15 @@ fn pills(state: &State) -> Vec<Vec<Pill>> {
             action: Action::ShowComputers,
         }]);
     }
+    groups.push(vec![Pill {
+        icon: icons::FOLDER,
+        color: theme::BLUE,
+        label: folder.map_or(words::OPEN_FOLDER, folder_name).into(),
+        back: None,
+        keeps_label: true,
+        has_menu: true,
+        action: Action::ShowFolders,
+    }]);
     if is_connected {
         let pill = |item: Item| Pill {
             icon: item.icon,
@@ -816,7 +858,14 @@ fn pills(state: &State) -> Vec<Vec<Pill>> {
     groups
 }
 
-pub fn title_bar(p: &mut Painter, state: &State, settings: &Settings, area: Rect, is_maximized: bool) {
+pub fn title_bar(
+    p: &mut Painter,
+    state: &State,
+    settings: &Settings,
+    folder: Option<&str>,
+    area: Rect,
+    is_maximized: bool,
+) {
     p.to.fill(area, theme::BAR);
     let line = p.px(1.0);
     p.to.fill(Rect::new(area.x, area.bottom() - line, area.w, line), theme::EDGE);
@@ -854,7 +903,8 @@ pub fn title_bar(p: &mut Painter, state: &State, settings: &Settings, area: Rect
     let (gap, wide) = (p.px(8.0), p.px(21.0));
     let start = area.x + p.px(8.0);
     let room = end - p.px(GRIP) - start;
-    let mut groups = pills(state);
+    let starts = usize::from(current_computer(state).is_some()) + 1;
+    let mut groups = pills(state, folder);
     let is_labelled = |pill: &Pill, step: u8| step == 0 || step < 3 && pill.keeps_label;
     let total = |p: &Painter, groups: &[Vec<Pill>], step: u8| {
         let inside = |group: &Vec<Pill>| {
@@ -869,7 +919,8 @@ pub fn title_bar(p: &mut Painter, state: &State, settings: &Settings, area: Rect
     while step < 3 && total(p, &groups, step) > room {
         step += 1;
         if step == 2
-            && let Some(group) = groups.get_mut(1)
+            && state.status == Status::Connected
+            && let Some(group) = groups.get_mut(starts)
         {
             *group = vec![Pill {
                 icon: icons::ADD,
@@ -1090,7 +1141,7 @@ pub fn status_bar(
 }
 
 /// Without the first of its folders when there is no room for them: the last ones tell more.
-fn shortened(p: &Painter, path: &str, room: f32) -> String {
+pub fn shortened(p: &Painter, path: &str, room: f32) -> String {
     let fits = |text: &str| p.to.measure(text, p.style(SMALL), f32::MAX).0 <= room;
     if fits(path) {
         return path.into();
@@ -1236,13 +1287,14 @@ pub fn used_by(p: &mut Painter, name: &str, terminal: Rect) {
     );
 }
 
-pub fn message(p: &mut Painter, text: &str, area: Rect) {
+/// At the corner of `area`, over what is beside it when that is narrow.
+pub fn message(p: &mut Painter, text: &str, area: Rect, window: Rect) {
     let style = p.style(TEXT).wrapped();
-    let width = p.px(380.0).min(area.w - p.px(24.0));
+    let width = p.px(380.0).min(window.w - p.px(24.0));
     let (_, height) = p.to.measure(text, style, width - p.px(60.0));
     let height = height + p.px(24.0);
     let rect = Rect::new(
-        area.right() - width - p.px(12.0),
+        (area.right() - width - p.px(12.0)).max(window.x + p.px(12.0)),
         area.bottom() - height - p.px(12.0),
         width,
         height,
@@ -1277,7 +1329,8 @@ pub fn panel(p: &mut Painter, rect: Rect) {
     p.hit(rect, Action::Nothing);
 }
 
-pub fn menu(p: &mut Painter, at: (f32, f32), items: &[Item], window: Rect) {
+/// Returns how much taller it is than the window.
+pub fn menu(p: &mut Painter, at: (f32, f32), items: &[Item], window: Rect, scrolled: f32) -> f32 {
     p.hit(window, Action::ClosePopup);
     let style = p.style(TEXT);
     let widest = items
@@ -1288,12 +1341,15 @@ pub fn menu(p: &mut Painter, at: (f32, f32), items: &[Item], window: Rect) {
     let row = p.px(ROW);
     let apart = p.px(9.0);
     let lines = items.iter().filter(|item| item.is_apart).count() as f32;
-    let height = items.len() as f32 * row + lines * apart + p.px(8.0);
+    let whole = items.len() as f32 * row + lines * apart + p.px(8.0);
+    let height = whole.min(window.h - p.px(16.0));
     let x = at.0.min(window.right() - width - p.px(6.0)).max(0.0);
     let y = at.1.min(window.bottom() - height - p.px(6.0)).max(0.0);
     let rect = Rect::new(x.round(), y.round(), width, height);
     panel(p, rect);
-    let mut y = rect.y + p.px(4.0);
+    let first_hit = p.hits.len();
+    p.to.clip(rect);
+    let mut y = rect.y + p.px(4.0) - scrolled;
     for item in items {
         if item.is_apart {
             let line = Rect::new(rect.x, y + p.px(4.0), rect.w, p.px(1.0));
@@ -1308,6 +1364,9 @@ pub fn menu(p: &mut Painter, at: (f32, f32), items: &[Item], window: Rect) {
         item_line(p, item, line);
         p.hit(line, item.action.clone());
     }
+    p.to.unclip();
+    p.keep_hits_within(first_hit, rect);
+    whole - height
 }
 
 /// A dialog in the middle of the window, and the window dimmed behind it.
@@ -1377,7 +1436,7 @@ pub fn add_computer(p: &mut Painter, window: Rect, state: &State, link: &str, ti
     let field = Rect::new(area.x, y, area.w, p.px(34.0));
     p.to.round(field, p.px(5.0), theme::TERMINAL);
     p.to.outline(field, p.px(5.0), p.px(1.0), theme::EDGE);
-    let is_written = !fields::text_in(LINK.0, LINK.1).trim().is_empty();
+    let is_written = fields::written(LINK.0, LINK.1).is_some_and(|link| !link.trim().is_empty());
     let can_pair = is_written && !is_adding;
     p.fields.push(Field {
         view: LINK.0.into(),

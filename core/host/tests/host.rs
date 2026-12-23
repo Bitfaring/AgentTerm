@@ -19,7 +19,7 @@ use agentterm_host::{Config, Host, Included, Shell};
 use agentterm_plugin::{Event as Told, Plugin, Prepare, Prepared, ui};
 use agentterm_protocol::{
     ClientMessage, CreateRequest, DeviceKind, Features, Frame, FrameKind, HostMessage, ServerMessage,
-    SessionId, TERMINAL, TermSize,
+    SessionId, SettingsChange, TERMINAL, TermSize,
 };
 use agentterm_websocket::{self as websocket, Message, Reader, Role};
 use serde_json::{Map, Value, json};
@@ -159,22 +159,24 @@ impl TestHost {
 
     fn in_folder(folder: PathBuf, plugins: Vec<Included>) -> Self {
         let shell = Shell {
+            name: "cmd".into(),
             program: "C:\\Windows\\System32\\cmd.exe".into(),
             // It says its folder in its prompt, as PowerShell does in its own way.
             interactive: vec!["/k".into(), "prompt $E]7703;<mark>;$P$E\\$G".into()],
+            env: Vec::new(),
             command: vec!["/c".into()],
         };
-        Self::with_shell(folder, plugins, shell)
+        Self::with_shells(folder, plugins, vec![shell])
     }
 
-    fn with_shell(folder: PathBuf, plugins: Vec<Included>, shell: Shell) -> Self {
+    fn with_shells(folder: PathBuf, plugins: Vec<Included>, shells: Vec<Shell>) -> Self {
         let config = Config {
             folder: folder.clone(),
             port: 0,
             name: "Test PC".into(),
             release: "9.9".into(),
             home: "C:\\Windows".into(),
-            shell,
+            shells,
             plugins,
             market: Some(folder.join("market.json").to_str().unwrap().into()),
             hook: None,
@@ -945,14 +947,14 @@ fn a_session_and_the_views_beside_it_follow_its_shell() {
 
 #[test]
 fn powershell_says_its_folder_and_keeps_the_users_own_prompt() {
-    let mut shell = Shell::of_the_user();
+    let mut shell = Shell::of_the_user().remove(0);
     let script = shell.interactive.pop().unwrap().into_string().unwrap();
     // As a profile would, before it: one that shows how the last command went.
     let own = "function prompt { 'own ' + $? + ' ' + $LASTEXITCODE + '> ' }";
     shell.interactive.insert(0, "-NoProfile".into());
     shell.interactive.push(format!("{own}; {script}").into());
     let folder = std::env::temp_dir().join(format!("agentterm-test-{}-powershell", std::process::id()));
-    let host = TestHost::with_shell(folder, Vec::new(), shell);
+    let host = TestHost::with_shells(folder, Vec::new(), vec![shell]);
     let mut window = host.owner();
     let session = window.create(None, None);
     window.wait_text("own True");
@@ -963,4 +965,50 @@ fn powershell_says_its_folder_and_keeps_the_users_own_prompt() {
     window.wait_text("own True 3> ");
     window.connection.input(session, b"cd HKLM:\\\r");
     window.wait_text("own True 3> ");
+}
+
+#[test]
+fn every_shell_says_its_folder_and_is_typed_what_the_owner_wants_first() {
+    let folder = std::env::temp_dir().join(format!("agentterm-test-{}-shells", std::process::id()));
+    let host = TestHost::with_shells(folder.clone(), Vec::new(), Shell::of_the_user());
+    let mut window = host.owner();
+    let change = |change| ClientMessage::ChangeSettings { change };
+    let settings = |message: &ServerMessage| match message {
+        ServerMessage::Settings { settings } => Some(settings.clone()),
+        _ => None,
+    };
+    window.connection.send(&change(SettingsChange {
+        startup: Some("cd System32\n\ncd drivers\n".into()),
+        ..Default::default()
+    }));
+    let shells = window.wait(settings).shells;
+    assert!(shells.len() >= 2, "{shells:?}");
+    for shell in shells {
+        window.connection.send(&change(SettingsChange {
+            shell: Some(shell.clone()),
+            ..Default::default()
+        }));
+        assert_eq!(window.wait(settings).shell, shell);
+        window.seen.clear();
+        let session = window.create(None, None);
+        window.wait_folder("C:/Windows/System32/drivers");
+        window.connection.send(&ClientMessage::Kill { session });
+        window.wait(|message| matches!(message, ServerMessage::Exited { .. }).then_some(()));
+    }
+
+    // A command is not typed into, and has the usual shell.
+    window.seen.clear();
+    window.create(Some("echo rea`dy"), None);
+    window.wait_text("ready");
+    window.connection.send(&change(SettingsChange {
+        shell: Some("fish".into()),
+        ..Default::default()
+    }));
+    let refused = window.wait(|message| match message {
+        ServerMessage::Error { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    assert!(refused.contains("no shell called “fish”"), "{refused}");
+    let kept = fs::read_to_string(folder.join("settings.json")).unwrap();
+    assert!(kept.contains("cd System32"), "{kept}");
 }

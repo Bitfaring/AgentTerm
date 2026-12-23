@@ -69,6 +69,7 @@ pub const NO_VALUE: c_int = -4;
 pub const OPT_USERDATA: c_int = 1;
 pub const OPT_WRITE_PTY: c_int = 2;
 pub const OPT_SELECTION: c_int = 22;
+pub const OPT_DEFAULT_CURSOR_STYLE: c_int = 23;
 pub const OPT_SCROLLBACK_MAX_LINES: c_int = 29;
 
 pub const DATA_COLS: c_int = 1;

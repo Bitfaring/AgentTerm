@@ -20,6 +20,9 @@ serde_json.workspace = true
 sha2.workspace = true
 wasmi.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_System_Power"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

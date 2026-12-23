@@ -13,3 +13,7 @@
 {"resize":{"session":1,"size":{"cols":90,"rows":20}}}
 {"takeControl":{"session":1,"size":{"cols":48,"rows":30}}}
 {"kill":{"session":1}}
+{"changeSettings":{"change":{"keepAwake":true}}}
+{"changeSettings":{"change":{"shell":"Git Bash","startup":"cls"}}}
+{"listFolders":{}}
+{"listFolders":{"path":"C:/Users/me"}}

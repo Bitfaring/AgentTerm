@@ -53,8 +53,10 @@ impl Flow {
 pub struct Session {
     pub info: SessionInfo,
     pub arbiter: SizeArbiter,
-    /// Typed once the program has written something.
+    /// Typed as it is, once the program has written something.
     pub pending_typed: Option<String>,
+    /// Typed, with Return, once its shell takes commands.
+    pub pending_startup: Option<String>,
     process: Process,
     input: Sender<Vec<u8>>,
     terminal: Terminal,
@@ -100,6 +102,7 @@ impl Session {
             info,
             arbiter: SizeArbiter::default(),
             pending_typed: None,
+            pending_startup: None,
             process,
             input: sender,
             terminal,
@@ -160,7 +163,13 @@ impl Session {
         for heard in self.ringing.hear(bytes) {
             match heard {
                 Heard::Text(text) => rang.push(text),
-                Heard::Folder(folder) => self.info.cwd = files::to_wire(&folder),
+                Heard::Folder(folder) => {
+                    self.info.cwd = files::to_wire(&folder);
+                    // It says it before its prompt: what is typed now is there when it reads.
+                    if let Some(startup) = self.pending_startup.take() {
+                        self.write(startup.as_bytes());
+                    }
+                }
             }
         }
         (rang, self.info.cwd != before)

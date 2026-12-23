@@ -3,7 +3,11 @@
 
 use std::{cell::RefCell, collections::HashMap, mem::ManuallyDrop};
 
-use agentterm_model::{Cell, Cursor, Screen, flags};
+use agentterm_model::{
+    Cell, Cursor, Screen,
+    cursors::{BAR, HOLLOW, UNDERLINE},
+    flags,
+};
 use windows::{
     Win32::Graphics::{Direct2D::*, DirectWrite::*},
     core::{HSTRING, Result, w},
@@ -21,9 +25,6 @@ pub const FAMILIES: [&str; 4] = ["Cascadia Mono", "Cascadia Code", "Consolas", "
 const LAYOUTS_KEPT: usize = 4096;
 /// How the bold and italic bits of a cell, taken together, number the four faces.
 const FACE_BITS: u32 = flags::BOLD | flags::ITALIC;
-const BAR: u8 = 0;
-const UNDERLINE: u8 = 2;
-const HOLLOW: u8 = 3;
 
 struct Face {
     face: IDWriteFontFace,
@@ -71,8 +72,14 @@ pub struct Over<'a> {
 }
 
 impl Grid {
-    pub fn new(renderer: &Renderer, size: f32, scale: f32) -> Result<Self> {
-        let family = installed(&renderer.write, &FAMILIES)?;
+    /// Of `family`, or of the usual one when that is empty or gone.
+    pub fn new(renderer: &Renderer, family: &str, size: f32, scale: f32) -> Result<Self> {
+        let wanted: Vec<&str> = [family]
+            .into_iter()
+            .filter(|family| !family.is_empty())
+            .chain(FAMILIES)
+            .collect();
+        let family = installed(&renderer.write, &wanted)?;
         let mut metrics = DWRITE_FONT_METRICS::default();
         let mut advance = DWRITE_GLYPH_METRICS::default();
         let mut faces = Vec::new();

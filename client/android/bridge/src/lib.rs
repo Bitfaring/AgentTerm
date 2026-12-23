@@ -154,7 +154,7 @@ pub extern "system" fn Java_com_manhpham_agentterm_Core_create(
 ) {
     let Some(app) = app() else { return };
     let (command, title) = (text(&mut env, &command), text(&mut env, &title));
-    app.create(command.as_deref(), title.as_deref());
+    app.create(command.as_deref(), title.as_deref(), None);
 }
 
 #[unsafe(no_mangle)]

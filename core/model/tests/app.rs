@@ -19,7 +19,7 @@ use agentterm_host::{Config, Host, Included, Shell};
 use agentterm_model::{Action, App, Button, Key, Modifiers, Place, Screen, State, Status};
 use agentterm_plugin::{Event as Told, Plugin, ui};
 use agentterm_protocol::{
-    ClientMessage, DeviceKind, Features, HostMessage, PairingLink, ServerMessage, TERMINAL,
+    ClientMessage, DeviceKind, Features, HostMessage, PairingLink, ServerMessage, SettingsChange, TERMINAL,
 };
 use serde_json::{Value, json};
 
@@ -114,8 +114,10 @@ impl Test {
         plugins.push(Included::native::<AgentPlugin<Pretender>>(PRETENDER));
         plugins.push(Included::native::<Beside>(BESIDE));
         let shell = Shell {
+            name: "cmd".into(),
             program: "C:\\Windows\\System32\\cmd.exe".into(),
             interactive: vec!["/k".into(), "prompt $E]7703;<mark>;$P$E\\$G".into()],
+            env: Vec::new(),
             command: vec!["/c".into()],
         };
         let config = Config {
@@ -124,7 +126,7 @@ impl Test {
             name: "Test PC".into(),
             release: "9.9".into(),
             home: "C:\\Windows".into(),
-            shell,
+            shells: vec![shell],
             plugins,
             market: None,
             hook: None,
@@ -239,7 +241,7 @@ fn from_pairing_to_a_session_that_outlives_the_connection() {
     assert_eq!(state.current.as_deref(), Some(state.computers[0].id.as_str()));
     assert!(!serde_json::to_string(&state).unwrap().contains("token"));
 
-    app.create(None, None);
+    app.create(None, None, None);
     wait(&app, "the session", |state| state.open.is_some() && state.is_ours);
     let mut screen = Screen::new().unwrap();
     wait_shown(&app, &mut screen, ">");
@@ -256,7 +258,7 @@ fn from_pairing_to_a_session_that_outlives_the_connection() {
     wait(&app, "the other folder", |state| {
         state.sessions.iter().any(|s| is_there(&s.cwd))
     });
-    app.create(None, None);
+    app.create(None, None, None);
     app.resize(70, 25);
     let state = wait(&app, "the session beside it", |state| {
         state.sessions.len() == 2 && state.open != Some(session)
@@ -347,7 +349,7 @@ fn pretend(test: &Test) -> (App, u32) {
     let app = test.app();
     app.pair(&test.link());
     wait(&app, "the connection", |state| state.status == Status::Connected);
-    app.create(Some(PRETEND), None);
+    app.create(Some(PRETEND), None, None);
     let state = wait(&app, "the session", |state| state.open.is_some());
     assert!(state.sessions[0].look().is_some_and(|look| look.is_careful));
     (app, state.open.unwrap())
@@ -452,12 +454,12 @@ fn a_view_follows_the_session_on_screen_and_the_connection() {
     };
     app.show_views(&["beside/it".into(), "gone/view".into()]);
     says("None");
-    app.create(None, None);
+    app.create(None, None, None);
     says("Some(1)");
     let written = serde_json::Map::from_iter([("text".into(), json!("hello"))]);
     app.act("beside/it", "say", None, written);
     says("hello");
-    app.create(None, None);
+    app.create(None, None, None);
     says("Some(2)");
 
     drop(host);
@@ -524,7 +526,7 @@ fn the_size_is_ours_again_after_the_connection_was_lost() {
             .replace(&test.port.to_string(), &relay.port.to_string()),
     );
     wait(&app, "the connection", |state| state.status == Status::Connected);
-    app.create(None, None);
+    app.create(None, None, None);
     wait(&app, "the session", |state| state.is_ours);
     app.text("x", Modifiers::default());
     let mut screen = Screen::new().unwrap();
@@ -591,6 +593,43 @@ fn what_does_not_work_is_said() {
     assert!(test.app().state().computers.is_empty());
 }
 
+#[test]
+fn a_folder_is_looked_for_and_worked_in() {
+    let test = Test::new();
+    let _host = test.host();
+    let owner = test.app_here();
+    let state = wait(&owner, "how it starts shells", |state| state.settings.is_some());
+    assert_eq!(state.settings.unwrap().shells, ["cmd"]);
+
+    let app = test.app();
+    app.pair(&test.link());
+    wait(&app, "the connection", |state| state.status == Status::Connected);
+    assert_eq!(app.state().settings, None, "only its owner's");
+    app.list_folders(None);
+    let state = wait(&app, "the folders", |state| state.listing.is_some());
+    let listing = state.listing.unwrap();
+    assert_eq!(listing.path, "C:/Windows");
+    let folder = listing.path_of("System32");
+    app.create(None, None, Some(&folder));
+    let state = wait(&app, "the session", |state| state.open.is_some());
+    assert_eq!(state.sessions[0].cwd, folder);
+    app.end_listing();
+    assert_eq!(app.state().listing, None);
+
+    app.create(None, None, Some("C:/no such folder"));
+    let state = wait(&app, "the refusal", |state| state.message.is_some());
+    assert!(state.message.unwrap().contains("There is no folder"));
+    assert_eq!(state.sessions.len(), 1);
+    app.change_settings(SettingsChange {
+        startup: Some("whoami".into()),
+        ..Default::default()
+    });
+    let state = wait(&app, "the other refusal", |state| {
+        state.message.as_deref() == Some("not allowed")
+    });
+    assert_eq!(state.status, Status::Connected);
+}
+
 /// Says the host is reached where it is anyway.
 struct Loopback;
 
@@ -654,7 +693,7 @@ fn text_is_selected_until_something_is_typed() {
     let app = test.app_here();
     app.resize(60, 20);
     wait(&app, "the host", |state| state.status == Status::Connected);
-    app.create(None, None);
+    app.create(None, None, None);
     let mut screen = Screen::new().unwrap();
     wait_shown(&app, &mut screen, ">");
     app.text("echo one two", Modifiers::default());

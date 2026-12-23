@@ -7,6 +7,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shortcut {
     NewTerminal,
+    OpenFolder,
     CloseTab,
     NextTab,
     PreviousTab,
@@ -21,6 +22,7 @@ pub enum Shortcut {
     Smaller,
     UsualSize,
     List,
+    Options,
     FullScreen,
     PageUp,
     PageDown,
@@ -31,6 +33,7 @@ pub fn shortcut(key: VIRTUAL_KEY, modifiers: Modifiers) -> Option<Shortcut> {
     let found = match (control, shift, alt) {
         (true, true, false) => match key {
             VK_T => Shortcut::NewTerminal,
+            VK_O => Shortcut::OpenFolder,
             VK_W => Shortcut::CloseTab,
             VK_TAB => Shortcut::PreviousTab,
             VK_C => Shortcut::Copy { or_types: false },
@@ -48,6 +51,7 @@ pub fn shortcut(key: VIRTUAL_KEY, modifiers: Modifiers) -> Option<Shortcut> {
             VK_OEM_PLUS | VK_ADD => Shortcut::Larger,
             VK_OEM_MINUS | VK_SUBTRACT => Shortcut::Smaller,
             VK_0 | VK_NUMPAD0 => Shortcut::UsualSize,
+            VK_OEM_COMMA => Shortcut::Options,
             _ => return None,
         },
         (true, false, true) if (VK_1.0..=VK_9.0).contains(&key.0) => {

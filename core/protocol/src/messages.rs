@@ -119,6 +119,54 @@ pub struct Refusal {
     pub reason: String,
 }
 
+/// The folders in a folder, for a client to choose one of a computer it is not on.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Listing {
+    /// Empty for what is above all folders: the drives of a Windows computer.
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// By name, in order.
+    pub folders: Vec<String>,
+}
+
+impl Listing {
+    /// Where one of its folders is.
+    pub fn path_of(&self, folder: &str) -> String {
+        if self.path.is_empty() || self.path.ends_with('/') {
+            format!("{}{folder}", self.path)
+        } else {
+            format!("{}/{folder}", self.path)
+        }
+    }
+}
+
+/// How the computer's owner has its sessions start, and what the host does by itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HostSettings {
+    /// The shell that is typed in, one of `shells`.
+    pub shell: String,
+    pub shells: Vec<String>,
+    /// Typed in each new shell, a line a command.
+    pub startup: String,
+    /// Whether the computer stays awake while there are sessions. Absent where it cannot be kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_awake: Option<bool>,
+}
+
+/// Those that are to be other than they are. A release that knows more of them loses none.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SettingsChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub startup: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_awake: Option<bool>,
+}
+
 /// The core's messages from a client. In JSON each is an object with one key, its name, holding
 /// its values by name, so that a value can be added to any of them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -172,6 +220,13 @@ enum KnownClientMessage {
     Kill {
         session: SessionId,
     },
+    ChangeSettings {
+        change: SettingsChange,
+    },
+    ListFolders {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -216,6 +271,14 @@ pub enum ClientMessage {
     Kill {
         session: SessionId,
     },
+    /// Only the owner's.
+    ChangeSettings {
+        change: SettingsChange,
+    },
+    /// The user's own folder without a path.
+    ListFolders {
+        path: Option<String>,
+    },
     /// Not the core's: a plugin's, or one of another release.
     Other {
         name: String,
@@ -229,7 +292,7 @@ pub struct Malformed {
     pub name: Option<String>,
 }
 
-const CORE_MESSAGES: [&str; 13] = [
+const CORE_MESSAGES: [&str; 15] = [
     "hello",
     "pair",
     "createPairingCode",
@@ -243,6 +306,8 @@ const CORE_MESSAGES: [&str; 13] = [
     "resize",
     "takeControl",
     "kill",
+    "changeSettings",
+    "listFolders",
 ];
 
 impl ClientMessage {
@@ -305,6 +370,8 @@ convert_client_messages! {
     Resize { session, size },
     TakeControl { session, size },
     Kill { session },
+    ChangeSettings { change },
+    ListFolders { path },
 }
 
 /// The core's messages from the host, in the same shape.
@@ -364,6 +431,13 @@ pub enum ServerMessage {
     Devices {
         devices: Vec<DeviceInfo>,
     },
+    /// Only to the computer's owner.
+    Settings {
+        settings: HostSettings,
+    },
+    Folders {
+        listing: Listing,
+    },
     /// Only to a client that knows features.
     Refused {
         refusal: Refusal,
@@ -389,7 +463,7 @@ impl ServerMessage {
 
     /// A message that is not the core's is a plugin's, or one of another release: not an error.
     pub fn decode(json: &[u8]) -> Result<HostMessage, Malformed> {
-        const KNOWN: [&str; 12] = [
+        const KNOWN: [&str; 14] = [
             "welcome",
             "sessions",
             "attached",
@@ -401,6 +475,8 @@ impl ServerMessage {
             "paired",
             "pairingCode",
             "devices",
+            "settings",
+            "folders",
             "refused",
         ];
         let (name, body) = named_object(json)?;

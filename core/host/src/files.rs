@@ -5,6 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use agentterm_protocol::Listing;
+
 /// Written whole or not at all.
 pub fn write(file: &Path, contents: &[u8]) -> io::Result<()> {
     if let Some(folder) = file.parent() {
@@ -62,9 +64,91 @@ pub fn from_wire(path: &str) -> PathBuf {
     }
 }
 
+/// What the user can go on to from a folder, but those the system hides.
+pub fn list_folders(path: &str) -> io::Result<Listing> {
+    if cfg!(windows) && path.is_empty() {
+        return Ok(Listing {
+            folders: drives(),
+            ..Listing::default()
+        });
+    }
+    let folder = from_wire(path);
+    if !folder.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "its whole path is needed",
+        ));
+    }
+    let is_shown = |entry: &fs::DirEntry| {
+        // Links to folders are followed.
+        fs::metadata(entry.path()).is_ok_and(|about| about.is_dir()) && !is_hidden(entry)
+    };
+    let mut folders: Vec<String> = fs::read_dir(&folder)?
+        .filter_map(Result::ok)
+        .filter(is_shown)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    folders.sort_by_cached_key(|name| name.to_lowercase());
+    let above = if cfg!(windows) { Some(String::new()) } else { None };
+    Ok(Listing {
+        path: to_wire(&folder),
+        parent: folder.parent().map(to_wire).or(above),
+        folders,
+    })
+}
+
+#[cfg(windows)]
+fn is_hidden(entry: &fs::DirEntry) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM};
+    let hides = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+    entry
+        .metadata()
+        .is_ok_and(|about| about.file_attributes() & hides != 0)
+}
+
+#[cfg(not(windows))]
+fn is_hidden(entry: &fs::DirEntry) -> bool {
+    entry.file_name().as_encoded_bytes().starts_with(b".")
+}
+
+#[cfg(windows)]
+fn drives() -> Vec<String> {
+    // SAFETY: a plain call.
+    let there = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };
+    let letters = (b'A'..=b'Z').enumerate();
+    letters
+        .filter(|(place, _)| there >> place & 1 == 1)
+        .map(|(_, letter)| format!("{}:/", char::from(letter)))
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn drives() -> Vec<String> {
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn folders_are_gone_through_up_to_the_drives() {
+        let windows = list_folders("C:/Windows").unwrap();
+        assert_eq!(windows.parent.as_deref(), Some("C:/"));
+        assert!(windows.folders.iter().any(|name| name == "System32"));
+        assert!(!windows.folders.iter().any(|name| name == "explorer.exe"));
+        assert_eq!(windows.path_of("System32"), "C:/Windows/System32");
+        let drive = list_folders("C:/").unwrap();
+        assert_eq!((drive.path.as_str(), drive.parent.as_deref()), ("C:/", Some("")));
+        assert_eq!(drive.path_of("Windows"), "C:/Windows");
+        assert!(!drive.folders.iter().any(|name| name == "$Recycle.Bin"));
+        let drives = list_folders("").unwrap();
+        assert!(drives.parent.is_none() && drives.folders.iter().any(|name| name == "C:/"));
+        assert_eq!(drives.path_of("C:/"), "C:/");
+        assert!(list_folders("Windows").is_err() && list_folders("C:/no such folder").is_err());
+    }
 
     #[cfg(windows)]
     #[test]

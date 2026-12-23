@@ -204,12 +204,12 @@ pub fn written_in(view: &str) -> Map<String, Value> {
     })
 }
 
-/// What is written in one field, or nothing while it is not there.
-pub fn text_in(view: &str, id: &str) -> String {
+/// What is written in one field, while that is there.
+pub fn written(view: &str, id: &str) -> Option<String> {
     FIELDS.with_borrow(|fields| {
         let mut made = fields.made.iter();
         let it = made.find(|made| (made.field.view.as_str(), made.field.id.as_str()) == (view, id));
-        it.map(|made| text_of(made.handle)).unwrap_or_default()
+        it.map(|made| text_of(made.handle))
     })
 }
 

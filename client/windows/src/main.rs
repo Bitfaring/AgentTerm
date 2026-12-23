@@ -3,6 +3,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod autostart;
+#[cfg(windows)]
 mod boxes;
 #[cfg(windows)]
 mod chrome;
@@ -13,6 +15,8 @@ mod draw;
 #[cfg(windows)]
 mod fields;
 #[cfg(windows)]
+mod folders;
+#[cfg(windows)]
 mod grid;
 #[cfg(windows)]
 mod host;
@@ -20,6 +24,8 @@ mod host;
 mod keys;
 #[cfg(windows)]
 mod manager;
+#[cfg(windows)]
+mod options;
 #[cfg(windows)]
 mod settings;
 #[cfg(windows)]
@@ -38,6 +44,13 @@ fn main() {
         core::HSTRING,
     };
 
+    if std::env::args().any(|arg| arg == autostart::ONLY_HOST) {
+        // Nobody looks yet; what the host itself says is in its log.
+        if let Err(error) = host::reach() {
+            eprintln!("AgentTerm: {error}");
+        }
+        return;
+    }
     if let Err(error) = window::run() {
         let text = HSTRING::from(error.message());
         // SAFETY: a plain call.

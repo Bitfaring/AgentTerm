@@ -350,9 +350,7 @@ impl Hub {
     /// Whether a plugin prepares the session first. The hub then hears of it with
     /// [`Event::Prepared`].
     pub(crate) fn prepare(&mut self, session: SessionId, command: &str, folder: &str) -> bool {
-        let shell = match self
-            .config
-            .shell
+        let shell = match self.config.shells[0]
             .program
             .file_stem()
             .and_then(|name| name.to_str())
@@ -386,7 +384,7 @@ impl Hub {
         };
         if let Some(prepared) = prepared {
             if let Some(command) = prepared.command {
-                launching.launch.args = self.config.shell.to_run(&command);
+                launching.launch.args = self.config.shells[0].to_run(&command);
             }
             let env = prepared.env.into_iter();
             launching

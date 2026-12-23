@@ -143,11 +143,30 @@ Windows 11, an RTX 5070 Ti and a warm start:
 
 The host answers 130 ms after the program is started, and holds 9.5 MB.
 
+## The folder to work in
+
+The Windows app opens as VS Code does: first a folder is chosen, and only then is there a terminal, in that folder. Each new
+terminal and agent starts there, whatever folder another terminal went to since. It is asked at every start, with the last eight
+of that computer to choose from; sessions that still run are tabs meanwhile, and opening one takes its folder.
+
+The folder belongs to the window, not to the host, which only knows where each session is. On this computer it is chosen in
+Windows' own dialog. Of another computer the host lists the folders (`listFolders`), names only, for a paired device: that could
+type `cd` and `dir` anyway. A folder that is gone is an error, never silently another one.
+
+## Settings
+
+- **The window's own** are kept beside it: font, size, cursor, whether the task bar lights up, whether the host starts with Windows
+  (an entry of the user's own `Run` key, which starts `AgentTerm.exe --host`; off until asked for).
+- **The host's own** hold for whoever starts a session, a phone too: the shell, what is typed first in a new one, and whether the
+  computer stays awake while there are sessions (off until asked for). They are in `settings.json` of the host's folder. Only the
+  owner sees and changes them, on the computer itself: what is typed first runs on it.
+
+Agents and commands of plugins always run through the usual shell, PowerShell on Windows, so that a plugin need not know which
+one the user likes.
+
 ## Where a session is
 
-A session has the folder its shell is in, not only the one it was started in: a new session starts in the folder of the one on
-screen, and the views beside it follow. PowerShell is started with a prompt around the user's own that says the folder to the
-host first (`ESC ] 7703 ; mark ; folder BEL`). The mark is a random secret of that session. Without it, text that is merely
+A session has the folder its shell is in, not only the one it was started in: on a phone a new session starts in the folder of
+the one on screen, and the views beside a session follow it. PowerShell, Command Prompt and Git Bash are started with a prompt around the user's own that says the
+folder to the host first (`ESC ] 7703 ; mark ; folder BEL`). The mark is a random secret of that session. Without it, text that is merely
 printed could name a folder, and Git runs in it by itself. A shell that says nothing keeps the folder it was started in.
-
-There is no list of folders to choose from: the terminal is where one goes to a folder.

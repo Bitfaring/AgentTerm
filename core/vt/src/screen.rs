@@ -39,11 +39,19 @@ pub struct Scroll {
     pub in_view: u64,
 }
 
+/// What [`Cursor::style`] can be: the header's numbers.
+pub mod cursors {
+    pub const BAR: u8 = 0;
+    pub const BLOCK: u8 = 1;
+    pub const UNDERLINE: u8 = 2;
+    pub const HOLLOW: u8 = 3;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cursor {
     pub x: u16,
     pub y: u16,
-    /// 0 a bar, 1 a block, 2 an underline, 3 a hollow block.
+    /// One of [`cursors`].
     pub style: u8,
 }
 

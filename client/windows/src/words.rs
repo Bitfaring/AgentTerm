@@ -13,6 +13,17 @@ pub const ADD_NETWORK: &str =
     "Both computers have to reach each other: on the same Tailscale network, as for a phone.";
 pub const ADDING: &str = "Pairing…";
 pub const ADD: &str = "Pair";
+pub const OPEN_FOLDER: &str = "Open folder…";
+pub const OPEN_FOLDER_KEYS: &str = "Ctrl+Shift+O";
+pub const FOLDER_WHY: &str = "Choose the folder to work in. Terminals and agents start there.";
+pub const RECENT: &str = "RECENT";
+pub const HOME: &str = "Home";
+pub const FORGET_FOLDER: &str = "Take off this list";
+pub const ENCLOSING: &str = "Enclosing folder";
+pub const NO_FOLDERS: &str = "No folders in here.";
+pub const LOADING_FOLDERS: &str = "Loading the folders…";
+pub const DRIVES: &str = "Drives";
+pub const OPEN_THIS: &str = "Open this folder";
 pub const START: &str = "Start";
 pub const TERMINAL: &str = "Terminal";
 pub const NEW_TERMINAL: &str = "New terminal";
@@ -35,6 +46,36 @@ pub const CONNECTING: &str = "Connecting…";
 pub const USE_HERE: &str = "Use here";
 pub const NEW_TERMINAL_KEYS: &str = "Ctrl+Shift+T";
 
+pub const OPTIONS: &str = "Settings";
+pub const OPTIONS_KEYS: &str = "Settings (Ctrl+,)";
+pub const GENERAL: &str = "GENERAL";
+pub const AUTOSTART: &str = "Start with Windows";
+pub const AUTOSTART_DETAIL: &str =
+    "After a restart your phone reaches this computer without AgentTerm opened. No window shows.";
+pub const KEEP_AWAKE: &str = "Keep the computer awake while there are sessions";
+pub const KEEP_AWAKE_DETAIL: &str = "So agents go on, and your phone can reach them. The display may turn off, and shutting the lid still puts it to sleep.";
+pub const FLASHES: &str = "Light up the task bar when a session needs you";
+pub const FLASHES_DETAIL: &str = "Only while this window is not the one in use.";
+pub const TERMINAL_HEADING: &str = "TERMINAL";
+pub const SHELL: &str = "Shell";
+pub const SHELL_DETAIL: &str =
+    "Of each new terminal, also from your phone. Agents start through the usual one.";
+pub const SHELL_THERE: &str = "What terminals start with is set on that computer itself.";
+pub const STARTUP: &str = "Run when a terminal opens";
+pub const STARTUP_DETAIL: &str =
+    "Typed at the prompt with Return: a line a command. Not in what agents run in.";
+pub const SAVE: &str = "Save";
+pub const FONT: &str = "Font";
+pub const USUAL_FONT: &str = "Default";
+pub const FONT_SIZE: &str = "Size";
+pub const CURSOR: &str = "Cursor";
+pub const CURSOR_BLOCK: &str = "Block";
+pub const CURSOR_LINE: &str = "Underline";
+pub const CURSOR_BAR: &str = "Bar";
+pub const BLINKS: &str = "Cursor blinks";
+pub const ABOUT: &str = "ABOUT";
+pub const PROJECT_PAGE: &str = "Project page";
+pub const SOURCE: &str = "Source";
 pub const PLUGINS: &str = "Plugins";
 pub const MARKET: &str = "Can be installed";
 pub const MARKET_WAIT: &str = "Looking…";
@@ -54,6 +95,22 @@ pub const MOVE_RIGHT: &str = "Move to the right";
 pub const MOVE_TOP: &str = "Move to the top";
 pub const MOVE_BOTTOM: &str = "Move to the bottom";
 pub const MOVE_CENTER: &str = "Move to the center";
+
+pub fn about(version: &str) -> String {
+    format!("{APP} {version}")
+}
+
+pub fn no_browser(link: &str) -> String {
+    format!("No browser could be opened for {link}")
+}
+
+pub fn folder_on(name: &str) -> String {
+    format!("Open a folder on {name}")
+}
+
+pub fn no_folder(path: &str) -> String {
+    format!("There is no folder {path} any more.")
+}
 
 pub fn remove_plugin_question(name: &str) -> String {
     format!("Remove “{name}”?")

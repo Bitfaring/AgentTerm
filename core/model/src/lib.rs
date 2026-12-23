@@ -16,11 +16,11 @@ use std::{
 
 use agentterm_client::{Connection, Credential, Event, Identity, address_for_others};
 use agentterm_protocol::{
-    ClientMessage, CreateRequest, DeviceInfo, DeviceKind, Features, HostMessage, PairingLink, ServerMessage,
-    SessionId, SessionInfo, TERMINAL, TermSize,
+    ClientMessage, CreateRequest, DeviceInfo, DeviceKind, Features, HostMessage, HostSettings, Listing,
+    PairingLink, ServerMessage, SessionId, SessionInfo, SettingsChange, TERMINAL, TermSize,
     ui::{Launcher, Notice, PLUGINS, PluginInfo, View},
 };
-pub use agentterm_vt::{Action, Button, Cell, Cursor, Key, Modifiers, Place, Screen, Scroll, flags};
+pub use agentterm_vt::{Action, Button, Cell, Cursor, Key, Modifiers, Place, Screen, Scroll, cursors, flags};
 use serde::Serialize;
 use serde_json::Map;
 
@@ -116,6 +116,10 @@ pub struct State {
     pub paired: Option<String>,
     /// Pairing with another computer, until that is in use. The one in use stays meanwhile.
     pub adding: Option<Adding>,
+    /// How the computer in use starts sessions. Only its owner is told.
+    pub settings: Option<HostSettings>,
+    /// The folder of that computer that is looked into, to choose one.
+    pub listing: Option<Listing>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -155,6 +159,8 @@ struct Inner {
     /// The cell a program was last told the mouse is in.
     pointed: Option<(i64, i64)>,
     panes: Panes,
+    /// How the cursor looks where a program does not say.
+    cursor: u8,
 }
 
 struct Shared {
@@ -220,6 +226,7 @@ impl App {
             held: None,
             pointed: None,
             panes: Panes::default(),
+            cursor: cursors::BLOCK,
         };
         Self(Arc::new(Shared {
             inner: Mutex::new(inner),
@@ -317,18 +324,45 @@ impl App {
             .send(&ClientMessage::RevokeDevice { id: device.into() });
     }
 
-    /// Starts a session, a shell without a command, and puts it on screen. It starts in the folder
-    /// of the one that is on screen, and in the user's own when there is none.
-    pub fn create(&self, command: Option<&str>, title: Option<&str>) {
+    /// What it finds is in the state's `listing`. The user's own folder without a path.
+    pub fn list_folders(&self, path: Option<&str>) {
+        self.lock().send(&ClientMessage::ListFolders {
+            path: path.map(Into::into),
+        });
+    }
+
+    pub fn end_listing(&self) {
+        self.update(|inner| inner.state.listing = None);
+    }
+
+    pub fn change_settings(&self, change: SettingsChange) {
+        self.lock().send(&ClientMessage::ChangeSettings { change });
+    }
+
+    /// How the cursor looks where a program does not say: a [`Cursor::style`].
+    pub fn set_cursor(&self, style: u8) {
+        let mut inner = self.lock();
+        inner.cursor = style;
+        if let Some(session) = &mut inner.session {
+            session.terminal.set_cursor(style);
+        }
+        drop(inner);
+        (self.0.changed)(Change::Screen);
+    }
+
+    /// Starts a session, a shell without a command, and puts it on screen. Without a folder it
+    /// starts in that of the one that is on screen, and in the user's own when there is none.
+    pub fn create(&self, command: Option<&str>, title: Option<&str>, folder: Option<&str>) {
         self.update(|inner| {
             let state = &inner.state;
-            let beside = state
-                .sessions
-                .iter()
-                .find(|session| state.open == Some(session.id));
+            let beside = || {
+                let mut sessions = state.sessions.iter();
+                let open = sessions.find(|session| state.open == Some(session.id));
+                open.map(|session| session.cwd.clone())
+            };
             let request = CreateRequest {
                 command: command.map(Into::into),
-                cwd: beside.map(|session| session.cwd.clone()),
+                cwd: folder.map(Into::into).or_else(beside),
                 title: title.map(Into::into),
                 size: inner.size,
                 typed: None,
@@ -701,7 +735,8 @@ impl Inner {
             ServerMessage::Attached { session, .. } => match &mut self.session {
                 Some(open) if open.id == session.id => open.resize(session.size),
                 _ => match OpenSession::new(&session) {
-                    Ok(open) => {
+                    Ok(mut open) => {
+                        open.terminal.set_cursor(self.cursor);
                         self.close();
                         self.state.open = Some(session.id);
                         self.session = Some(open);
@@ -755,6 +790,8 @@ impl Inner {
                     self.state.message = Some(text);
                 }
             }
+            ServerMessage::Settings { settings } => self.state.settings = Some(settings),
+            ServerMessage::Folders { listing } => self.state.listing = Some(listing),
             ServerMessage::Refused { refusal } => self.state.message = Some(refusal.reason),
             _ => {}
         }

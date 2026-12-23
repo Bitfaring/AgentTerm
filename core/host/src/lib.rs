@@ -2,6 +2,7 @@
 //! devices in; it knows none of them.
 
 mod arbiter;
+mod awake;
 mod connection;
 mod devices;
 mod files;
@@ -10,6 +11,7 @@ mod plugins;
 mod rang;
 mod reply;
 mod session;
+mod settings;
 mod shell;
 
 use std::{
@@ -38,7 +40,8 @@ pub struct Config {
     pub name: String,
     pub release: String,
     pub home: PathBuf,
-    pub shell: Shell,
+    /// The shells the user can choose from, the usual one first. That one runs all commands.
+    pub shells: Vec<Shell>,
     /// Those it comes with. The user can remove any of them, and install others.
     pub plugins: Vec<Included>,
     /// The list of plugins that can be installed: an address, or a file.
@@ -70,6 +73,9 @@ impl Host {
     /// Fails when another host has the port: there is one for each computer and build. Without a
     /// plugin that lets devices in, only programs on this computer reach it.
     pub fn start(config: Config) -> io::Result<Self> {
+        if config.shells.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "there is no shell"));
+        }
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, config.port))?;
         let port = listener.local_addr()?.port();
         let (events, received) = mpsc::channel();

@@ -9,3 +9,5 @@
 {"paired":{"device":"D1","token":"t"}}
 {"pairingCode":{"code":"c","expiresAt":1766400300}}
 {"devices":{"devices":[{"id":"D1","name":"iPhone Air","pairedAt":1,"isConnected":true,"kind":"iphone"}]}}
+{"settings":{"settings":{"shell":"PowerShell 7","shells":["PowerShell 7","Command Prompt"],"startup":"","keepAwake":false}}}
+{"folders":{"listing":{"path":"C:/Users/me","parent":"C:/Users","folders":["code"]}}}

@@ -546,6 +546,39 @@ pub fn installed(write: &IDWriteFactory2, families: &[&str]) -> Result<HSTRING> 
     Ok(HSTRING::from(families.last().copied().unwrap_or_default()))
 }
 
+/// The families whose characters are all as wide, by name.
+pub fn monospaced(write: &IDWriteFactory2) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    let mut fonts = None;
+    // SAFETY: valid places for the results, with as much room as is said.
+    unsafe {
+        write.GetSystemFontCollection(&mut fonts, false)?;
+        let fonts = fonts.unwrap();
+        for index in 0..fonts.GetFontFamilyCount() {
+            let family = fonts.GetFontFamily(index)?;
+            let usual = (
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+            );
+            let font = family.GetFirstMatchingFont(usual.0, usual.1, usual.2)?;
+            // Fonts of signs only are no fonts to read.
+            if font.IsSymbolFont().as_bool() || !font.cast::<IDWriteFont1>()?.IsMonospacedFont().as_bool() {
+                continue;
+            }
+            let given = family.GetFamilyNames()?;
+            let (mut place, mut exists) = (0, false.into());
+            given.FindLocaleName(w!("en-us"), &mut place, &mut exists)?;
+            let place = if exists.as_bool() { place } else { 0 };
+            let mut name = vec![0; given.GetStringLength(place)? as usize + 1];
+            given.GetString(place, &mut name)?;
+            names.push(String::from_utf16_lossy(&name[..name.len() - 1]));
+        }
+    }
+    names.sort_by_cached_key(|name| name.to_lowercase());
+    Ok(names)
+}
+
 fn native(color: Color) -> D2D1_COLOR_F {
     let part = |shift: u32| (color.0 >> shift & 0xFF) as f32 / 255.0;
     D2D1_COLOR_F {

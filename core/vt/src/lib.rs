@@ -13,7 +13,7 @@ use std::{
 
 pub use input::{Key, Modifiers};
 pub use pointer::{Action, Button, Place};
-pub use screen::{Cell, Cursor, Screen, Scroll, flags};
+pub use screen::{Cell, Cursor, Screen, Scroll, cursors, flags};
 
 /// What the emulator could not do; the number is libghostty-vt's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +93,16 @@ impl Terminal {
             ))?;
         }
         Ok(terminal)
+    }
+
+    /// How the cursor looks where the program does not say: a [`Cursor::style`].
+    pub fn set_cursor(&mut self, style: u8) {
+        let style = c_int::from(style);
+        // SAFETY: the option takes a pointer to a style, read during the call.
+        unsafe {
+            let style: *const c_int = &style;
+            sys::ghostty_terminal_set(self.handle, sys::OPT_DEFAULT_CURSOR_STYLE, style.cast());
+        }
     }
 
     /// What the program wrote.
@@ -385,6 +395,26 @@ mod tests {
             b"PS C:\\> vim\r\n\x1b[?1049h\x1b[?1h\x1b[?2004h\x1b[2;4r\x1b[H\x1b[44mtop\x1b[3;5Hmiddle";
         assert_carries_over(program, b"\r\n\r\n\r\nscrolled");
         assert_carries_over(program, b"\x1b[?1049lback in the shell");
+    }
+
+    #[test]
+    fn the_cursor_is_the_users_until_the_program_wants_another() {
+        use cursors::{BAR, UNDERLINE};
+        let style = |terminal: &mut Terminal| {
+            let mut screen = Screen::new().unwrap();
+            screen.update(terminal).unwrap();
+            screen.cursor.unwrap().style
+        };
+        let mut terminal = shown(b"$ ");
+        terminal.set_cursor(BAR);
+        assert_eq!(style(&mut terminal), BAR, "at once");
+        // What another terminal wrote out, which has its own.
+        terminal.feed(&shown(b"$ ").write_out(None).unwrap());
+        assert_eq!(style(&mut terminal), BAR, "after a replay");
+        terminal.feed(b"\x1b[4 q");
+        assert_eq!(style(&mut terminal), UNDERLINE, "the program's");
+        terminal.feed(b"\x1b[0 q");
+        assert_eq!(style(&mut terminal), BAR, "given back");
     }
 
     #[test]

@@ -96,7 +96,7 @@ fn run() -> io::Result<()> {
         name: local::computer_name(),
         release: env!("CARGO_PKG_VERSION").into(),
         home: local::home()?,
-        shell: Shell::of_the_user(),
+        shells: Shell::of_the_user(),
         plugins: PLUGINS.iter().map(|file| Included::File(file)).collect(),
         market: Some(MARKET.into()),
         hook: Some(hook),
