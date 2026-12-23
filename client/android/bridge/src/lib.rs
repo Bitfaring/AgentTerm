@@ -1,14 +1,17 @@
 //! The model, for the Android app: what `Core.kt` declares.
 #![cfg(target_os = "android")]
 
-use std::sync::{Mutex, OnceLock};
+use std::{
+    sync::{Mutex, OnceLock},
+    time::Duration,
+};
 
-use agentterm_model::{App, Change, Key, Modifiers, Screen, flags};
+use agentterm_model::{Action, App, Button, Change, Key, Modifiers, Place, Screen, flags};
 use agentterm_protocol::DeviceKind;
 use jni::{
     JNIEnv, JavaVM,
     objects::{GlobalRef, JClass, JObject, JString, JValue},
-    sys::{jboolean, jint, jintArray, jstring},
+    sys::{jboolean, jfloat, jint, jintArray, jlong, jstring},
 };
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -47,6 +50,21 @@ fn text(env: &mut JNIEnv, value: &JString) -> Option<String> {
         None
     } else {
         env.get_string(value).ok().map(Into::into)
+    }
+}
+
+/// Null for nothing.
+fn given_back(env: &JNIEnv, text: Option<String>) -> jstring {
+    let made = text.and_then(|text| env.new_string(text).ok());
+    made.map_or(std::ptr::null_mut(), |text| text.into_raw())
+}
+
+fn place(x: jfloat, y: jfloat, cell_width: jfloat, cell_height: jfloat) -> Place {
+    Place {
+        x: x.into(),
+        y: y.into(),
+        cell_width: cell_width.into(),
+        cell_height: cell_height.into(),
     }
 }
 
@@ -125,6 +143,20 @@ pub extern "system" fn Java_com_manhpham_agentterm_Core_act(
         "close" => app.close(),
         "paste" => app.paste(given),
         "takeControl" => app.take_control(),
+        "listFolders" => app.list_folders(value.as_deref()),
+        "lookInto" => {
+            if let Some(listing) = app.state().listing {
+                app.list_folders(Some(&listing.path_of(given)));
+            }
+        }
+        "endListing" => app.end_listing(),
+        "selectAll" => app.select_all(),
+        "clearSelection" => app.clear_selection(),
+        "setCursor" => {
+            if let Ok(style) = given.parse() {
+                app.set_cursor(style);
+            }
+        }
         "inFront" => app.set_in_front(given == "true"),
         "showViews" => {
             if let Ok(views) = serde_json::from_str::<Vec<String>>(given) {
@@ -151,10 +183,12 @@ pub extern "system" fn Java_com_manhpham_agentterm_Core_create(
     _: JClass,
     command: JString,
     title: JString,
+    folder: JString,
 ) {
     let Some(app) = app() else { return };
     let (command, title) = (text(&mut env, &command), text(&mut env, &title));
-    app.create(command.as_deref(), title.as_deref(), None);
+    let folder = text(&mut env, &folder);
+    app.create(command.as_deref(), title.as_deref(), folder.as_deref());
 }
 
 #[unsafe(no_mangle)]
@@ -179,10 +213,64 @@ pub extern "system" fn Java_com_manhpham_agentterm_Core_resize(_: JNIEnv, _: JCl
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_manhpham_agentterm_Core_scroll(_: JNIEnv, _: JClass, lines: jint) {
+pub extern "system" fn Java_com_manhpham_agentterm_Core_wheel(
+    _: JNIEnv,
+    _: JClass,
+    lines: jint,
+    x: jfloat,
+    y: jfloat,
+    cell_width: jfloat,
+    cell_height: jfloat,
+) {
     if let Some(app) = app() {
-        app.scroll(lines as isize);
+        let place = place(x, y, cell_width, cell_height);
+        app.wheel(lines as isize, place, Modifiers::default());
     }
+}
+
+/// Selects also where a program asks for the mouse: a finger has no Shift to hold.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_manhpham_agentterm_Core_select(
+    _: JNIEnv,
+    _: JClass,
+    action: jint,
+    x: jfloat,
+    y: jfloat,
+    cell_width: jfloat,
+    cell_height: jfloat,
+    at: jlong,
+) {
+    let (action, button) = match action {
+        0 => (Action::Press, Some(Button::Left)),
+        1 => (Action::Release, Some(Button::Left)),
+        _ => (Action::Move, None),
+    };
+    let shift = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    if let Some(app) = app() {
+        let at = Duration::from_millis(at.unsigned_abs());
+        app.mouse(action, button, place(x, y, cell_width, cell_height), shift, at);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_manhpham_agentterm_Core_selected(env: JNIEnv, _: JClass) -> jstring {
+    given_back(&env, app().and_then(App::selected_text))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_manhpham_agentterm_Core_linkAt(
+    env: JNIEnv,
+    _: JClass,
+    x: jfloat,
+    y: jfloat,
+    cell_width: jfloat,
+    cell_height: jfloat,
+) -> jstring {
+    let place = place(x, y, cell_width, cell_height);
+    given_back(&env, app().and_then(|app| app.link_at(place)))
 }
 
 #[unsafe(no_mangle)]

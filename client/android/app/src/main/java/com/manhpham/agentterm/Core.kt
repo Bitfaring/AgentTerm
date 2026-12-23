@@ -33,11 +33,18 @@ object Core {
 
     @JvmStatic external fun start(folder: String, device: String)
     @JvmStatic external fun act(action: String, value: String?)
-    @JvmStatic external fun create(command: String?, title: String?)
+    @JvmStatic external fun create(command: String?, title: String?, folder: String?)
     @JvmStatic external fun open(session: Int)
     @JvmStatic external fun end(session: Int)
     @JvmStatic external fun resize(cols: Int, rows: Int)
-    @JvmStatic external fun scroll(lines: Int)
+
+    /** Places are in pixels from the first cell, whose size goes with them. */
+    @JvmStatic external fun wheel(lines: Int, x: Float, y: Float, cellWidth: Float, cellHeight: Float)
+
+    /** A finger that selects: down 0, up 1, moved 2, at a time in milliseconds. */
+    @JvmStatic external fun select(action: Int, x: Float, y: Float, cellWidth: Float, cellHeight: Float, at: Long)
+    @JvmStatic external fun selected(): String?
+    @JvmStatic external fun linkAt(x: Float, y: Float, cellWidth: Float, cellHeight: Float): String?
     @JvmStatic external fun type(text: String, held: Int)
     @JvmStatic external fun screen(whole: Boolean): IntArray?
     @JvmStatic external fun clusters(): String
@@ -99,6 +106,8 @@ data class State(
     val open: Int? = null,
     val isOurs: Boolean = false,
     val usedBy: String? = null,
+    /** The folder of the computer that is looked into, to choose one. */
+    val listing: Listing? = null,
 ) {
     val computer get() = computers.firstOrNull { it.id == current }
     val isConnected get() = status == "connected"
@@ -135,6 +144,10 @@ data class State(
             open = if (json.isNull("open")) null else json.getInt("open"),
             isOurs = json.getBoolean("isOurs"),
             usedBy = json.text("usedBy"),
+            listing = json.optJSONObject("listing")?.let {
+                val folders = it.getJSONArray("folders")
+                Listing(it.getString("path"), if (it.has("parent")) it.text("parent") else null, List(folders.length()) { at -> folders.getString(at) })
+            },
         )
 
     }

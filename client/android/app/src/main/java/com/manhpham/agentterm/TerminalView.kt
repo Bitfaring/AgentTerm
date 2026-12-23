@@ -1,14 +1,21 @@
 package com.manhpham.agentterm
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.text.InputType
+import android.view.ActionMode
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.Menu
+import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
@@ -16,6 +23,7 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.OverScroller
 import com.manhpham.agentterm.Core.Key
 import kotlin.math.ceil
 import kotlin.math.min
@@ -30,8 +38,7 @@ class TerminalView(context: Context, private val heldKeys: HeldKeys) : View(cont
     }
 
     private val density = resources.displayMetrics.density
-    private val preferences = context.getSharedPreferences("terminal", Context.MODE_PRIVATE)
-    private var fontSize = preferences.getFloat(FONT_SIZE, DEFAULT_FONT_SIZE)
+    private var fontSize = Preferences.fontSize
     private val fonts = listOf(Typeface.NORMAL, Typeface.BOLD, Typeface.ITALIC, Typeface.BOLD_ITALIC)
         .map { Typeface.create(Typeface.MONOSPACE, it) }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
@@ -44,6 +51,23 @@ class TerminalView(context: Context, private val heldKeys: HeldKeys) : View(cont
     private val run = StringBuilder()
     private var scrolled = 0f
     private var hadFocus = false
+
+    /** How much smaller all of it is drawn, to fit. */
+    private var scale = 1f
+    private var isCursorLit = true
+    private var isSelecting = false
+    private var actions: ActionMode? = null
+    private val touched = PointF()
+    private val selectedFrom = PointF()
+    private val flight = OverScroller(context)
+    private var flown = 0
+    private val blink = object : Runnable {
+        override fun run() {
+            isCursorLit = !isCursorLit
+            invalidate()
+            postDelayed(this, BLINK)
+        }
+    }
 
     init {
         isFocusable = true
@@ -71,6 +95,8 @@ class TerminalView(context: Context, private val heldKeys: HeldKeys) : View(cont
 
     override fun onDetachedFromWindow() {
         Core.onScreen = null
+        removeCallbacks(blink)
+        actions?.finish()
         context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
         super.onDetachedFromWindow()
     }
@@ -78,6 +104,16 @@ class TerminalView(context: Context, private val heldKeys: HeldKeys) : View(cont
     private fun read(whole: Boolean) {
         cells = Core.screen(whole) ?: return
         clusters = Core.clusters().split('\n')
+        // Typing, and what else the core ends it for.
+        if (actions != null && Core.selected() == null) actions?.finish()
+        light()
+    }
+
+    /** The cursor is seen while something happens, and blinks after. */
+    private fun light() {
+        isCursorLit = true
+        removeCallbacks(blink)
+        if (isFocused && Preferences.blinks) postDelayed(blink, BLINK)
         invalidate()
     }
 
@@ -90,7 +126,7 @@ class TerminalView(context: Context, private val heldKeys: HeldKeys) : View(cont
     override fun onFocusChanged(isFocused: Boolean, direction: Int, from: Rect?) {
         super.onFocusChanged(isFocused, direction, from)
         if (height > 0) hadFocus = isFocused
-        invalidate()
+        light()
     }
 
     private fun fit() {
@@ -107,7 +143,7 @@ class TerminalView(context: Context, private val heldKeys: HeldKeys) : View(cont
         val cols = cells[0]
         val rows = cells[1]
         // Another device's size may not fit: it is then shown smaller, whole.
-        val scale = min(1f, min(width / (cols * cellWidth), height / (rows * cellHeight)))
+        scale = min(1f, min(width / (cols * cellWidth), height / (rows * cellHeight)))
         canvas.save()
         canvas.scale(scale, scale)
         for (row in 0 until rows) drawRow(canvas, cells, cols, row)
@@ -180,7 +216,7 @@ class TerminalView(context: Context, private val heldKeys: HeldKeys) : View(cont
 
     private fun drawCursor(canvas: Canvas, cells: IntArray, cols: Int) {
         val (x, y, style) = Triple(cells[2], cells[3], cells[4])
-        if (x < 0) return
+        if (x < 0 || !isCursorLit) return
         val left = x * cellWidth
         val top = y * cellHeight
         paint.color = CURSOR
@@ -208,35 +244,123 @@ class TerminalView(context: Context, private val heldKeys: HeldKeys) : View(cont
     private fun foregroundOf(cells: IntArray, at: Int) =
         if (cells[at + FLAGS] and INVERSE != 0) cells[at + 2].orElse(BACKGROUND) else cells[at + 1].orElse(FOREGROUND)
 
-    private fun backgroundOf(cells: IntArray, at: Int) =
-        if (cells[at + FLAGS] and INVERSE != 0) cells[at + 1].orElse(FOREGROUND) else cells[at + 2].orElse(BACKGROUND)
+    private fun backgroundOf(cells: IntArray, at: Int) = when {
+        cells[at + FLAGS] and SELECTED != 0 -> SELECTION
+        cells[at + FLAGS] and INVERSE != 0 -> cells[at + 1].orElse(FOREGROUND)
+        else -> cells[at + 2].orElse(BACKGROUND)
+    }
 
     private fun Int.orElse(color: Int) = if (this == 0) color else this
 
     // Touch
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
-        override fun onDown(event: MotionEvent) = true
+        override fun onDown(event: MotionEvent): Boolean {
+            flight.forceFinished(true)
+            touched.set(event.x, event.y)
+            return true
+        }
 
         override fun onSingleTapUp(event: MotionEvent): Boolean {
-            performClick()
+            actions?.finish() ?: performClick()
             return true
         }
 
         override fun onScroll(from: MotionEvent?, to: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
-            scrolled += distanceY / cellHeight
-            val lines = scrolled.toInt()
-            if (lines != 0) {
-                scrolled -= lines
-                Core.scroll(lines)
-            }
+            scrollBy(distanceY)
             return true
+        }
+
+        override fun onFling(from: MotionEvent?, to: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+            flown = 0
+            flight.fling(0, 0, 0, -velocityY.toInt(), 0, 0, -FAR, FAR)
+            postInvalidateOnAnimation()
+            return true
+        }
+
+        override fun onLongPress(event: MotionEvent) {
+            if (pinch.isInProgress) return
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            // As a double click: the word that is there, and more by words as the finger moves.
+            isSelecting = true
+            selectedFrom.set(event.x, event.y)
+            for (action in listOf(PRESS, RELEASE, PRESS)) select(action, event)
         }
     })
 
+    private fun scrollBy(distance: Float) {
+        scrolled += distance / (cellHeight * scale)
+        val lines = scrolled.toInt()
+        if (lines == 0) return
+        scrolled -= lines
+        Core.wheel(lines, touched.x, touched.y, cellWidth * scale, cellHeight * scale)
+    }
+
+    override fun computeScroll() {
+        if (!flight.computeScrollOffset()) return
+        scrollBy((flight.currY - flown).toFloat())
+        flown = flight.currY
+        postInvalidateOnAnimation()
+    }
+
+    // Selecting
+
+    private fun select(action: Int, event: MotionEvent) {
+        touched.set(event.x, event.y)
+        Core.select(action, event.x, event.y, cellWidth * scale, cellHeight * scale, event.eventTime)
+    }
+
+    private fun offer() {
+        val link = Core.linkAt(touched.x, touched.y, cellWidth * scale, cellHeight * scale)
+        if (Core.selected() == null && link == null) return
+        actions = startActionMode(Offered(link), ActionMode.TYPE_FLOATING)
+    }
+
+    private fun copy(text: String?) {
+        if (text.isNullOrEmpty()) return
+        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AgentTerm", text))
+    }
+
+    /** What can be done with what is selected, in the system's own menu beside it. */
+    private inner class Offered(private val link: String?) : ActionMode.Callback2() {
+        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+            val names = if (link == null) emptyList() else listOf(R.string.open_link, R.string.copy_link)
+            (names + R.string.copy + R.string.select_all).forEachIndexed { index, name -> menu.add(Menu.NONE, name, index, name) }
+            return true
+        }
+
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
+
+        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+            when (item.itemId) {
+                R.string.open_link -> link?.let { browse(context, it) }
+                R.string.copy_link -> copy(link)
+                R.string.copy -> copy(Core.selected())
+                R.string.select_all -> {
+                    Core.act("selectAll", null)
+                    return true
+                }
+            }
+            mode.finish()
+            return true
+        }
+
+        override fun onDestroyActionMode(mode: ActionMode) {
+            actions = null
+            Core.act("clearSelection", null)
+        }
+
+        override fun onGetContentRect(mode: ActionMode, view: View, rect: Rect) {
+            val line = cellHeight * scale
+            val (top, bottom) = minOf(touched.y, selectedFrom.y) - line to maxOf(touched.y, selectedFrom.y) + line
+            val (left, right) = minOf(touched.x, selectedFrom.x) to maxOf(touched.x, selectedFrom.x)
+            rect.set(left.toInt(), top.toInt().coerceAtLeast(0), right.toInt() + 1, bottom.toInt().coerceAtMost(height))
+        }
+    }
+
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
-            val size = (fontSize * detector.scaleFactor).coerceIn(6f, 32f)
+            val size = (fontSize * detector.scaleFactor).coerceIn(Preferences.FONT_SIZES)
             if ((size * 2).roundToInt() == (fontSize * 2).roundToInt()) return false
             fontSize = size
             measureFont()
@@ -246,13 +370,21 @@ class TerminalView(context: Context, private val heldKeys: HeldKeys) : View(cont
         }
 
         override fun onScaleEnd(detector: ScaleGestureDetector) =
-            preferences.edit().putFloat(FONT_SIZE, fontSize).apply()
+            Preferences.changeFontSize(fontSize)
     })
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        pinch.onTouchEvent(event)
+        if (!isSelecting) pinch.onTouchEvent(event)
         if (!pinch.isInProgress) gestures.onTouchEvent(event)
+        if (isSelecting) when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> select(MOVE, event)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                isSelecting = false
+                select(RELEASE, event)
+                offer()
+            }
+        }
         return true
     }
 
@@ -349,8 +481,16 @@ class TerminalView(context: Context, private val heldKeys: HeldKeys) : View(cont
         const val BACKGROUND = 0xFF0E1116.toInt()
         private const val FOREGROUND = 0xFFE6EDF3.toInt()
         private const val CURSOR = 0xFF7EE787.toInt()
-        private const val FONT_SIZE = "fontSize"
-        private const val DEFAULT_FONT_SIZE = 13f
+        private const val SELECTION = 0xFF2F5F9E.toInt()
+        private const val BLINK = 530L
+
+        /** Farther than any fling goes. */
+        private const val FAR = 1_000_000
+
+        // As the core numbers what a finger does.
+        private const val PRESS = 0
+        private const val RELEASE = 1
+        private const val MOVE = 2
         private const val MIN_COLS = 10
         private const val MIN_ROWS = 2
 
@@ -365,6 +505,7 @@ class TerminalView(context: Context, private val heldKeys: HeldKeys) : View(cont
         private const val STRIKETHROUGH = 1 shl 6
         private const val UNDERLINE = 7 shl 8
         private const val WIDE = 1 shl 16
+        private const val SELECTED = 1 shl 17
         private const val DECORATED = UNDERLINE or STRIKETHROUGH
         private const val HOLLOW = 3
         private val ASCII = 32..126

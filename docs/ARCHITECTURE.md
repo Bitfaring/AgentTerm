@@ -149,14 +149,24 @@ The Windows app opens as VS Code does: first a folder is chosen, and only then i
 terminal and agent starts there, whatever folder another terminal went to since. It is asked at every start, with the last eight
 of that computer to choose from; sessions that still run are tabs meanwhile, and opening one takes its folder.
 
+The Android app asks for a folder before the first thing is started on a computer, and keeps it for that computer until another is
+chosen: a phone ends apps by itself all the time, and to be asked each time would be in the way.
+
 The folder belongs to the window, not to the host, which only knows where each session is. On this computer it is chosen in
 Windows' own dialog. Of another computer the host lists the folders (`listFolders`), names only, for a paired device: that could
 type `cd` and `dir` anyway. A folder that is gone is an error, never silently another one.
 
+## Links
+
+`Terminal::link_at` finds the address at a place: the one a program gave its text (OSC 8), or one that is written there, also over
+the end of a line. Only `http` and `https` are ever opened, on the device the user is at. With the mouse it is Ctrl+click, and
+the whole address shows first; on a phone a long press offers it beside what is selected.
+
 ## Settings
 
 - **The window's own** are kept beside it: font, size, cursor, whether the task bar lights up, whether the host starts with Windows
-  (an entry of the user's own `Run` key, which starts `AgentTerm.exe --host`; off until asked for).
+  (an entry of the user's own `Run` key, which starts `AgentTerm.exe --host`; off until asked for). The Android app keeps its
+  font size and cursor too.
 - **The host's own** hold for whoever starts a session, a phone too: the shell, what is typed first in a new one, and whether the
   computer stays awake while there are sessions (off until asked for). They are in `settings.json` of the host's folder. Only the
   owner sees and changes them, on the computer itself: what is typed first runs on it.

@@ -52,6 +52,8 @@ class MainActivity : ComponentActivity() {
         val session = intent.getIntExtra(SESSION, -1)
         if (session < 0) return
         Pages.close()
+        Folders.close()
+        Options.isOpen = false
         if (Core.current.open != session) Core.open(session)
     }
 
@@ -94,7 +96,18 @@ private fun Root() {
     val state = Core.current
     LaunchedEffect(state.revealed) { Pages.follow(state) }
     val page = Pages.shown(state)
+    val isChoosing = Folders.isOpen && state.isConnected
+    // Gone back to the computers, or the connection is lost: it is asked again when needed.
+    LaunchedEffect(isChoosing) { if (!isChoosing && Folders.isOpen) Folders.close() }
     when {
+        Options.isOpen -> {
+            BackHandler { Options.isOpen = false }
+            OptionsScreen()
+        }
+        isChoosing -> {
+            BackHandler { Folders.close() }
+            FoldersScreen(state)
+        }
         page != null -> {
             BackHandler { Pages.back() }
             ViewScreen(state, page)

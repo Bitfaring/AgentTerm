@@ -208,7 +208,7 @@ fun ViewMenu(state: State) {
             (listOf(terminal) + state.launchers).forEach { launcher ->
                 DropdownMenuItem(
                     { Text(launcher.title) },
-                    { isOpen = false; Core.create(launcher.command, launcher.title.takeIf { launcher.command != null }) },
+                    { isOpen = false; Core.create(launcher.command, launcher.title.takeIf { launcher.command != null }, null) },
                     leadingIcon = { Text("+") },
                 )
             }

@@ -11,6 +11,7 @@ class AgentTermApp : Application() {
         val name = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
         Core.start(filesDir.path, name)
         Core.refresh()
+        Preferences.start(this)
         Notices.start(this)
     }
 }

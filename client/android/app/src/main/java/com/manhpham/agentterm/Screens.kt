@@ -34,6 +34,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -52,9 +54,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,11 +71,11 @@ import com.manhpham.agentterm.Core.Key
 val Waiting = Color(0xFFE3B341)
 
 @Composable
-private fun Title(text: String) =
-    Text(text, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+private fun Title(text: String, style: TextStyle = MaterialTheme.typography.headlineMedium) =
+    Text(text, style = style, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
 @Composable
-private fun SectionTitle(text: String) = Text(
+fun SectionTitle(text: String) = Text(
     text,
     Modifier.padding(top = 24.dp, bottom = 8.dp),
     style = MaterialTheme.typography.titleSmall,
@@ -132,7 +136,10 @@ fun ComputersScreen(state: State) {
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
     ) {
-        Title("AgentTerm")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Title("AgentTerm") }
+            OptionsButton()
+        }
         Text(stringResource(R.string.tagline), color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (state.computers.isNotEmpty()) {
             SectionTitle(stringResource(R.string.computers))
@@ -140,14 +147,19 @@ fun ComputersScreen(state: State) {
                 Item(computer.name, null, { Core.act("connect", computer.id) }) {
                     CarefulMenu(stringResource(R.string.forget), stringResource(R.string.forget_question, computer.name)) {
                         Core.act("forget", computer.id)
+                        Preferences.forgetComputer(computer.id)
                     }
                 }
             }
         }
         SectionTitle(stringResource(R.string.pair_title))
         PairCard(state.isPairing)
-        if (state.computers.isNotEmpty()) NoticesSwitch()
     }
+}
+
+@Composable
+private fun OptionsButton() = IconButton({ Options.isOpen = true }) {
+    Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.settings), tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -180,7 +192,7 @@ fun ComputerScreen(state: State) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.padding(start = 20.dp, top = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Title(state.computer?.name.orEmpty())
+                Title(state.computer?.name.orEmpty(), MaterialTheme.typography.headlineSmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val color = if (state.isConnected) MaterialTheme.colorScheme.primary else Waiting
                     Surface(Modifier.size(8.dp), CircleShape, color) {}
@@ -189,6 +201,7 @@ fun ComputerScreen(state: State) {
                 }
             }
             TextButton({ Pages.close(); Core.act("disconnect", null) }) { Text(stringResource(R.string.computers)) }
+            OptionsButton()
         }
         ViewChips(state, null, Modifier.padding(horizontal = 20.dp))
         LazyColumn(Modifier.weight(1f).padding(horizontal = 20.dp)) {
@@ -235,7 +248,7 @@ private fun NoticesCard() {
 }
 
 @Composable
-private fun NoticesSwitch() {
+fun NoticesSwitch() {
     val context = LocalContext.current
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { isAllowed ->
         Notices.checkAllowed()
@@ -266,14 +279,44 @@ private fun NoticesSwitch() {
 private fun StartPanel(state: State) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val folder = state.current?.let { Preferences.folderOn(it) }
             Text(stringResource(R.string.start), style = MaterialTheme.typography.titleMedium)
+            FolderButton(folder)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val terminal = stringResource(R.string.terminal)
-                Button({ Core.create(null, null) }) { Text(terminal) }
+                Button({ Folders.start(Launcher(terminal, null), folder) }) { Text(terminal) }
                 state.launchers.forEach { launcher ->
-                    FilledTonalButton({ Core.create(launcher.command, launcher.title) }) { Text(launcher.title) }
+                    FilledTonalButton({ Folders.start(launcher, folder) }) { Text(launcher.title) }
                 }
             }
+        }
+    }
+}
+
+/** Where what is started starts, and what changes it. */
+@Composable
+private fun FolderButton(folder: String?) {
+    Surface(
+        onClick = { Folders.open() },
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_folder), null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(folder?.let(::nameOf) ?: stringResource(R.string.open_folder), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                folder?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.StartEllipsis,
+                    )
+                }
+            }
+            Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
