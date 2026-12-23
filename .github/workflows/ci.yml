@@ -40,7 +40,7 @@ jobs:
         run: |
           core='core/|plugins/|Cargo\.|rustfmt\.toml|scripts/|\.github/workflows/ci\.yml'
           {
-            echo "rust=$(scripts/has-changed.sh "^($core|daemon/|market/|client/(windows|android/bridge|swift)/)")"
+            echo "rust=$(scripts/has-changed.sh "^($core|daemon/|market/|client/(windows|linux|android/bridge|swift)/)")"
             echo "android=$(scripts/has-changed.sh "^($core|client/android/)")"
             echo "apple=$(scripts/has-changed.sh '^(client/apple/|\.github/workflows/ci\.yml)')"
           } | tee -a "$GITHUB_OUTPUT"
@@ -101,10 +101,12 @@ jobs:
         run: ${{ matrix.fetch }}
       # The shell of a Mac, which has it. It asks questions first without a file of the user's, and
       # where anybody may write to the folders of its functions, as on GitHub's runners.
-      - name: Install zsh
+      # GTK for the app, and for its tests a display that nobody sees and the characters they show.
+      - name: Install zsh and GTK
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -q && sudo apt-get install -y --no-install-recommends zsh
+          sudo apt-get update -q && sudo apt-get install -y --no-install-recommends \
+            zsh libgtk-4-dev xvfb xauth fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji
           touch ~/.zshrc
           zsh -fc 'autoload -Uz compaudit; compaudit' 2>/dev/null | xargs -r sudo chmod go-w
           zsh -fc 'autoload -Uz compaudit; compaudit'
@@ -133,9 +135,22 @@ jobs:
           xcodegen --quiet
           xcodebuild -project AgentTerm.xcodeproj -scheme AgentTerm -quiet CODE_SIGNING_ALLOWED=NO \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/ios" build-for-testing
-      - name: Build the market
+      # It builds the market too.
+      - name: Test the Linux app
         if: runner.os == 'Linux'
-        run: cargo run --locked -p agentterm-market
+        run: SHOTS="$RUNNER_TEMP/shots" scripts/test-linux.sh
+      - name: Bundle the Linux app
+        if: runner.os == 'Linux'
+        run: CONFIG=release scripts/bundle-linux.sh
+      - name: Keep the pictures and the package
+        if: runner.os == 'Linux' && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: |
+            ${{ runner.temp }}/shots
+            dist/linux/*.deb
+          retention-days: 14
 
   android:
     name: Android app

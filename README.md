@@ -111,7 +111,7 @@ released app's.
 | Android | The remote: pairing, sessions, the terminal, a page for each plugin's view, notifications that can be answered |
 | macOS | The window, as on Windows. The released Swift app is still the one to use |
 | iOS | The remote, as on Android. The released Swift app is still the one to use |
-| Linux | The host runs, without a window; the app is planned |
+| Linux | The window, as on Windows. Tried by its tests only, not on a desktop yet |
 
 ## Layout
 
@@ -121,7 +121,7 @@ released app's.
 | `plugins/` | One crate for each plugin: Tailscale and Claude Code, which it comes with, and those of the market |
 | `market/` | Builds the market, where plugins are installed from |
 | `daemon/` | `agenttermd`, the host that keeps the sessions |
-| `client/` | The apps: `windows`, `android`, `swift` for the Mac and the iPhone, and `apple` with the released Swift app and all that belongs to it |
+| `client/` | The apps: `windows`, `android`, `linux`, `swift` for the Mac and the iPhone, and `apple` with the released Swift app and all that belongs to it |
 | `scripts/` | What the core and the apps on it need to build |
 | `docs/` | The architecture, and the rules for working here |
 

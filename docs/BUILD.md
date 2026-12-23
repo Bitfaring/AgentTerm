@@ -62,9 +62,32 @@ debug build is "AgentTerm Dev" and pairs with a development host.
 `scripts/test-ios.sh` uses the app as a user would, in a simulator that it makes for itself and with a real host in a folder of its
 own. Tailscale has to be on. `SHOTS=/some/folder` leaves pictures, and `DEVICE_TYPE="iPad mini (A17 Pro)"` tries another device.
 
+## The Linux app
+
+Needs Rust, a C compiler and GTK 4.14 or later with what is needed to build with it: Ubuntu 24.04 has it.
+
+```sh
+sudo apt-get install build-essential pkg-config libgtk-4-dev   # once; on Fedora gcc pkgconf-pkg-config gtk4-devel
+rustup target add wasm32-unknown-unknown                       # once
+scripts/fetch-native.sh                                        # once
+cargo build -p agenttermd -p agentterm-linux
+./target/debug/agentterm-linux
+```
+
+`scripts/bundle-linux.sh` makes a package of it for Debian and Ubuntu in `dist/linux`, with the icon and the pairing links, which
+`sudo apt-get install ./dist/linux/agentterm-dev_*.deb` installs. `CONFIG=release` optimizes it, and `CHANNEL=release` makes it
+AgentTerm itself. The package runs where the C library is as new as where it was built, or newer.
+
+`scripts/test-linux.sh` tests it with a real host in a folder of its own, on a display that nobody sees: it needs `xvfb` and `zsh`.
+`SHOTS=/some/folder` leaves pictures of the window there. CI does that on each pull request that touches it, and keeps the pictures
+and the package for two weeks.
+
+From a Mac or a PC the app can be checked and not linked: GTK is not there. `DOCS_RS=1 cargo check` on a copy of `client/linux/src`
+whose `target_os = "linux"` is another says all that the compiler has to say.
+
 ## The host on macOS and Linux
 
-Linux has no window yet: only `agenttermd`, which a phone or another computer's app can be paired with. Needs Rust, and on a Mac
+`agenttermd` runs without a window too, and a phone or another computer's app can be paired with it. Needs Rust, and on a Mac
 Xcode's command line tools.
 
 ```sh
@@ -104,8 +127,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-On a Mac, after a change of the Mac app or of the core, also `scripts/test-mac.sh`; of the iPhone app or of what it shares
+On Linux, after a change of the Linux app or of the core, also `scripts/test-linux.sh`. On a Mac, after a change of the Mac app or of the core, also `scripts/test-mac.sh`; of the iPhone app or of what it shares
 with the Mac's, `scripts/test-ios.sh`.
 
-CI does the same on Windows, macOS and Linux, tests the Mac app, builds the iPhone and Android apps, and lints the workflows and `scripts/*.sh`. A pull request
+CI does the same on Windows, macOS and Linux, tests the Mac and Linux apps, builds the iPhone and Android apps, and lints the workflows and `scripts/*.sh`. A pull request
 runs only the jobs that its files can break; `main` runs all of them.

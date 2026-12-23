@@ -30,6 +30,7 @@ A light, fast terminal on every platform, whose sessions can be used from any ot
 | `daemon` | `agenttermd`: the host, with the files of the plugins it comes with |
 | `client/windows` | The Windows app: Win32, Direct2D and DirectWrite over the model |
 | `client/android` | The Android app: Kotlin over `client/android/bridge`, which gives it the model |
+| `client/linux` | The Linux app: GTK 4, and Pango and GSK for the terminal. No library of a desktop's own, so it is the same on all of them |
 | `client/swift` | The Mac app over this core: SwiftUI and AppKit, and Core Text for the terminal. `AgentTermKit` in it is what the iPhone app in `iOS` has in common with it. `bridge` gives them the model as C functions |
 | `client/apple` | The released app for macOS and iOS, in Swift, with its own scripts, docs and release files |
 
@@ -161,6 +162,22 @@ Measured on 2026-12-24 with a release build on a Mac mini: the window's program 
 the processor while nothing happens; after two million lines of output the window's program holds 38 MB.
 
 The core calls back on any thread. `Core` in `AgentTermKit` brings that to the main one, many changes at once as one.
+
+## The Linux app
+
+It does what the Windows app does, in the same words and places, and as Linux has it where the two differ:
+
+- It needs GTK 4.14, that of Ubuntu 24.04, and no library of GNOME's or KDE's: the controls are GTK's own in the app's colors, and
+  the icons are drawn by the app. Dialogs are layers in the window; folders and files are chosen in the desktop's own dialogs.
+- What is held with Control alone is the program's, as in every terminal there: copying and pasting are `Ctrl+Shift+C` and `V`, a
+  new terminal is `Ctrl+Shift+T`. What is selected is pasted with the middle button.
+- GTK's input methods, which IBus and Fcitx are, hear each key first. What they compose is drawn at the cursor.
+- The terminal is one widget. A run of characters is one node that the graphics card draws; nothing is drawn while nothing changes.
+- "Start when you log in" is a file in `~/.config/autostart` that runs the app with `--host`, as on a Mac.
+- A link opened in a browser and a notification that is clicked reach the window that is there: the app runs once.
+
+The core calls back on any thread. `window.rs` brings that to GTK's, many changes at once as one, and each part of the window is made
+anew only when what it is made from is another.
 
 ## The iPhone app
 

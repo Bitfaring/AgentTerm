@@ -13,6 +13,7 @@ Nothing is reported as done before it has been tested, and the report says what 
   | Changed | Run |
   |---|---|
   | The core, a plugin, the host, the Windows app | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`; `docs/BUILD.md` says how |
+  | The Linux app (`client/linux`) | `scripts/test-linux.sh` in the root folder, on Linux; from another computer, CI runs it and keeps its pictures |
   | The next Mac app (`client/swift`), or `core/model` | `scripts/test-mac.sh` in the root folder |
   | The next iPhone app (`client/swift/iOS`), `AgentTermKit`, or `core/model` | `scripts/test-ios.sh` in the root folder, and once with an iPad |
   | The Android app, or `core/model` | `gradlew assembleDebug` in `client/android`, then a look at it on a phone |

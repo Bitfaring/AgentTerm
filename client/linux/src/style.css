@@ -1,0 +1,114 @@
+/* The colors of `theme.rs`, and what GTK's own controls look like in this window. */
+
+window, .window { background: #14161d; color: #e6e8f0; font-size: 13px; }
+headerbar { background: #262932; box-shadow: none; border-bottom: 1px solid #2e3240; min-height: 44px; padding: 0 6px; }
+headerbar:backdrop { background: #262932; }
+tooltip { background: #252834; color: #e6e8f0; }
+separator { background: #2e3240; min-width: 1px; min-height: 1px; margin: 4px 6px; }
+
+.red { color: #f07178; }
+.orange { color: #e59a70; }
+.yellow { color: #e8c547; }
+.green { color: #78d1c4; }
+.blue { color: #85affa; }
+.purple { color: #c5a5f7; }
+.dim { color: #969bad; }
+.faint { color: #6b7082; }
+.small { font-size: 12px; }
+.smaller { font-size: 11.5px; }
+.strong { font-weight: 600; }
+.title { font-size: 16px; font-weight: 600; }
+.name { font-size: 22px; font-weight: 600; margin-bottom: 8px; }
+.heading { font-size: 11px; font-weight: 600; }
+.mono { font-family: monospace; font-size: 12px; }
+
+button.bare { all: unset; }
+button.bare:focus-visible, .pressable:focus-visible { outline: 2px solid rgba(133, 175, 250, 0.6); outline-offset: -2px; }
+button.icon { border-radius: 5px; padding: 5px; color: #969bad; }
+button.icon:hover { background: rgba(255, 255, 255, 0.08); color: #e6e8f0; }
+button.icon.lit { color: #85affa; }
+
+button.push { background: rgba(255, 255, 255, 0.11); border-radius: 6px; padding: 5px 12px; min-height: 18px; }
+button.push:hover { background: rgba(255, 255, 255, 0.17); }
+button.push.main { background: #4a74da; color: white; font-weight: 600; }
+button.push.main:hover { background: #5c84e4; }
+button.push:disabled { opacity: 0.5; }
+button.push.wide { padding: 11px; }
+
+.pill { background: rgba(255, 255, 255, 0.11); border: 1px solid #2e3240; border-radius: 6px; padding: 3px 10px; font-size: 12.5px; font-weight: 600; }
+.pill:hover { background: rgba(255, 255, 255, 0.17); }
+.pill.main { background: #4a74da; border-color: #4a74da; color: white; }
+.pill.main:hover { background: #5c84e4; }
+.pill.away { background: #d0701a; border-color: #d0701a; color: white; }
+.pill.away:hover { background: #dd8130; }
+.divider { background: #3a3f50; min-width: 1px; margin: 6px 0; }
+.line { background: #2e3240; min-height: 1px; }
+
+.places { background: #13141a; min-width: 46px; padding: 6px 0; }
+button.place { min-width: 44px; min-height: 40px; color: #969bad; border-left: 2px solid transparent; }
+button.place:hover { color: #d2d6e2; }
+button.place.shown { color: #e6e8f0; border-left-color: #85affa; }
+
+.list, .panel, .tabs, .status { background: #1a1c23; }
+.list-head { min-height: 37px; padding: 0 8px 0 14px; }
+.panel-head { min-height: 36px; padding: 0 8px; border-bottom: 1px solid #2e3240; }
+button.panel-tab { border-radius: 6px; padding: 4px 8px; color: #969bad; font-size: 12px; font-weight: 600; }
+button.panel-tab.shown { background: rgba(255, 255, 255, 0.11); color: #e6e8f0; }
+.edge-upright { background: #2e3240; min-width: 1px; border-right: 3px solid #1a1c23; }
+.edge-level { background: #2e3240; min-height: 1px; border-bottom: 3px solid #1a1c23; }
+
+.session { border-radius: 5px; padding: 0 4px 0 8px; min-height: 32px; margin: 0 8px; }
+.session:hover { background: rgba(255, 255, 255, 0.08); }
+.session.shown { background: rgba(133, 175, 250, 0.12); }
+.tabs { min-height: 36px; border-bottom: 1px solid #2e3240; }
+.tab { border-radius: 6px; padding: 0 4px 0 9px; min-height: 27px; min-width: 84px; font-size: 12.5px; color: #969bad; }
+.tab:hover { background: rgba(255, 255, 255, 0.08); }
+.tab.shown { background: rgba(255, 255, 255, 0.11); color: #e6e8f0; }
+.tab .close, .session .close, .choice .close, .part-row .hover { opacity: 0; }
+.tab:hover .close, .tab.shown .close, .session:hover .close, .choice:hover .close, .part-row:hover .hover, .part-row:focus-within .hover { opacity: 1; }
+
+.dot { min-width: 7px; min-height: 7px; border-radius: 4px; }
+.dot.green { background: #78d1c4; }
+.dot.yellow { background: #e8c547; }
+.dot.orange { background: #e59a70; }
+.busy { animation: busy 1.4s ease-in-out infinite; }
+@keyframes busy { 50% { opacity: 0.35; } }
+
+.status { min-height: 25px; padding: 0 12px; font-size: 11.5px; border-top: 1px solid #2e3240; }
+.start { background: #14161d; }
+.choice { background: #252834; border-radius: 6px; padding: 0 10px; min-height: 38px; }
+.choice:hover { background: #30333f; }
+
+.floating { background: #252834; border: 1px solid #2e3240; border-radius: 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); }
+.used-by { padding: 8px 8px 8px 16px; margin: 14px; }
+.card { padding: 12px; min-width: 336px; }
+.banner { padding: 10px; margin: 12px; }
+
+.shade { background: rgba(10, 11, 16, 0.55); }
+.dialog { background: #252834; border: 1px solid #2e3240; border-radius: 12px; padding: 24px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
+.well { background: #14161d; border: 1px solid #2e3240; border-radius: 6px; }
+button.folder { padding: 7px 10px; }
+button.folder:hover { background: rgba(255, 255, 255, 0.08); }
+
+entry, textview.field { background: #14161d; color: #e6e8f0; border: 1px solid #2e3240; border-radius: 5px; box-shadow: none; }
+entry { min-height: 28px; padding: 0 8px; }
+textview, textview text { background: transparent; }
+textview.field { padding: 6px; }
+switch:checked { background: #4a74da; }
+dropdown > button { background: rgba(255, 255, 255, 0.11); border: 1px solid #2e3240; box-shadow: none; min-height: 26px; padding: 0 8px; color: #e6e8f0; }
+.segment { padding: 5px 14px; }
+.segments { background: #2e3240; border-radius: 6px; padding: 2px; }
+button.segment { border-radius: 4px; }
+button.segment:hover { background: rgba(255, 255, 255, 0.08); }
+button.segment.shown { background: #85affa; color: #14161d; }
+
+.part-row { border-radius: 4px; padding-right: 6px; min-height: 28px; margin: 0 6px; }
+.part-row.pressable:hover { background: rgba(255, 255, 255, 0.08); }
+.part-row.chosen { background: rgba(133, 175, 250, 0.12); }
+
+.part-row:hover .badge.swaps, .part-row:focus-within .badge.swaps { opacity: 0; }
+.page { padding-bottom: 8px; }
+
+popover.menu > contents { background: #252834; border: 1px solid #2e3240; border-radius: 8px; padding: 4px; }
+button.item { padding: 6px 10px; border-radius: 5px; }
+button.item:hover, button.item:focus { background: rgba(255, 255, 255, 0.08); }

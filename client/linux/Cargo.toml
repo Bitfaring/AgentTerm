@@ -1,0 +1,25 @@
+[package]
+name = "agentterm-linux"
+description = "The AgentTerm window on Linux"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# A released build, as of `agenttermd`: both are built with it or neither.
+release-channel = []
+
+[target.'cfg(target_os = "linux")'.dependencies]
+agentterm-client.workspace = true
+agentterm-model.workspace = true
+agentterm-protocol.workspace = true
+# GTK 4.14 is the oldest it runs with: that of Ubuntu 24.04.
+gtk = { package = "gtk4", version = "0.10", features = ["v4_14"] }
+qrcodegen.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
