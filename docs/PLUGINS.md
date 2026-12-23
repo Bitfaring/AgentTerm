@@ -21,6 +21,8 @@ Only the computer's owner manages plugins: a paired device uses what they show, 
 
 What a plugin kept stays when it is removed, for when it is installed again.
 
+AgentTerm comes with Tailscale and Claude Code. The others are installed from [the market](#the-market).
+
 | Plugin | What it does |
 |---|---|
 | Tailscale | Lets paired devices reach this computer over the tailnet |

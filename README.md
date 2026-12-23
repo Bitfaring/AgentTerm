@@ -117,7 +117,7 @@ released app's.
 | Folder | Holds |
 |---|---|
 | `core/` | The terminal, sessions and remote access, without a window |
-| `plugins/` | One crate for each plugin it comes with: the agents, Git, files, MCP servers, Tailscale |
+| `plugins/` | One crate for each plugin: Tailscale and Claude Code, which it comes with, and those of the market |
 | `market/` | Builds the market, where plugins are installed from |
 | `daemon/` | `agenttermd`, the host that keeps the sessions |
 | `client/` | The apps: `windows`, `android`, and `apple` with the released Swift app and all that belongs to it |

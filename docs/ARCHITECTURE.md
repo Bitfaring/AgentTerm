@@ -25,7 +25,7 @@ A light, fast terminal on every platform, whose sessions can be used from any ot
 | `core/client` | A connection to a host, on this computer or another |
 | `core/model` | What a window shows and does, without the window: paired computers, the connection, the session on screen, views |
 | `core/plugin` | What a plugin is written with, and an example |
-| `plugins/*` | One crate for each plugin AgentTerm comes with, and `agent-kit` for what agents share. They depend on `core/plugin`; nothing in `core` depends on them |
+| `plugins/*` | One crate for each plugin, those AgentTerm comes with and those of the market, and `agent-kit` for what agents share. They depend on `core/plugin`; nothing in `core` depends on them |
 | `market` | Builds the market: the files of every plugin in `plugins` and the list of them, which are on GitHub Pages |
 | `daemon` | `agenttermd`: the host, with the files of the plugins it comes with |
 | `client/windows` | The Windows app: Win32, Direct2D and DirectWrite over the model |

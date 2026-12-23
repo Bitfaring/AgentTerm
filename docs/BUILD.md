@@ -17,8 +17,8 @@ cargo build -p agenttermd -p agentterm-windows
 `fetch-native.ps1` downloads libghostty-vt and ConPTY, each pinned by version and SHA-256, into `.native/`. The build puts them
 beside the programs, which need them there.
 
-The build of `agenttermd` builds the plugins too, for WebAssembly, into `target/plugins`, and puts them in the program. Another plugin
-to come with it is a folder in `plugins` and a name in `daemon/build.rs`. [PLUGINS.md](PLUGINS.md) says how one is written.
+The build of `agenttermd` builds the plugins it comes with too, for WebAssembly, into `target/plugins`, and puts them in the program:
+those named in `daemon/build.rs`. `cargo run -p agentterm-market` builds all of them into `target/market`, to be installed from there. [PLUGINS.md](PLUGINS.md) says how one is written.
 
 A build is a development build: port 7718 and the folder `AgentTerm Dev` in `%LOCALAPPDATA%`. With
 `--features agenttermd/release-channel,agentterm-windows/release-channel` it is a release, on port 7717 and in `AgentTerm`. The two

@@ -6,19 +6,8 @@ use std::{
     process::Command,
 };
 
-/// Another plugin is one more name, and a folder in `plugins`.
-const PLUGINS: [&str; 10] = [
-    "tailscale",
-    "claude",
-    "codex",
-    "antigravity",
-    "copilot",
-    "files",
-    "git",
-    "mcp",
-    "instructions",
-    "hooks",
-];
+/// What works from the first start. The other plugins of the repository are in the market.
+const PLUGINS: [&str; 2] = ["tailscale", "claude"];
 const TARGET: &str = "wasm32-unknown-unknown";
 
 fn main() {
