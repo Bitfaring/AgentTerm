@@ -20,7 +20,7 @@ A light, fast terminal on every platform, whose sessions can be used from any ot
 | `core/protocol` | Messages, frames, features, pairing links. No I/O |
 | `core/websocket` | The part of WebSocket that is used, over any blocking stream |
 | `core/vt` | The terminal emulator (libghostty-vt) behind a small safe interface |
-| `core/pty` | Starting a program on a pseudo terminal: ConPTY on Windows |
+| `core/pty` | Starting a program on a pseudo terminal: ConPTY on Windows, the system's own on macOS and Linux |
 | `core/host` | Sessions, clients, pairing, sizes, and running plugins |
 | `core/client` | A connection to a host, on this computer or another |
 | `core/model` | What a window shows and does, without the window: paired computers, the connection, the session on screen, views |
@@ -177,6 +177,6 @@ one the user likes.
 ## Where a session is
 
 A session has the folder its shell is in, not only the one it was started in: on a phone a new session starts in the folder of
-the one on screen, and the views beside a session follow it. PowerShell, Command Prompt and Git Bash are started with a prompt around the user's own that says the
+the one on screen, and the views beside a session follow it. PowerShell, Command Prompt, Git Bash, zsh, bash and fish are started with a prompt around the user's own that says the
 folder to the host first (`ESC ] 7703 ; mark ; folder BEL`). The mark is a random secret of that session. Without it, text that is merely
 printed could name a folder, and Git runs in it by itself. A shell that says nothing keeps the folder it was started in.

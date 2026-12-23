@@ -686,7 +686,7 @@ impl Hub {
 
     fn environment(&self, session: SessionId) -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
         let set = |name: &str, value: &str| (name.into(), Some(value.into()));
-        vec![
+        let mut environment = vec![
             set("TERM", "xterm-256color"),
             set("COLORTERM", "truecolor"),
             set("TERM_PROGRAM", "AgentTerm"),
@@ -696,7 +696,14 @@ impl Hub {
             // Another terminal's, when the host was started from it.
             ("WT_SESSION".into(), None),
             ("WT_PROFILE_ID".into(), None),
-        ]
+        ];
+        // A host that macOS starts has none, and programs then write `?` for all but plain letters.
+        let is_set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+        if cfg!(unix) && !["LC_ALL", "LC_CTYPE", "LANG"].into_iter().any(is_set) {
+            let is_mac = cfg!(target_os = "macos");
+            environment.push(set("LANG", if is_mac { "en_US.UTF-8" } else { "C.UTF-8" }));
+        }
+        environment
     }
 
     fn session_list(&self) -> ServerMessage {
@@ -726,7 +733,7 @@ impl Hub {
             self.is_kept_awake = is_wanted;
         } else {
             self.tell_owners(&ServerMessage::Error {
-                text: "Windows does not let the computer be kept awake.".into(),
+                text: "The system does not let the computer be kept awake.".into(),
                 request: None,
             });
         }

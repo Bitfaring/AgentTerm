@@ -110,7 +110,7 @@ released app's.
 | Windows | The window, the terminal, tabs, pairing, plugins in panels around the terminal, installing them |
 | Android | The remote: pairing, sessions, the terminal, a page for each plugin's view, notifications that can be answered |
 | macOS, iOS | The released Swift app; it moves onto the core later |
-| Linux | Planned |
+| Linux | The host runs, without a window; the app is planned |
 
 ## Layout
 

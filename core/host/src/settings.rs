@@ -79,7 +79,7 @@ impl Settings {
             shell: self.shell(shells).name.clone(),
             shells: shells.iter().map(|shell| shell.name.clone()).collect(),
             startup: self.chosen.startup.clone(),
-            keep_awake: awake::IS_KNOWN.then_some(self.chosen.keep_awake),
+            keep_awake: awake::is_known().then_some(self.chosen.keep_awake),
         }
     }
 }

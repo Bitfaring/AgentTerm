@@ -1,5 +1,6 @@
 //! A whole host with real programs, on a port and in a folder of its own.
-#![cfg(windows)]
+
+mod system;
 
 use std::{
     fs,
@@ -27,6 +28,18 @@ use serde_json::{Map, Value, json};
 const PATIENCE: Duration = Duration::from_secs(30);
 const WINDOW: TermSize = TermSize { cols: 100, rows: 30 };
 const PHONE: TermSize = TermSize { cols: 50, rows: 20 };
+
+/// Anybody may read it, but a plugin.
+#[cfg(windows)]
+const READABLE: &str = "C:/Windows/win.ini";
+#[cfg(unix)]
+const READABLE: &str = "/etc/hosts";
+
+/// Goes on an `echo`, which then says what a plugin put in the environment, and waits.
+#[cfg(windows)]
+const SAY_AND_WAIT: &str = "%PARROT%& set /p x=";
+#[cfg(unix)]
+const SAY_AND_WAIT: &str = "$PARROT; read x";
 
 struct TestHost {
     folder: PathBuf,
@@ -94,12 +107,12 @@ impl Plugin for Echo {
                 // Nothing in its manifest allows these.
                 "overstep" => {
                     let run = agentterm_plugin::Run {
-                        program: "cmd".into(),
+                        program: system::SHELL.into(),
                         ..Default::default()
                     };
                     let tried = [
                         self.host.run(run).is_err(),
-                        self.host.read_file("C:/Windows/win.ini").is_err(),
+                        self.host.read_file(READABLE).is_err(),
                         self.host.listen("127.0.0.1:0").is_err(),
                         self.host.type_in(1, "del *\r").is_err(),
                         self.host.keep("../token", Some("mine")).is_err(),
@@ -132,7 +145,7 @@ impl Plugin for Echo {
 
     fn prepare(&mut self, prepare: Prepare) -> Option<Prepared> {
         Some(Prepared {
-            command: Some(format!("echo {} %PARROT%& set /p x=", prepare.command)),
+            command: Some(format!("echo {} {SAY_AND_WAIT}", prepare.command)),
             env: vec![("PARROT".into(), "pretty bird".into())],
             look: ui::Look {
                 icon: "agent".into(),
@@ -158,15 +171,7 @@ impl TestHost {
     }
 
     fn in_folder(folder: PathBuf, plugins: Vec<Included>) -> Self {
-        let shell = Shell {
-            name: "cmd".into(),
-            program: "C:\\Windows\\System32\\cmd.exe".into(),
-            // It says its folder in its prompt, as PowerShell does in its own way.
-            interactive: vec!["/k".into(), "prompt $E]7703;<mark>;$P$E\\$G".into()],
-            env: Vec::new(),
-            command: vec!["/c".into()],
-        };
-        Self::with_shells(folder, plugins, vec![shell])
+        Self::with_shells(folder, plugins, vec![system::shell()])
     }
 
     fn with_shells(folder: PathBuf, plugins: Vec<Included>, shells: Vec<Shell>) -> Self {
@@ -175,7 +180,7 @@ impl TestHost {
             port: 0,
             name: "Test PC".into(),
             release: "9.9".into(),
-            home: "C:\\Windows".into(),
+            home: system::HOME.into(),
             shells,
             plugins,
             market: Some(folder.join("market.json").to_str().unwrap().into()),
@@ -580,7 +585,7 @@ fn a_plugin_shows_starts_asks_and_is_answered() {
     window.connection.input(session, b"hi");
     assert_eq!(
         window.open_view(1, "echo/list", Some(session)),
-        "list beside Some(\"parrot in C:/Windows\")"
+        format!("list beside Some(\"parrot in {}\")", system::HOME)
     );
     window.act(1, "greet");
     assert_eq!(window.view_text(1), "greet Polly");
@@ -857,9 +862,10 @@ fn a_client_that_does_not_read_holds_up_nobody_and_catches_up() {
         }
     }
     let started = Instant::now();
-    window
-        .connection
-        .input(session, format!("type \"{}\"\r", file.display()).as_bytes());
+    window.connection.input(
+        session,
+        format!("{} \"{}\"\r", system::PRINT, file.display()).as_bytes(),
+    );
     window.wait_text("the very end");
     println!("12 MB took {:?}", started.elapsed());
 
@@ -882,6 +888,39 @@ fn a_client_that_does_not_read_holds_up_nobody_and_catches_up() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn no_program_outlives_the_host() {
+    let mut test = TestHost::start();
+    let mut owner = test.owner();
+    let file = test.folder.join("programs");
+    for _ in 0..4 {
+        let session = owner.create(None, None);
+        let say = format!("echo $$ >> \"{}\"\r", file.display());
+        owner.connection.input(session, say.as_bytes());
+    }
+    let started = Instant::now();
+    let programs: Vec<i32> = loop {
+        let said = fs::read_to_string(&file).unwrap_or_default();
+        if said.ends_with('\n') && said.lines().count() == 4 {
+            break said.lines().map(|line| line.parse().unwrap()).collect();
+        }
+        assert!(started.elapsed() < PATIENCE, "only {said:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    // SAFETY: only asks whether it is there.
+    let runs = |program: &i32| unsafe { libc::kill(*program, 0) } == 0;
+    assert!(programs.iter().all(runs));
+    drop(test.host.take());
+    // One that ended is there until its host has heard of it.
+    let stopped = Instant::now();
+    while programs.iter().any(runs) {
+        assert!(stopped.elapsed() < Duration::from_secs(1), "one still runs");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(windows)]
 #[test]
 fn no_program_outlives_the_host() {
     let mut test = TestHost::start();
@@ -923,31 +962,65 @@ fn a_session_and_the_views_beside_it_follow_its_shell() {
     window.wait_text(">");
     assert_eq!(
         window.open_view(1, "echo/list", Some(session)),
-        "list beside Some(\"cmd in C:/Windows\")"
+        format!("list beside Some(\"{} in {}\")", system::SHELL, system::HOME)
     );
-    window.connection.input(session, b"cd System32\r");
-    window.wait_folder("C:/Windows/System32");
+    let go_in = format!("cd {}\r", system::INNER);
+    window.connection.input(session, go_in.as_bytes());
+    window.wait_folder(&system::inner());
     assert_eq!(
         window.view_text(1),
-        "list beside Some(\"cmd in C:/Windows/System32\")"
+        format!("list beside Some(\"{} in {}\")", system::SHELL, system::inner())
     );
 
     // What is only printed moves nothing: it does not know the shell's mark.
     let printed = host.folder.join("printed.txt");
-    fs::write(&printed, "\x1b]7703;<mark>;C:\\Users\x07 printed").unwrap();
-    let line = format!("type \"{}\"\rcd drivers\r", printed.display());
+    let elsewhere = format!("\x1b]7703;<mark>;{}\x07 printed", system::HOME);
+    fs::write(&printed, elsewhere).unwrap();
+    let (print, inmost) = (system::PRINT, system::INMOST);
+    let line = format!("{print} \"{}\"\rcd {inmost}\r", printed.display());
     window.connection.input(session, line.as_bytes());
     window.wait_text(" printed");
     let next = window.wait(|message| match message {
         ServerMessage::Sessions { sessions } => Some(sessions[0].cwd.clone()),
         _ => None,
     });
-    assert_eq!(next, "C:/Windows/System32/drivers");
+    assert_eq!(next, system::inmost());
 }
 
+/// Its own files are read as if it were started without us, and what it runs hears nothing of it.
+#[cfg(unix)]
+#[test]
+fn zsh_says_its_folder_and_keeps_the_users_own_files() {
+    let folder = std::env::temp_dir().join(format!("agentterm-test-{}-zsh", std::process::id()));
+    let mut shells = Shell::of_the_user(&folder).into_iter();
+    let Some(mut shell) = shells.find(|shell| shell.name == "zsh") else {
+        eprintln!("not tried: there is no zsh here");
+        return;
+    };
+    let own = folder.join("own");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join(".zshenv"), "FROM_ZSHENV=read\n").unwrap();
+    fs::write(own.join(".zshrc"), "PS1='own %? > '\n").unwrap();
+    shell.env.retain(|(name, _)| name != "AGENTTERM_ZDOTDIR");
+    let own = own.to_str().unwrap().to_owned();
+    shell.env.push(("AGENTTERM_ZDOTDIR".into(), own.clone()));
+    let host = TestHost::with_shells(folder, Vec::new(), vec![shell]);
+    let mut window = host.owner();
+    let session = window.create(None, None);
+    window.wait_text("own 0 > ");
+    window.connection.input(session, b"false\r");
+    window.wait_text("own 1 > ");
+    let ask = b"echo \"<$FROM_ZSHENV $ZDOTDIR $(env | grep -c AGENTTERM_MARK)>\"\r";
+    window.connection.input(session, ask);
+    window.wait_text(&format!("<read {own} 0>"));
+    window.connection.input(session, b"cd share\r");
+    window.wait_folder("/usr/share");
+}
+
+#[cfg(windows)]
 #[test]
 fn powershell_says_its_folder_and_keeps_the_users_own_prompt() {
-    let mut shell = Shell::of_the_user().remove(0);
+    let mut shell = Shell::of_the_user(Path::new("")).remove(0);
     let script = shell.interactive.pop().unwrap().into_string().unwrap();
     // As a profile would, before it: one that shows how the last command went.
     let own = "function prompt { 'own ' + $? + ' ' + $LASTEXITCODE + '> ' }";
@@ -970,7 +1043,7 @@ fn powershell_says_its_folder_and_keeps_the_users_own_prompt() {
 #[test]
 fn every_shell_says_its_folder_and_is_typed_what_the_owner_wants_first() {
     let folder = std::env::temp_dir().join(format!("agentterm-test-{}-shells", std::process::id()));
-    let host = TestHost::with_shells(folder.clone(), Vec::new(), Shell::of_the_user());
+    let host = TestHost::with_shells(folder.clone(), Vec::new(), Shell::of_the_user(&folder));
     let mut window = host.owner();
     let change = |change| ClientMessage::ChangeSettings { change };
     let settings = |message: &ServerMessage| match message {
@@ -978,11 +1051,11 @@ fn every_shell_says_its_folder_and_is_typed_what_the_owner_wants_first() {
         _ => None,
     };
     window.connection.send(&change(SettingsChange {
-        startup: Some("cd System32\n\ncd drivers\n".into()),
+        startup: Some(format!("cd {}\n\ncd {}\n", system::INNER, system::INMOST)),
         ..Default::default()
     }));
     let shells = window.wait(settings).shells;
-    assert!(shells.len() >= 2, "{shells:?}");
+    assert!(shells.len() >= if cfg!(windows) { 2 } else { 1 }, "{shells:?}");
     for shell in shells {
         window.connection.send(&change(SettingsChange {
             shell: Some(shell.clone()),
@@ -991,24 +1064,30 @@ fn every_shell_says_its_folder_and_is_typed_what_the_owner_wants_first() {
         assert_eq!(window.wait(settings).shell, shell);
         window.seen.clear();
         let session = window.create(None, None);
-        window.wait_folder("C:/Windows/System32/drivers");
+        window.wait_folder(&system::inmost());
         window.connection.send(&ClientMessage::Kill { session });
         window.wait(|message| matches!(message, ServerMessage::Exited { .. }).then_some(()));
     }
 
     // A command is not typed into, and has the usual shell.
     window.seen.clear();
-    window.create(Some("echo rea`dy"), None);
+    // Not as it is written, which a shell would show too if it were typed.
+    let command = if cfg!(windows) {
+        "echo rea`dy"
+    } else {
+        "echo rea''dy"
+    };
+    window.create(Some(command), None);
     window.wait_text("ready");
     window.connection.send(&change(SettingsChange {
-        shell: Some("fish".into()),
+        shell: Some("no such".into()),
         ..Default::default()
     }));
     let refused = window.wait(|message| match message {
         ServerMessage::Error { text, .. } => Some(text.clone()),
         _ => None,
     });
-    assert!(refused.contains("no shell called “fish”"), "{refused}");
+    assert!(refused.contains("no shell called “no such”"), "{refused}");
     let kept = fs::read_to_string(folder.join("settings.json")).unwrap();
-    assert!(kept.contains("cd System32"), "{kept}");
+    assert!(kept.contains(&format!("cd {}", system::INNER)), "{kept}");
 }

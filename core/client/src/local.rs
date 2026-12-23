@@ -5,6 +5,7 @@ use std::{
     env, fs,
     io::{self, ErrorKind},
     path::PathBuf,
+    process::Command,
 };
 
 use agentterm_protocol::Channel;
@@ -58,15 +59,22 @@ pub fn home() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::new(ErrorKind::NotFound, format!("{variable} is not set")))
 }
 
+/// As the user named it: in the system's settings on a Mac.
+fn name_of_the_system() -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return fs::read_to_string("/proc/sys/kernel/hostname").ok();
+    }
+    let said = Command::new("/usr/sbin/scutil")
+        .args(["--get", "ComputerName"])
+        .output();
+    String::from_utf8(said.ok()?.stdout).ok()
+}
+
 pub fn computer_name() -> String {
     let named = env::var(if cfg!(windows) { "COMPUTERNAME" } else { "HOSTNAME" }).ok();
-    let kernel = || {
-        fs::read_to_string("/proc/sys/kernel/hostname")
-            .ok()
-            .map(|name| name.trim().to_owned())
-    };
     named
-        .or_else(kernel)
+        .or_else(name_of_the_system)
+        .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "This computer".into())
 }

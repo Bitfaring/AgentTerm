@@ -26,6 +26,21 @@ never share anything. `AGENTTERM_PORT` and `AGENTTERM_STATE_DIR` give a trial a 
 
 A program that runs cannot be written over: stop the host first, or build elsewhere with `CARGO_TARGET_DIR`.
 
+## The host on macOS and Linux
+
+There is no window for them yet: only `agenttermd`, which a phone or the Windows app can be paired with. Needs Rust, and on a Mac
+Xcode's command line tools.
+
+```sh
+rustup target add wasm32-unknown-unknown   # once
+scripts/fetch-native.sh                    # once
+cargo run -p agenttermd                    # the host
+cargo run -p agenttermd -- pair            # in another terminal: a code for the other device
+```
+
+On a Mac `fetch-native.sh` downloads the official libghostty-vt, for iOS too. There is none for Linux, so there it is built from
+the official source, with a pinned Zig that it downloads for that.
+
 ## The Android app
 
 Needs JDK 21, the Android SDK with NDK 30, and Rust's `aarch64-linux-android` target.
@@ -37,6 +52,7 @@ cd client\android
 ```
 
 There is no official libghostty-vt for Android: the script builds one from the official source, with a pinned Zig and the NDK.
+On Linux it is `scripts/fetch-native.sh android`, with `ANDROID_NDK_HOME` set.
 A debug build is "AgentTerm Dev" and pairs with a development host.
 
 For the emulator on a PC, once: `rustup target add x86_64-linux-android` and
@@ -51,4 +67,5 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-macOS and Linux are not set up for the core yet.
+CI does the same on Windows, macOS and Linux, builds the Android app, and lints the workflows and `scripts/*.sh`. A pull request
+runs only the jobs that its files can break; `main` runs all of them.

@@ -36,6 +36,14 @@ const POWERSHELL_SAYS_ITS_FOLDER: &str = "\
         & $Global:__AgentTermPrompt \
     }";
 
+/// The mark is kept from the programs it runs.
+#[cfg(unix)]
+const FISH_SAYS_ITS_FOLDER: &str = "\
+    set -g __agentterm_mark $AGENTTERM_MARK; set -e AGENTTERM_MARK; \
+    function __agentterm_say_folder --on-event fish_prompt; \
+        printf '\\e]7703;%s;%s\\a' $__agentterm_mark $PWD; \
+    end";
+
 impl Shell {
     pub fn to_run(&self, command: &str) -> Vec<OsString> {
         self.command.iter().cloned().chain([command.into()]).collect()
@@ -75,7 +83,7 @@ impl Shell {
     /// Those there are, the usual one first: PowerShell 7 where it is installed, and the Windows
     /// PowerShell every Windows has otherwise.
     #[cfg(windows)]
-    pub fn of_the_user() -> Vec<Self> {
+    pub fn of_the_user(_folder: &Path) -> Vec<Self> {
         let system = PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()));
         let power_shell = |name: &str, program| Self {
             name: name.into(),
@@ -118,18 +126,96 @@ impl Shell {
             .collect()
     }
 
-    #[cfg(not(windows))]
-    pub fn of_the_user() -> Vec<Self> {
-        let program = env::var_os("SHELL").map_or_else(|| "/bin/sh".into(), PathBuf::from);
-        let login = || OsString::from("-l");
-        vec![Self {
-            name: "Login shell".into(),
-            program,
-            interactive: vec![login()],
-            env: Vec::new(),
-            command: vec![login(), "-i".into(), "-c".into()],
-        }]
+    /// Those there are, the one the user has chosen for the account first. `folder` is the host's
+    /// own, for what a shell has to read from a file.
+    #[cfg(unix)]
+    pub fn of_the_user(folder: &Path) -> Vec<Self> {
+        let usual = env::var_os("SHELL")
+            .map(PathBuf::from)
+            .or_else(shell_of_the_account)
+            .filter(|program| is_program(program))
+            .unwrap_or_else(|| "/bin/sh".into());
+        let mut shells = vec![Self::unix(usual, folder)];
+        for name in ["zsh", "bash", "fish"] {
+            if shells[0].name != name
+                && let Some(program) = find_program(name)
+            {
+                shells.push(Self::unix(program, folder));
+            }
+        }
+        shells
     }
+
+    /// A login shell, as terminals on macOS start it: it reads the user's own `PATH`, which a host
+    /// that the system started does not have.
+    #[cfg(unix)]
+    fn unix(program: PathBuf, folder: &Path) -> Self {
+        let name = program
+            .file_name()
+            .unwrap_or(program.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        let mut interactive = vec!["-l".into(), "-i".into()];
+        let marked = |name: &str| (name.to_owned(), MARK.to_owned());
+        let env = match name.as_str() {
+            "bash" => vec![(
+                "PROMPT_COMMAND".into(),
+                format!("printf '\\033]7703;%s;%s\\007' '{MARK}' \"$PWD\""),
+            )],
+            "zsh" => match write_zshenv(folder) {
+                Ok(folder) => {
+                    let own = env::var("ZDOTDIR").ok();
+                    let own = own.map(|own| ("AGENTTERM_ZDOTDIR".to_owned(), own));
+                    let ours = ("ZDOTDIR".to_owned(), folder.to_string_lossy().into_owned());
+                    [marked("AGENTTERM_MARK"), ours].into_iter().chain(own).collect()
+                }
+                // It is a shell without it too.
+                Err(error) => {
+                    eprintln!("agenttermd: the folder of zsh will not be followed: {error}");
+                    Vec::new()
+                }
+            },
+            "fish" => {
+                interactive.extend(["-C".into(), FISH_SAYS_ITS_FOLDER.into()]);
+                vec![marked("AGENTTERM_MARK")]
+            }
+            _ => Vec::new(),
+        };
+        Self {
+            name,
+            program,
+            interactive,
+            env,
+            command: vec!["-l".into(), "-i".into(), "-c".into()],
+        }
+    }
+}
+
+/// zsh takes nothing to run before its first prompt, but the folder its files are in. Gives that.
+#[cfg(unix)]
+fn write_zshenv(folder: &Path) -> std::io::Result<PathBuf> {
+    let folder = folder.join("zsh");
+    crate::files::write(&folder.join(".zshenv"), include_bytes!("zshenv.zsh"))?;
+    Ok(folder)
+}
+
+/// For a host that was started without `SHELL`.
+#[cfg(unix)]
+fn shell_of_the_account() -> Option<PathBuf> {
+    use std::{
+        ffi::{CStr, OsStr},
+        os::unix::ffi::OsStrExt,
+    };
+    // SAFETY: what it gives is good until the next such call, and is copied before. Shells are
+    // looked for once, before the host has other threads.
+    let shell = unsafe {
+        let account = libc::getpwuid(libc::getuid());
+        if account.is_null() || (*account).pw_shell.is_null() {
+            return None;
+        }
+        CStr::from_ptr((*account).pw_shell).to_bytes().to_vec()
+    };
+    (!shell.is_empty()).then(|| OsStr::from_bytes(&shell).into())
 }
 
 /// Beside the `git` that is on the path, or where its installer puts it.

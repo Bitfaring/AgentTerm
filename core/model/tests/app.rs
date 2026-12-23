@@ -1,5 +1,7 @@
 //! The model against a whole host.
-#![cfg(windows)]
+
+#[path = "../../host/tests/system/mod.rs"]
+mod system;
 
 use std::{
     fs,
@@ -15,7 +17,7 @@ use std::{
 
 use agentterm_agent_kit::{Agent, AgentPlugin, Event as Said, Reply, Start, State as Doing, Wants};
 use agentterm_client::{Connection, Credential, Event, Identity};
-use agentterm_host::{Config, Host, Included, Shell};
+use agentterm_host::{Config, Host, Included};
 use agentterm_model::{Action, App, Button, Key, Modifiers, Place, Screen, State, Status};
 use agentterm_plugin::{Event as Told, Plugin, ui};
 use agentterm_protocol::{
@@ -28,13 +30,22 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// An agent that is a shell, whose hooks say what the test wants.
 struct Pretender;
 
+#[cfg(windows)]
 const PRETENDER: &str = r#"{
     "id": "pretender", "name": "Pretender", "version": "1", "needs": { "commands": ["cmd"], "run": ["cmd"] }
 }"#;
-const PRETEND: &str = "cmd /k prompt $G";
+#[cfg(unix)]
+const PRETENDER: &str = r#"{
+    "id": "pretender", "name": "Pretender", "version": "1", "needs": { "commands": ["sh"], "run": ["sh"] }
+}"#;
+const PRETEND: &str = if cfg!(windows) {
+    "cmd /k prompt $G"
+} else {
+    "sh -i"
+};
 
 impl Agent for Pretender {
-    const COMMAND: &'static str = "cmd";
+    const COMMAND: &'static str = if cfg!(windows) { "cmd" } else { "sh" };
     const NAME: &'static str = "Pretender";
     const COLOR: ui::Color = ui::Color::Green;
     const ANSWERS: bool = true;
@@ -113,20 +124,13 @@ impl Test {
     fn host_on(&self, mut plugins: Vec<Included>) -> Host {
         plugins.push(Included::native::<AgentPlugin<Pretender>>(PRETENDER));
         plugins.push(Included::native::<Beside>(BESIDE));
-        let shell = Shell {
-            name: "cmd".into(),
-            program: "C:\\Windows\\System32\\cmd.exe".into(),
-            interactive: vec!["/k".into(), "prompt $E]7703;<mark>;$P$E\\$G".into()],
-            env: Vec::new(),
-            command: vec!["/c".into()],
-        };
         let config = Config {
             folder: self.folder.join("host"),
             port: self.port,
             name: "Test PC".into(),
             release: "9.9".into(),
-            home: "C:\\Windows".into(),
-            shells: vec![shell],
+            home: system::HOME.into(),
+            shells: vec![system::shell()],
             plugins,
             market: None,
             hook: None,
@@ -252,9 +256,9 @@ fn from_pairing_to_a_session_that_outlives_the_connection() {
 
     // One that is started beside it starts where it is.
     let session = app.state().open.unwrap();
-    app.text("cd System32", Modifiers::default());
+    app.text(&format!("cd {}", system::INNER), Modifiers::default());
     app.key(Key::Enter, Modifiers::default());
-    let is_there = |cwd: &str| cwd == "C:/Windows/System32";
+    let is_there = |cwd: &str| cwd == system::inner();
     wait(&app, "the other folder", |state| {
         state.sessions.iter().any(|s| is_there(&s.cwd))
     });
@@ -599,7 +603,7 @@ fn a_folder_is_looked_for_and_worked_in() {
     let _host = test.host();
     let owner = test.app_here();
     let state = wait(&owner, "how it starts shells", |state| state.settings.is_some());
-    assert_eq!(state.settings.unwrap().shells, ["cmd"]);
+    assert_eq!(state.settings.unwrap().shells, [system::SHELL]);
 
     let app = test.app();
     app.pair(&test.link());
@@ -608,15 +612,15 @@ fn a_folder_is_looked_for_and_worked_in() {
     app.list_folders(None);
     let state = wait(&app, "the folders", |state| state.listing.is_some());
     let listing = state.listing.unwrap();
-    assert_eq!(listing.path, "C:/Windows");
-    let folder = listing.path_of("System32");
+    assert_eq!(listing.path, system::HOME);
+    let folder = listing.path_of(system::INNER);
     app.create(None, None, Some(&folder));
     let state = wait(&app, "the session", |state| state.open.is_some());
     assert_eq!(state.sessions[0].cwd, folder);
     app.end_listing();
     assert_eq!(app.state().listing, None);
 
-    app.create(None, None, Some("C:/no such folder"));
+    app.create(None, None, Some(&format!("{}/no such folder", system::HOME)));
     let state = wait(&app, "the refusal", |state| state.message.is_some());
     assert!(state.message.unwrap().contains("There is no folder"));
     assert_eq!(state.sessions.len(), 1);

@@ -90,13 +90,14 @@ fn run() -> io::Result<()> {
         program: to_wire(&env::current_exe()?),
         args: vec!["hook".into(), port.to_string(), to_wire(&folder)],
     };
+    let shells = Shell::of_the_user(&folder);
     let config = Config {
         folder,
         port,
         name: local::computer_name(),
         release: env!("CARGO_PKG_VERSION").into(),
         home: local::home()?,
-        shells: Shell::of_the_user(),
+        shells,
         plugins: PLUGINS.iter().map(|file| Included::File(file)).collect(),
         market: Some(MARKET.into()),
         hook: Some(hook),
@@ -301,8 +302,10 @@ impl Local {
             name: "agenttermd".into(),
             kind: if cfg!(windows) {
                 DeviceKind::Windows
+            } else if cfg!(target_os = "macos") {
+                DeviceKind::Mac
             } else {
-                DeviceKind::Other
+                DeviceKind::Linux
             },
             features: Features::new([TERMINAL, PLUGINS_FEATURE]),
         };

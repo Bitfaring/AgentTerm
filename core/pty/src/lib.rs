@@ -2,13 +2,13 @@
 
 use std::{ffi::OsString, io, path::PathBuf};
 
-#[cfg(not(windows))]
-mod unsupported;
+#[cfg(unix)]
+mod unix;
 #[cfg(windows)]
 mod windows;
 
-#[cfg(not(windows))]
-use unsupported as system;
+#[cfg(unix)]
+use unix as system;
 #[cfg(windows)]
 use windows as system;
 

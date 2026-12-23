@@ -151,6 +151,19 @@ mod tests {
         assert!(list_folders("Windows").is_err() && list_folders("C:/no such folder").is_err());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn folders_are_gone_through_up_to_the_root() {
+        let usr = list_folders("/usr").unwrap();
+        assert_eq!((usr.path.as_str(), usr.parent.as_deref()), ("/usr", Some("/")));
+        assert!(usr.folders.iter().any(|name| name == "bin"));
+        assert_eq!(usr.path_of("bin"), "/usr/bin");
+        let root = list_folders("/").unwrap();
+        assert!(root.parent.is_none() && root.folders.iter().any(|name| name == "usr"));
+        assert_eq!(root.path_of("usr"), "/usr");
+        assert!(list_folders("usr").is_err() && list_folders("/no such folder").is_err());
+    }
+
     #[cfg(windows)]
     #[test]
     fn paths_are_the_same_there_and_back() {
