@@ -372,7 +372,8 @@ mod tests {
         let context = ptr::from_ref(changes).cast_mut().cast();
         // SAFETY: valid texts, and what `at_start` and `at_screen_new` gave.
         unsafe {
-            let app = &*at_start(folder.as_ptr(), c"Mac".as_ptr(), 0, false, context, count);
+            let app = at_start(folder.as_ptr(), c"Mac".as_ptr(), 0, false, context, count);
+            let app = app.as_ref().unwrap();
             assert!(at_act(app, c"pair".as_ptr(), c"https://example.com".as_ptr()));
             assert_eq!(changes.load(Ordering::Relaxed), 1);
             let state = taken(at_state(app)).unwrap();
@@ -382,8 +383,8 @@ mod tests {
             assert_eq!(taken(at_pairing_link(app)), None);
             assert_eq!(taken(at_selected_text(app)), None);
             let screen = at_screen_new();
-            assert!(!at_draw(app, &mut *screen));
-            let info = at_screen_info(&*screen);
+            assert!(!at_draw(app, screen.as_mut().unwrap()));
+            let info = at_screen_info(screen.as_ref().unwrap());
             assert!(info.count == 0 && !info.has_cursor);
             at_screen_free(screen);
         }
