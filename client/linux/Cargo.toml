@@ -13,12 +13,12 @@ release-channel = []
 
 [target.'cfg(target_os = "linux")'.dependencies]
 agentterm-client.workspace = true
+agentterm-desktop.workspace = true
 agentterm-model.workspace = true
 agentterm-protocol.workspace = true
 # GTK 4.14 is the oldest it runs with: that of Ubuntu 24.04.
 gtk = { package = "gtk4", version = "0.10", features = ["v4_14"] }
 qrcodegen.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 
 [lints]

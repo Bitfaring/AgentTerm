@@ -6,8 +6,6 @@ mod app;
 #[cfg(target_os = "linux")]
 mod autostart;
 #[cfg(target_os = "linux")]
-mod boxes;
-#[cfg(target_os = "linux")]
 mod controls;
 #[cfg(target_os = "linux")]
 mod dialogs;
@@ -27,8 +25,6 @@ mod keys;
 mod layout;
 #[cfg(target_os = "linux")]
 mod menu;
-#[cfg(target_os = "linux")]
-mod settings;
 #[cfg(target_os = "linux")]
 mod terminal;
 #[cfg(all(test, target_os = "linux"))]

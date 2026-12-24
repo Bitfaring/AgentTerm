@@ -18,6 +18,7 @@ agentterm-plugin = { path = "core/plugin" }
 agentterm-host = { path = "core/host" }
 agentterm-model = { path = "core/model" }
 agentterm-client = { path = "core/client" }
+agentterm-desktop = { path = "core/desktop" }
 agentterm-agent-kit = { path = "plugins/agent-kit" }
 base64 = "0.22"
 getrandom = "0.3"

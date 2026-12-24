@@ -2,11 +2,12 @@
 //! pixels; what is sized for people is scaled by the caller.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     time::{Duration, Instant},
 };
 
+use agentterm_desktop::{boxes::Canvas, rect::Rect};
 use windows::{
     Win32::{
         Foundation::{D2DERR_RECREATE_TARGET, HMODULE, HWND},
@@ -18,58 +19,11 @@ use windows::{
             Dxgi::{Common::*, *},
         },
     },
-    core::{HSTRING, Interface, Result, w},
+    core::{Error, HSTRING, Interface, Result, w},
 };
 use windows_numerics::Vector2;
 
 use crate::theme::Color;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Rect {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-}
-
-impl Rect {
-    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
-        Self { x, y, w, h }
-    }
-
-    pub fn right(self) -> f32 {
-        self.x + self.w
-    }
-
-    pub fn bottom(self) -> f32 {
-        self.y + self.h
-    }
-
-    pub fn contains(self, (x, y): (f32, f32)) -> bool {
-        x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
-    }
-
-    /// Smaller by `x` and `y` on each side.
-    /// The part of it that is in `other` too.
-    pub fn within(self, other: Self) -> Self {
-        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
-        let (right, bottom) = (self.right().min(other.right()), self.bottom().min(other.bottom()));
-        Self::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0))
-    }
-
-    pub fn inset(self, x: f32, y: f32) -> Self {
-        Self::new(self.x + x, self.y + y, self.w - 2.0 * x, self.h - 2.0 * y)
-    }
-
-    fn native(self) -> D2D_RECT_F {
-        D2D_RECT_F {
-            left: self.x,
-            top: self.y,
-            right: self.right(),
-            bottom: self.bottom(),
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Align {
@@ -142,6 +96,8 @@ pub struct Renderer {
     brush: ID2D1SolidColorBrush,
     target: Option<ID2D1Bitmap1>,
     formats: RefCell<HashMap<Style, IDWriteTextFormat>>,
+    /// What went wrong in the picture that is drawn, for `end` to tell.
+    failure: Cell<Option<Error>>,
     /// The families of this Windows for the window's text, its icons and code.
     families: (HSTRING, HSTRING, HSTRING),
 }
@@ -194,6 +150,7 @@ impl Renderer {
                 brush,
                 target: None,
                 formats: RefCell::default(),
+                failure: Cell::default(),
                 families,
             };
             renderer.aim()?;
@@ -264,7 +221,11 @@ impl Renderer {
             if shown == DXGI_ERROR_DEVICE_REMOVED || shown == DXGI_ERROR_DEVICE_RESET {
                 return Ok(false);
             }
-            shown.ok().map(|()| true)
+            shown.ok()?;
+        }
+        match self.failure.take() {
+            Some(error) => Err(error),
+            None => Ok(true),
         }
     }
 
@@ -276,12 +237,12 @@ impl Renderer {
 
     pub fn fill(&self, rect: Rect, color: Color) {
         // SAFETY: here and below, plain calls whose failures `end` tells.
-        unsafe { self.context.FillRectangle(&rect.native(), self.paint(color)) };
+        unsafe { self.context.FillRectangle(&rectangle(rect), self.paint(color)) };
     }
 
     pub fn round(&self, rect: Rect, radius: f32, color: Color) {
         let shape = D2D1_ROUNDED_RECT {
-            rect: rect.native(),
+            rect: rectangle(rect),
             radiusX: radius,
             radiusY: radius,
         };
@@ -290,7 +251,7 @@ impl Renderer {
 
     pub fn outline(&self, rect: Rect, radius: f32, width: f32, color: Color) {
         let shape = D2D1_ROUNDED_RECT {
-            rect: rect.inset(width / 2.0, width / 2.0).native(),
+            rect: rectangle(rect.inset(width / 2.0, width / 2.0)),
             radiusX: radius,
             radiusY: radius,
         };
@@ -301,61 +262,41 @@ impl Renderer {
     }
 
     pub fn line(&self, from: (f32, f32), to: (f32, f32), width: f32, color: Color) {
-        let point = |(x, y)| Vector2 { x, y };
         unsafe {
             self.context
                 .DrawLine(point(from), point(to), self.paint(color), width, None);
         }
     }
 
-    pub fn curve(
+    /// A shape of its own: `trace` draws its edge from the first point on.
+    fn traced(
         &self,
-        from: (f32, f32),
-        by: (f32, f32),
-        to: (f32, f32),
-        width: f32,
-        color: Color,
-    ) -> Result<()> {
-        let point = |(x, y)| Vector2 { x, y };
-        unsafe {
-            let shape = self.factory.CreatePathGeometry()?;
-            let pen = shape.Open()?;
-            pen.BeginFigure(point(from), D2D1_FIGURE_BEGIN_HOLLOW);
-            pen.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
-                point1: point(by),
-                point2: point(to),
-            });
-            pen.EndFigure(D2D1_FIGURE_END_OPEN);
-            pen.Close()?;
-            self.context.DrawGeometry(&shape, self.paint(color), width, None);
-        }
-        Ok(())
-    }
-
-    pub fn shape(&self, points: &[(f32, f32)], color: Color) -> Result<()> {
-        let point = |(x, y): &(f32, f32)| Vector2 { x: *x, y: *y };
-        let Some((first, others)) = points.split_first() else {
-            return Ok(());
+        first: (f32, f32),
+        is_filled: bool,
+        trace: impl Fn(&ID2D1GeometrySink),
+    ) -> Option<ID2D1PathGeometry1> {
+        let (begin, end) = if is_filled {
+            (D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED)
+        } else {
+            (D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN)
         };
-        unsafe {
+        let make = || unsafe {
             let shape = self.factory.CreatePathGeometry()?;
             let pen = shape.Open()?;
-            pen.BeginFigure(point(first), D2D1_FIGURE_BEGIN_FILLED);
-            for other in others {
-                pen.AddLine(point(other));
-            }
-            pen.EndFigure(D2D1_FIGURE_END_CLOSED);
+            pen.BeginFigure(point(first), begin);
+            trace(&pen);
+            pen.EndFigure(end);
             pen.Close()?;
-            self.context.FillGeometry(&shape, self.paint(color), None);
-        }
-        Ok(())
+            Ok(shape)
+        };
+        make().map_err(|error| self.failure.set(Some(error))).ok()
     }
 
     /// Only what is within `rect` is drawn, until `unclip`.
     pub fn clip(&self, rect: Rect) {
         unsafe {
             self.context
-                .PushAxisAlignedClip(&rect.native(), D2D1_ANTIALIAS_MODE_ALIASED);
+                .PushAxisAlignedClip(&rectangle(rect), D2D1_ANTIALIAS_MODE_ALIASED);
         }
     }
 
@@ -378,7 +319,7 @@ impl Renderer {
             self.context.DrawText(
                 &text,
                 &format,
-                &rect.native(),
+                &rectangle(rect),
                 self.paint(color),
                 D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
                 DWRITE_MEASURING_MODE_NATURAL,
@@ -447,6 +388,42 @@ impl Renderer {
         };
         self.formats.borrow_mut().insert(style, format.clone());
         Ok(format)
+    }
+}
+
+impl Canvas for Renderer {
+    fn fill(&self, rect: Rect, color: Color) {
+        self.fill(rect, color);
+    }
+
+    fn line(&self, from: (f32, f32), to: (f32, f32), width: f32, color: Color) {
+        self.line(from, to, width, color);
+    }
+
+    fn curve(&self, from: (f32, f32), by: (f32, f32), to: (f32, f32), width: f32, color: Color) {
+        let shape = self.traced(from, false, |pen| unsafe {
+            pen.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                point1: point(by),
+                point2: point(to),
+            });
+        });
+        if let Some(shape) = shape {
+            unsafe { self.context.DrawGeometry(&shape, self.paint(color), width, None) };
+        }
+    }
+
+    fn shape(&self, points: &[(f32, f32)], color: Color) {
+        let Some((first, others)) = points.split_first() else {
+            return;
+        };
+        let shape = self.traced(*first, true, |pen| {
+            for other in others {
+                unsafe { pen.AddLine(point(*other)) };
+            }
+        });
+        if let Some(shape) = shape {
+            unsafe { self.context.FillGeometry(&shape, self.paint(color), None) };
+        }
     }
 }
 
@@ -577,6 +554,19 @@ pub fn monospaced(write: &IDWriteFactory2) -> Result<Vec<String>> {
     }
     names.sort_by_cached_key(|name| name.to_lowercase());
     Ok(names)
+}
+
+fn rectangle(rect: Rect) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: rect.x,
+        top: rect.y,
+        right: rect.right(),
+        bottom: rect.bottom(),
+    }
+}
+
+fn point((x, y): (f32, f32)) -> Vector2 {
+    Vector2 { x, y }
 }
 
 fn native(color: Color) -> D2D1_COLOR_F {

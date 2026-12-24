@@ -17,10 +17,10 @@ release-channel = []
 
 [target.'cfg(windows)'.dependencies]
 agentterm-client.workspace = true
+agentterm-desktop.workspace = true
 agentterm-model.workspace = true
 agentterm-protocol.workspace = true
 qrcodegen.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies.windows]

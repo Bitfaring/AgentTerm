@@ -1,10 +1,16 @@
 //! Lines, blocks and arrows that have to meet across cells, drawn to the pixel. A font's own leave
 //! gaps wherever a cell is not exactly as it was designed.
 
-use crate::{
-    draw::{Painter, Rect},
-    theme::Color,
-};
+use crate::{rect::Rect, theme::Color};
+
+/// What draws them: each app's own.
+pub trait Canvas {
+    fn fill(&self, rect: Rect, color: Color);
+    fn line(&self, from: (f32, f32), to: (f32, f32), width: f32, color: Color);
+    /// From one point to another, by way of the corner `by`.
+    fn curve(&self, from: (f32, f32), by: (f32, f32), to: (f32, f32), width: f32, color: Color);
+    fn shape(&self, points: &[(f32, f32)], color: Color);
+}
 
 /// What each character of U+2500..U+2580 has going up, right, down and left, two bits each: nothing,
 /// a light line, a heavy or a double one. From the characters' Unicode names; none for the dashed,
@@ -27,7 +33,7 @@ pub fn is_drawn(codepoint: u32) -> bool {
     matches!(codepoint, 0x2500..=0x259F | 0xE0B0..=0xE0B3)
 }
 
-pub fn draw(to: &Painter, codepoint: u32, cell: Rect, color: Color, scale: f32) {
+pub fn draw(to: &impl Canvas, codepoint: u32, cell: Rect, color: Color, scale: f32) {
     let light = (scale * 1.1).round().max(1.0);
     match codepoint {
         0x2504..=0x250B | 0x254C..=0x254F => dashes(to, codepoint, cell, color, light),
@@ -44,7 +50,7 @@ fn middle(start: f32, size: f32, thickness: f32) -> f32 {
     (start + (size - thickness) / 2.0).round()
 }
 
-fn lines(to: &Painter, arms: u8, cell: Rect, color: Color, light: f32) {
+fn lines(to: &impl Canvas, arms: u8, cell: Rect, color: Color, light: f32) {
     let [up, right, down, left] = [0, 2, 4, 6].map(|shift| arms >> shift & 3);
     let (x, y) = (middle(cell.x, cell.w, light), middle(cell.y, cell.h, light));
     // How thick a line of this weight is, and where it starts beside the light one in the middle.
@@ -110,7 +116,7 @@ fn lines(to: &Painter, arms: u8, cell: Rect, color: Color, light: f32) {
     arm(right, true, true, up, down, left);
 }
 
-fn dashes(to: &Painter, codepoint: u32, cell: Rect, color: Color, light: f32) {
+fn dashes(to: &impl Canvas, codepoint: u32, cell: Rect, color: Color, light: f32) {
     let index = codepoint - 0x2504;
     let count = match codepoint {
         0x2504..=0x2507 => 3,
@@ -140,7 +146,7 @@ fn dashes(to: &Painter, codepoint: u32, cell: Rect, color: Color, light: f32) {
     }
 }
 
-fn arc(to: &Painter, codepoint: u32, cell: Rect, color: Color, light: f32) {
+fn arc(to: &impl Canvas, codepoint: u32, cell: Rect, color: Color, light: f32) {
     let x = middle(cell.x, cell.w, light) + light / 2.0;
     let y = middle(cell.y, cell.h, light) + light / 2.0;
     // Short of the edge, where the next cell's line begins.
@@ -159,10 +165,10 @@ fn arc(to: &Painter, codepoint: u32, cell: Rect, color: Color, light: f32) {
     let level = Rect::new(to_.0.min(side), y - half, (side - to_.0).abs(), light);
     to.fill(upright, color);
     to.fill(level, color);
-    to.curve(from, (x, y), to_, light, color)
+    to.curve(from, (x, y), to_, light, color);
 }
 
-fn slants(to: &Painter, codepoint: u32, cell: Rect, color: Color, light: f32) {
+fn slants(to: &impl Canvas, codepoint: u32, cell: Rect, color: Color, light: f32) {
     if codepoint != 0x2572 {
         to.line((cell.right(), cell.y), (cell.x, cell.bottom()), light, color);
     }
@@ -171,7 +177,7 @@ fn slants(to: &Painter, codepoint: u32, cell: Rect, color: Color, light: f32) {
     }
 }
 
-fn blocks(to: &Painter, codepoint: u32, cell: Rect, color: Color) {
+fn blocks(to: &impl Canvas, codepoint: u32, cell: Rect, color: Color) {
     let part = |x: f32, y: f32, w: f32, h: f32| {
         let (left, top) = ((cell.x + cell.w * x).round(), (cell.y + cell.h * y).round());
         let (right, bottom) = (
@@ -205,7 +211,7 @@ fn blocks(to: &Painter, codepoint: u32, cell: Rect, color: Color) {
 }
 
 /// The separators of status lines (Powerline).
-fn arrow(to: &Painter, codepoint: u32, cell: Rect, color: Color, light: f32) {
+fn arrow(to: &impl Canvas, codepoint: u32, cell: Rect, color: Color, light: f32) {
     let is_right = codepoint < 0xE0B2;
     let (base, tip) = if is_right {
         (cell.x, cell.right())
@@ -222,4 +228,61 @@ fn arrow(to: &Painter, codepoint: u32, cell: Rect, color: Color, light: f32) {
     }
     to.line(points[0], points[1], light, color);
     to.line(points[1], points[2], light, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    /// Keeps what is filled.
+    #[derive(Default)]
+    struct Filled(RefCell<Vec<Rect>>);
+
+    impl Canvas for Filled {
+        fn fill(&self, rect: Rect, _color: Color) {
+            self.0.borrow_mut().push(rect);
+        }
+        fn line(&self, _from: (f32, f32), _to: (f32, f32), _width: f32, _color: Color) {}
+        fn curve(&self, _from: (f32, f32), _by: (f32, f32), _to: (f32, f32), _width: f32, _color: Color) {}
+        fn shape(&self, _points: &[(f32, f32)], _color: Color) {}
+    }
+
+    const CELL: Rect = Rect::new(16.0, 32.0, 8.0, 16.0);
+
+    fn covers(character: char, at: (f32, f32)) -> bool {
+        let canvas = Filled::default();
+        draw(&canvas, character as u32, CELL, Color::rgb(0), 1.0);
+        canvas.0.into_inner().iter().any(|rect| rect.contains(at))
+    }
+
+    #[test]
+    fn lines_reach_the_edges_of_their_cell() {
+        let (left, right) = ((CELL.x, 40.0), (CELL.right() - 1.0, 40.0));
+        let (top, bottom) = ((20.0, CELL.y), (20.0, CELL.bottom() - 1.0));
+        for (character, reached) in [
+            ('─', [true, true, false, false]),
+            ('│', [false, false, true, true]),
+            ('┌', [false, true, false, true]),
+            ('┼', [true; 4]),
+            ('━', [true, true, false, false]),
+        ] {
+            let found = [left, right, top, bottom].map(|at| covers(character, at));
+            assert_eq!(found, reached, "{character}");
+        }
+    }
+
+    #[test]
+    fn blocks_fill_their_part() {
+        let corners = [(17.0, 33.0), (23.0, 33.0), (17.0, 47.0), (23.0, 47.0)];
+        for (character, filled) in [
+            ('█', [true; 4]),
+            ('▀', [true, true, false, false]),
+            ('▌', [true, false, true, false]),
+            ('▚', [true, false, false, true]),
+        ] {
+            assert_eq!(corners.map(|at| covers(character, at)), filled, "{character}");
+        }
+    }
 }

@@ -1,41 +1,38 @@
-//! What the window does with what the core says and the user asks for: the same as the Windows app,
-//! in client/windows/src/window.rs. How it looks is in `layout.rs`.
+//! The window: what the core says and the user asks for, taken to the [`Desk`] that decides what
+//! follows. How it looks is in `layout.rs`.
 
 use std::{
     cell::{Cell, OnceCell, Ref, RefCell},
-    collections::{BTreeMap, HashSet},
+    collections::BTreeMap,
     path::Path,
     rc::Rc,
     sync::atomic::{AtomicU8, Ordering},
 };
 
 use agentterm_client::local;
-use agentterm_model::{App, Change, State, Status};
+use agentterm_desktop::{
+    Desk, Next,
+    settings::{self, Settings},
+};
+use agentterm_model::{App, Change, State};
 use agentterm_protocol::{
-    DeviceKind, SessionId, SessionInfo,
-    ui::{self, Area, Launcher, Notice, Part},
+    DeviceKind, SessionId,
+    ui::{self, Area, Launcher, Part},
 };
 use gtk::{gdk, gio, glib, prelude::*};
 use serde_json::{Map, Value};
 
 use crate::{
-    app, folders, host,
+    app, host,
     keys::{self, Shortcut},
     layout::Layout,
     menu::{self, Item},
-    settings::{self, Settings},
     terminal::Terminal,
     words,
 };
 
-/// Started as soon as it can be.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Wanted {
-    /// What a plugin starts, or a shell.
-    New(Option<Launcher>),
-    /// The session that is in the folder already, or a shell.
-    InFolder,
-}
+/// Wide and high, until the user has it otherwise.
+const USUAL_SIZE: (i32, i32) = (1180, 760);
 
 /// A dialog over the window.
 #[derive(Clone, Debug, PartialEq)]
@@ -91,84 +88,24 @@ impl Written {
 }
 
 pub struct Data {
-    pub state: Rc<State>,
-    pub settings: Settings,
+    pub desk: Desk,
     pub popup: Option<Popup>,
     pub question: Option<Question>,
-    /// Where all that is started here starts. None until one is chosen, or a session is shown.
-    pub folder: Option<String>,
-    /// The views opened in the place of the terminal, and the one that is there now.
-    pub opened: Vec<String>,
-    pub center: Option<String>,
-    /// The notices the user has put away here.
-    hidden: HashSet<String>,
     written: Written,
-    /// Whether the window is the one in use.
-    is_active: bool,
     /// Of the session on screen.
     pub grid_size: Option<(usize, usize)>,
-    /// What waits for a folder, or for the computer to answer.
-    wanted: Option<Wanted>,
-    /// The session that was on screen, and where among the tabs.
-    last: Option<(SessionId, usize)>,
 }
 
 impl Data {
-    pub fn is_connected(&self) -> bool {
-        self.state.status == Status::Connected
-    }
-
-    pub fn is_on_this_computer(&self) -> bool {
-        self.state.current.as_deref() == Some(App::HERE)
-    }
-
-    /// Plugins and pairing are the business of the computer the window is on.
-    pub fn is_here(&self) -> bool {
-        self.is_on_this_computer() && self.is_connected()
-    }
-
-    fn computer(&self) -> &str {
-        self.state.current.as_deref().unwrap_or_default()
-    }
-
-    pub fn computer_name(&self) -> String {
-        let computers = &self.state.computers;
-        let current = computers.iter().find(|one| one.id == self.computer());
-        current.map(|one| one.name.clone()).unwrap_or_default()
-    }
-
-    pub fn session(&self, id: Option<SessionId>) -> Option<&SessionInfo> {
-        self.state.sessions.iter().find(|one| Some(one.id) == id)
-    }
-
-    pub fn shown(&self) -> Option<SessionId> {
-        self.state.opening.or(self.state.open)
-    }
-
     /// What is in a field of a view.
     pub fn written(&self, view: &str, field: &str) -> Option<&str> {
         let fields = self.written.0.get(view)?;
         fields.get(field).map(|(_, text)| text.as_str())
     }
 
-    pub fn is_terminal_seen(&self) -> bool {
-        self.center.is_none() && self.shown().is_some()
-    }
-
-    pub fn recent(&self) -> &[String] {
-        self.settings.recent_on(self.computer())
-    }
-
-    /// What waits for the user in sessions that are not on screen.
-    pub fn cards(&self) -> Vec<Notice> {
-        let is_seen = self.is_active && self.center.is_none();
-        let seen = self.state.open.filter(|_| is_seen);
-        let is_card = |notice: &&Notice| {
-            let is_elsewhere = notice.session.is_none() || notice.session != seen;
-            let is_told_by_its_tab = !notice.is_question && notice.session.is_some();
-            is_elsewhere && !is_told_by_its_tab && !self.hidden.contains(&notice.id)
-        };
-        self.state.notices.iter().filter(is_card).cloned().collect()
+    /// No dialog is over the window.
+    pub fn is_free(&self) -> bool {
+        self.popup.is_none() && self.question.is_none()
     }
 }
 
@@ -228,29 +165,24 @@ impl Window {
             say_to_window,
         );
         app.set_cursor(settings.cursor.style());
+        let (width, height) = settings.place.map_or(USUAL_SIZE, |[left, top, right, bottom]| {
+            (right - left, bottom - top)
+        });
         let win = gtk::Window::builder()
             .title(words::APP)
             .icon_name(host::ID)
-            .default_width(settings.size[0])
-            .default_height(settings.size[1])
+            .default_width(width)
+            .default_height(height)
             .build();
         if settings.is_maximized {
             win.maximize();
         }
         let data = Data {
-            state: Rc::default(),
-            settings,
+            desk: Desk::new(settings),
             popup: None,
             question: None,
-            folder: None,
-            opened: Vec::new(),
-            center: None,
-            hidden: HashSet::new(),
             written: Written::default(),
-            is_active: false,
             grid_size: None,
-            wanted: None,
-            last: None,
         };
         let window = Self(Rc::new(Inner {
             app,
@@ -296,6 +228,15 @@ impl Window {
         result
     }
 
+    /// The same of the desk, and tells the core what is seen after it.
+    fn arrange<T>(&self, change: impl FnOnce(&mut Desk) -> T) -> T {
+        self.change(|data| {
+            let result = change(&mut data.desk);
+            data.desk.tell(self.app());
+            result
+        })
+    }
+
     /// Draws what changed, once whatever is being handled is done: that may be a click on what is
     /// about to be drawn anew.
     fn show(&self) {
@@ -338,146 +279,74 @@ impl Window {
     // The core
 
     fn changed(&self) {
-        let state = Rc::new(self.app().state());
-        let before = self.change(|data| std::mem::replace(&mut data.state, state.clone()));
-        if state.current != before.current {
-            self.change(|data| {
-                (data.folder, data.wanted, data.last) = (None, None, None);
-                if matches!(data.popup, Some(Popup::AddComputer(_))) {
-                    data.popup = None;
-                }
-            });
-        }
-        self.follow();
-        self.follow_views(&before);
-        if state.notices != before.notices {
+        let state = self.app().state();
+        let news = self.arrange(|desk| desk.follow(state));
+        let (before, now) = (news.before, self.with(|data| data.desk.state.clone()));
+        self.change(|data| {
+            if news.is_elsewhere && matches!(data.popup, Some(Popup::AddComputer(_))) {
+                data.popup = None;
+            }
+            if news.is_offered {
+                data.popup = Some(Popup::Offer);
+            }
+            if now.contents != before.contents {
+                data.written.follow(&now);
+            }
+        });
+        self.go_on(news.next);
+        if now.notices != before.notices {
             self.tell_notices(&before);
         }
-        if state.open != before.open || state.opening != before.opening {
-            self.terminal()
-                .session_changed(state.open, state.opening.is_some());
-            if state.open.is_some() && state.open != before.open {
+        if now.open != before.open || now.opening != before.opening {
+            self.terminal().session_changed(now.open, now.opening.is_some());
+            if now.open.is_some() && now.open != before.open {
                 self.focus_terminal();
             }
         }
-        let title = self.with(|data| data.session(state.open).map(|one| one.title.clone()));
-        let title = title.map_or_else(|| words::APP.into(), |title| format!("{title} – {}", words::APP));
-        self.win().set_title(Some(&title));
+        self.win().set_title(Some(&self.with(|data| data.desk.title())));
     }
 
-    /// Opens what should be on screen after a change.
-    fn follow(&self) {
-        let is_ready =
-            self.with(|data| data.is_connected() && data.folder.is_some() && data.wanted.is_some());
-        if is_ready {
-            self.start_wanted();
-        } else {
-            let next = self.change(|data| {
-                let (session, place) = data.last.filter(|_| data.shown().is_none())?;
-                if data.session(Some(session)).is_some() {
-                    return None;
-                }
-                data.last = None;
-                let sessions = &data.state.sessions;
-                sessions.get(place).or(sessions.last()).map(|next| next.id)
-            });
-            if let Some(next) = next {
-                self.app().open(next);
-            }
-        }
-        self.change(|data| {
-            let mut sessions = data.state.sessions.iter();
-            if let Some(open) = data.state.open
-                && let Some(place) = sessions.position(|one| one.id == open)
-            {
-                data.last = Some((open, place));
-            }
-        });
-    }
-
-    fn start_wanted(&self) {
-        let (folder, wanted) = self.change(|data| (data.folder.clone(), data.wanted.take()));
-        let (Some(folder), Some(wanted)) = (folder, wanted) else {
-            return;
-        };
-        match wanted {
-            Wanted::New(launcher) => {
+    fn go_on(&self, next: Option<Next>) {
+        match next {
+            None => {}
+            Some(Next::Open(session)) => self.app().open(session),
+            Some(Next::Create(launcher, folder)) => {
                 let command = launcher.as_ref().map(|one| one.command.as_str());
                 let title = launcher.as_ref().map(|one| one.title.as_str());
                 self.app().create(command, title, Some(&folder));
             }
-            Wanted::InFolder => {
-                let there = self.with(|data| {
-                    let mut sessions = data.state.sessions.iter().rev();
-                    sessions
-                        .find(|one| folders::is_same(&one.cwd, &folder))
-                        .map(|one| one.id)
-                });
-                match there {
-                    Some(session) => self.open(session),
-                    None => self.app().create(None, None, Some(&folder)),
-                }
-            }
-        }
-    }
-
-    /// Now when there is a folder and the computer answers, and once there is otherwise.
-    fn start_what(&self, wanted: Wanted) {
-        let (has_folder, is_connected) = self.change(|data| {
-            data.wanted = Some(wanted);
-            (data.folder.is_some(), data.is_connected())
-        });
-        if !has_folder {
-            self.choose_folder();
-        } else if is_connected {
-            self.start_wanted();
+            Some(Next::ChooseFolder) => self.choose_folder(),
         }
     }
 
     /// What a plugin starts, or a shell.
     pub fn start(&self, launcher: Option<Launcher>) {
-        self.change(|data| data.center = None);
-        self.tell_views();
-        self.start_what(Wanted::New(launcher));
+        self.go_on(self.arrange(|desk| desk.start(launcher)));
     }
 
     pub fn open(&self, session: SessionId) {
-        if self.change(|data| data.center.take()).is_some() {
-            self.tell_views();
-        }
-        if self.with(|data| data.shown() != Some(session)) {
-            self.app().open(session);
-        }
-        self.change(|data| {
-            if data.folder.is_none() {
-                data.folder = data.session(Some(session)).map(|one| one.cwd.clone());
-            }
-        });
+        self.go_on(self.arrange(|desk| desk.open(session)));
         self.focus_terminal();
     }
 
     /// From a notification, which may be older than the session's end.
     pub fn open_if_there(&self, session: SessionId) {
-        if self.with(|data| data.session(Some(session)).is_some()) {
+        if self.with(|data| data.desk.session(session).is_some()) {
             self.open(session);
         }
     }
 
-    /// A shell is closed as any tab is; an agent may be at work.
     pub fn ask_end(&self, id: SessionId) {
-        let Some(session) = self.with(|data| data.session(Some(id)).cloned()) else {
-            return;
-        };
         let app = self.app().clone();
-        if !session.look().is_some_and(|look| look.is_careful) {
-            return app.end(id);
+        let title = self.with(|data| data.desk.careful(id).map(|one| words::end_question(&one.title)));
+        match title {
+            Some(title) => self.ask(title, words::END_WARNING, words::END, move || app.end(id)),
+            None => app.end(id),
         }
-        let title = words::end_question(&session.title);
-        self.ask(title, words::END_WARNING, words::END, move || app.end(id));
     }
 
     pub fn close_tab(&self) {
-        let (center, shown) = self.with(|data| (data.center.clone(), data.shown()));
+        let (center, shown) = self.with(|data| (data.desk.center.clone(), data.desk.shown()));
         match (center, shown) {
             (Some(view), _) => self.hide(&view),
             (None, Some(session)) => self.ask_end(session),
@@ -485,23 +354,8 @@ impl Window {
         }
     }
 
-    /// The one after the one on screen, or before it for -1.
-    fn step_tab(&self, step: isize) {
-        let next = self.with(|data| {
-            let sessions = &data.state.sessions;
-            let now = sessions.iter().position(|one| Some(one.id) == data.shown());
-            let count = sessions.len() as isize;
-            let next = (now.unwrap_or(0) as isize + step).checked_rem_euclid(count)?;
-            Some(sessions[next as usize].id)
-        });
-        if let Some(next) = next {
-            self.open(next);
-        }
-    }
-
-    fn open_tab_at(&self, place: usize) {
-        let session = self.with(|data| data.state.sessions.get(place).map(|one| one.id));
-        if let Some(session) = session {
+    fn open_tab(&self, find: impl FnOnce(&Desk) -> Option<SessionId>) {
+        if let Some(session) = self.with(|data| find(&data.desk)) {
             self.open(session);
         }
     }
@@ -512,8 +366,8 @@ impl Window {
             return;
         };
         let (now, tells) = self.with(|data| {
-            let tells = data.settings.notifies && !data.is_active;
-            (data.state.clone(), tells)
+            let tells = data.desk.settings.notifies && !data.desk.is_active;
+            (data.desk.state.clone(), tells)
         });
         for old in &before.notices {
             if !now.notices.iter().any(|notice| notice.id == old.id) {
@@ -543,8 +397,8 @@ impl Window {
 
     pub fn choose_folder(&self) {
         let (is_here, first) = self.with(|data| {
-            let first = data.folder.as_ref().or(data.recent().first()).cloned();
-            (data.is_on_this_computer(), first)
+            let first = data.desk.first_folder().map(str::to_owned);
+            (data.desk.is_on_this_computer(), first)
         });
         if !is_here {
             self.change(|data| data.popup = Some(Popup::Folders));
@@ -562,47 +416,31 @@ impl Window {
             gio::Cancellable::NONE,
             move |answer| match answer.ok().and_then(|folder| folder.path()) {
                 Some(path) => window.open_folder(&path.to_string_lossy()),
-                None => window.change(|data| data.wanted = None),
+                None => window.arrange(Desk::choose_none),
             },
         );
     }
 
     pub fn open_folder(&self, chosen: &str) {
         self.app().end_listing();
-        let chosen = folders::written(chosen);
-        let is_gone = self.change(|data| {
-            data.popup = None;
-            let computer = data.computer().to_owned();
-            if data.is_on_this_computer() && !Path::new(&chosen).is_dir() {
-                data.settings.forget_folder(&computer, &chosen);
-                data.wanted = None;
-                return true;
+        self.change(|data| data.popup = None);
+        match self.arrange(|desk| desk.open_folder(chosen)) {
+            Ok(next) => {
+                self.remember();
+                self.go_on(next);
             }
-            data.settings.opened_folder(&computer, &chosen);
-            data.folder = Some(chosen.clone());
-            data.center = None;
-            false
-        });
-        if is_gone {
-            return self.app().say(&words::no_folder(&chosen));
+            Err(why) => self.app().say(&why),
         }
-        self.remember();
-        self.tell_views();
-        let wanted = self.change(|data| data.wanted.take());
-        self.start_what(wanted.unwrap_or(Wanted::InFolder));
     }
 
     pub fn forget_folder(&self, folder: &str) {
-        self.change(|data| {
-            let computer = data.computer().to_owned();
-            data.settings.forget_folder(&computer, folder);
-        });
+        self.arrange(|desk| desk.forget_folder(folder));
     }
 
     // Computers and devices
 
     pub fn connect(&self, computer: &str) {
-        if self.with(|data| data.computer() != computer) {
+        if self.with(|data| data.desk.computer_id() != computer) {
             self.app().connect(computer);
         }
     }
@@ -611,7 +449,7 @@ impl Window {
         let (window, id) = (self.clone(), id.to_owned());
         let text = words::forget_warning(name);
         self.ask(words::forget_question(name), &text, words::FORGET, move || {
-            let was_current = window.with(|data| data.computer() == id);
+            let was_current = window.with(|data| data.desk.computer_id() == id);
             window.app().forget(&id);
             if was_current {
                 window.app().connect(App::HERE);
@@ -658,7 +496,7 @@ impl Window {
             }
             Some(Popup::Pair) => self.app().end_pairing(),
             Some(Popup::Folders) => {
-                self.change(|data| data.wanted = None);
+                self.arrange(Desk::choose_none);
                 self.app().end_listing();
             }
             Some(Popup::AddComputer(_)) => self.app().cancel_pair(),
@@ -737,35 +575,6 @@ impl Window {
 
     // Views
 
-    /// Puts right what the window remembers of views, once there are others.
-    fn follow_views(&self, before: &State) {
-        let state = self.with(|data| data.state.clone());
-        self.change(|data| {
-            if state.offered.is_some() && state.offered != before.offered {
-                data.popup = Some(Popup::Offer);
-            }
-            if data.is_connected() {
-                let views = data.settings.views(Area::Center, &state);
-                let there: Vec<_> = views.iter().map(|view| view.id.clone()).collect();
-                data.opened.retain(|id| there.contains(id));
-            }
-            if data.center.as_ref().is_some_and(|id| !data.opened.contains(id)) {
-                data.center = None;
-            }
-            if state.contents != before.contents {
-                data.written.follow(&state);
-            }
-        });
-        if state.revealed != before.revealed
-            && let Some((_, view)) = &state.revealed
-        {
-            self.show_view(view);
-        }
-        if state.views != before.views || state.current != before.current {
-            self.tell_views();
-        }
-    }
-
     pub fn write(&self, view: &str, field: &str, text: &str) {
         // What is written is on screen already.
         self.0.data.borrow_mut().written.write(view, field, text);
@@ -787,129 +596,44 @@ impl Window {
     }
 
     pub fn hide_notice(&self, id: &str) {
-        self.change(|data| {
-            let there: HashSet<_> = data.state.notices.iter().map(|one| one.id.clone()).collect();
-            data.hidden.retain(|id| there.contains(id));
-            data.hidden.insert(id.into());
-        });
+        self.arrange(|desk| desk.hide_notice(id));
     }
 
     pub fn show_view(&self, id: &str) {
-        self.change(|data| {
-            let state = data.state.clone();
-            let Some(view) = state.views.iter().find(|view| view.id == id) else {
-                return;
-            };
-            let area = data.settings.area(view);
-            if area == Area::Center {
-                if !data.opened.iter().any(|opened| opened == id) {
-                    data.opened.push(id.into());
-                }
-                data.center = Some(id.into());
-                return;
-            }
-            data.settings.shown.insert(area, id.into());
-            match area {
-                Area::Left => data.settings.is_list_open = true,
-                Area::Right => data.settings.is_panel_open = true,
-                _ => {}
-            }
-        });
-        self.tell_views();
+        self.arrange(|desk| desk.show_view(id));
     }
 
     pub fn hide(&self, id: &str) {
-        self.change(|data| {
-            let state = data.state.clone();
-            let settings = &mut data.settings;
-            // They remember what they showed, for when they are opened again.
-            if settings
-                .view(Area::Left, &state)
-                .is_some_and(|view| view.id == id)
-            {
-                settings.is_list_open = false;
-            }
-            if settings
-                .view(Area::Right, &state)
-                .is_some_and(|view| view.id == id)
-            {
-                settings.is_panel_open = false;
-            }
-            for area in [Area::Top, Area::Bottom] {
-                if settings.shown.get(&area).is_some_and(|shown| shown == id) {
-                    settings.shown.remove(&area);
-                }
-            }
-            data.opened.retain(|opened| opened != id);
-            if data.center.as_deref() == Some(id) {
-                data.center = None;
-            }
-        });
-        self.tell_views();
+        self.arrange(|desk| desk.hide_view(id));
         self.focus_terminal();
     }
 
     pub fn move_view(&self, id: &str, area: Area) {
-        // The panel stays for the others that are in it.
-        let is_panel_open = self.with(|data| data.settings.is_panel_open);
-        self.hide(id);
-        self.change(|data| {
-            data.settings.is_panel_open = is_panel_open;
-            data.settings.places.insert(id.into(), area);
-        });
-        self.show_view(id);
+        self.arrange(|desk| desk.move_view(id, area));
+        self.focus_terminal();
     }
 
     pub fn show_sessions(&self) {
-        self.change(|data| {
-            let state = data.state.clone();
-            let has_view = data.settings.view(Area::Left, &state).is_some();
-            data.settings.shown.remove(&Area::Left);
-            data.settings.is_list_open = has_view || !data.settings.is_list_open;
-        });
-        self.tell_views();
-    }
-
-    /// Has the core show what the window has room for.
-    fn tell_views(&self) {
-        let seen: Vec<String> = self.with(|data| {
-            let areas = [Area::Top, Area::Right, Area::Bottom, Area::Left];
-            let shown = areas
-                .iter()
-                .filter_map(|area| data.settings.view(*area, &data.state));
-            let shown = shown.map(|view| view.id.clone());
-            shown.chain(data.center.clone()).collect()
-        });
-        self.app().show_views(&seen);
-        self.tell_what_is_seen();
+        self.arrange(Desk::show_sessions);
     }
 
     // The window
 
-    /// The session on screen is seen only when no view is in its place.
-    fn tell_what_is_seen(&self) {
-        let is_seen = self.with(|data| data.is_active && data.center.is_none());
-        self.app().set_in_front(is_seen);
-    }
-
     pub fn is_active(&self) -> bool {
-        self.with(|data| data.is_active)
+        self.with(|data| data.desk.is_active)
     }
 
     pub fn set_active(&self, is_active: bool) {
-        self.change(|data| data.is_active = is_active);
-        self.tell_what_is_seen();
+        self.arrange(|desk| desk.is_active = is_active);
         self.terminal().focus_changed();
     }
 
     pub fn is_terminal_seen(&self) -> bool {
-        self.with(Data::is_terminal_seen)
+        self.with(|data| data.desk.is_terminal_seen())
     }
 
     pub fn focus_terminal(&self) {
-        let is_free =
-            self.with(|data| data.is_terminal_seen() && data.popup.is_none() && data.question.is_none());
-        if is_free {
+        if self.with(|data| data.desk.is_terminal_seen() && data.is_free()) {
             self.terminal().grab_focus();
         }
     }
@@ -926,16 +650,13 @@ impl Window {
     }
 
     pub fn change_settings(&self, change: impl FnOnce(&mut Settings)) {
-        let (before, now) = self.change(|data| {
-            let before = data.settings.clone();
-            change(&mut data.settings);
-            (before, data.settings.clone())
+        let cursor = self.arrange(|desk| {
+            let before = desk.settings.cursor;
+            change(&mut desk.settings);
+            Some(desk.settings.cursor).filter(|now| *now != before)
         });
-        if before.cursor != now.cursor {
-            self.app().set_cursor(now.cursor.style());
-        }
-        if (before.is_list_open, before.is_panel_open) != (now.is_list_open, now.is_panel_open) {
-            self.tell_views();
+        if let Some(cursor) = cursor {
+            self.app().set_cursor(cursor.style());
         }
         self.terminal().fit();
         self.terminal().touch();
@@ -944,13 +665,13 @@ impl Window {
     pub fn remember(&self) {
         let is_maximized = self.win().is_maximized();
         let (width, height) = self.win().default_size();
-        self.change(|data| {
-            data.settings.is_maximized = is_maximized;
+        self.arrange(|desk| {
+            desk.settings.is_maximized = is_maximized;
             // It stays that of the window that is not maximized.
             if width > 0 && height > 0 {
-                data.settings.size = [width, height];
+                desk.settings.place = Some([0, 0, width, height]);
             }
-            if let Err(error) = data.settings.save() {
+            if let Err(error) = desk.settings.save() {
                 eprintln!("AgentTerm: the window's settings could not be saved: {error}");
             }
         });
@@ -978,9 +699,9 @@ impl Window {
             Shortcut::NewTerminal => self.start(None),
             Shortcut::OpenFolder => self.choose_folder(),
             Shortcut::CloseTab => self.close_tab(),
-            Shortcut::NextTab => self.step_tab(1),
-            Shortcut::PreviousTab => self.step_tab(-1),
-            Shortcut::Tab(place) => self.open_tab_at(place),
+            Shortcut::NextTab => self.open_tab(|desk| desk.tab_after(1)),
+            Shortcut::PreviousTab => self.open_tab(|desk| desk.tab_after(-1)),
+            Shortcut::Tab(place) => self.open_tab(|desk| desk.tab_at(place)),
             Shortcut::Copy if is_in_terminal => self.terminal().copy(),
             Shortcut::Paste if is_in_terminal => self.terminal().paste(),
             Shortcut::SelectAll if is_in_terminal => self.app().select_all(),

@@ -81,6 +81,7 @@ impl Page {
             self.scroller.vadjustment().set_value(0.0);
         }
         let parts = data
+            .desk
             .state
             .contents
             .get(view)
@@ -344,7 +345,7 @@ fn draw_field(window: &Window, data: &Data, view: &str, input: &Input) -> (gtk::
 
 /// What Return does in a field of one line.
 fn main_button(data: &Data, view: &str) -> Option<Button> {
-    let parts = data.state.contents.get(view)?.0.iter();
+    let parts = data.desk.state.contents.get(view)?.0.iter();
     let buttons = parts.filter_map(|part| match part {
         Part::Buttons { buttons } => Some(buttons),
         _ => None,

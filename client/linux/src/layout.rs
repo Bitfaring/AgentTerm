@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use agentterm_model::App;
+use agentterm_desktop::settings::Settings;
 use agentterm_protocol::{
     SessionId, SessionInfo,
     ui::{Area, Launcher, Look, Notice, View},
@@ -15,7 +15,6 @@ use crate::{
     folders,
     icons::Icon,
     menu::Item,
-    settings::Settings,
     theme,
     views::Page,
     window::{Data, Popup, Window},
@@ -42,21 +41,16 @@ struct Shown {
 
 impl Shown {
     fn all(data: &Data) -> Vec<Self> {
-        let shown = data.shown().filter(|_| data.center.is_none());
-        let of = |one: &SessionInfo| {
-            let mut notices = data.state.notices.iter();
-            Self {
-                id: one.id,
-                title: one.title.clone(),
-                cwd: one.cwd.clone(),
-                look: one.look(),
-                news: notices
-                    .find(|notice| notice.session == Some(one.id))
-                    .map(|notice| notice.is_question),
-                is_shown: shown == Some(one.id),
-            }
+        let shown = data.desk.shown().filter(|_| data.desk.center.is_none());
+        let of = |one: &SessionInfo| Self {
+            id: one.id,
+            title: one.title.clone(),
+            cwd: one.cwd.clone(),
+            look: one.look(),
+            news: data.desk.notice_of(one.id).map(|notice| notice.is_question),
+            is_shown: shown == Some(one.id),
         };
-        data.state.sessions.iter().map(of).collect()
+        data.desk.state.sessions.iter().map(of).collect()
     }
 
     /// With a dot when something in it is for the user.
@@ -110,10 +104,10 @@ impl Panel {
     /// False when there is nothing in it.
     fn show(&self, window: &Window) -> bool {
         let data = window.data();
-        let shown = data.settings.view(self.area, &data.state).cloned();
+        let shown = data.desk.shown_in(self.area).cloned();
         self.whole.set_visible(shown.is_some());
         let Some(shown) = shown else { return false };
-        let views = data.settings.views(self.area, &data.state);
+        let views = data.desk.views_in(self.area);
         let views: Vec<View> = views.into_iter().cloned().collect();
         self.head.show((views, shown.id.clone()), |head, (views, shown)| {
             for view in views {
@@ -147,7 +141,7 @@ impl Panel {
 fn on_view_menu(widget: &impl IsA<gtk::Widget>, window: &Window, view: &View) {
     let (window, view) = (window.clone(), view.clone());
     controls::on_right_click(widget, move |widget, point| {
-        let now = window.with(|data| data.settings.area(&view));
+        let now = window.with(|data| data.desk.settings.area(&view));
         let areas = [
             (Area::Left, words::MOVE_LEFT),
             (Area::Right, words::MOVE_RIGHT),
@@ -359,7 +353,7 @@ impl Layout {
         self.show_tabs(window, &data);
         self.show_middle(window, &data);
         self.show_status(window, &data);
-        let settings = &data.settings;
+        let settings = &data.desk.settings;
         self.top.show(window);
         self.bottom_edge.set_visible(self.bottom.show(window));
         self.right_edge.set_visible(self.right.show(window));
@@ -367,7 +361,7 @@ impl Layout {
         self.bottom
             .whole
             .set_size_request(-1, settings.bottom_height as i32);
-        let is_free = data.popup.is_none() && data.question.is_none();
+        let is_free = data.is_free();
         self.main.set_can_focus(is_free);
         self.main.set_can_target(is_free);
         self.dialogs.show(window, &data);
@@ -378,21 +372,18 @@ impl Layout {
 
     /// Which computer all of the window is about, what can be started on it, and pairing.
     fn show_pills(&self, window: &Window, data: &Data) {
-        let state = &data.state;
-        let has_views = !data.settings.views(Area::Right, state).is_empty();
+        let state = &data.desk.state;
+        let has_views = !data.desk.views_in(Area::Right).is_empty();
         self.panel_button.set_visible(has_views);
         let devices = &state.devices;
         let device = devices
             .iter()
             .find(|one| one.is_connected)
             .map(|one| one.name.clone());
-        let computer = state
-            .current
-            .is_some()
-            .then(|| (data.is_on_this_computer(), data.computer_name()));
-        let folder = data.folder.as_deref().map(folders::name).map(str::to_owned);
+        let computer = data.desk.computer().map(|one| (one.is_here, one.name.clone()));
+        let folder = data.desk.folder.as_deref().map(folders::name).map(str::to_owned);
         let launchers = state.launchers.clone();
-        let from = (computer, data.is_connected(), folder, launchers, device);
+        let from = (computer, data.desk.is_connected(), folder, launchers, device);
         self.pills.show(
             from,
             |bar, (computer, is_connected, folder, launchers, device)| {
@@ -495,11 +486,11 @@ impl Layout {
 
     /// The bar at the window's left edge. The place that is shown hides its list when pressed again.
     fn show_places(&self, window: &Window, data: &Data) {
-        let settings = &data.settings;
-        let shown = settings.view(Area::Left, &data.state).map(|view| view.id.clone());
-        let views = settings.views(Area::Left, &data.state);
+        let settings = &data.desk.settings;
+        let shown = data.desk.shown_in(Area::Left).map(|view| view.id.clone());
+        let views = data.desk.views_in(Area::Left);
         let views: Vec<View> = views.into_iter().cloned().collect();
-        let from = (settings.is_list_open, shown, views, data.is_here());
+        let from = (settings.is_list_open, shown, views, data.desk.is_here());
         self.places.show(from, |bar, (is_open, shown, views, is_here)| {
             let place = |icon: &str, name: &str, is_shown: bool| {
                 let button = gtk::Button::builder()
@@ -538,17 +529,17 @@ impl Layout {
 
     /// What the bar of places opened: the sessions, or a view.
     fn show_list(&self, window: &Window, data: &Data) {
-        let settings = &data.settings;
+        let settings = &data.desk.settings;
         self.list.set_visible(settings.is_list_open);
         self.list_edge.set_visible(settings.is_list_open);
         self.list.set_size_request(settings.list_width as i32, -1);
         if !settings.is_list_open {
             return;
         }
-        let view = settings.view(Area::Left, &data.state);
+        let view = data.desk.shown_in(Area::Left);
         self.list_page.widget().set_visible(view.is_some());
         let title = view.map_or(words::SESSIONS, |view| &view.title).to_uppercase();
-        let can_start = view.is_none() && data.is_connected();
+        let can_start = view.is_none() && data.desk.is_connected();
         self.list_head
             .show((title, can_start), |head, (title, can_start)| {
                 head.append(&label(title, &["heading", "dim"]));
@@ -583,9 +574,13 @@ impl Layout {
 
     /// The sessions, and the views that were opened in the place of the terminal.
     fn show_tabs(&self, window: &Window, data: &Data) {
-        let of = |id: &String| data.state.views.iter().find(|view| view.id == *id);
-        let opened: Vec<View> = data.opened.iter().filter_map(of).cloned().collect();
-        let from = (Shown::all(data), opened, data.center.clone(), data.is_connected());
+        let opened: Vec<View> = data.desk.opened_views().cloned().collect();
+        let from = (
+            Shown::all(data),
+            opened,
+            data.desk.center.clone(),
+            data.desk.is_connected(),
+        );
         self.tabs
             .show(from, |bar, (sessions, opened, center, is_connected)| {
                 let mut open = None;
@@ -643,16 +638,20 @@ impl Layout {
     }
 
     fn show_status(&self, window: &Window, data: &Data) {
-        let state = &data.state;
-        let is_connected = data.is_connected();
-        let path = data.session(state.open).map(|one| one.cwd.clone());
+        let state = &data.desk.state;
+        let is_connected = data.desk.is_connected();
+        let path = state
+            .open
+            .and_then(|open| data.desk.session(open))
+            .map(|one| one.cwd.clone());
         let said = match (is_connected, path) {
             (true, Some(path)) => path,
             (true, None) => words::CONNECTED.into(),
             (false, _) => words::CONNECTING.into(),
         };
-        let size = data.grid_size.filter(|_| data.is_terminal_seen());
-        let others = views_without_a_place(data);
+        let size = data.grid_size.filter(|_| data.desk.is_terminal_seen());
+        let others = data.desk.loose_views().into_iter();
+        let others: Vec<(View, bool)> = others.map(|(view, is_shown)| (view.clone(), is_shown)).collect();
         self.status.show(
             (is_connected, said, size, others),
             |bar, (is_connected, said, size, others)| {
@@ -684,17 +683,17 @@ impl Layout {
     // In the place of a terminal, and over it
 
     fn show_middle(&self, window: &Window, data: &Data) {
-        let state = &data.state;
-        self.center.widget().set_visible(data.center.is_some());
-        if let Some(view) = &data.center {
+        let state = &data.desk.state;
+        self.center.widget().set_visible(data.desk.center.is_some());
+        if let Some(view) = &data.desk.center {
             self.center.show(window, data, view);
         }
-        let is_start = data.center.is_none() && !data.is_terminal_seen();
+        let is_start = data.desk.center.is_none() && !data.desk.is_terminal_seen();
         self.start.holder.set_visible(is_start);
         if is_start {
             self.show_start(window, data);
         }
-        let used_by = state.used_by.clone().filter(|_| data.is_terminal_seen());
+        let used_by = state.used_by.clone().filter(|_| data.desk.is_terminal_seen());
         self.over.show(used_by, |over, name| {
             let Some(name) = name else { return };
             let card = row(16, &["floating", "used-by"]);
@@ -708,7 +707,7 @@ impl Layout {
             over.append(&card);
         });
         self.over.holder.set_visible(state.used_by.is_some());
-        let cards = data.cards();
+        let cards: Vec<Notice> = data.desk.cards().cloned().collect();
         self.cards.holder.set_visible(!cards.is_empty());
         self.cards.show(cards, |list, cards| {
             for notice in cards.iter().take(MOST_CARDS).rev() {
@@ -737,11 +736,11 @@ impl Layout {
 
     fn show_start(&self, window: &Window, data: &Data) {
         let from = (
-            data.folder.is_some(),
-            data.recent().to_vec(),
-            data.is_connected(),
-            data.is_on_this_computer(),
-            data.state.launchers.clone(),
+            data.desk.folder.is_some(),
+            data.desk.recent().to_vec(),
+            data.desk.is_connected(),
+            data.desk.is_on_this_computer(),
+            data.desk.state.launchers.clone(),
         );
         self.start.show(
             from,
@@ -908,19 +907,19 @@ fn end_button(window: &Window, session: SessionId) -> gtk::Button {
 fn show_computers(window: &Window, button: &gtk::Button) {
     let data = window.data();
     let mut items = Vec::new();
-    for computer in &data.state.computers {
-        let name = if computer.id == App::HERE {
+    for computer in &data.desk.state.computers {
+        let name = if computer.is_here {
             words::THIS_COMPUTER
         } else {
             &computer.name
         };
-        let is_now = data.state.current.as_ref() == Some(&computer.id);
+        let is_now = data.desk.state.current.as_ref() == Some(&computer.id);
         let (to, id) = (window.clone(), computer.id.clone());
         items.push(Item::new(name, move || to.connect(&id)).chosen(is_now));
     }
     let to = window.clone();
     items.push(Item::new(words::ADD_COMPUTER, move || to.add_computer()).apart());
-    for computer in data.state.computers.iter().filter(|one| !one.is_here) {
+    for computer in data.desk.state.computers.iter().filter(|one| !one.is_here) {
         let (to, id, name) = (window.clone(), computer.id.clone(), computer.name.clone());
         items.push(Item::new(words::forget(&name), move || to.ask_forget(&id, &name)));
     }
@@ -929,9 +928,10 @@ fn show_computers(window: &Window, button: &gtk::Button) {
 
 fn show_folders(window: &Window, button: &gtk::Button) {
     let data = window.data();
-    let is_here = data.is_on_this_computer();
-    let known = data.recent().iter().map(|folder| {
+    let is_here = data.desk.is_on_this_computer();
+    let known = data.desk.recent().iter().map(|folder| {
         let is_now = data
+            .desk
             .folder
             .as_ref()
             .is_some_and(|now| folders::is_same(now, folder));
@@ -947,29 +947,6 @@ fn show_folders(window: &Window, button: &gtk::Button) {
     let to = window.clone();
     items.push(Item::new(words::OPEN_FOLDER, move || to.choose_folder()).apart());
     window.show_menu(button, None, items);
-}
-
-/// The views without a place of their own in the window's bars, and whether each is shown.
-fn views_without_a_place(data: &Data) -> Vec<(View, bool)> {
-    let (views, settings) = (&data.state.views, &data.settings);
-    let plugin = |view: &View| view.id.split('/').next().map(str::to_owned);
-    // The plugin's other views open it, with something in it.
-    let is_opened_by_another = |view: &View| {
-        let mut others = views.iter().filter(|other| other.area != Area::Center);
-        view.area == Area::Center && others.any(|other| plugin(other) == plugin(view))
-    };
-    let mut found = Vec::new();
-    for view in views {
-        let area = settings.area(view);
-        let is_shown = match area {
-            Area::Left | Area::Right => continue,
-            Area::Center if is_opened_by_another(view) => continue,
-            Area::Center => data.center.as_ref() == Some(&view.id),
-            Area::Top | Area::Bottom => settings.shown.get(&area) == Some(&view.id),
-        };
-        found.push((view.clone(), is_shown));
-    }
-    found
 }
 
 /// Once it has a place.

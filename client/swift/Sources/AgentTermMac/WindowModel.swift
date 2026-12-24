@@ -21,7 +21,7 @@ enum Popup: Equatable {
 }
 
 /// What the window does with what the core says and the user asks for: the same as the Windows app,
-/// in client/windows/src/window.rs.
+/// in core/desktop/src/desk.rs.
 @MainActor
 @Observable
 final class WindowModel {

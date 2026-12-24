@@ -3,6 +3,7 @@
 
 use std::{cell::RefCell, collections::HashMap, mem::ManuallyDrop};
 
+use agentterm_desktop::{boxes, rect::Rect};
 use agentterm_model::{
     Cell, Cursor, Screen,
     cursors::{BAR, HOLLOW, UNDERLINE},
@@ -15,8 +16,7 @@ use windows::{
 use windows_numerics::Vector2;
 
 use crate::{
-    boxes,
-    draw::{Rect, Renderer, installed},
+    draw::{Renderer, installed},
     theme::{self, Color},
 };
 
@@ -201,7 +201,8 @@ impl Grid {
         let color = foreground(cell);
         let is_wide = cell.flags & flags::WIDE != 0;
         if cluster.is_none() && boxes::is_drawn(cell.codepoint) {
-            return boxes::draw(to, cell.codepoint, self.cell(at, x, y), color, self.scale);
+            boxes::draw(to, cell.codepoint, self.cell(at, x, y), color, self.scale);
+            return Ok(());
         }
         let face = (cell.flags & FACE_BITS) as usize;
         let glyph = match cluster {

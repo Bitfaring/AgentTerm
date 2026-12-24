@@ -1,7 +1,7 @@
 import CoreGraphics
 
 /// Lines, blocks and arrows that have to meet across cells, drawn to the pixel, as
-/// client/windows/src/boxes.rs does. A font's own leave gaps wherever a cell is not exactly as it
+/// core/desktop/src/boxes.rs does. A font's own leave gaps wherever a cell is not exactly as it
 /// was designed. All sizes are in pixels.
 struct Boxes {
     /// What each character of U+2500..U+2580 has going up, right, down and left, two bits each:

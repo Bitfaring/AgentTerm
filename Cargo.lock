@@ -66,6 +66,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentterm-desktop"
+version = "0.1.0"
+dependencies = [
+ "agentterm-client",
+ "agentterm-model",
+ "agentterm-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "agentterm-example"
 version = "0.1.0"
 dependencies = [
@@ -129,11 +140,11 @@ name = "agentterm-linux"
 version = "0.1.0"
 dependencies = [
  "agentterm-client",
+ "agentterm-desktop",
  "agentterm-model",
  "agentterm-protocol",
  "gtk4",
  "qrcodegen",
- "serde",
  "serde_json",
 ]
 
@@ -230,11 +241,11 @@ name = "agentterm-windows"
 version = "0.1.0"
 dependencies = [
  "agentterm-client",
+ "agentterm-desktop",
  "agentterm-model",
  "agentterm-protocol",
  "embed-resource",
  "qrcodegen",
- "serde",
  "serde_json",
  "windows",
  "windows-numerics",

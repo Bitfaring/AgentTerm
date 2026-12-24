@@ -1,15 +1,18 @@
 //! What the user can have otherwise: of this window, and of how the computer it is on starts shells.
 
+use agentterm_desktop::{
+    Desk,
+    rect::Rect,
+    settings::{CursorShape, Settings},
+};
 use agentterm_model::State;
 use agentterm_protocol::SettingsChange;
 
 use crate::{
     autostart, chrome,
     chrome::{Action, Item, Painter, icons},
-    draw::{Align, Rect},
-    fields,
-    settings::{CursorShape, Settings},
-    theme,
+    draw::Align,
+    fields, theme,
     views::Field,
     words,
 };
@@ -89,9 +92,7 @@ impl Column<'_, '_> {
             height,
         );
         p.to.round(rect, p.px(5.0), theme::EDGE);
-        if p.is_under(rect) {
-            p.to.round(rect, p.px(5.0), theme::HOVER);
-        }
+        p.light(rect, 5.0);
         let label = Rect::new(rect.x + p.px(10.0), rect.y, rect.w - p.px(34.0), rect.h);
         p.to.text(chosen, label, p.style(TEXT), theme::TEXT);
         let mark = Rect::new(rect.right() - p.px(26.0), rect.y, p.px(20.0), rect.h);
@@ -175,11 +176,10 @@ fn revision(text: &str) -> u32 {
 }
 
 /// Returns how much taller it all is than the room for it.
-pub fn options(p: &mut Painter, window: Rect, state: &State, settings: &Settings, scrolled: f32) -> f32 {
+pub fn options(p: &mut Painter, window: Rect, desk: &Desk, scrolled: f32) -> f32 {
     let (width, height) = (p.px(560.0), p.px(640.0).min(window.h - p.px(16.0)));
     let area = chrome::dialog(p, window, width, height);
-    let line = Rect::new(area.x, area.y, area.w, p.px(26.0));
-    p.to.text(words::OPTIONS, line, p.style(16.0).strong(), theme::TEXT);
+    let line = chrome::heading(p, area, words::OPTIONS);
     let foot = area.bottom() - p.px(32.0);
     let top = line.bottom() + p.px(6.0);
     let list = Rect::new(
@@ -198,6 +198,21 @@ pub fn options(p: &mut Painter, window: Rect, state: &State, settings: &Settings
         p,
     };
 
+    general(&mut column, &desk.state, &desk.settings);
+    terminal(&mut column, &desk.state, &desk.settings);
+    column.heading(words::ABOUT);
+    let place = column.row(&words::about(env!("CARGO_PKG_VERSION")), "", 0.0);
+    let (y, end) = (place.y, column.y);
+    let p = column.p;
+    let next = p.button(words::SOURCE, area.right(), y, false, Action::OpenLink(SOURCE));
+    p.button(words::PROJECT_PAGE, next, y, false, Action::OpenLink(PAGE));
+    p.to.unclip();
+    p.keep_hits_within(first_hit, list);
+    p.button(words::DONE, area.right(), foot, true, Action::ClosePopup);
+    (end + scrolled - list.bottom()).max(0.0)
+}
+
+fn general(column: &mut Column, state: &State, settings: &Settings) {
     column.heading(words::GENERAL);
     let starts = autostart::is_on();
     column.switch(
@@ -221,10 +236,12 @@ pub fn options(p: &mut Painter, window: Rect, state: &State, settings: &Settings
     column.switch(
         words::FLASHES,
         words::FLASHES_DETAIL,
-        settings.flashes,
-        Action::SetFlashes(!settings.flashes),
+        settings.notifies,
+        Action::SetFlashes(!settings.notifies),
     );
+}
 
+fn terminal(column: &mut Column, state: &State, settings: &Settings) {
     column.heading(words::TERMINAL_HEADING);
     match &state.settings {
         Some(host) => {
@@ -262,28 +279,11 @@ pub fn options(p: &mut Painter, window: Rect, state: &State, settings: &Settings
         settings.blinks,
         Action::SetBlinks(!settings.blinks),
     );
-
-    column.heading(words::ABOUT);
-    let place = column.row(&words::about(env!("CARGO_PKG_VERSION")), "", 0.0);
-    let (y, end) = (place.y, column.y);
-    let p = column.p;
-    let next = p.button(words::SOURCE, area.right(), y, false, Action::OpenLink(SOURCE));
-    p.button(words::PROJECT_PAGE, next, y, false, Action::OpenLink(PAGE));
-    p.to.unclip();
-    p.keep_hits_within(first_hit, list);
-    p.button(words::DONE, area.right(), foot, true, Action::ClosePopup);
-    (end + scrolled - list.bottom()).max(0.0)
 }
 
 fn item(label: &str, is_chosen: bool, action: Action) -> Item {
-    Item {
-        icon: if is_chosen { icons::DONE } else { ' ' },
-        color: theme::GREEN,
-        label: label.into(),
-        keys: "",
-        action,
-        is_apart: false,
-    }
+    let icon = if is_chosen { icons::DONE } else { ' ' };
+    Item::new(icon, label, action).colored(theme::GREEN)
 }
 
 pub fn shells(state: &State) -> Vec<Item> {

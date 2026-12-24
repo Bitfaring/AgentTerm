@@ -3,12 +3,12 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
+use agentterm_desktop::{boxes, rect::Rect};
 use agentterm_model::{Cell, Screen, cursors, flags};
 use gtk::{gsk, pango, prelude::*};
 
 use crate::{
-    boxes,
-    draw::{Painter, Rect},
+    draw::Painter,
     theme::{self, Color},
 };
 
@@ -202,7 +202,7 @@ impl Grid {
         let Some(glyph) = placed.glyph else {
             for (font, glyphs, at) in &placed.parts {
                 let point = p.point(rect.x + placed.left + at, rect.y + self.baseline);
-                if let Some(node) = gsk::TextNode::new(font, glyphs, &color.rgba(), &point) {
+                if let Some(node) = gsk::TextNode::new(font, glyphs, &theme::rgba(color), &point) {
                     p.to.append_node(node);
                 }
             }
@@ -237,7 +237,7 @@ impl Grid {
         }
         let rect = self.rect(run.start, y);
         let point = p.point(rect.x, rect.y + self.baseline);
-        if let Some(node) = gsk::TextNode::new(font, &glyphs, &color.rgba(), &point) {
+        if let Some(node) = gsk::TextNode::new(font, &glyphs, &theme::rgba(color), &point) {
             p.to.append_node(node);
         }
     }
@@ -410,7 +410,7 @@ impl Grid {
         p.fill(behind, theme::TERMINAL);
         p.to.save();
         p.to.translate(&p.point(cell.x, cell.y + self.baseline - pixels(layout.baseline())));
-        p.to.append_layout(&layout, &theme::TERMINAL_TEXT.rgba());
+        p.to.append_layout(&layout, &theme::rgba(theme::TERMINAL_TEXT));
         p.to.restore();
         let under = Rect::new(cell.x, cell.y + self.underline, taken, self.line);
         p.fill(under, theme::CURSOR);

@@ -9,13 +9,13 @@ use std::{
 };
 
 use agentterm_client::local;
+use agentterm_desktop::settings::CursorShape;
 use agentterm_model::{Button, Modifiers};
 use agentterm_protocol::ui::{Area, Part};
 use gtk::{gdk, glib, prelude::*};
 
 use crate::{
     app, host,
-    settings::CursorShape,
     window::{Data, Popup, Window},
     words,
 };
@@ -63,7 +63,7 @@ impl Trial {
         while !is_so() {
             if Instant::now() > end {
                 self.picture("failed");
-                let message = self.window.with(|data| data.state.message.clone());
+                let message = self.window.with(|data| data.desk.state.message.clone());
                 let text = self.window.terminal().text();
                 panic!("it did not happen: {what}. Said: {message:?}. On screen: {text}");
             }
@@ -143,20 +143,22 @@ impl Trial {
 
     /// With a session of its own on screen, and no other.
     fn begin(&self) {
-        self.wait("the host answers", Data::is_here);
-        for session in self.window.with(|data| data.state.clone()).sessions.iter() {
+        self.wait("the host answers", |data| data.desk.is_here());
+        for session in self.window.with(|data| data.desk.state.clone()).sessions.iter() {
             self.window.app().end(session.id);
         }
-        self.wait("those of before are gone", |data| data.state.sessions.is_empty());
+        self.wait("those of before are gone", |data| {
+            data.desk.state.sessions.is_empty()
+        });
         self.window.open_folder(&self.home);
-        self.wait("a session is on screen", |data| data.state.open.is_some());
+        self.wait("a session is on screen", |data| data.desk.state.open.is_some());
         // There is no desktop here to say that the window has the keys.
         self.window.terminal().focus_changed();
         self.wait_text("the shell is ready", |text| !text.trim().is_empty());
     }
 
     fn a_folder_opens_a_terminal_that_is_typed_in(&self) {
-        self.wait("the host answers", Data::is_here);
+        self.wait("the host answers", |data| data.desk.is_here());
         assert!(!self.window.is_terminal_seen());
         self.wait_for("the first page says what to do", || {
             self.find(words::FOLDER_WHY).is_some()
@@ -165,7 +167,7 @@ impl Trial {
         let folder = Path::new(&self.home).join("a folder");
         fs::create_dir_all(&folder).unwrap();
         self.window.open_folder(&folder.to_string_lossy());
-        self.wait("a session is on screen", |data| data.state.open.is_some());
+        self.wait("a session is on screen", |data| data.desk.state.open.is_some());
         self.enter("echo $((40+2))-$(basename \"$PWD\")");
         self.wait_text("it answers, in the folder", |text| text.contains("42-a folder"));
 
@@ -195,20 +197,24 @@ impl Trial {
 
     fn tabs_are_opened_and_closed(&self) {
         self.begin();
-        let first = self.window.with(|data| data.state.open);
+        let first = self.window.with(|data| data.desk.state.open);
         self.press(gdk::Key::T, BOTH);
         self.wait("a second one is on screen", |data| {
-            data.state.sessions.len() == 2 && data.state.open.is_some() && data.state.open != first
+            data.desk.state.sessions.len() == 2
+                && data.desk.state.open.is_some()
+                && data.desk.state.open != first
         });
         self.press(gdk::Key::Tab, CONTROL);
-        self.wait("the first is back", |data| data.state.open == first);
+        self.wait("the first is back", |data| data.desk.state.open == first);
         self.press(gdk::Key::W, BOTH);
         self.wait("the other takes its place", |data| {
-            data.state.sessions.len() == 1 && data.state.open.is_some() && data.state.open != first
+            data.desk.state.sessions.len() == 1
+                && data.desk.state.open.is_some()
+                && data.desk.state.open != first
         });
         self.press(gdk::Key::W, BOTH);
         self.wait("none is left", |data| {
-            data.state.sessions.is_empty() && data.state.open.is_none()
+            data.desk.state.sessions.is_empty() && data.desk.state.open.is_none()
         });
         assert!(!self.window.is_terminal_seen());
         self.wait_for("what can be started is shown", || {
@@ -267,26 +273,26 @@ impl Trial {
             .app()
             .look_at_plugin(Some(&file.to_string_lossy()), None);
         self.wait("it is asked about", |data| data.popup == Some(Popup::Offer));
-        assert!(self.window.with(|data| data.state.views.is_empty()));
+        assert!(self.window.with(|data| data.desk.state.views.is_empty()));
         self.picture("offer");
         self.click(words::INSTALL);
-        self.wait("it has a view", |data| !data.state.views.is_empty());
+        self.wait("it has a view", |data| !data.desk.state.views.is_empty());
         self.wait("the plugins are shown", |data| data.popup == Some(Popup::Plugins));
         self.picture("plugins");
         self.click(words::DONE);
         let view = self.window.with(|data| {
-            let mut views = data.state.views.iter();
+            let mut views = data.desk.state.views.iter();
             views.find(|view| view.area == Area::Left).cloned().unwrap()
         });
         self.window.show_view(&view.id);
         let has_row = |data: &Data| {
-            let content = data.state.contents.get(&view.id);
+            let content = data.desk.state.contents.get(&view.id);
             content.is_some_and(|content| content.0.iter().any(|part| matches!(part, Part::Row(_))))
         };
         self.wait("the view has something in it", has_row);
         self.wait_for("it is on screen", || self.find("a folder").is_some());
         self.picture("plugin");
-        let list = self.window.with(|data| data.settings.list_width);
+        let list = self.window.with(|data| data.desk.settings.list_width);
         let row = self.find("a folder").unwrap();
         assert!(
             row.width() < list as i32,
@@ -300,7 +306,7 @@ impl Trial {
         self.wait("the view has something in it again", has_row);
         // A file is read in the terminal's place.
         let action = self.window.with(|data| {
-            let mut parts = data.state.contents[&view.id].0.iter();
+            let mut parts = data.desk.state.contents[&view.id].0.iter();
             parts.find_map(|part| match part {
                 Part::Row(row) if row.title == ".zshrc" => row.action.clone(),
                 _ => None,
@@ -308,12 +314,13 @@ impl Trial {
         });
         self.window
             .act(&view.id, &action.expect("a file can be read"), None);
-        self.wait("it is in the terminal's place", |data| data.center.is_some());
+        self.wait("it is in the terminal's place", |data| data.desk.center.is_some());
         self.wait("it has something in it", |data| {
             let content = data
+                .desk
                 .center
                 .as_ref()
-                .and_then(|view| data.state.contents.get(view));
+                .and_then(|view| data.desk.state.contents.get(view));
             content.is_some_and(|content| !content.0.is_empty())
         });
         self.picture("file");
@@ -327,7 +334,7 @@ impl Trial {
         assert!(self.find(words::PAIR).is_none());
         self.window.win().set_default_size(1180, 760);
         self.wait_for("they are back", || self.find(words::PAIR).is_some());
-        assert!(self.window.with(|data| data.settings.is_panel_open));
+        assert!(self.window.with(|data| data.desk.settings.is_panel_open));
         self.window.move_view(&view.id, Area::Center);
         assert!(!self.window.is_terminal_seen());
         self.go_on(Duration::from_millis(100));
@@ -337,34 +344,32 @@ impl Trial {
 
     fn an_agent_is_answered_from_another_tab(&self) {
         self.begin();
-        let shell = self.window.with(|data| data.state.open).unwrap();
+        let shell = self.window.with(|data| data.desk.state.open).unwrap();
         let claude = |data: &Data| {
-            let mut all = data.state.launchers.iter();
+            let mut all = data.desk.state.launchers.iter();
             all.find(|one| one.id == "claude/claude").cloned()
         };
         // Found by the computer's shell, which takes its time on a busy one.
         self.wait("Claude Code can be started", |data| claude(data).is_some());
         self.window.start(self.window.with(claude));
         self.wait("it has its own tab", |data| {
-            data.state.open.is_some_and(|open| open != shell)
+            data.desk.state.open.is_some_and(|open| open != shell)
         });
-        let agent = self.window.with(|data| data.state.open).unwrap();
+        let agent = self.window.with(|data| data.desk.state.open).unwrap();
         self.window.open(shell);
         self.wait("it asks", |data| {
-            let cards = data.cards();
-            cards
-                .iter()
-                .any(|card| card.session == Some(agent) && card.is_question)
+            let mut cards = data.desk.cards();
+            cards.any(|card| card.session == Some(agent) && card.is_question)
         });
-        self.wait("the shell is back", |data| data.state.open == Some(shell));
+        self.wait("the shell is back", |data| data.desk.state.open == Some(shell));
         self.picture("question");
-        let question = self.window.with(|data| data.cards()[0].clone());
+        let question = self.window.with(|data| data.desk.cards().next().unwrap().clone());
         assert!(question.text.contains("rm -r build"));
         self.click(&question.buttons[0].title);
         self.wait("the question is gone, and news of it is on its tab", |data| {
-            let mut notices = data.state.notices.iter();
+            let mut notices = data.desk.state.notices.iter();
             let news = notices.find(|one| one.session == Some(agent));
-            data.cards().is_empty() && news.is_some_and(|news| !news.is_question)
+            data.desk.cards().next().is_none() && news.is_some_and(|news| !news.is_question)
         });
         self.window.open(agent);
         self.wait_text("it heard the answer", |text| text.contains("heard: allow"));
@@ -376,18 +381,20 @@ impl Trial {
         self.press(gdk::Key::Escape, NONE);
         assert!(
             self.window
-                .with(|data| data.question.is_none() && data.session(Some(agent)).is_some())
+                .with(|data| data.question.is_none() && data.desk.session(agent).is_some())
         );
         self.press(gdk::Key::W, BOTH);
         self.click(words::END);
-        self.wait("it is gone", |data| data.session(Some(agent)).is_none());
+        self.wait("it is gone", |data| data.desk.session(agent).is_none());
     }
 
     fn a_folder_that_is_gone_is_said(&self) {
-        self.wait("the host answers", Data::is_here);
+        self.wait("the host answers", |data| data.desk.is_here());
         self.window.open_folder("/no such folder");
         let said = words::no_folder("/no such folder");
-        self.wait("it is said", |data| data.state.message.as_ref() == Some(&said));
+        self.wait("it is said", |data| {
+            data.desk.state.message.as_ref() == Some(&said)
+        });
         self.wait_for("it is on screen", || self.find(&said).is_some());
         self.window.app().dismiss_message();
     }
@@ -395,7 +402,7 @@ impl Trial {
     fn settings_are_changed_and_kept(&self) {
         self.begin();
         self.press(gdk::Key::comma, CONTROL);
-        self.wait("they are heard of", |data| data.state.settings.is_some());
+        self.wait("they are heard of", |data| data.desk.state.settings.is_some());
         self.picture("options");
         let before = self.window.with(|data| data.grid_size);
         self.click(words::CURSOR_BAR);
@@ -405,28 +412,32 @@ impl Trial {
         self.wait("larger characters are fewer", |data| data.grid_size < before);
         let kept = fs::read_to_string(local::folder(host::CHANNEL).unwrap().join("window.json")).unwrap();
         assert!(kept.contains(r#""fontSize": 20.0"#) && kept.contains(r#""cursor": "bar""#));
-        assert!(self.window.with(|data| data.settings.cursor == CursorShape::Bar));
+        assert!(
+            self.window
+                .with(|data| data.desk.settings.cursor == CursorShape::Bar)
+        );
         self.press(gdk::Key::_0, CONTROL);
         self.wait("the usual size is back", |data| data.grid_size == before);
     }
 
     fn pairing_says_why_it_cannot_be(&self) {
-        self.wait("the host answers", Data::is_here);
+        self.wait("the host answers", |data| data.desk.is_here());
         self.window.pair_device();
         // The computers that run this have no Tailscale; with it there is a code.
         self.wait("there is a code, or a reason", |data| {
-            data.state.pairing.is_some() || data.state.unreachable.is_some()
+            data.desk.state.pairing.is_some() || data.desk.state.unreachable.is_some()
         });
-        if self.window.with(|data| data.state.pairing.is_none()) {
+        if self.window.with(|data| data.desk.state.pairing.is_none()) {
             self.picture("pair");
         }
         self.click(words::OK);
         self.window.add_computer_from("agentterm-dev://pair?nonsense");
         self.wait_for("it is asked first", || self.find(words::ADD_TITLE).is_some());
-        assert!(self.window.with(|data| data.state.adding.is_none()));
+        assert!(self.window.with(|data| data.desk.state.adding.is_none()));
         self.click(words::ADD);
         self.wait("it is said that this is no link", |data| {
-            data.state
+            data.desk
+                .state
                 .adding
                 .as_ref()
                 .is_some_and(|adding| adding.problem.is_some())

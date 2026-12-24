@@ -24,11 +24,12 @@ A light, fast terminal on every platform, whose sessions can be used from any ot
 | `core/host` | Sessions, clients, pairing, sizes, and running plugins |
 | `core/client` | A connection to a host, on this computer or another |
 | `core/model` | What a window shows and does, without the window: paired computers, the connection, the session on screen, views |
+| `core/desktop` | What a computer's window remembers, decides and says, however it is drawn: the folder, tabs, views and settings. The Windows and Linux apps are drawn over it; the Mac app still has its own in Swift |
 | `core/plugin` | What a plugin is written with, and an example |
 | `plugins/*` | One crate for each plugin, those AgentTerm comes with and those of the market, and `agent-kit` for what agents share. They depend on `core/plugin`; nothing in `core` depends on them |
 | `market` | Builds the market: the files of every plugin in `plugins` and the list of them, which are on GitHub Pages |
 | `daemon` | `agenttermd`: the host, with the files of the plugins it comes with |
-| `client/windows` | The Windows app: Win32, Direct2D and DirectWrite over the model |
+| `client/windows` | The Windows app: Win32, Direct2D and DirectWrite over `core/desktop` and the model |
 | `client/android` | The Android app: Kotlin over `client/android/bridge`, which gives it the model |
 | `client/linux` | The Linux app: GTK 4, and Pango and GSK for the terminal. No library of a desktop's own, so it is the same on all of them |
 | `client/swift` | The Mac app over this core: SwiftUI and AppKit, and Core Text for the terminal. `AgentTermKit` in it is what the iPhone app in `iOS` has in common with it. `bridge` gives them the model as C functions |

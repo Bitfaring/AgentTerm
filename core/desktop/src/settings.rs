@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::folders::is_same;
 
-pub const FONT_SIZE: f32 = 14.0;
+/// Each system draws its own usual font, and one is larger than another at the same size.
+pub const FONT_SIZE: f32 = if cfg!(windows) { 15.0 } else { 14.0 };
 const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
 const MOST_RECENT: usize = 8;
 const LIST_WIDTHS: std::ops::RangeInclusive<f32> = 180.0..=420.0;
@@ -47,14 +48,16 @@ pub struct Settings {
     pub font_size: f32,
     pub cursor: CursorShape,
     pub blinks: bool,
-    /// Whether the desktop says that a session needs the user.
+    /// Whether the system tells that a session needs the user, who is at another window.
+    #[serde(alias = "flashes")]
     pub notifies: bool,
     /// What the bar of places opens. Shut at first, as the panel is: a window begins as a terminal.
     pub is_list_open: bool,
     pub list_width: f32,
     pub is_panel_open: bool,
-    /// Wide and high, when it is not maximized. Where it is, is the desktop's to say.
-    pub size: [i32; 2],
+    /// Left, top, right and bottom on the desktop when it is not maximized. From 0 where a desktop
+    /// does not say where a window is.
+    pub place: Option<[i32; 4]>,
     pub is_maximized: bool,
     /// The views the user has moved to another area than their plugin's.
     pub places: BTreeMap<String, Area>,
@@ -79,7 +82,7 @@ impl Default for Settings {
             is_list_open: false,
             list_width: 232.0,
             is_panel_open: false,
-            size: [1180, 760],
+            place: None,
             is_maximized: false,
             places: BTreeMap::new(),
             shown: HashMap::new(),
@@ -188,18 +191,19 @@ mod tests {
         settings.places.insert("git/changes".into(), Area::Bottom);
         settings.shown.insert(Area::Bottom, "git/changes".into());
         for number in 0..10 {
-            settings.opened_folder("here", &format!("/{number}"));
+            settings.opened_folder("here", &format!("C:/{number}"));
         }
-        settings.opened_folder("here", "/5/");
-        settings.forget_folder("here", "/9");
-        assert_eq!(settings.recent_on("here")[..2], ["/5/", "/8"]);
+        settings.opened_folder("here", "c:/5");
+        settings.forget_folder("here", "C:/9");
+        assert_eq!(settings.recent_on("here")[..2], ["c:/5", "C:/8"]);
         assert_eq!(settings.recent_on("here").len(), MOST_RECENT - 1);
         assert!(settings.recent_on("there").is_empty());
         settings.save().unwrap();
         assert_eq!(Settings::load(file.clone()), settings);
-        fs::write(&file, r#"{"fontSize": 900, "listWidth": 1}"#).unwrap();
+        fs::write(&file, r#"{"fontSize": 900, "listWidth": 1, "flashes": false}"#).unwrap();
         let settings = Settings::load(file.clone());
         assert_eq!((settings.font_size, settings.list_width), (40.0, 180.0));
+        assert!(!settings.notifies, "it had another name");
         fs::write(&file, "{").unwrap();
         assert_eq!(Settings::load(file.clone()).font_size, FONT_SIZE);
         fs::remove_dir_all(file.parent().unwrap()).unwrap();

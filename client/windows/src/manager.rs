@@ -1,12 +1,12 @@
 //! The plugins of the computer: those that are there, those that can be, and what the user agrees
 //! to before one is installed.
 
+use agentterm_desktop::rect::Rect;
 use agentterm_model::State;
 use agentterm_protocol::ui::{Notice, PluginInfo};
 
 use crate::{
     chrome::{self, Action, Painter, icons},
-    draw::Rect,
     theme, words,
 };
 
@@ -14,8 +14,7 @@ use crate::{
 pub fn plugins(p: &mut Painter, window: Rect, state: &State, scrolled: f32) -> f32 {
     let (width, height) = (p.px(560.0), p.px(600.0).min(window.h - p.px(16.0)));
     let area = chrome::dialog(p, window, width, height);
-    let line = Rect::new(area.x, area.y, area.w, p.px(26.0));
-    p.to.text(words::PLUGINS, line, p.style(16.0).strong(), theme::TEXT);
+    let line = chrome::heading(p, area, words::PLUGINS);
     let foot = area.bottom() - p.px(32.0);
     let top = line.bottom() + p.px(8.0);
     let list = Rect::new(
@@ -141,9 +140,8 @@ pub fn offer(p: &mut Painter, window: Rect, plugin: &PluginInfo) {
     let may: f32 = lines.iter().map(|(_, height)| height).sum();
     let height = p.px(40.0 + 26.0 + 24.0 + 36.0 + 60.0) + about + may;
     let area = chrome::dialog(p, window, width, height);
-    let line = Rect::new(area.x, area.y, area.w, p.px(26.0));
     let title = words::install_question(&plugin.name);
-    p.to.text(&title, line, p.style(16.0).strong(), theme::TEXT);
+    let line = chrome::heading(p, area, &title);
     let version = Rect::new(area.x, line.bottom(), area.w, p.px(24.0));
     let said = words::version(&plugin.version, plugin.replaces.as_deref());
     p.to.text(&said, version, p.style(12.0), theme::FAINT);

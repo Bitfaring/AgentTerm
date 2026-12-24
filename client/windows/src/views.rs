@@ -1,12 +1,12 @@
 //! What plugins show, drawn as they say it, in whatever area of the window it is.
 
+use agentterm_desktop::rect::Rect;
 use agentterm_model::State;
-use agentterm_protocol::ui::{self, Area, Content, LineKind, Part, View};
+use agentterm_protocol::ui::{self, Content, LineKind, Part, View};
 
 use crate::{
     chrome::{Action, Painter, icons},
-    draw::{Align, Rect, Style},
-    settings::Settings,
+    draw::{Align, Style},
     theme::{self, Color},
 };
 
@@ -45,31 +45,6 @@ pub fn color(color: ui::Color) -> Color {
         ui::Color::Blue => theme::BLUE,
         ui::Color::Purple => theme::PURPLE,
         ui::Color::Dim => theme::DIM,
-    }
-}
-
-/// Where the user put the view, or else where its plugin does.
-pub fn area_of(view: &View, settings: &Settings) -> Area {
-    settings.places.get(&view.id).copied().unwrap_or(view.area)
-}
-
-pub fn views_in<'a>(state: &'a State, settings: &Settings, area: Area) -> Vec<&'a View> {
-    let is_there = |view: &&View| area_of(view, settings) == area;
-    state.views.iter().filter(is_there).collect()
-}
-
-/// The view an area shows: the one chosen last, while it is there. The panel at the right has one
-/// whenever it is open.
-pub fn shown_in<'a>(state: &'a State, settings: &Settings, area: Area) -> Option<&'a View> {
-    let views = views_in(state, settings, area);
-    let chosen = settings.shown.get(&area);
-    let found = views.iter().find(|view| Some(&view.id) == chosen).copied();
-    match area {
-        Area::Left => found.filter(|_| settings.is_list_open),
-        Area::Right => found
-            .or(views.first().copied())
-            .filter(|_| settings.is_panel_open),
-        _ => found,
     }
 }
 

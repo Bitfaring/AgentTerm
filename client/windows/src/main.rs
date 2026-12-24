@@ -5,8 +5,6 @@
 #[cfg(windows)]
 mod autostart;
 #[cfg(windows)]
-mod boxes;
-#[cfg(windows)]
 mod chrome;
 #[cfg(windows)]
 mod clipboard;
@@ -26,8 +24,6 @@ mod keys;
 mod manager;
 #[cfg(windows)]
 mod options;
-#[cfg(windows)]
-mod settings;
 #[cfg(windows)]
 mod theme;
 #[cfg(windows)]

@@ -6,6 +6,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use agentterm_desktop::settings::CursorShape;
 use agentterm_protocol::{DeviceInfo, SettingsChange, ui::PluginInfo};
 use gtk::{gdk, glib, prelude::*};
 use qrcodegen::{QrCode, QrCodeEcc};
@@ -15,7 +16,6 @@ use crate::{
     controls::{self, Region, button, column, icon_button, label, row, space, text},
     host,
     icons::Icon,
-    settings::CursorShape,
     views,
     window::{Data, Popup, Window},
     words,
@@ -163,7 +163,7 @@ fn make(window: &Window, data: &Data, popup: &Popup, dialog: &gtk::Box) -> Made 
 
 fn seconds_left(data: &Data) -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    let pairing = data.state.pairing.as_ref();
+    let pairing = data.desk.state.pairing.as_ref();
     pairing.map_or(0, |pairing| {
         (pairing.expires_at - now.as_secs_f64()).max(0.0) as u64
     })
@@ -200,7 +200,7 @@ fn pair(window: &Window, dialog: &gtk::Box) -> Made {
     let to = window.clone();
     let said = left.clone();
     let follow: Follow = Rc::new(move |data| {
-        let state = &data.state;
+        let state = &data.desk.state;
         let seconds = seconds_left(data);
         let now = match (&state.paired, &state.pairing, &state.unreachable) {
             (Some(_), ..) => Code::Paired,
@@ -363,7 +363,7 @@ fn add_computer(window: &Window, dialog: &gtk::Box, link: &str) -> Made {
     field.connect_changed(move |field| press.set_sensitive(!field.text().is_empty()));
     let first = field.clone();
     let follow = move |data: &Data| {
-        let adding = data.state.adding.as_ref();
+        let adding = data.desk.state.adding.as_ref();
         let why = adding.and_then(|adding| adding.problem.as_deref());
         problem.set_visible(why.is_some());
         problem.set_label(why.unwrap_or_default());
@@ -380,7 +380,10 @@ fn add_computer(window: &Window, dialog: &gtk::Box, link: &str) -> Made {
 /// The folders of another computer.
 fn folders(window: &Window, data: &Data, dialog: &gtk::Box) -> Made {
     dialog.set_size_request(500, -1);
-    dialog.append(&text(&words::folder_on(&data.computer_name()), &["title"]));
+    dialog.append(&text(
+        &words::folder_on(data.desk.computer().map_or("", |one| &one.name)),
+        &["title"],
+    ));
     let path = label("", &["dim"]);
     path.set_ellipsize(gtk::pango::EllipsizeMode::Start);
     dialog.append(&path);
@@ -397,7 +400,13 @@ fn folders(window: &Window, data: &Data, dialog: &gtk::Box) -> Made {
     foot.append(&cancel);
     let to = window.clone();
     let open = button(words::OPEN_THIS, true, move || {
-        let path = to.with(|data| data.state.listing.as_ref().map(|listing| listing.path.clone()));
+        let path = to.with(|data| {
+            data.desk
+                .state
+                .listing
+                .as_ref()
+                .map(|listing| listing.path.clone())
+        });
         if let Some(path) = path {
             to.open_folder(&path);
         }
@@ -405,7 +414,7 @@ fn folders(window: &Window, data: &Data, dialog: &gtk::Box) -> Made {
     foot.append(&open);
     let app = window.app().clone();
     let follow = move |data: &Data| {
-        let listing = data.state.listing.clone();
+        let listing = data.desk.state.listing.clone();
         path.set_label(match listing.as_ref().map(|listing| listing.path.as_str()) {
             Some("") => words::DRIVES,
             Some(path) => path,
@@ -499,7 +508,7 @@ fn options(window: &Window, data: &Data, dialog: &gtk::Box) -> Made {
     let awake = Region::new(gtk::Orientation::Vertical, &[]);
     list.append(&awake.holder);
     let to = window.clone();
-    let notifies = views::switch(words::NOTIFIES, data.settings.notifies, move |is_on| {
+    let notifies = views::switch(words::NOTIFIES, data.desk.settings.notifies, move |is_on| {
         to.change_settings(|own| own.notifies = is_on);
     });
     list.append(&setting(
@@ -517,7 +526,7 @@ fn options(window: &Window, data: &Data, dialog: &gtk::Box) -> Made {
     fonts.extend(families(window));
     let now = fonts
         .iter()
-        .position(|name| *name == data.settings.font)
+        .position(|name| *name == data.desk.settings.font)
         .unwrap_or(0);
     let (to, names) = (window.clone(), fonts.clone());
     let font = choose_from(&fonts, now, words::FONT, move |chosen| {
@@ -526,7 +535,7 @@ fn options(window: &Window, data: &Data, dialog: &gtk::Box) -> Made {
     });
     list.append(&setting(words::FONT, "", Some(&font)));
     let size = gtk::SpinButton::with_range(8.0, 40.0, 1.0);
-    size.set_value(data.settings.font_size.into());
+    size.set_value(data.desk.settings.font_size.into());
     let to = window.clone();
     size.connect_value_changed(move |size| {
         let size = size.value() as f32;
@@ -536,7 +545,7 @@ fn options(window: &Window, data: &Data, dialog: &gtk::Box) -> Made {
     let cursor = Region::new(gtk::Orientation::Horizontal, &["segments"]);
     list.append(&setting(words::CURSOR, "", Some(cursor.holder.upcast_ref())));
     let to = window.clone();
-    let blinks = views::switch(words::BLINKS, data.settings.blinks, move |is_on| {
+    let blinks = views::switch(words::BLINKS, data.desk.settings.blinks, move |is_on| {
         to.change_settings(|own| own.blinks = is_on);
     });
     list.append(&setting(words::BLINKS, "", Some(blinks.upcast_ref())));
@@ -555,7 +564,7 @@ fn options(window: &Window, data: &Data, dialog: &gtk::Box) -> Made {
 
     let to = window.clone();
     let follow = move |data: &Data| {
-        let host = data.state.settings.as_ref();
+        let host = data.desk.state.settings.as_ref();
         awake.show(host.and_then(|host| host.keep_awake), |holder, is_awake| {
             let Some(is_awake) = *is_awake else { return };
             let app = to.app().clone();
@@ -592,7 +601,7 @@ fn options(window: &Window, data: &Data, dialog: &gtk::Box) -> Made {
                 show_startup(&to, holder, saved);
             }
         });
-        cursor.show(data.settings.cursor, |holder, now| {
+        cursor.show(data.desk.settings.cursor, |holder, now| {
             show_cursors(&to, holder, *now)
         });
     };
@@ -691,7 +700,7 @@ fn plugins(window: &Window, dialog: &gtk::Box) -> Made {
     foot.append(&done);
     let to = window.clone();
     let follow = move |data: &Data| {
-        let from = (data.state.plugins.clone(), data.state.market.clone());
+        let from = (data.desk.state.plugins.clone(), data.desk.state.market.clone());
         list.show(from, |list, (there, market)| {
             for plugin in there {
                 let (app, id) = (to.app().clone(), plugin.id.clone());
@@ -753,7 +762,7 @@ fn about(plugin: &PluginInfo) -> gtk::Box {
 /// What the plugin is and may do, before it is there.
 fn offer(window: &Window, data: &Data, dialog: &gtk::Box) -> Made {
     dialog.set_size_request(440, -1);
-    if let Some(plugin) = &data.state.offered {
+    if let Some(plugin) = &data.desk.state.offered {
         dialog.append(&text(&words::install_question(&plugin.name), &["title"]));
         let version = words::version(&plugin.version, plugin.replaces.as_deref());
         dialog.append(&label(&version, &["small", "faint"]));

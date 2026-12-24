@@ -6,12 +6,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use agentterm_desktop::rect::Rect;
 use agentterm_model::{Action, App, Button, Key, Modifiers, Place, Screen};
 use agentterm_protocol::SessionId;
 use gtk::{gdk, gio, glib, graphene, prelude::*, subclass::prelude::*};
 
 use crate::{
-    draw::{Painter, Rect},
+    draw::Painter,
     folders,
     grid::{Grid, Over},
     keys,
@@ -209,7 +210,7 @@ impl Terminal {
         let imp = self.imp();
         self.read();
         let whole = graphene::Rect::new(0.0, 0.0, self.width() as f32, self.height() as f32);
-        to.append_color(&theme::TERMINAL.rgba(), &whole);
+        to.append_color(&theme::rgba(theme::TERMINAL), &whole);
         if imp.grid.borrow().as_ref().map(|grid| grid.scale) != Some(self.scale()) {
             // It is on another screen now.
             let terminal = self.downgrade();
@@ -270,7 +271,7 @@ impl Terminal {
         let (imp, scale) = (self.imp(), self.scale());
         let font = self
             .owner()
-            .with(|data| (data.settings.font.clone(), data.settings.font_size));
+            .with(|data| (data.desk.settings.font.clone(), data.desk.settings.font_size));
         let is_same = imp.grid.borrow().as_ref().is_some_and(|grid| grid.scale == scale);
         if !is_same || *imp.font.borrow() != font {
             let grid = Grid::new(self.create_pango_context(), &font.0, font.1, scale);
@@ -322,7 +323,7 @@ impl Terminal {
         imp.typed_at.set(Instant::now());
         imp.over.borrow_mut().is_lit = true;
         self.queue_draw();
-        let blinks = self.owner().with(|data| data.settings.blinks);
+        let blinks = self.owner().with(|data| data.desk.settings.blinks);
         if !blinks || !self.has_keys() || imp.blink.borrow().is_some() {
             return;
         }
@@ -337,7 +338,7 @@ impl Terminal {
 
     fn tick(&self) -> glib::ControlFlow {
         let imp = self.imp();
-        let blinks = self.owner().with(|data| data.settings.blinks);
+        let blinks = self.owner().with(|data| data.desk.settings.blinks);
         let is_over = !blinks || !self.has_keys() || imp.typed_at.get().elapsed() > BLINKS_FOR;
         {
             let mut over = imp.over.borrow_mut();
@@ -584,7 +585,7 @@ impl Terminal {
         };
         let paths: Vec<_> = files.files().iter().filter_map(|file| file.path()).collect();
         // They are of no use on another computer.
-        if paths.is_empty() || !self.owner().with(|data| data.is_on_this_computer()) {
+        if paths.is_empty() || !self.owner().with(|data| data.desk.is_on_this_computer()) {
             return false;
         }
         match &paths[..] {

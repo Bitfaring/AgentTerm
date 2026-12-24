@@ -1,8 +1,11 @@
 //! The folder the window works in: chosen when it opens, and where all that is started from it
 //! starts. This computer's folders are chosen in Windows' own dialog, another's in one drawn here.
 
-use agentterm_client::local;
-use agentterm_model::{App, State};
+use agentterm_desktop::{
+    Desk,
+    folders::{home, is_same, name as folder_name},
+    rect::Rect,
+};
 use agentterm_protocol::Listing;
 use windows::{
     Win32::{
@@ -21,76 +24,35 @@ use windows::{
 
 use crate::{
     chrome::{self, Action, Item, Painter, icons},
-    draw::{Align, Rect},
-    settings::Settings,
+    draw::Align,
     theme, words,
 };
 
 const ROW: f32 = 40.0;
 
-/// As it is said to a host, and written the same however it was chosen.
-pub fn written(folder: &str) -> String {
-    let folder = folder.trim().replace('\\', "/");
-    let short = folder.trim_end_matches('/');
-    // `C:/` and `/` are whole as they are.
-    if short.is_empty() || short.ends_with(':') {
-        format!("{short}/")
-    } else {
-        short.into()
-    }
-}
-
-pub fn is_same(one: &str, other: &str) -> bool {
-    written(one).to_lowercase() == written(other).to_lowercase()
-}
-
-/// The user's own folder of this computer.
-fn home(state: &State) -> Option<String> {
-    let is_here = state.current.as_deref() == Some(App::HERE);
-    let folder = is_here.then(local::home)?.ok()?;
-    Some(written(&folder.to_string_lossy()))
-}
-
-fn recent<'a>(state: &State, settings: &'a Settings) -> &'a [String] {
-    settings.recent_on(state.current.as_deref().unwrap_or_default())
-}
-
 /// What the button that says the folder opens.
-pub fn items(state: &State, settings: &Settings, now: Option<&str>) -> Vec<Item> {
-    let item = |icon, label: String, action| Item {
-        icon,
-        color: theme::DIM,
-        label,
-        keys: "",
-        action,
-        is_apart: false,
-    };
-    let is_now = |folder: &str| now.is_some_and(|now| is_same(now, folder));
-    let known = recent(state, settings).iter().map(|folder| {
+pub fn items(desk: &Desk) -> Vec<Item> {
+    let is_now = |folder: &str| desk.folder.as_ref().is_some_and(|now| is_same(now, folder));
+    let known = desk.recent().iter().map(|folder| {
         let icon = if is_now(folder) {
             icons::DONE
         } else {
             icons::FOLDER
         };
-        item(icon, folder.clone(), Action::OpenFolder(folder.clone()))
+        Item::new(icon, folder, Action::OpenFolder(folder.clone()))
     });
     let mut items: Vec<_> = known.collect();
-    items.push(Item {
-        is_apart: !items.is_empty(),
-        keys: words::OPEN_FOLDER_KEYS,
-        ..item(
-            icons::named("open"),
-            words::OPEN_FOLDER.into(),
-            Action::ChooseFolder,
-        )
-    });
+    let open = Item::new(icons::named("open"), words::OPEN_FOLDER, Action::ChooseFolder)
+        .with_keys(words::OPEN_FOLDER_KEYS);
+    items.push(if items.is_empty() { open } else { open.apart() });
     items
 }
 
 /// What the window opens with: nothing runs until a folder is chosen.
-pub fn page(p: &mut Painter, state: &State, settings: &Settings, area: Rect) {
-    let recent = recent(state, settings);
-    let home = home(state).filter(|home| !recent.iter().any(|folder| is_same(folder, home)));
+pub fn page(p: &mut Painter, desk: &Desk, area: Rect) {
+    let recent = desk.recent();
+    let home = home().filter(|_| desk.is_on_this_computer());
+    let home = home.filter(|home| !recent.iter().any(|folder| is_same(folder, home)));
     let count = recent.len() + usize::from(home.is_some());
     let (row, gap) = (p.px(ROW), p.px(4.0));
     let head = p.px(36.0 + 24.0 + 20.0 + 42.0 + 18.0 + 26.0);
@@ -141,7 +103,7 @@ pub fn page(p: &mut Painter, state: &State, settings: &Settings, area: Rect) {
         let name = if icon == icons::HOME {
             words::HOME
         } else {
-            chrome::folder_name(&folder)
+            folder_name(&folder)
         };
         let label = Rect::new(
             mark.right() + p.px(4.0),
@@ -166,8 +128,7 @@ pub fn page(p: &mut Painter, state: &State, settings: &Settings, area: Rect) {
 pub fn browse(p: &mut Painter, window: Rect, listing: Option<&Listing>, name: &str, scrolled: f32) -> f32 {
     let height = p.px(480.0).min(window.h - p.px(16.0));
     let area = chrome::dialog(p, window, p.px(460.0), height);
-    let line = Rect::new(area.x, area.y, area.w, p.px(26.0));
-    p.to.text(&words::folder_on(name), line, p.style(16.0).strong(), theme::TEXT);
+    let line = chrome::heading(p, area, &words::folder_on(name));
     let path = Rect::new(area.x, line.bottom(), area.w, p.px(24.0));
     let foot = area.bottom() - p.px(32.0);
     let top = path.bottom() + p.px(8.0);
@@ -271,24 +232,5 @@ pub fn choose(window: HWND, first: Option<&str>) -> Result<Option<String>> {
             CoUninitialize();
         }
         chosen
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_folder_is_written_one_way() {
-        for (chosen, meant) in [
-            ("C:\\Users\\me\\", "C:/Users/me"),
-            ("C:\\", "C:/"),
-            ("C:", "C:/"),
-            ("/", "/"),
-            ("/home/me/", "/home/me"),
-        ] {
-            assert_eq!(written(chosen), meant);
-        }
-        assert!(is_same("c:\\users\\ME", "C:/Users/me/") && !is_same("C:/a", "C:/ab"));
     }
 }
