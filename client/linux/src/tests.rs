@@ -323,6 +323,12 @@ impl Trial {
                 .and_then(|view| data.desk.state.contents.get(view));
             content.is_some_and(|content| !content.0.is_empty())
         });
+        self.go_on(Duration::from_millis(100));
+        let top = |said: &str| {
+            let (button, window) = (self.find(said).expect(said), self.window.win());
+            button.compute_bounds(window).unwrap().y()
+        };
+        assert_eq!(top("Edit"), top("Read again"), "they are side by side");
         self.picture("file");
         self.press(gdk::Key::W, BOTH);
         // Elsewhere, and in the terminal's place.

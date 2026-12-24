@@ -13,6 +13,7 @@ use crate::{
     icons::Icon,
     theme,
     window::{Data, Window},
+    wrap,
 };
 
 const SIDE: i32 = 14;
@@ -269,27 +270,15 @@ fn draw_row(window: &Window, view: &str, part: &Row) -> gtk::Box {
 }
 
 /// Side by side, and on a line below when they do not fit.
-fn draw_buttons(window: &Window, view: &str, buttons: &[Button]) -> gtk::FlowBox {
-    let flow = gtk::FlowBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .column_spacing(8)
-        .row_spacing(8)
-        .max_children_per_line(buttons.len().max(1) as u32)
-        .halign(gtk::Align::Start)
-        .build();
-    margins(&flow, 6, 6);
+fn draw_buttons(window: &Window, view: &str, buttons: &[Button]) -> gtk::Box {
+    let holder = wrap::holder();
+    margins(&holder, 6, 6);
     for button in buttons {
         let (window, view, what) = (window.clone(), view.to_owned(), button.clone());
-        let widget = controls::button(&button.title, button.is_main, move || {
-            window.act_button(&view, &what);
-        });
-        let child = gtk::FlowBoxChild::builder()
-            .child(&widget)
-            .focusable(false)
-            .build();
-        flow.append(&child);
+        let act = move || window.act_button(&view, &what);
+        holder.append(&controls::button(&button.title, button.is_main, act));
     }
-    flow
+    holder
 }
 
 fn draw_field(window: &Window, data: &Data, view: &str, input: &Input) -> (gtk::Box, SetText) {

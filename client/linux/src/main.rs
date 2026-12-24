@@ -37,6 +37,8 @@ mod views;
 mod window;
 #[cfg(target_os = "linux")]
 mod words;
+#[cfg(target_os = "linux")]
+mod wrap;
 
 #[cfg(target_os = "linux")]
 fn main() -> gtk::glib::ExitCode {
