@@ -59,12 +59,7 @@ object Preferences {
         terminal.edit().putBoolean(BLINKS, does).apply()
     }
 
-    /** The one to work in: terminals and agents start there. Chosen once for each computer, and kept. */
-    fun folderOn(computer: String): String? {
-        folderChanges
-        return folders.getString("$computer/now", null)
-    }
-
+    /** Those that were worked in on it, the last one first. */
     fun recentOn(computer: String): List<String> {
         folderChanges
         val known = JSONArray(folders.getString("$computer/recent", null) ?: return emptyList())
@@ -74,21 +69,18 @@ object Preferences {
     fun workIn(computer: String, folder: String) {
         val recent = listOf(folder) + recentOn(computer).filterNot { it.equals(folder, ignoreCase = true) }
         folders.edit()
-            .putString("$computer/now", folder)
             .putString("$computer/recent", JSONArray(recent.take(MOST_RECENT)).toString())
             .apply()
         folderChanges++
     }
 
     fun forgetFolder(computer: String, folder: String) {
-        val edit = folders.edit().putString("$computer/recent", JSONArray(recentOn(computer) - folder).toString())
-        if (folderOn(computer) == folder) edit.remove("$computer/now")
-        edit.apply()
+        folders.edit().putString("$computer/recent", JSONArray(recentOn(computer) - folder).toString()).apply()
         folderChanges++
     }
 
     fun forgetComputer(computer: String) {
-        folders.edit().remove("$computer/now").remove("$computer/recent").apply()
+        folders.edit().remove("$computer/recent").apply()
         folderChanges++
     }
 }

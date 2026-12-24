@@ -2,9 +2,7 @@ package com.manhpham.agentterm
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,12 +18,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -42,8 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -132,9 +124,18 @@ object Pages {
         if (open.isNotEmpty()) push(view)
     }
 
+    /** The session was opened only for the views beside it. */
+    private var isBorrowed = false
+
     fun show(view: String) {
         open.clear()
         push(view)
+    }
+
+    fun showBeside(session: Int, view: String) {
+        isBorrowed = true
+        Core.open(session)
+        show(view)
     }
 
     private fun push(view: String) {
@@ -146,12 +147,20 @@ object Pages {
     fun back() {
         open.removeLastOrNull()
         tell()
+        giveBack()
+    }
+
+    private fun giveBack() {
+        if (!isBorrowed || open.isNotEmpty()) return
+        isBorrowed = false
+        Core.act("close", null)
     }
 
     fun close() {
         if (open.isEmpty()) return
         open.clear()
         tell()
+        giveBack()
     }
 
     private fun tell() = Core.act("showViews", JSONArray(open.toList()).toString())
@@ -173,55 +182,22 @@ object Pages {
 }
 
 @Composable
-fun ViewChips(state: State, shown: View?, modifier: Modifier = Modifier) {
-    val views = state.views.filter { !it.isOfCenter }
-    if (views.isEmpty()) return
-    Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        views.forEach { view -> FilterChip(view == shown, { Pages.show(view.id) }, { Text(view.title) }, leadingIcon = { Icons.Named(view.icon, Palette.Text, 18.dp) }) }
-    }
-}
-
-@Composable
-fun ViewMenu(state: State) {
-    if (!state.isConnected) return
-    var isOpen by remember { mutableStateOf(false) }
-    val more = stringResource(R.string.more)
-    Box {
-        TextButton({ isOpen = true }, Modifier.semantics { contentDescription = more }) { Text("⋮") }
-        DropdownMenu(isOpen, { isOpen = false }) {
-            // Beside this session: they start in the folder it is in.
-            val terminal = Launcher(stringResource(R.string.terminal), null)
-            (listOf(terminal) + state.launchers).forEach { launcher ->
-                DropdownMenuItem(
-                    { Text(launcher.title) },
-                    { isOpen = false; Core.create(launcher.command, launcher.title.takeIf { launcher.command != null }, null) },
-                    leadingIcon = { Icons.Named(launcher.icon, Palette.named(launcher.color) ?: Palette.Text) },
-                )
-            }
-            state.views.filter { !it.isOfCenter }.forEach { view -> 
-                DropdownMenuItem({ Text(view.title) }, { isOpen = false; Pages.show(view.id) }, leadingIcon = { Icons.Named(view.icon, Palette.Dim) })
-            }
-        }
-    }
-}
-
-@Composable
 fun ViewScreen(state: State, view: View) {
     val parts = state.contents[view.id]
-    val back = stringResource(R.string.back)
     var asked by remember(view.id) { mutableStateOf<Act?>(null) }
     val perform = { act: Act -> if (act.ask != null) asked = act else Pages.act(view.id, parts.orEmpty(), act.action) }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ Pages.back() }, Modifier.semantics { contentDescription = back }) { Text("‹", style = MaterialTheme.typography.titleLarge) }
-            Text(view.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!state.isConnected) {
-                Text(stringResource(R.string.connecting), Modifier.padding(end = 16.dp), color = Palette.Orange, style = MaterialTheme.typography.bodySmall)
-            }
+        val folder = state.sessions.firstOrNull { it.id == state.shown }?.folder
+        Header(if (view.isOfCenter || folder == null) view.title else folder, Pages::back, if (state.isConnected) null else stringResource(R.string.connecting))
+        val views = state.views.filter { !it.isOfCenter }
+        if (!view.isOfCenter && views.size > 1) {
+            Segments(views, view, { it.title }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) { Pages.show(it.id) }
         }
-        if (!view.isOfCenter) ViewChips(state, view, Modifier.padding(horizontal = 16.dp))
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-            parts?.forEach { part -> part(view.id, parts, part, perform) }
+            parts?.forEachIndexed { index, part ->
+                val isLine = { at: Int -> parts.getOrNull(at) is Part.Line }
+                part(view.id, parts, part, Ends(!isLine(index - 1), !isLine(index + 1)), perform)
+            }
         }
     }
     asked?.let { act ->
@@ -234,19 +210,23 @@ fun ViewScreen(state: State, view: View) {
     }
 }
 
+/** Whether a row is the first of those that follow each other, and the last: together they are a card. */
+private class Ends(val isFirst: Boolean, val isLast: Boolean)
+
 @OptIn(ExperimentalLayoutApi::class)
-private fun LazyListScope.part(view: String, parts: List<Part>, part: Part, perform: (Act) -> Unit) {
+private fun LazyListScope.part(view: String, parts: List<Part>, part: Part, ends: Ends, perform: (Act) -> Unit) {
     val inset = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
     when (part) {
         is Part.Heading -> item {
             Text(part.text, inset.padding(top = 10.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         is Part.Paragraph -> item { Text(part.text, inset, color = part.color ?: MaterialTheme.colorScheme.onSurface) }
-        is Part.Line -> item { LineRow(part, { Pages.act(view, parts, it) }, perform) }
+        is Part.Line -> item { LineRow(part, ends, { Pages.act(view, parts, it) }, perform) }
         is Part.Buttons -> item {
             FlowRow(inset, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val only = part.buttons.singleOrNull()
                 part.buttons.forEach { act ->
-                    if (act.isMain) MainButton({ perform(act) }) { Text(act.title) } else FilledTonalButton({ perform(act) }) { Text(act.title) }
+                    if (act.isMain) MainButton({ perform(act) }, if (act == only) Modifier.fillMaxWidth().height(46.dp) else Modifier) { Text(act.title) } else SideButton({ perform(act) }) { Text(act.title) }
                 }
             }
         }
@@ -280,36 +260,28 @@ private fun LazyListScope.part(view: String, parts: List<Part>, part: Part, perf
 }
 
 @Composable
-private fun LineRow(line: Part.Line, onAct: (String) -> Unit, perform: (Act) -> Unit) {
+private fun LineRow(line: Part.Line, ends: Ends, onAct: (String) -> Unit, perform: (Act) -> Unit) {
     val back = if (line.isChosen) Palette.Chosen else Color.Transparent
     val click = line.action?.let { action -> Modifier.clickable { onAct(action) } } ?: Modifier
-    Row(
-        Modifier.fillMaxWidth().background(back).then(click).heightIn(min = 48.dp).padding(start = 16.dp + 16.dp * line.depth.coerceAtMost(12)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        line.isOpen?.let { Icons.Named(if (it) "down" else "right", Palette.Dim, 14.dp, Modifier.padding(end = 6.dp)) }
-        if (line.icon.isNotEmpty()) Icons.Named(line.icon, line.color ?: Palette.Dim, 20.dp, Modifier.padding(end = 10.dp))
-        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-            Text(line.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (line.detail.isNotEmpty()) {
-                Text(line.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    CardRow(ends.isFirst, ends.isLast, lineStart = 14.dp) {
+        Row(
+            Modifier.fillMaxWidth().background(back).then(click).heightIn(min = 50.dp).padding(start = 14.dp + 16.dp * line.depth.coerceAtMost(12)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            line.isOpen?.let { Icons.Named(if (it) "down" else "right", Palette.Dim, 14.dp, Modifier.padding(end = 6.dp)) }
+            if (line.icon.isNotEmpty()) Icons.Named(line.icon, line.color ?: Palette.Dim, 20.dp, Modifier.padding(end = 10.dp))
+            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                Text(line.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (line.detail.isNotEmpty()) {
+                    Text(line.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-        }
-        if (line.badge.isNotEmpty()) {
-            Text(line.badge, Modifier.padding(horizontal = 12.dp), color = line.color ?: MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
-        }
-        if (line.buttons.isNotEmpty()) LineMenu(line.buttons, perform)
-    }
-}
-
-@Composable
-private fun LineMenu(buttons: List<Act>, perform: (Act) -> Unit) {
-    var isOpen by remember { mutableStateOf(false) }
-    val more = stringResource(R.string.more)
-    Box {
-        TextButton({ isOpen = true }, Modifier.semantics { contentDescription = more }) { Text("⋮") }
-        DropdownMenu(isOpen, { isOpen = false }) {
-            buttons.forEach { act -> DropdownMenuItem({ Text(act.title) }, { isOpen = false; perform(act) }) }
+            if (line.badge.isNotEmpty()) {
+                Text(line.badge, Modifier.padding(horizontal = 12.dp), color = line.color ?: MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+            }
+            if (line.buttons.isNotEmpty()) More { close ->
+                line.buttons.forEach { act -> DropdownMenuItem({ Text(act.title) }, { close(); perform(act) }) }
+            }
         }
     }
 }

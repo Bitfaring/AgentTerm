@@ -89,6 +89,17 @@ data class Notice(
 /** Without a command it is a shell. */
 data class Launcher(val title: String, val command: String?, val icon: String = "terminal", val color: String? = null)
 
+private fun readNotice(json: JSONObject) = Notice(
+    id = json.getString("id"),
+    session = if (json.has("session")) json.getInt("session") else null,
+    title = json.getString("title"),
+    text = json.getString("text"),
+    isQuestion = json.getBoolean("isQuestion"),
+    buttons = json.list("buttons") { it.getString("title") to it.getString("action") },
+    input = json.text("input"),
+    since = json.getDouble("since"),
+)
+
 data class State(
     val computers: List<Computer> = emptyList(),
     val current: String? = null,
@@ -99,12 +110,16 @@ data class State(
     val pairProblem: String? = null,
     val sessions: List<Session> = emptyList(),
     val notices: List<Notice> = emptyList(),
+    /** What the session on screen asks. */
+    val asked: List<Notice> = emptyList(),
     val launchers: List<Launcher> = emptyList(),
     val views: List<View> = emptyList(),
     val contents: Map<String, List<Part>> = emptyMap(),
     /** The view a plugin wants seen, and which time that is. */
     val revealed: Pair<Int, String>? = null,
     val open: Int? = null,
+    /** The one asked for, until it is there. */
+    val opening: Int? = null,
     val isOurs: Boolean = false,
     val usedBy: String? = null,
     /** The folder of the computer that is looked into, to choose one. */
@@ -112,6 +127,8 @@ data class State(
 ) {
     val computer get() = computers.firstOrNull { it.id == current }
     val isConnected get() = status == "connected"
+    /** Another session is on its way in the place of the one before: the terminal stays meanwhile. */
+    val shown get() = open ?: opening
 
     companion object {
         fun read(json: JSONObject) = State(
@@ -132,18 +149,8 @@ data class State(
                     color = look?.optString("color"),
                 )
             },
-            notices = json.list("notices") {
-                Notice(
-                    id = it.getString("id"),
-                    session = if (it.has("session")) it.getInt("session") else null,
-                    title = it.getString("title"),
-                    text = it.getString("text"),
-                    isQuestion = it.getBoolean("isQuestion"),
-                    buttons = it.list("buttons") { button -> button.getString("title") to button.getString("action") },
-                    input = it.text("input"),
-                    since = it.getDouble("since"),
-                )
-            },
+            notices = json.list("notices", ::readNotice),
+            asked = json.list("asked", ::readNotice),
             launchers = json.list("launchers") { Launcher(it.getString("title"), it.getString("command"), it.optString("icon"), it.optString("color")) },
             views = json.list("views") { View(it.getString("id"), it.getString("title"), it.optString("icon"), it.getString("area") == "center") },
             contents = json.getJSONObject("contents").let { all ->
@@ -151,6 +158,7 @@ data class State(
             },
             revealed = json.optJSONArray("revealed")?.let { it.getInt(0) to it.getString(1) },
             open = if (json.isNull("open")) null else json.getInt("open"),
+            opening = if (json.isNull("opening")) null else json.getInt("opening"),
             isOurs = json.getBoolean("isOurs"),
             usedBy = json.text("usedBy"),
             listing = json.optJSONObject("listing")?.let {

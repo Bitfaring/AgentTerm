@@ -7,12 +7,31 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -65,7 +84,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Root() {
+private fun Root() = Box(Modifier.fillMaxSize()) {
     val state = Core.current
     LaunchedEffect(state.revealed) { Pages.follow(state) }
     val page = Pages.shown(state)
@@ -75,7 +94,7 @@ private fun Root() {
     when {
         Options.isOpen -> {
             BackHandler { Options.isOpen = false }
-            OptionsScreen()
+            OptionsScreen(state)
         }
         isChoosing -> {
             BackHandler { Folders.close() }
@@ -85,7 +104,7 @@ private fun Root() {
             BackHandler { Pages.back() }
             ViewScreen(state, page)
         }
-        state.open != null -> {
+        state.shown != null -> {
             BackHandler { Core.act("close", null) }
             TerminalScreen(state)
         }
@@ -100,12 +119,18 @@ private fun Root() {
     state.pairProblem?.let { Said(it, "cancelPair") }
 }
 
-/** [done] is what the core is told once it was read. */
+/** What failed, and why, over the screen it failed on. [done] is what the core is told once it was read. */
 @Composable
-private fun Said(message: String, done: String) {
-    AlertDialog(
-        onDismissRequest = { Core.act(done, null) },
-        confirmButton = { TextButton({ Core.act(done, null) }) { Text(stringResource(R.string.ok)) } },
-        text = { Text(message) },
-    )
+private fun BoxScope.Said(message: String, done: String) = Surface(
+    Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(horizontal = 12.dp, vertical = 4.dp).widthIn(max = 480.dp).fillMaxWidth(),
+    RoundedCornerShape(12.dp),
+    MaterialTheme.colorScheme.surfaceContainer,
+    border = BorderStroke(1.dp, Palette.Edge),
+    shadowElevation = 8.dp,
+) {
+    Row(Modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(3.dp).fillMaxHeight().background(Palette.Orange))
+        Text(message, Modifier.weight(1f).padding(start = 16.dp, top = 12.dp, bottom = 12.dp))
+        IconButton({ Core.act(done, null) }) { Icons.Named("close", Palette.Dim, 16.dp, label = stringResource(R.string.hide)) }
+    }
 }

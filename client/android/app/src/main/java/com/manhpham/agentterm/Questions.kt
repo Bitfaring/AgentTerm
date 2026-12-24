@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -41,6 +40,15 @@ object Questions {
         return state.notices.filter { it.isQuestion && (it.session == null || it.session != state.open) && hidden[it.id] != it.since }
     }
 
+    /** What the session asks, which stands where its messages are written. */
+    fun asked(state: State, session: Int) = (state.asked + state.notices).firstOrNull { it.isQuestion && it.session == session }
+
+    fun isHidden(notice: Notice) = hidden[notice.id] == notice.since
+
+    fun unhide(notice: Notice) {
+        hidden.remove(notice.id)
+    }
+
     fun hide(notice: Notice) {
         hidden[notice.id] = notice.since
     }
@@ -67,7 +75,7 @@ fun QuestionCard(notice: Notice, modifier: Modifier = Modifier) {
                     if (index == 0) {
                         MainButton({ Questions.answer(notice, action) }) { Text(title) }
                     } else {
-                        FilledTonalButton({ Questions.answer(notice, action) }) { Text(title) }
+                        SideButton({ Questions.answer(notice, action) }) { Text(title) }
                     }
                 }
             }

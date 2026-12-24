@@ -4,34 +4,38 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 
@@ -53,49 +57,69 @@ fun browse(context: Context, link: String) {
 }
 
 @Composable
-fun OptionsScreen() {
+fun OptionsScreen(state: State) {
     val context = LocalContext.current
-    val back = stringResource(R.string.back)
+    var leaving by remember { mutableStateOf<Computer?>(null) }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ Options.isOpen = false }, Modifier.semantics { contentDescription = back }) { Text("‹", style = MaterialTheme.typography.titleLarge) }
-            Text(stringResource(R.string.settings), style = MaterialTheme.typography.titleMedium)
-        }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
+        Header(stringResource(R.string.settings), { Options.isOpen = false })
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             SectionTitle(stringResource(R.string.terminal))
-            Choice(stringResource(R.string.font_size)) {
-                val (smaller, larger) = stringResource(R.string.smaller) to stringResource(R.string.larger)
-                FilledTonalButton({ Preferences.changeFontSize(Preferences.fontSize - 1) }, Modifier.semantics { contentDescription = smaller }) { Text("−") }
-                Text("%.0f".format(Preferences.fontSize), Modifier.padding(horizontal = 16.dp))
-                FilledTonalButton({ Preferences.changeFontSize(Preferences.fontSize + 1) }, Modifier.semantics { contentDescription = larger }) { Text("+") }
-            }
-            Text(stringResource(R.string.cursor), Modifier.padding(top = 12.dp, bottom = 8.dp))
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                val names = listOf(R.string.cursor_block, R.string.cursor_underline, R.string.cursor_bar)
-                Preferences.Cursor.entries.forEachIndexed { index, shape ->
-                    SegmentedButton(
-                        selected = Preferences.cursor == shape,
-                        onClick = { Preferences.changeCursor(shape) },
-                        shape = SegmentedButtonDefaults.itemShape(index, names.size),
-                    ) { Text(stringResource(names[index])) }
+            Card {
+                Choice(stringResource(R.string.font_size)) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = Palette.Raised) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Step("−", stringResource(R.string.smaller)) { Preferences.changeFontSize(Preferences.fontSize - 1) }
+                            Text("%.0f".format(Preferences.fontSize), Modifier.widthIn(min = 28.dp), textAlign = TextAlign.Center)
+                            Step("+", stringResource(R.string.larger)) { Preferences.changeFontSize(Preferences.fontSize + 1) }
+                        }
+                    }
                 }
+                Line()
+                Choice(stringResource(R.string.cursor)) {
+                    val names = listOf(R.string.cursor_block, R.string.cursor_underline, R.string.cursor_bar)
+                    Segments(Preferences.Cursor.entries, Preferences.cursor, { stringResource(names[it.ordinal]) }, Modifier.width(236.dp), Preferences::changeCursor)
+                }
+                Line()
+                Choice(stringResource(R.string.cursor_blinks)) { Switch(Preferences.blinks, Preferences::changeBlinks) }
             }
-            Choice(stringResource(R.string.cursor_blinks)) { Switch(Preferences.blinks, Preferences::changeBlinks) }
-            NoticesSwitch()
-            SectionTitle(stringResource(R.string.about))
-            Text("AgentTerm ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}")
-            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton({ browse(context, PROJECT_PAGE) }) { Text(stringResource(R.string.project_page)) }
-                FilledTonalButton({ browse(context, SOURCE) }) { Text(stringResource(R.string.source)) }
+            SectionTitle(stringResource(R.string.general))
+            Card { NoticesSwitch() }
+            state.computer?.let { computer ->
+                SectionTitle(computer.name)
+                Card { Leading(stringResource(R.string.forget), Palette.Red) { leaving = computer } }
             }
+            SectionTitle("AgentTerm ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}")
+            Card {
+                Leading(stringResource(R.string.project_page), Palette.Blue) { browse(context, PROJECT_PAGE) }
+                Line()
+                Leading(stringResource(R.string.source), Palette.Blue) { browse(context, SOURCE) }
+            }
+        }
+    }
+    leaving?.let { computer ->
+        ForgetQuestion(computer) {
+            leaving = null
+            // Gone when it was forgotten: these settings had it on them.
+            if (Core.current.computer == null) Options.isOpen = false
         }
     }
 }
 
+/** One line for each. */
 @Composable
 private fun Choice(title: String, control: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f))
         control()
     }
+}
+
+/** A row that does something. */
+@Composable
+private fun Leading(title: String, color: Color, onClick: () -> Unit) =
+    Box(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 52.dp).padding(horizontal = 16.dp), Alignment.CenterStart) { Text(title, color = color) }
+
+@Composable
+private fun Step(sign: String, label: String, onClick: () -> Unit) = Surface(onClick, Modifier.semantics { contentDescription = label }, color = Color.Transparent) {
+    Box(Modifier.size(44.dp, 38.dp), Alignment.Center) { Text(sign, style = MaterialTheme.typography.titleMedium) }
 }

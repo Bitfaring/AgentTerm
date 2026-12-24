@@ -131,8 +131,9 @@ to it as any other device does. Closing the window ends no session: opening it a
 something changed, not all the time.
 
 It is laid out as the Mac app was: a tool bar with the computer in use, what can be started and pairing; a narrow bar of places
-at the left, whose list is shut at first; tabs over the terminal; and a panel at the right for what plugins show. It opens as
-little more than a terminal.
+at the left, whose list is shut at first; tabs over the terminal; and a panel at the right for what plugins show, which a button
+in the tool bar opens and shuts. It opens as little more than a terminal. Each screen is pictured in
+[`docs/screens`](screens/README.md), which the other apps are held against.
 
 **Opening is kept light.** The processor draws (Direct3D's WARP) until there is much to draw, 40 pictures a second for two
 seconds; only then is the graphics card's driver loaded, on another thread. Measured on 2026-12-23 with a release build on
@@ -202,9 +203,37 @@ it shows the views that the computer's plugins describe, each as a page, and sen
 The Windows and Mac apps open as VS Code does: first a folder is chosen, and only then is there a terminal, in that folder. Each new
 terminal and agent starts there, whatever folder another terminal went to since. It is asked at every start, with the last eight
 of that computer to choose from; sessions that still run are tabs meanwhile, and opening one takes its folder.
+Another one is opened with Ctrl+Shift+O (`⌘O` on a Mac), or in a new window. The `+` beside the tabs only asks what to start in
+this one: one of the agents there are, or a terminal of any of the computer's shells, the one chosen in the settings first.
 
-The Android and iPhone apps ask for a folder before the first thing is started on a computer, and keep it for that computer until another is
+The iPhone app asks for a folder before the first thing is started on a computer, and keeps it for that computer until another is
 chosen: a phone ends apps by itself all the time, and to be asked each time would be in the way.
+
+The Android app is laid out as the released iPhone app is. A computer's screen has its folders, those with sessions first and then
+those that were worked in, each with its sessions, the views of the plugins as one page with a choice at its top, and a round
+button for each thing that can be started there, the agents first. It is so the folder that says where something starts, and none
+has to be chosen before. The button with a computer on it goes to the list of computers. A pairing is ended from that list or from the
+settings. A session is ended from the list of sessions or from the menu of its own, never from its tab, which a thumb would hit;
+all of these ask first. The iPhone app over this core is still laid out as the Android app was before.
+
+Under a terminal there is a field to write a message in with all that the phone's keyboard does. It is sent as pasted text, and Enter
+a moment after it: agents take a burst that ends in Enter as pasted, and would wait. While the agent asks something nothing is
+sent from there, or it would be taken as the answer: what it asks, `asked` in the model's state, stands in the field's place.
+
+There can be many windows, each for a folder of its own. The button at the tool bar's left opens an empty one, as Ctrl+Shift+N
+does (`⌘N` on a Mac), and a folder that is opened while this window has another gets a window by itself. A
+window has tabs for the sessions that were opened in it and for those of its folder; its list of sessions has all of the
+computer's, so that none is out of reach, and one that is opened from there gets a tab. On Windows each window is a program of its
+own; on Linux and the Mac one program has them all. They share the files of the app: a window writes there only what was changed in
+it, and a new one begins as the one it was opened from. A font chosen in one window is not taken by those that are open already.
+
+A window can be split in two halves, beside each other or one above the other, and in no more: the buttons are at the right of
+the tabs, the keys Ctrl+Shift+D and Ctrl+Shift+E (`⌘D` and `⇧⌘D` on a Mac), and Ctrl+Shift+J (`⌘]`) goes to the other half.
+Each half has tabs of its own, a terminal of its own size and its own place for a view, and a session is in one of them only. A new half
+begins with a terminal in it. What is started, typed or opened goes to the half in use, which has a line over its tabs and is
+the one that was clicked last. The button of the way the window is split already makes it one again, with the tabs of both, and so
+does the end of the last thing in a half. The core has both sessions on screen at once: `App::on` is the app as one half has it.
+How the window is split is not remembered.
 
 The folder belongs to the window, not to the host, which only knows where each session is. On this computer it is chosen in
 the system's own dialog. Of another computer the host lists the folders (`listFolders`), names only, for a paired device: that could
@@ -218,12 +247,21 @@ the whole address shows first; on a phone a long press offers it beside what is 
 
 ## Settings
 
+The dialog has one line for each, those of the terminal first; what one is for shows under the pointer. All of them hold at once,
+and what is typed first is saved when the dialog is closed.
+
 - **The window's own** are kept beside it: font, size, cursor, whether the task bar lights up, whether the host starts at login
   (an entry of the user's own `Run` key, which starts `AgentTerm.exe --host`, and a launch agent on a Mac; off until asked for). The Android app keeps its
   font size and cursor too.
 - **The host's own** hold for whoever starts a session, a phone too: the shell, what is typed first in a new one, and whether the
   computer stays awake while there are sessions (off until asked for). They are in `settings.json` of the host's folder. Only the
   owner sees and changes them, on the computer itself: what is typed first runs on it.
+
+The host goes on while no window is open, and so does the one from before an update. "Restart" in the dialog ends it, after asking,
+with every session, and starts the one beside the app. It is found by its port and ended as a program, not asked by a message, which
+an older one might not know; a program of another name that has the port is left alone. A phone cannot do it.
+
+`create` can name another of the host's shells for one terminal. One that is not there is an error, never silently another one.
 
 Agents and commands of plugins always run through the usual shell, PowerShell on Windows, so that a plugin need not know which
 one the user likes.

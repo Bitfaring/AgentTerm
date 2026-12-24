@@ -9,9 +9,7 @@
     <string name="pairing">Pairing…</string>
     <string name="computers">Computers</string>
     <string name="connecting">Connecting…</string>
-    <string name="connected">Connected</string>
-    <string name="sessions">Sessions</string>
-    <string name="no_sessions">Nothing is running. Start a terminal or an agent below.</string>
+    <string name="no_sessions">Nothing is running. Open a folder to start a terminal or an agent in it.</string>
     <string name="terminal">Terminal</string>
     <string name="open_folder">Open folder…</string>
     <string name="folder_on">Open a folder on %1$s</string>
@@ -33,7 +31,7 @@
     <string name="cursor_underline">Underline</string>
     <string name="cursor_bar">Bar</string>
     <string name="cursor_blinks">Cursor blinks</string>
-    <string name="about">About</string>
+    <string name="general">General</string>
     <string name="project_page">Project page</string>
     <string name="source">Source</string>
     <string name="copy">Copy</string>
@@ -49,7 +47,6 @@
     <string name="forget">Forget computer</string>
     <string name="forget_question">Forget “%1$s”?</string>
     <string name="forget_warning">Sessions keep running on %1$s. To use it from here again you pair with it once more.</string>
-    <string name="switch_computer">Switch computer</string>
     <string name="paste">Paste</string>
     <string name="use_here">Use here</string>
     <string name="used_by">In use on %1$s</string>
@@ -66,8 +63,12 @@
     <string name="is_working">Working</string>
     <string name="not_sent">Your answer was not sent</string>
     <string name="not_sent_reason">The computer is not connected. Open the app to try again.</string>
-    <string name="ok">OK</string>
     <string name="hide">Hide</string>
     <string name="send">Send</string>
+    <string name="message">Message</string>
+    <string name="answer_agent">Answer the agent</string>
+    <string name="held">Not sent while the agent asks: it would be taken as the answer.</string>
+    <string name="keyboard">Keyboard</string>
+    <string name="start_here">Start %1$s</string>
     <string name="more">More</string>
 </resources>

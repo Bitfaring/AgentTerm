@@ -1,5 +1,6 @@
 package com.manhpham.agentterm
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,12 +10,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,46 +22,50 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /** A folder of the computer that is looked into. The path is empty where its drives are. */
 data class Listing(val path: String, val parent: String?, val folders: List<String>)
 
-/** Choosing the folder to work in, over the computer's screen. */
+/** Choosing a folder to work in, over the computer's screen. */
 object Folders {
     var isOpen by mutableStateOf(false)
         private set
 
-    /** What was to start, and waits for a folder. */
-    private var wanted: Launcher? = null
-
-    fun open(launcher: Launcher? = null) {
-        wanted = launcher
+    fun open() {
         isOpen = true
         Core.act("listFolders", null)
     }
 
     fun close() {
         isOpen = false
-        wanted = null
         Core.act("endListing", null)
     }
 
     fun choose(computer: String, folder: String) {
-        val launcher = wanted
         close()
         Preferences.workIn(computer, folder)
-        launcher?.let { start(it, folder) }
     }
 
-    /** Nothing starts before a folder is chosen. */
-    fun start(launcher: Launcher, folder: String?) {
-        if (folder == null) open(launcher) else Core.create(launcher.command, launcher.title.takeIf { launcher.command != null }, folder)
+    fun start(launcher: Launcher, computer: String, folder: String) {
+        Preferences.workIn(computer, folder)
+        Core.create(launcher.command, launcher.title.takeIf { launcher.command != null }, folder)
     }
+
+    /** Those there are sessions in, as the computer lists them, then the others that were worked in. */
+    fun of(state: State): List<Place> {
+        val computer = state.current ?: return emptyList()
+        val inUse = state.sessions.groupBy { keyOf(it.cwd) }
+        val others = Preferences.recentOn(computer).filterNot { keyOf(it) in inUse }
+        return inUse.values.map { Place(it.first().cwd, it) } + others.map { Place(it, emptyList()) }
+    }
+
+    fun keyOf(folder: String) = folder.trimEnd('/').lowercase()
 }
+
+/** A folder, and what runs in it. */
+data class Place(val folder: String, val sessions: List<Session>)
 
 /** The last part, or all of it where that is a drive. */
 fun nameOf(folder: String) = folder.trimEnd('/').substringAfterLast('/').ifEmpty { folder }
@@ -69,40 +73,35 @@ fun nameOf(folder: String) = folder.trimEnd('/').substringAfterLast('/').ifEmpty
 @Composable
 fun FoldersScreen(state: State) {
     val computer = state.computer ?: return
-    val back = stringResource(R.string.back)
     val recent = Preferences.recentOn(computer.id)
     val listing = state.listing
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(Folders::close, Modifier.semantics { contentDescription = back }) { Text("‹", style = MaterialTheme.typography.titleLarge) }
-            Text(
-                stringResource(R.string.folder_on, computer.name),
-                Modifier.weight(1f).padding(end = 16.dp),
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Header(stringResource(R.string.folder_on, computer.name), Folders::close)
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-            item { Text(stringResource(R.string.folder_why), Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Text(stringResource(R.string.folder_why), Modifier.padding(horizontal = 20.dp), color = Palette.Dim) }
             if (recent.isNotEmpty()) {
                 item { ListTitle(stringResource(R.string.recent)) }
-                items(recent, key = { "recent/$it" }) { folder ->
-                    FolderRow("folder", nameOf(folder), folder, { Folders.choose(computer.id, folder) }) {
-                        val forget = stringResource(R.string.forget_folder)
-                        TextButton({ Preferences.forgetFolder(computer.id, folder) }, Modifier.semantics { contentDescription = forget }) { Icons.Named("close", Palette.Dim, 16.dp) }
+                itemsIndexed(recent, { _, folder -> "recent/$folder" }) { index, folder ->
+                    CardRow(index == 0, index == recent.lastIndex, lineStart = FOLDER_TEXT) {
+                        FolderRow("folder", nameOf(folder), folder, { Folders.choose(computer.id, folder) }) {
+                            val forget = stringResource(R.string.forget_folder)
+                            IconButton({ Preferences.forgetFolder(computer.id, folder) }) { Icons.Named("close", Palette.Dim, 16.dp, label = forget) }
+                        }
                     }
                 }
             }
             item { ListTitle(if (listing?.path?.isEmpty() == true) stringResource(R.string.drives) else listing?.path ?: stringResource(R.string.folders)) }
-            when {
-                listing == null -> item { Hint(stringResource(R.string.loading_folders)) }
-                else -> {
-                    listing.parent?.let { parent ->
-                        item(key = "parent") { FolderRow("up", stringResource(R.string.enclosing), null, { Core.act("listFolders", parent) }) }
+            if (listing == null) {
+                item { Hint(stringResource(R.string.loading_folders)) }
+            } else {
+                listing.parent?.let { parent ->
+                    item(key = "parent") {
+                        CardRow(true, listing.folders.isEmpty(), lineStart = FOLDER_TEXT) { FolderRow("up", stringResource(R.string.enclosing), null, { Core.act("listFolders", parent) }) }
                     }
-                    if (listing.folders.isEmpty()) item { Hint(stringResource(R.string.no_folders)) }
-                    items(listing.folders, key = { "in/$it" }) { name ->
+                }
+                if (listing.folders.isEmpty()) item { Hint(stringResource(R.string.no_folders)) }
+                itemsIndexed(listing.folders, { _, name -> "in/$name" }) { index, name ->
+                    CardRow(index == 0 && listing.parent == null, index == listing.folders.lastIndex, lineStart = FOLDER_TEXT) {
                         FolderRow("folder", name, null, { Core.act("lookInto", name) })
                     }
                 }
@@ -116,6 +115,9 @@ fun FoldersScreen(state: State) {
         }
     }
 }
+
+/** Where the names of folders begin. */
+private val FOLDER_TEXT = 50.dp
 
 @Composable
 private fun ListTitle(text: String) = Text(
@@ -133,7 +135,7 @@ private fun Hint(text: String) = Text(text, Modifier.padding(horizontal = 20.dp,
 @Composable
 private fun FolderRow(icon: String, name: String, detail: String?, onClick: () -> Unit, end: @Composable () -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 52.dp).padding(start = 20.dp, end = 8.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 52.dp).padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icons.Named(icon, Palette.Blue, 22.dp)
