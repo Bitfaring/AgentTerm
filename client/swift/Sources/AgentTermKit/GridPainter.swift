@@ -153,7 +153,7 @@ public final class GridPainter {
         let key = UInt64(argb) | (isFaint ? 1 << 32 : 0)
         if let known = colors[key] { return known }
         if colors.count > 8192 { colors.removeAll() }
-        let made = Theme.cgColor(argb, faded: isFaint ? 0.6 : 1)
+        let made = Theme.cgColor(isFaint ? Theme.faded(argb) : argb)
         colors[key] = made
         return made
     }
@@ -194,9 +194,9 @@ public final class GridPainter {
         guard cell.codepoint > 32, cell.flags & Flags.invisible == 0 else { return }
         let argb = over ?? foreground(cell)
         let isFaint = cell.flags & Flags.faint != 0
-        if Boxes.isDrawn(cell.codepoint) {
-            let color = color(argb, isFaint: isFaint)
-            return Boxes(context: context, cell: rect(x, y), color: color, scale: scale).draw(cell.codepoint)
+        if Self.isBox(cell.codepoint) {
+            let boxes = Boxes(context: context, scale: scale) { self.color($0) }
+            if boxes.draw(cell.codepoint, in: rect(x, y), isFaint ? Theme.faded(argb) : argb) { return }
         }
         let cluster = screen.cluster(index)
         let face = Int(cell.flags & Flags.face)
@@ -211,6 +211,11 @@ public final class GridPainter {
         if !(follows && run.face == face && run.color == argb && run.isFaint == isFaint) { flush(&run, y, context) }
         if run.glyphs.isEmpty { (run.start, run.face, run.color, run.isFaint) = (x, face, argb, isFaint) }
         run.glyphs.append(glyph)
+    }
+
+    /// Where those are that the core draws. Most text is not, and need not be asked about.
+    private static func isBox(_ codepoint: UInt32) -> Bool {
+        (0x2500...0x259F).contains(codepoint) || (0xE0B0...0xE0BF).contains(codepoint)
     }
 
     /// 0 when the font has none.

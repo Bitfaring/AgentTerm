@@ -9,11 +9,18 @@ use std::{
 use agentterm_model::{State, cursors};
 use agentterm_protocol::ui::{Area, View};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::folders::is_same;
 
 /// Each system draws its own usual font, and one is larger than another at the same size.
-pub const FONT_SIZE: f32 = if cfg!(windows) { 15.0 } else { 14.0 };
+pub const FONT_SIZE: f32 = if cfg!(windows) {
+    15.0
+} else if cfg!(target_os = "macos") {
+    13.0
+} else {
+    14.0
+};
 const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
 const MOST_RECENT: usize = 8;
 const LIST_WIDTHS: std::ops::RangeInclusive<f32> = 180.0..=420.0;
@@ -49,14 +56,16 @@ pub struct Settings {
     pub cursor: CursorShape,
     pub blinks: bool,
     /// Whether the system tells that a session needs the user, who is at another window.
-    #[serde(alias = "flashes")]
+    #[serde(alias = "flashes", alias = "bounces")]
     pub notifies: bool,
+    /// Whether Option is Alt in the terminal, on a Mac.
+    pub option_is_alt: bool,
     /// What the bar of places opens. Shut at first, as the panel is: a window begins as a terminal.
     pub is_list_open: bool,
     pub list_width: f32,
     pub is_panel_open: bool,
     /// Left, top, right and bottom on the desktop when it is not maximized. From 0 where a desktop
-    /// does not say where a window is.
+    /// does not say where a window is, and as a Mac counts, from the bottom.
     pub place: Option<[i32; 4]>,
     pub is_maximized: bool,
     /// The views the user has moved to another area than their plugin's.
@@ -79,6 +88,7 @@ impl Default for Settings {
             cursor: CursorShape::Block,
             blinks: true,
             notifies: true,
+            option_is_alt: true,
             is_list_open: false,
             list_width: 232.0,
             is_panel_open: false,
@@ -100,10 +110,27 @@ impl Settings {
         let read = fs::read(&file)
             .ok()
             .and_then(|json| serde_json::from_slice(&json).ok());
-        let mut settings = Self {
+        let settings: Self = read.unwrap_or_default();
+        Self {
             file,
-            ..read.unwrap_or_default()
-        };
+            ..settings.within_bounds()
+        }
+    }
+
+    /// With what `change` names, as JSON. None when it is not of settings.
+    pub fn changed(&self, change: &str) -> Option<Self> {
+        let mut all = serde_json::to_value(self).ok()?;
+        let change: Map<String, Value> = serde_json::from_str(change).ok()?;
+        all.as_object_mut()?.extend(change);
+        let settings: Self = serde_json::from_value(all).ok()?;
+        Some(Self {
+            file: self.file.clone(),
+            ..settings.within_bounds()
+        })
+    }
+
+    fn within_bounds(self) -> Self {
+        let mut settings = self;
         settings.set_font_size(settings.font_size);
         settings.set_list_width(settings.list_width);
         settings.set_right_width(settings.right_width);

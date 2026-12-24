@@ -10,7 +10,7 @@ struct Panel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
-                ForEach(model.settings.views(in: area, of: model.state)) { view in
+                ForEach(model.shown.views[area] ?? []) { view in
                     let isShown = view.id == shown.id
                     Button {
                         model.show(view.id)

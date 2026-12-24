@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])
         NSApp.mainMenu = MainMenu.make(self)
         guard let folder = Core.folder else { return fail("This account has no folder for AgentTerm's data.") }
-        let model = WindowModel(folder: folder)
+        guard let model = WindowModel(folder: folder) else { return fail("AgentTerm's core did not start.") }
         let terminal = TerminalView(model: model)
         model.terminal = terminal
         (self.model, self.terminal) = (model, terminal)
@@ -59,10 +59,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         content.sizingOptions = []
         window.contentView = content
         window.center()
-        if let frame = model.settings.frame.map(NSRectFromString),
-            NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) })
-        {
-            window.setFrame(frame, display: false)
+        if let place = model.settings.place, place.count == 4 {
+            let frame = NSRect(x: place[0], y: place[1], width: place[2] - place[0], height: place[3] - place[1])
+            if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) {
+                window.setFrame(frame, display: false)
+            }
         }
         model.window = window
         return window
@@ -108,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     @objc func closeTab(_ sender: Any?) {
         guard let model, let window else { return }
-        if model.center != nil || model.state.shown != nil { model.closeTab() } else { window.performClose(sender) }
+        if model.shown.center != nil || model.state.shown != nil { model.closeTab() } else { window.performClose(sender) }
     }
     @objc func nextTab(_ sender: Any?) { model?.openTab(by: 1) }
     @objc func previousTab(_ sender: Any?) { model?.openTab(by: -1) }
@@ -121,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func togglePanel(_ sender: Any?) { model?.settings.isPanelOpen.toggle() }
     @objc func larger(_ sender: Any?) { model?.settings.fontSize += 1 }
     @objc func smaller(_ sender: Any?) { model?.settings.fontSize -= 1 }
-    @objc func usualSize(_ sender: Any?) { model?.settings.fontSize = Settings.usualFontSize }
+    @objc func usualSize(_ sender: Any?) { model?.useUsualFontSize() }
     @objc func pairDevice(_ sender: Any?) { model?.pairDevice() }
     @objc func addComputer(_ sender: Any?) { model?.addComputer() }
 

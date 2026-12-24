@@ -5,28 +5,7 @@ import Testing
 @testable import AgentTermKit
 @testable import AgentTermMac
 
-@Suite struct SettingsTests {
-    @Test func areKeptAndNeverOutOfBounds() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let file = folder.appendingPathComponent("window.json")
-        var settings = Settings.load(from: file)
-        #expect(settings == Settings())
-        settings.fontSize = 20
-        settings.places["git/changes"] = .bottom
-        for number in 0..<10 { settings.opened(folder: "/\(number)", on: "here") }
-        settings.opened(folder: "/5/", on: "here")
-        #expect(settings.recent["here"]?.prefix(2) == ["/5/", "/9"])
-        #expect(settings.recent["here"]?.count == 8)
-        try settings.save(to: file)
-        #expect(Settings.load(from: file) == settings)
-        try Data(#"{"fontSize": 900, "listWidth": 1, "cursor": "a cat"}"#.utf8).write(to: file)
-        let odd = Settings.load(from: file)
-        #expect((odd.fontSize, odd.listWidth, odd.cursor) == (40, 180, .block))
-        try Data("{".utf8).write(to: file)
-        #expect(Settings.load(from: file) == Settings())
-    }
-
+@Suite struct TextTests {
     @Test func foldersAreWrittenTheSame() {
         #expect(Folders.written("/a/b/ ") == "/a/b")
         #expect(Folders.written("/") == "/")
@@ -34,6 +13,8 @@ import Testing
         #expect(Folders.name("/a/b/") == "b")
         #expect(Folders.name("/") == "/")
     }
+
+    @Test func faintTextIsStillSeen() { #expect(Theme.faded(0xFF85_AFFA) == 0x9985_AFFA) }
 
     @Test @MainActor func aDroppedPathIsOneWord() {
         #expect(TerminalView.quoted("/a/b-1.txt") == "/a/b-1.txt")
@@ -88,7 +69,7 @@ import Testing
     static let model: WindowModel = {
         _ = NSApplication.shared
         let folder = Core.folder!
-        let model = WindowModel(folder: folder)
+        let model = WindowModel(folder: folder)!
         let terminal = TerminalView(model: model)
         model.terminal = terminal
         // As the app's own, and never in front of the user.
@@ -160,7 +141,7 @@ import Testing
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("a folder \(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        #expect(!model.isTerminalSeen)
+        #expect(!model.shown.isTerminalSeen)
         model.open(folder: folder.path)
         try await wait("a session is on screen") { model.state.open != nil }
         type("echo $((40+2))-$(basename \"$PWD\")")
@@ -204,7 +185,7 @@ import Testing
         #expect(model.state.open != first)
         model.closeTab()
         try await wait("none is left") { model.state.sessions.isEmpty && model.state.open == nil }
-        #expect(!model.isTerminalSeen)
+        #expect(!model.shown.isTerminalSeen)
     }
 
     @Test func theToolBarIsUnderNothing() throws {
@@ -258,13 +239,13 @@ import Testing
         model.closePopup()
         model.show(view.id)
         try await wait("the view has something in it") { model.state.contents[view.id]?.isEmpty == false }
-        #expect(model.settings.view(in: .left, of: model.state) == view)
+        #expect(model.shown.view(in: .left) == view)
         try picture("plugin")
         // Elsewhere, and in the terminal's place.
         model.move(view.id, to: .center)
-        #expect(model.center == view.id && !model.isTerminalSeen)
+        #expect(model.shown.center == view.id && !model.shown.isTerminalSeen)
         model.closeTab()
-        #expect(model.center == nil && model.isTerminalSeen)
+        #expect(model.shown.center == nil && model.shown.isTerminalSeen)
     }
 
     @Test func anAgentIsAnsweredFromAnotherTab() async throws {
@@ -280,15 +261,15 @@ import Testing
         try await wait("it has its own tab") { model.state.open != nil && model.state.open != shell }
         let agent = try #require(model.state.open)
         model.open(shell)
-        try await wait("it asks") { model.cards.contains { $0.session == agent && $0.isQuestion } }
+        try await wait("it asks") { model.shown.cards.contains { $0.session == agent && $0.isQuestion } }
         #expect(model.state.session(agent)?.look != nil)
         try await wait("the shell is back") { model.state.open == shell }
         try picture("question")
-        let question = try #require(model.cards.first)
+        let question = try #require(model.shown.cards.first)
         #expect(question.text.contains("rm -r build"))
         model.answer(question, try #require(question.buttons.first).action)
         try await wait("the question is gone, and news of it is on its tab") {
-            model.cards.isEmpty && model.state.notice(of: agent)?.isQuestion == false
+            model.shown.cards.isEmpty && model.state.notice(of: agent)?.isQuestion == false
         }
         model.open(agent)
         try await wait("it heard the answer") { terminal.text.contains("heard: allow") }
@@ -297,12 +278,27 @@ import Testing
         try await wait("it is gone") { model.state.session(agent) == nil }
     }
 
+    @Test func whatTheWindowRemembersIsKept() throws {
+        let model = model
+        let usual = model.settings
+        model.settings.fontSize = 900
+        #expect(model.settings.fontSize == 40, "it has bounds")
+        model.settings.cursor = .bar
+        model.settings.listWidth += 20
+        model.remember()
+        let again = try #require(WindowModel(folder: Core.folder!))
+        #expect(again.settings == model.settings && again.settings.place?.count == 4)
+        model.useUsualFontSize()
+        #expect(model.settings.fontSize == 13)
+        model.settings = usual
+    }
+
     @Test func aFolderThatIsGoneIsSaid() async throws {
         let model = model
         try await wait("the host answers") { model.state.isHere }
         model.open(folder: "/no such folder")
-        try await wait("it is said") { model.state.message == Words.noFolder("/no such folder") }
-        #expect(!model.recent.contains("/no such folder"))
+        try await wait("it is said") { model.state.message?.contains("/no such folder") == true }
+        #expect(!model.shown.recent.contains("/no such folder"))
         model.act("dismiss")
     }
 

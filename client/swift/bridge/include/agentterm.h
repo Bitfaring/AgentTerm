@@ -9,6 +9,7 @@
 
 typedef struct ATApp ATApp;
 typedef struct ATScreen ATScreen;
+typedef struct ATDesk ATDesk;
 
 typedef enum : int32_t { ATDeviceMac = 0, ATDeviceIphone = 1, ATDeviceIpad = 2 } ATDevice;
 
@@ -122,6 +123,50 @@ bool at_draw(const ATApp *app, ATScreen *screen);
 ATScreenInfo at_screen_info(const ATScreen *screen);
 /// All of a character of several code points, of which its cell holds the first; else NULL.
 char *at_screen_cluster(const ATScreen *screen, uint32_t cell);
+
+/// What the Mac's window works on, over the core: `Desk` of core/desktop. It is there until the program
+/// ends, and only for the main thread. `file` is what it remembers itself in.
+ATDesk *at_desk_new(const char *file);
+
+/// What came with a new state.
+typedef enum : int32_t {
+    ATNewsElsewhere = 1 << 0,  // it is on another computer now
+    ATNewsOffered = 1 << 1,    // the user is asked about a plugin
+} ATNews;
+/// Takes the core's state as it is now, and does in the core what follows from it. Returns `ATNews`.
+int32_t at_desk_follow(ATDesk *desk, const ATApp *app);
+/// The state it goes by, as JSON: that of at_state when it last followed.
+char *at_desk_state(const ATDesk *desk);
+/// What the window shows of itself, as JSON: `Shown` of core/desktop.
+char *at_desk_shown(const ATDesk *desk);
+
+typedef enum : int32_t {
+    ATOutcomeUnknown = 0,       // the name or the value is not known
+    ATOutcomeDone = 1,          // or said by the core why not
+    ATOutcomeChooseFolder = 2,  // nothing starts before there is one
+} ATOutcome;
+/// What the user did to the window: the names are in core/desktop/src/acts.rs. `app` is NULL before
+/// the core is started.
+ATOutcome at_desk_act(ATDesk *desk, const ATApp *app, const char *name, const char *value);
+/// NULL when what it remembers is kept, else why it is not.
+char *at_desk_save(const ATDesk *desk);
+
+typedef struct {
+    float x, y;
+} ATPoint;
+
+/// What draws the lines and blocks that meet across cells. In pixels; a color is 0xAARRGGBB.
+typedef struct {
+    void *context;
+    void (*fill)(void *context, float x, float y, float width, float height, uint32_t color);
+    void (*line)(void *context, ATPoint from, ATPoint to, float width, uint32_t color);
+    /// By way of the corner `by`.
+    void (*curve)(void *context, ATPoint from, ATPoint by, ATPoint to, float width, uint32_t color);
+    void (*shape)(void *context, const ATPoint *points, size_t count, uint32_t color);
+} ATCanvas;
+/// Draws a character in the cell at `x` and `y`. False for one that a font is to draw.
+bool at_box(const ATCanvas *canvas, uint32_t codepoint, float x, float y, float width, float height,
+            uint32_t color, float scale);
 
 void at_text_free(char *text);
 

@@ -307,15 +307,8 @@ impl Window {
     }
 
     fn go_on(&self, next: Option<Next>) {
-        match next {
-            None => {}
-            Some(Next::Open(session)) => self.app().open(session),
-            Some(Next::Create(launcher, folder)) => {
-                let command = launcher.as_ref().map(|one| one.command.as_str());
-                let title = launcher.as_ref().map(|one| one.title.as_str());
-                self.app().create(command, title, Some(&folder));
-            }
-            Some(Next::ChooseFolder) => self.choose_folder(),
+        if next.is_some_and(|next| next.go_on(self.app())) {
+            self.choose_folder();
         }
     }
 

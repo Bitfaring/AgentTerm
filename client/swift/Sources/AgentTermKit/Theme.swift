@@ -38,9 +38,14 @@ public enum Theme {
     }
 
     /// Of a `0xAARRGGBB`.
-    public static func cgColor(_ argb: UInt32, faded: CGFloat = 1) -> CGColor {
+    public static func cgColor(_ argb: UInt32) -> CGColor {
         let part = { (shift: UInt32) in CGFloat(argb >> shift & 0xFF) / 255 }
-        return CGColor(srgbRed: part(16), green: part(8), blue: part(0), alpha: part(24) * faded)
+        return CGColor(srgbRed: part(16), green: part(8), blue: part(0), alpha: part(24))
+    }
+
+    /// As faint text is drawn.
+    static func faded(_ argb: UInt32) -> UInt32 {
+        ((argb >> 24) * 3 / 5) << 24 | argb & 0xFF_FFFF
     }
 }
 

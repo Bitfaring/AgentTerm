@@ -149,7 +149,6 @@ public enum Words {
     }
     public static func noBrowser(_ link: String) -> String { "No browser could be opened for \(link)" }
     public static func folder(on name: String) -> String { "Open a folder on \(name)" }
-    public static func noFolder(_ path: String) -> String { "There is no folder \(path) any more." }
     public static func removePlugin(_ name: String) -> String { "Remove “\(name)”?" }
     public static func installQuestion(_ name: String) -> String { "Install “\(name)”?" }
     public static func version(_ version: String, replacing old: String?) -> String {

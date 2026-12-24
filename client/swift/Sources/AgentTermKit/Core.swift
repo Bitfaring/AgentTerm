@@ -78,7 +78,7 @@ private func heard(_ context: UnsafeMutableRawPointer?, _ change: ATChange) {
 /// The Rust core. There is one, until the program ends.
 @MainActor
 public final class Core {
-    private let app: OpaquePointer
+    package let app: OpaquePointer
 
     /// Where this build keeps what it has to.
     public static var folder: URL? {
@@ -198,7 +198,7 @@ public final class Screen {
 }
 
 /// Reads a text the core gave, and gives it back.
-private func taken(_ text: UnsafeMutablePointer<CChar>?) -> String? {
+package func taken(_ text: UnsafeMutablePointer<CChar>?) -> String? {
     guard let text else { return nil }
     defer { at_text_free(text) }
     return String(cString: text)

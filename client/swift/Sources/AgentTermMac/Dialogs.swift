@@ -216,7 +216,7 @@ struct OptionsDialog: View {
                         Named(title: Words.keepAwake, detail: Words.keepAwakeDetail)
                     }
                 }
-                Toggle(isOn: $model.settings.bounces) { Named(title: Words.bounces, detail: Words.bouncesDetail) }
+                Toggle(isOn: $model.settings.notifies) { Named(title: Words.bounces, detail: Words.bouncesDetail) }
             }
             Section(Words.terminalHeading) {
                 if let host {

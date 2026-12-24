@@ -1,4 +1,8 @@
-//! The model, for the apps in Swift. `include/agentterm.h` declares and explains what is here.
+//! The model, and the Mac's window over it, for the apps in Swift. `include/agentterm.h` declares and
+//! explains what is here.
+
+mod boxes;
+mod desk;
 
 use std::{
     ffi::{CStr, CString, c_char, c_void},
@@ -364,7 +368,7 @@ pub unsafe extern "C" fn at_text_free(text: *mut c_char) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
@@ -375,7 +379,7 @@ mod tests {
         unsafe { &*context.cast::<AtomicU32>() }.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn taken(text: *mut c_char) -> Option<String> {
+    pub(crate) fn taken(text: *mut c_char) -> Option<String> {
         // SAFETY: it was just returned, and is freed once.
         unsafe {
             let read = read(text).map(str::to_owned);
@@ -413,7 +417,13 @@ mod tests {
     /// Nothing else says so before an app is linked.
     #[test]
     fn the_header_declares_what_is_here() {
-        let (source, header) = (include_str!("lib.rs"), include_str!("../include/agentterm.h"));
+        let header = include_str!("../include/agentterm.h");
+        let source = [
+            include_str!("lib.rs"),
+            include_str!("desk.rs"),
+            include_str!("boxes.rs"),
+        ]
+        .concat();
         let functions = source.split("extern \"C\" fn at_").skip(1);
         let names: Vec<_> = functions.filter_map(|rest| rest.split('(').next()).collect();
         assert!(names.len() > 15);

@@ -6,7 +6,7 @@ struct RootView: View {
     let terminal: TerminalView
 
     var body: some View {
-        let (state, settings) = (model.state, model.settings)
+        let (shown, settings) = (model.shown, model.settings)
         VStack(spacing: 0) {
             ToolBar(model: model)
             Theme.edge.frame(height: 1)
@@ -19,19 +19,19 @@ struct RootView: View {
                 VStack(spacing: 0) {
                     TabBar(model: model)
                     Theme.edge.frame(height: 1)
-                    if let top = settings.view(in: .top, of: state) {
+                    if let top = shown.view(in: .top) {
                         Panel(model: model, area: .top, shown: top)
                             .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)
                         Theme.edge.frame(height: 1)
                     }
                     middle
-                    if let bottom = settings.view(in: .bottom, of: state) {
+                    if let bottom = shown.view(in: .bottom) {
                         Edge(isUpright: false) { model.settings.bottomHeight -= $0 }
                         Panel(model: model, area: .bottom, shown: bottom).frame(height: settings.bottomHeight)
                     }
                 }
                 .frame(minWidth: 200)
-                if let right = settings.view(in: .right, of: state) {
+                if let right = shown.view(in: .right) {
                     Edge(isUpright: true) { model.settings.rightWidth -= $0 }
                     Panel(model: model, area: .right, shown: right).frame(width: settings.rightWidth)
                 }
@@ -54,14 +54,14 @@ struct RootView: View {
         ZStack {
             // It stays, under what is in its place: a session is not drawn anew each time.
             Terminal(view: terminal, settings: model.settings)
-            if let center = model.center {
+            if let center = model.shown.center {
                 PluginPage(model: model, view: center).background(Theme.canvas)
-            } else if !model.isTerminalSeen {
+            } else if !model.shown.isTerminalSeen {
                 StartPage(model: model)
             }
         }
         .overlay(alignment: .bottom) {
-            if model.isTerminalSeen, let name = model.state.usedBy { UsedBy(name: name) { model.act("takeControl") } }
+            if model.shown.isTerminalSeen, let name = model.state.usedBy { UsedBy(name: name) { model.act("takeControl") } }
         }
         .overlay(alignment: .bottomTrailing) { Cards(model: model) }
         .overlay(alignment: .top) { MessageBanner(model: model).padding(12) }
@@ -101,7 +101,7 @@ struct ToolBar: View {
             .padding(.trailing, 48)
             HStack {
                 Spacer()
-                if !model.settings.views(in: .right, of: model.state).isEmpty {
+                if model.shown.views[.right]?.isEmpty == false {
                     IconButton(symbol: "sidebar.right", label: Words.panel, size: 30, font: 14) {
                         model.settings.isPanelOpen.toggle()
                     }
@@ -132,7 +132,7 @@ struct ToolBar: View {
                 FoldersMenu(model: model)
             } label: {
                 Pill(
-                    symbol: "folder", label: model.folder.map(Folders.name) ?? Words.openFolder, tint: Theme.blue,
+                    symbol: "folder", label: model.shown.folder.map(Folders.name) ?? Words.openFolder, tint: Theme.blue,
                     hasMenu: true, isLabelled: !isShort)
             }
             if state.isConnected {
@@ -194,11 +194,11 @@ struct FoldersMenu: View {
     let model: WindowModel
 
     var body: some View {
-        ForEach(model.recent, id: \.self) { folder in
-            let isNow = model.folder.map { Folders.isSame($0, folder) } ?? false
+        ForEach(model.shown.recent, id: \.self) { folder in
+            let isNow = model.shown.folder.map { Folders.isSame($0, folder) } ?? false
             Toggle(Folders.shortened(folder), isOn: Binding(get: { isNow }, set: { _ in model.open(folder: folder) }))
         }
-        if !model.recent.isEmpty { Divider() }
+        if !model.shown.recent.isEmpty { Divider() }
         Button(Words.openFolder) { model.chooseFolder() }
     }
 }
@@ -208,20 +208,19 @@ struct PlacesBar: View {
     let model: WindowModel
 
     var body: some View {
-        let (state, settings) = (model.state, model.settings)
-        let shown = settings.view(in: .left, of: state)?.id
+        let shown = model.shown.view(in: .left)?.id
         VStack(spacing: 0) {
-            Place(symbol: "terminal", label: Words.sessions, isShown: settings.isListOpen && shown == nil) {
+            Place(symbol: "terminal", label: Words.sessions, isShown: model.settings.isListOpen && shown == nil) {
                 model.showSessions()
             }
-            ForEach(settings.views(in: .left, of: state)) { view in
+            ForEach(model.shown.views[.left] ?? []) { view in
                 Place(symbol: Symbols.named(view.icon), label: view.title, isShown: shown == view.id) {
                     if shown == view.id { model.hide(view.id) } else { model.show(view.id) }
                 }
                 .contextMenu { ViewMenu(model: model, view: view) }
             }
             Spacer()
-            if state.isHere {
+            if model.state.isHere {
                 Place(symbol: "puzzlepiece.extension", label: Words.plugins, isShown: false) { model.show(.plugins) }
             }
             Place(symbol: "gearshape", label: Words.options, isShown: false) { model.show(.options) }
@@ -261,7 +260,7 @@ struct ViewMenu: View {
     let view: PluginView
 
     var body: some View {
-        let now = model.settings.area(of: view)
+        let now = model.shown.area(of: view)
         ForEach(Area.allCases.filter { $0 != now }, id: \.self) { area in
             Button(Words.move(to: area)) { model.move(view.id, to: area) }
         }
@@ -275,7 +274,7 @@ struct SideList: View {
     let model: WindowModel
 
     var body: some View {
-        let view = model.settings.view(in: .left, of: model.state)
+        let view = model.shown.view(in: .left)
         VStack(spacing: 0) {
             HStack {
                 Text((view?.title ?? Words.sessions).uppercased())
@@ -349,7 +348,7 @@ struct TabBar: View {
 
     var body: some View {
         let state = model.state
-        let shown = model.center == nil ? state.shown : nil
+        let shown = model.shown.center == nil ? state.shown : nil
         ScrollViewReader { reader in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
@@ -361,16 +360,14 @@ struct TabBar: View {
                         .help(session.cwd)
                         .id(session.id)
                     }
-                    ForEach(model.opened, id: \.self) { id in
-                        if let view = state.views.first(where: { $0.id == id }) {
-                            Tab(
-                                title: view.title, isOpen: model.center == id, open: { model.show(id) },
-                                close: { model.hide(id) }
-                            ) {
-                                Image(systemName: Symbols.named(view.icon)).font(.system(size: 12)).foregroundStyle(Theme.blue)
-                            }
-                            .contextMenu { ViewMenu(model: model, view: view) }
+                    ForEach(model.shown.opened) { view in
+                        Tab(
+                            title: view.title, isOpen: model.shown.center == view.id, open: { model.show(view.id) },
+                            close: { model.hide(view.id) }
+                        ) {
+                            Image(systemName: Symbols.named(view.icon)).font(.system(size: 12)).foregroundStyle(Theme.blue)
                         }
+                        .contextMenu { ViewMenu(model: model, view: view) }
                     }
                     if state.isConnected {
                         IconButton(symbol: "plus", label: "\(Words.newTerminal) (⌘T)") { model.start(nil) }
@@ -424,11 +421,11 @@ struct StatusBar: View {
             Text(state.isConnected ? path ?? Words.connected : Words.connecting)
                 .foregroundStyle(Theme.dim).lineLimit(1).truncationMode(.head)
             Spacer()
-            if model.isTerminalSeen, let size = model.gridSize {
+            if model.shown.isTerminalSeen, let size = model.gridSize {
                 Text("\(size.cols) × \(size.rows)").foregroundStyle(Theme.faint).monospacedDigit()
             }
-            ForEach(others(state)) { view in
-                let isShown = isShown(view)
+            ForEach(model.shown.loose, id: \.view.id) { loose in
+                let (view, isShown) = (loose.view, loose.isShown)
                 IconButton(
                     symbol: Symbols.named(view.icon), label: view.title, size: 24, font: 11.5,
                     tint: isShown ? Theme.blue : Theme.dim
@@ -441,28 +438,6 @@ struct StatusBar: View {
         .frame(height: 25)
         .background(Theme.chrome)
     }
-
-    /// The views without a place of their own in the window's bars.
-    private func others(_ state: CoreState) -> [PluginView] {
-        state.views.filter { view in
-            switch model.settings.area(of: view) {
-            case .left, .right: false
-            // The plugin's other views open it, with something in it.
-            case .center: !isOpenedByAnother(view, state.views)
-            case .top, .bottom: true
-            }
-        }
-    }
-
-    private func isOpenedByAnother(_ view: PluginView, _ views: [PluginView]) -> Bool {
-        let plugin = { (view: PluginView) in view.id.split(separator: "/").first }
-        return view.area == .center && views.contains { $0.area != .center && plugin($0) == plugin(view) }
-    }
-
-    private func isShown(_ view: PluginView) -> Bool {
-        let area = model.settings.area(of: view)
-        return area == .center ? model.center == view.id : model.settings.shown[area.rawValue] == view.id
-    }
 }
 
 // In the place of a terminal, and over it
@@ -474,7 +449,7 @@ struct StartPage: View {
         let state = model.state
         VStack(spacing: 0) {
             Text(Words.app).font(.system(size: 22, weight: .semibold)).padding(.bottom, 8)
-            if model.folder == nil {
+            if model.shown.folder == nil {
                 Text(Words.folderWhy).foregroundStyle(Theme.dim).padding(.bottom, 20)
                 Button {
                     model.chooseFolder()
@@ -509,13 +484,13 @@ struct StartPage: View {
     private var folders: some View {
         let isHere = model.state.current == Computer.here
         let home = NSHomeDirectory()
-        let hasHome = isHere && !model.recent.contains { Folders.isSame($0, home) }
+        let hasHome = isHere && !model.shown.recent.contains { Folders.isSame($0, home) }
         return VStack(alignment: .leading, spacing: 4) {
-            if !model.recent.isEmpty || hasHome {
+            if !model.shown.recent.isEmpty || hasHome {
                 Text(Words.recent).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.faint)
                     .padding(.leading, 10).padding(.bottom, 4)
             }
-            ForEach(model.recent, id: \.self) { folder in
+            ForEach(model.shown.recent, id: \.self) { folder in
                 Choice(symbol: "folder", label: isHere ? Folders.shortened(folder) : folder, tint: Theme.dim) {
                     model.open(folder: folder)
                 } remove: {
@@ -579,7 +554,7 @@ struct Cards: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            ForEach(model.cards.prefix(Self.most).reversed()) { notice in
+            ForEach(model.shown.cards.prefix(Self.most).reversed()) { notice in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text(notice.title).fontWeight(.semibold).foregroundStyle(Theme.yellow).lineLimit(1)

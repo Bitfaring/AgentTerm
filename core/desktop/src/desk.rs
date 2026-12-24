@@ -30,6 +30,23 @@ pub enum Next {
     ChooseFolder,
 }
 
+impl Next {
+    /// Does it, but for what only the app can: then it is true, and a folder is to be chosen.
+    #[must_use]
+    pub fn go_on(self, app: &App) -> bool {
+        match self {
+            Self::Open(session) => app.open(session),
+            Self::Create(launcher, folder) => {
+                let command = launcher.as_ref().map(|one| one.command.as_str());
+                let title = launcher.as_ref().map(|one| one.title.as_str());
+                app.create(command, title, Some(&folder));
+            }
+            Self::ChooseFolder => return true,
+        }
+        false
+    }
+}
+
 /// What came with a new state.
 #[derive(Clone, Debug)]
 pub struct News {

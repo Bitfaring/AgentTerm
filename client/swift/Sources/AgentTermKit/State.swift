@@ -79,7 +79,9 @@ public struct Launcher: Decodable, Equatable, Identifiable, Sendable {
     public let command: String
 }
 
-public enum Area: String, Codable, CaseIterable, Sendable { case left, right, top, bottom, center }
+public enum Area: String, Codable, CodingKeyRepresentable, CaseIterable, Sendable {
+    case left, right, top, bottom, center
+}
 
 public struct PluginView: Decodable, Equatable, Identifiable, Sendable {
     public let id: String

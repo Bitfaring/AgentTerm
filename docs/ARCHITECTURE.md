@@ -24,7 +24,7 @@ A light, fast terminal on every platform, whose sessions can be used from any ot
 | `core/host` | Sessions, clients, pairing, sizes, and running plugins |
 | `core/client` | A connection to a host, on this computer or another |
 | `core/model` | What a window shows and does, without the window: paired computers, the connection, the session on screen, views |
-| `core/desktop` | What a computer's window remembers, decides and says, however it is drawn: the folder, tabs, views and settings. The Windows and Linux apps are drawn over it; the Mac app still has its own in Swift |
+| `core/desktop` | What a computer's window remembers, decides and says, however it is drawn: the folder, tabs, views and settings. The Windows, Linux and Mac apps are drawn over it |
 | `core/plugin` | What a plugin is written with, and an example |
 | `plugins/*` | One crate for each plugin, those AgentTerm comes with and those of the market, and `agent-kit` for what agents share. They depend on `core/plugin`; nothing in `core` depends on them |
 | `market` | Builds the market: the files of every plugin in `plugins` and the list of them, which are on GitHub Pages |
@@ -32,7 +32,7 @@ A light, fast terminal on every platform, whose sessions can be used from any ot
 | `client/windows` | The Windows app: Win32, Direct2D and DirectWrite over `core/desktop` and the model |
 | `client/android` | The Android app: Kotlin over `client/android/bridge`, which gives it the model |
 | `client/linux` | The Linux app: GTK 4, and Pango and GSK for the terminal. No library of a desktop's own, so it is the same on all of them |
-| `client/swift` | The Mac app over this core: SwiftUI and AppKit, and Core Text for the terminal. `AgentTermKit` in it is what the iPhone app in `iOS` has in common with it. `bridge` gives them the model as C functions |
+| `client/swift` | The Mac app over this core: SwiftUI and AppKit, and Core Text for the terminal. `AgentTermKit` in it is what the iPhone app in `iOS` has in common with it. `bridge` gives them the model, and the Mac app `core/desktop`, as C functions |
 | `client/apple` | The released app for macOS and iOS, in Swift, with its own scripts, docs and release files |
 
 What is the same on every platform is written once, in `core`. An app holds only what its platform needs. All but `client/apple`
@@ -163,6 +163,9 @@ Measured on 2026-12-24 with a release build on a Mac mini: the window's program 
 the processor while nothing happens; after two million lines of output the window's program holds 38 MB.
 
 The core calls back on any thread. `Core` in `AgentTermKit` brings that to the main one, many changes at once as one.
+
+What the window decides is decided by `core/desktop`: `WindowModel` tells it by name what the user did, shows what it then says as
+JSON, and does itself only what is AppKit's. The words of the apps in Swift are in `Words.swift`, which the iPhone app has too.
 
 ## The Linux app
 

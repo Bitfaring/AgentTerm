@@ -20,7 +20,7 @@ let package = Package(
             dependencies: ["AgentTermCore"],
             linkerSettings: [.unsafeFlags(["-L", core], .when(platforms: [.macOS])), .linkedLibrary("agentterm_swift")]
         ),
-        .executableTarget(name: "AgentTermMac", dependencies: ["AgentTermKit"]),
+        .executableTarget(name: "AgentTermMac", dependencies: ["AgentTermCore", "AgentTermKit"]),
         .testTarget(name: "AgentTermMacTests", dependencies: ["AgentTermMac", "AgentTermKit"]),
     ]
 )

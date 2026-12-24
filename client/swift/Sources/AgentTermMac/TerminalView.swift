@@ -185,7 +185,7 @@ final class TerminalView: NSView {
     // The keyboard
 
     override func keyDown(with event: NSEvent) {
-        guard let core = model.core, model.isTerminalSeen else { return }
+        guard let core = model.core, model.shown.isTerminalSeen else { return }
         let flags = event.modifierFlags
         if flags.contains(.command) { return super.keyDown(with: event) }
         touch()
@@ -232,7 +232,7 @@ final class TerminalView: NSView {
     }
 
     @objc func paste(_ sender: Any?) {
-        guard model.isTerminalSeen, let text = NSPasteboard.general.string(forType: .string) else { return }
+        guard model.shown.isTerminalSeen, let text = NSPasteboard.general.string(forType: .string) else { return }
         touch()
         model.act("paste", text)
     }
@@ -293,7 +293,7 @@ final class TerminalView: NSView {
 
     /// Finds the link under the pointer, while Command is held.
     private func follow(_ point: CGPoint, _ flags: NSEvent.ModifierFlags) {
-        let isAsked = flags.contains(.command) && bounds.contains(point) && model.isTerminalSeen
+        let isAsked = flags.contains(.command) && bounds.contains(point) && model.shown.isTerminalSeen
         let found = isAsked ? model.core?.link(at: place(point)) : nil
         guard found != link else { return }
         link = found
@@ -304,7 +304,7 @@ final class TerminalView: NSView {
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         follow(point, event.modifierFlags)
-        if model.isTerminalSeen { mouse(.move, .none, event) }
+        if model.shown.isTerminalSeen { mouse(.move, .none, event) }
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -314,7 +314,7 @@ final class TerminalView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        guard model.isTerminalSeen else { return }
+        guard model.shown.isTerminalSeen else { return }
         touch()
         let point = convert(event.locationInWindow, from: nil)
         follow(point, event.modifierFlags)
@@ -355,7 +355,7 @@ final class TerminalView: NSView {
     }
 
     private func isForProgram(_ event: NSEvent) -> Bool {
-        model.isTerminalSeen && !event.modifierFlags.contains(.shift) && model.core?.wantsMouse == true
+        model.shown.isTerminalSeen && !event.modifierFlags.contains(.shift) && model.core?.wantsMouse == true
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -368,7 +368,7 @@ final class TerminalView: NSView {
     override func otherMouseUp(with event: NSEvent) { if isForProgram(event) { mouse(.release, .middle, event) } }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard model.isTerminalSeen, !isForProgram(event) else { return nil }
+        guard model.shown.isTerminalSeen, !isForProgram(event) else { return nil }
         window?.makeFirstResponder(self)
         let menu = NSMenu()
         menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
@@ -378,7 +378,7 @@ final class TerminalView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard let core = model.core, model.isTerminalSeen else { return }
+        guard let core = model.core, model.shown.isTerminalSeen else { return }
         if event.phase == .began { wheel = 0 }
         // A trackpad says points, a wheel lines.
         wheel -= event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / grid.cell.height : event.scrollingDeltaY * 3
@@ -425,7 +425,7 @@ extension TerminalView: @preconcurrency NSTextInputClient {
         over.composing = ""
         needsDisplay = true
         let text = plain(string)
-        if model.isTerminalSeen, !text.isEmpty { model.core?.type(text) }
+        if model.shown.isTerminalSeen, !text.isEmpty { model.core?.type(text) }
     }
 
     func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {

@@ -210,6 +210,7 @@ name = "agentterm-swift"
 version = "0.1.0"
 dependencies = [
  "agentterm-client",
+ "agentterm-desktop",
  "agentterm-model",
  "agentterm-protocol",
  "serde_json",

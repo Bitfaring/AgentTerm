@@ -2,14 +2,6 @@ import AgentTermKit
 import AppKit
 import Observation
 
-/// Started as soon as it can be.
-enum Wanted: Equatable {
-    /// What a plugin starts, or a shell.
-    case new(Launcher?)
-    /// The session that is in the folder already, or a shell.
-    case inFolder
-}
-
 /// A dialog over the window.
 enum Popup: Equatable {
     case pair
@@ -20,48 +12,58 @@ enum Popup: Equatable {
     case offer
 }
 
-/// What the window does with what the core says and the user asks for: the same as the Windows app,
-/// in core/desktop/src/desk.rs.
+/// The window of the Mac app: what the core and the user say goes to the desk, which decides, and what
+/// that asks of AppKit is done here.
 @MainActor
 @Observable
 final class WindowModel {
     private(set) var state = CoreState()
+    private(set) var shown = Shown()
     var settings: Settings {
-        didSet {
-            guard settings != oldValue else { return }
-            if settings.cursor != oldValue.cursor { core?.act("setCursor", String(settings.cursor.style)) }
-            tellViews()
+        get { shown.settings }
+        set {
+            guard newValue != settings, let change = try? JSONEncoder().encode(newValue) else { return }
+            let cursor = settings.cursor
+            desk("changeSettings", String(decoding: change, as: UTF8.self))
+            if settings.cursor != cursor { act("setCursor", String(settings.cursor.style)) }
         }
     }
     private(set) var popup: Popup?
     private(set) var pairing: Pairing?
-    /// Where all that is started here starts. None until one is chosen, or a session is shown.
-    private(set) var folder: String?
-    /// The views opened in the place of the terminal, and the one that is there now.
-    private(set) var opened: [String] = []
-    private(set) var center: String?
-    /// The notices the user has put away here.
-    private(set) var hidden: Set<String> = []
     /// What is written in the views, by view and then by field.
     private(set) var written = Written()
     /// Whether the window is the one in use.
-    var isActive = false { didSet { tellWhatIsSeen() } }
+    var isActive = false { didSet { if isActive != oldValue { desk("isActive", String(isActive)) } } }
     /// Of the session on screen.
     var gridSize: (cols: Int, rows: Int)?
 
     @ObservationIgnored private(set) var core: Core?
     @ObservationIgnored weak var terminal: TerminalView?
     @ObservationIgnored weak var window: NSWindow?
-    @ObservationIgnored private let settingsFile: URL
-    /// What waits for a folder, or for the computer to answer.
-    @ObservationIgnored private(set) var wanted: Wanted?
-    /// The session that was on screen, and where among the tabs.
-    @ObservationIgnored private var last: (session: SessionID, place: Int)?
+    @ObservationIgnored private let desk: Desk
 
     /// The core keeps what it has to in `folder`.
-    init(folder: URL) {
-        settingsFile = folder.appendingPathComponent("window.json")
-        settings = Settings.load(from: settingsFile)
+    init?(folder: URL) {
+        guard let desk = Desk(file: folder.appendingPathComponent("window.json")) else { return nil }
+        self.desk = desk
+        look()
+    }
+
+    /// Has the desk do something, and shows what came of it.
+    private func desk(_ name: String, _ value: String? = nil) {
+        let isDone = desk.act(name, value, on: core)
+        look()
+        if !isDone { chooseFolder() }
+    }
+
+    private func look() {
+        do {
+            let now = try desk.shown()
+            if now != shown { shown = now }
+        } catch {
+            // A mistake of ours: what the core shows and what is read here are not the same.
+            NSLog("AgentTerm: the window's state could not be read: \(error)")
+        }
     }
 
     func start(folder: URL) -> Bool {
@@ -85,23 +87,21 @@ final class WindowModel {
     private func changed() {
         guard let core else { return }
         let before = state
+        let news = desk.follow(core)
+        look()
         do {
-            state = try core.state()
+            state = try desk.state()
         } catch {
-            // A mistake of ours: what the core shows and what is read here are not the same.
             NSLog("AgentTerm: the core's state could not be read: \(error)")
             return
         }
         let now = core.pairing
         if now != pairing { pairing = now }
-        if state.current != before.current {
-            (folder, wanted, last) = (nil, nil, nil)
-            if case .addComputer = popup { popup = nil }
-        }
-        follow()
-        followViews(before)
+        if news.contains(.elsewhere), case .addComputer = popup { popup = nil }
+        if news.contains(.offered) { popup = .offer }
+        if state.contents != before.contents { written.follow(state.contents) }
         let isNews = state.notices.contains { !before.notices.contains($0) }
-        if settings.bounces, !isActive, isNews { NSApp.requestUserAttention(.informationalRequest) }
+        if settings.notifies, !isActive, isNews { NSApp.requestUserAttention(.informationalRequest) }
         if state.notices != before.notices {
             let waiting = state.notices.count(where: \.isQuestion)
             NSApp.dockTile.badgeLabel = waiting > 0 ? String(waiting) : nil
@@ -110,57 +110,15 @@ final class WindowModel {
             terminal?.sessionChanged(to: state.open)
             if state.open != nil, before.open != state.open { focusTerminal() }
         }
-        window?.title = state.session(state.open).map { "\($0.title) – \(Words.app)" } ?? Words.app
+        window?.title = shown.title
         terminal?.read()
     }
 
-    /// Opens what should be on screen after a change.
-    private func follow() {
-        if state.isConnected, folder != nil, wanted != nil {
-            startWanted()
-        } else if state.shown == nil, let last, state.session(last.session) == nil {
-            self.last = nil
-            let next = state.sessions.indices.contains(last.place) ? state.sessions[last.place] : state.sessions.last
-            if let next { core?.open(next.id) }
-        }
-        if let open = state.open, let place = state.sessions.firstIndex(where: { $0.id == open }) {
-            last = (open, place)
-        }
-    }
-
-    private func startWanted() {
-        guard let folder, let wanted else { return }
-        self.wanted = nil
-        switch wanted {
-        case .new(let launcher): core?.create(command: launcher?.command, title: launcher?.title, folder: folder)
-        case .inFolder:
-            if let session = state.sessions.last(where: { Folders.isSame($0.cwd, folder) }) {
-                open(session.id)
-            } else {
-                core?.create(command: nil, title: nil, folder: folder)
-            }
-        }
-    }
-
-    /// Now when there is a folder and the computer answers, and once there is otherwise.
-    private func start(_ wanted: Wanted) {
-        self.wanted = wanted
-        if folder == nil { chooseFolder() } else if state.isConnected { startWanted() }
-    }
-
-    func start(_ launcher: Launcher?) {
-        center = nil
-        tellViews()
-        start(.new(launcher))
-    }
+    /// What a plugin starts, or a shell.
+    func start(_ launcher: Launcher?) { desk("start", launcher?.id) }
 
     func open(_ session: SessionID) {
-        if center != nil {
-            center = nil
-            tellViews()
-        }
-        if state.shown != session { core?.open(session) }
-        if folder == nil { folder = state.session(session)?.cwd }
+        desk("open", String(session))
         focusTerminal()
     }
 
@@ -174,19 +132,18 @@ final class WindowModel {
     private func end(_ session: SessionID) { core?.end(session) }
 
     func closeTab() {
-        if let center { hide(center) } else if let shown = state.shown { askEnd(shown) }
+        if let center = shown.center { hide(center) } else if let shown = state.shown { askEnd(shown) }
     }
 
     /// The one after the one on screen, or before it for -1.
     func openTab(by step: Int) {
-        let count = state.sessions.count
-        guard count > 0 else { return }
-        let now = state.sessions.firstIndex { $0.id == state.shown } ?? 0
-        open(state.sessions[(now + step + count) % count].id)
+        desk("openTabAfter", String(step))
+        focusTerminal()
     }
 
     func openTab(at place: Int) {
-        if state.sessions.indices.contains(place) { open(state.sessions[place].id) }
+        desk("openTabAt", String(place))
+        focusTerminal()
     }
 
     func act(_ name: String, _ value: String? = nil) { core?.act(name, value) }
@@ -195,10 +152,7 @@ final class WindowModel {
 
     // Folders
 
-    var recent: [String] { settings.recent[state.current ?? ""] ?? [] }
-
     func chooseFolder() {
-        let first = folder ?? recent.first
         guard state.current == Computer.here else {
             popup = .folders
             act("endListing")
@@ -209,34 +163,21 @@ final class WindowModel {
         (panel.canChooseDirectories, panel.canChooseFiles) = (true, false)
         panel.canCreateDirectories = true
         panel.message = Words.folderWhy
-        panel.directoryURL = first.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        panel.directoryURL = shown.firstFolder.map { URL(fileURLWithPath: $0, isDirectory: true) }
         panel.beginSheetModal(for: window) { [weak self] answer in
             guard let self else { return }
-            if answer == .OK, let url = panel.url { open(folder: url.path) } else { wanted = nil }
+            if answer == .OK, let url = panel.url { open(folder: url.path) } else { desk("chooseNone") }
         }
     }
 
     func open(folder chosen: String) {
         popup = nil
         act("endListing")
-        let chosen = Folders.written(chosen)
-        let computer = state.current ?? ""
-        var isFolder: ObjCBool = false
-        let isThere = FileManager.default.fileExists(atPath: chosen, isDirectory: &isFolder) && isFolder.boolValue
-        if computer == Computer.here, !isThere {
-            settings.forget(folder: chosen, on: computer)
-            wanted = nil
-            return say(Words.noFolder(chosen))
-        }
-        settings.opened(folder: chosen, on: computer)
-        folder = chosen
+        desk("openFolder", chosen)
         remember()
-        center = nil
-        tellViews()
-        start(wanted ?? .inFolder)
     }
 
-    func forget(folder: String) { settings.forget(folder: folder, on: state.current ?? "") }
+    func forget(folder: String) { desk("forgetFolder", folder) }
 
     // Computers and devices
 
@@ -281,7 +222,7 @@ final class WindowModel {
             show(.plugins)
         case .pair: act("endPairing")
         case .folders:
-            wanted = nil
+            desk("chooseNone")
             act("endListing")
         case .addComputer: act("cancelPair")
         case .options: remember()
@@ -329,19 +270,6 @@ final class WindowModel {
 
     // Views
 
-    /// Puts right what the window remembers of views, once there are others.
-    private func followViews(_ before: CoreState) {
-        if state.offered != nil, state.offered != before.offered { popup = .offer }
-        if state.isConnected {
-            let there = settings.views(in: .center, of: state).map(\.id)
-            opened.removeAll { !there.contains($0) }
-        }
-        if let center, !opened.contains(center) { self.center = nil }
-        if state.revealed != before.revealed, let revealed = state.revealed { show(revealed.view) }
-        if state.contents != before.contents { written.follow(state.contents) }
-        if state.views != before.views || state.current != before.current { tellViews() }
-    }
-
     func write(_ text: String, in field: String, of view: String) { written.write(text, in: field, of: view) }
 
     func act(in view: String, _ action: String, isOn: Bool? = nil) {
@@ -357,89 +285,36 @@ final class WindowModel {
         core?.act("answer", json: ["notice": notice.id, "action": action])
     }
 
-    func hide(_ notice: Notice) {
-        hidden = hidden.filter { id in state.notices.contains { $0.id == id } }
-        hidden.insert(notice.id)
-    }
+    func hide(_ notice: Notice) { desk("hideNotice", notice.id) }
 
-    /// What waits for the user in sessions that are not on screen.
-    var cards: [Notice] {
-        let seen = isActive && center == nil ? state.open : nil
-        return state.notices.filter { notice in
-            let isElsewhere = notice.session == nil || notice.session != seen
-            let isToldByItsTab = !notice.isQuestion && notice.session != nil
-            return isElsewhere && !isToldByItsTab && !hidden.contains(notice.id)
-        }
-    }
-
-    func show(_ id: String) {
-        guard let view = state.views.first(where: { $0.id == id }) else { return }
-        let area = settings.area(of: view)
-        if area == .center {
-            if !opened.contains(id) { opened.append(id) }
-            center = id
-        } else {
-            settings.shown[area.rawValue] = id
-            if area == .left { settings.isListOpen = true }
-            if area == .right { settings.isPanelOpen = true }
-        }
-        tellViews()
-    }
+    func show(_ id: String) { desk("showView", id) }
 
     func hide(_ id: String) {
-        // They remember what they showed, for when they are opened again.
-        if settings.view(in: .left, of: state)?.id == id { settings.isListOpen = false }
-        if settings.view(in: .right, of: state)?.id == id { settings.isPanelOpen = false }
-        for area in [Area.top, .bottom] where settings.shown[area.rawValue] == id {
-            settings.shown[area.rawValue] = nil
-        }
-        opened.removeAll { $0 == id }
-        if center == id { center = nil }
-        tellViews()
-        if center == nil { focusTerminal() }
+        desk("hideView", id)
+        focusTerminal()
     }
 
     func move(_ id: String, to area: Area) {
-        // The panel stays for the others that are in it.
-        let isPanelOpen = settings.isPanelOpen
-        hide(id)
-        settings.isPanelOpen = isPanelOpen
-        settings.places[id] = area
-        show(id)
+        guard let move = try? JSONEncoder().encode(["view": id, "area": area.rawValue]) else { return }
+        desk("moveView", String(decoding: move, as: UTF8.self))
     }
 
-    func showSessions() {
-        let hasView = settings.view(in: .left, of: state) != nil
-        settings.shown[Area.left.rawValue] = nil
-        settings.isListOpen = hasView || !settings.isListOpen
-    }
-
-    /// Has the core show what the window has room for.
-    private func tellViews() {
-        let areas: [Area] = [.top, .right, .bottom, .left]
-        let seen = areas.compactMap { settings.view(in: $0, of: state)?.id } + [center].compactMap(\.self)
-        core?.act("showViews", json: seen)
-        tellWhatIsSeen()
-    }
+    func showSessions() { desk("showSessions") }
 
     // The window
 
-    /// The session on screen is seen only when no view is in its place.
-    private func tellWhatIsSeen() { act("inFront", String(isActive && center == nil)) }
-
-    var isTerminalSeen: Bool { center == nil && state.shown != nil }
+    func useUsualFontSize() { desk("usualFontSize") }
 
     func focusTerminal() {
-        guard isTerminalSeen, popup == nil, let terminal else { return }
+        guard shown.isTerminalSeen, popup == nil, let terminal else { return }
         window?.makeFirstResponder(terminal)
     }
 
     func remember() {
-        if let window, !window.styleMask.contains(.fullScreen) { settings.frame = NSStringFromRect(window.frame) }
-        do {
-            try settings.save(to: settingsFile)
-        } catch {
-            NSLog("AgentTerm: the window's settings could not be saved: \(error)")
+        if let window, !window.styleMask.contains(.fullScreen) {
+            let frame = window.frame
+            settings.place = [frame.minX, frame.minY, frame.maxX, frame.maxY].map { Int($0.rounded()) }
         }
+        if let why = desk.save() { NSLog("AgentTerm: the window's settings could not be saved: \(why)") }
     }
 }

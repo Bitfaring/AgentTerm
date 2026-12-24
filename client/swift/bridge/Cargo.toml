@@ -1,6 +1,6 @@
 [package]
 name = "agentterm-swift"
-description = "The model, for the apps in Swift: what include/agentterm.h declares"
+description = "The model and the window over it, for the apps in Swift: what include/agentterm.h declares"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -17,6 +17,7 @@ release-channel = []
 
 [dependencies]
 agentterm-client.workspace = true
+agentterm-desktop.workspace = true
 agentterm-model.workspace = true
 agentterm-protocol.workspace = true
 serde_json.workspace = true
