@@ -3,6 +3,20 @@
 The released app for macOS and iOS is built from `client/apple`: see
 [its development guide](../client/apple/docs/DEVELOPMENT.md). The rest is one Cargo workspace.
 
+## With make
+
+The `Makefile` has a target for all that is below, by the same names on each system. `make` alone lists them.
+
+```sh
+make bootstrap       # once: what this computer needs to build
+make build-windows   # or build-macos, build-linux, build-ios, build-android; also release-* and run-*
+make check           # before a commit
+```
+
+It needs GNU make. On Windows, where there is none at first,
+`powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1` installs it with the rest. The targets run the commands below,
+which work without it too.
+
 ## The core and the Windows app
 
 Needs Windows 10 or 11, Rust and the Visual Studio C++ build tools.

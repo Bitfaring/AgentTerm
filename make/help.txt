@@ -1,0 +1,45 @@
+AgentTerm - nothing is built by default, name what you want:
+
+  Once:
+    make bootstrap       install what this computer needs to build, and say what it cannot install
+
+  Build / release / run:
+    make build-windows   release-windows   run-windows     needs Windows + Visual Studio C++ tools
+    make build-macos     release-macos     run-macos       needs macOS + Xcode
+    make build-linux     release-linux     run-linux       needs Linux + GTK 4.14
+    make build-ios       release-ios       run-ios         needs macOS + Xcode, Simulator
+    make build-android   release-android   run-android     needs the Android SDK/NDK, JDK 21, adb
+    make dist-linux      the .deb, in dist/linux
+
+    CHANNEL=release      for Windows, macOS, Linux and the host: AgentTerm itself, not "AgentTerm Dev".
+                         Android and iOS: a release-* build is AgentTerm itself
+    IOS_DEVICE=<id>      the simulator run-ios uses
+    CARGO_TARGET_DIR=... builds the core, the host and the Windows app elsewhere: a program that
+                         runs cannot be written over
+
+  The host, without a window:
+    make build-host      release-host      run-host        run-host takes ARGS="pair", ARGS="plugins", ...
+
+  The whole Cargo workspace:
+    make debug           release
+    make native          the libraries the core links; every target that needs them does it first
+    make native-android  build that for Android again; ANDROID_ARCHS=aarch64,x86_64 on a PC with an emulator
+    make market          every plugin as a file, in target/market
+
+  Tests:
+    make test            the Rust tests; ARGS="links" for those with that in their name
+    make test-macos      the Mac app with a real host      (SHOTS=/some/folder leaves pictures)
+    make test-linux      the Linux app with a real host    (needs xvfb and zsh; SHOTS as above)
+    make test-ios        the iPhone app in a simulator     (needs Tailscale on; SHOTS, DEVICE_TYPE="iPad mini (A17 Pro)")
+
+  Style:
+    make format          Rust, and Swift on a Mac          format-rust   format-swift
+    make lint            check without changing anything   lint-rust     lint-swift
+    make lint-android    Android's own lint
+    make lint-scripts    shellcheck over scripts/*.sh
+    make check           lint + test: what is run before a commit
+
+  The released Swift app, on a Mac:
+    make apple-<target>  that target of client/apple: apple-help lists them
+
+  make clean             what debug and release builds left, and dist/
