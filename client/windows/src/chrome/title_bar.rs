@@ -1,7 +1,6 @@
 //! The tool bar, over the whole width.
 
-use agentterm_desktop::{Desk, folders, rect::Rect};
-use agentterm_protocol::ui::Area;
+use agentterm_desktop::{Desk, Program, rect::Rect};
 
 use super::{
     Action, Item, Painter, TEXT, icons,
@@ -75,7 +74,7 @@ impl Pill {
 
 /// Which computer all of the window is about, what can be started on it, and pairing.
 fn pills(desk: &Desk) -> Vec<Vec<Pill>> {
-    let (state, is_connected) = (&desk.state, desk.is_connected());
+    let is_connected = desk.is_connected();
     let mut groups = Vec::new();
     if let Some(computer) = desk.computer() {
         groups.push(vec![Pill {
@@ -93,19 +92,6 @@ fn pills(desk: &Desk) -> Vec<Vec<Pill>> {
             action: Action::ShowComputers,
         }]);
     }
-    groups.push(vec![Pill {
-        icon: icons::FOLDER,
-        color: theme::BLUE,
-        label: desk
-            .folder
-            .as_deref()
-            .map_or(words::OPEN_FOLDER, folders::name)
-            .into(),
-        back: None,
-        keeps_label: true,
-        has_menu: true,
-        action: Action::ShowFolders,
-    }]);
     if is_connected {
         let pill = |item: Item| Pill {
             icon: item.icon,
@@ -116,19 +102,23 @@ fn pills(desk: &Desk) -> Vec<Vec<Pill>> {
             has_menu: false,
             action: item.action,
         };
-        groups.push(start_items(state).into_iter().map(pill).collect());
+        // The other shells are under the tabs' button only.
+        let is_usual = |item: &Item| !matches!(item.action, Action::Start(Program::Shell(_)));
+        let items = start_items(desk).into_iter().filter(is_usual).map(|item| Item {
+            label: match item.action {
+                Action::Start(Program::Terminal) => words::TERMINAL.into(),
+                _ => item.label,
+            },
+            ..item
+        });
+        groups.push(items.map(pill).collect());
     }
     if desk.is_here() {
-        let connected = state.devices.iter().find(|device| device.is_connected);
         groups.push(vec![Pill {
             icon: icons::PHONE,
-            color: if connected.is_some() {
-                theme::GREEN
-            } else {
-                theme::WHITE
-            },
-            label: connected.map_or(words::PAIR, |device| &device.name).into(),
-            back: connected.is_none().then_some(theme::MAIN),
+            color: theme::WHITE,
+            label: words::PAIR.into(),
+            back: Some(theme::MAIN),
             keeps_label: true,
             has_menu: false,
             action: Action::PairDevice,
@@ -141,15 +131,18 @@ pub fn title_bar(p: &mut Painter, desk: &Desk, area: Rect, is_maximized: bool) {
     p.to.fill(area, theme::BAR);
     let line = p.px(1.0);
     p.to.fill(Rect::new(area.x, area.bottom() - line, area.w, line), theme::EDGE);
-    let mut end = window_controls(p, area, is_maximized);
-    if !desk.views_in(Area::Right).is_empty() {
-        let size = p.px(32.0);
-        let place = Rect::new(end - size - p.px(6.0), (area.h - size) / 2.0, size, size);
-        p.icon_button(icons::PANEL, place, 15.0, Action::TogglePanel);
-        p.explain(place, words::PANEL);
-        end = place.x;
-    }
-    pills_between(p, desk, area, end);
+    let end = window_controls(p, area, is_maximized);
+    let size = p.px(32.0);
+    let place = Rect::new(end - size - p.px(6.0), (area.h - size) / 2.0, size, size);
+    p.icon_button(icons::PANEL, place, 15.0, Action::TogglePanel);
+    p.explain(place, words::PANEL);
+    let another = Rect::new(area.x + p.px(6.0), place.y, size, size);
+    p.icon_button(icons::NEW_WINDOW, another, 15.0, Action::NewWindow);
+    p.explain(
+        another,
+        &format!("{} ({})", words::NEW_WINDOW, words::NEW_WINDOW_KEYS),
+    );
+    pills_between(p, desk, area, (another.right(), place.x));
 }
 
 /// Windows' own three, drawn here. Returns where they start.
@@ -178,12 +171,12 @@ fn window_controls(p: &mut Painter, area: Rect, is_maximized: bool) -> f32 {
     minimize.x
 }
 
-/// In the middle of the bar, and left of `end` with as much of their names as there is room for.
-fn pills_between(p: &mut Painter, desk: &Desk, area: Rect, end: f32) {
+/// In the middle of the bar, and between `start` and `end` with as much of their names as there is room for.
+fn pills_between(p: &mut Painter, desk: &Desk, area: Rect, (start, end): (f32, f32)) {
     let (gap, wide) = (p.px(8.0), p.px(21.0));
-    let start = area.x + p.px(8.0);
+    let start = start + p.px(8.0);
     let room = end - p.px(GRIP) - start;
-    let starts = usize::from(desk.computer().is_some()) + 1;
+    let starts = usize::from(desk.computer().is_some());
     let mut groups = pills(desk);
     let is_labelled = |pill: &Pill, step: u8| step == 0 || step < 3 && pill.keeps_label;
     let total = |p: &Painter, groups: &[Vec<Pill>], step: u8| {

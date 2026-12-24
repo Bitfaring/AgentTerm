@@ -3,7 +3,8 @@ import SwiftUI
 
 struct RootView: View {
     let model: WindowModel
-    let terminal: TerminalView
+    /// By their sides.
+    let terminals: [TerminalView]
 
     var body: some View {
         let (shown, settings) = (model.shown, model.settings)
@@ -17,13 +18,8 @@ struct RootView: View {
                     Edge(isUpright: true) { model.settings.listWidth += $0 }
                 }
                 VStack(spacing: 0) {
-                    TabBar(model: model)
-                    Theme.edge.frame(height: 1)
-                    if let top = shown.view(in: .top) {
-                        Panel(model: model, area: .top, shown: top)
-                            .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)
-                        Theme.edge.frame(height: 1)
-                    }
+                    // Over both halves, or under the tabs of the one there is.
+                    if shown.split != nil { TopPanel(model: model) }
                     middle
                     if let bottom = shown.view(in: .bottom) {
                         Edge(isUpright: false) { model.settings.bottomHeight -= $0 }
@@ -31,9 +27,9 @@ struct RootView: View {
                     }
                 }
                 .frame(minWidth: 200)
-                if let right = shown.view(in: .right) {
+                if settings.isPanelOpen {
                     Edge(isUpright: true) { model.settings.rightWidth -= $0 }
-                    Panel(model: model, area: .right, shown: right).frame(width: settings.rightWidth)
+                    Panel(model: model, area: .right, shown: shown.view(in: .right)).frame(width: settings.rightWidth)
                 }
             }
             Theme.edge.frame(height: 1)
@@ -51,21 +47,96 @@ struct RootView: View {
     }
 
     private var middle: some View {
-        ZStack {
-            // It stays, under what is in its place: a session is not drawn anew each time.
-            Terminal(view: terminal, settings: model.settings)
-            if let center = model.shown.center {
-                PluginPage(model: model, view: center).background(Theme.canvas)
-            } else if !model.shown.isTerminalSeen {
-                StartPage(model: model)
+        let shown = model.shown
+        return GeometryReader { room in
+            HalvesLayout(split: shown.split) {
+                // Each stays what it is when the other comes or goes, and so does its terminal.
+                ForEach(shown.halves) { half in
+                    HalfView(model: model, half: half, terminal: terminals[half.side == .first ? 0 : 1])
+                }
+                if let split = shown.split {
+                    let isBeside = split.axis == .sideBySide
+                    Edge(isUpright: isBeside) { by in
+                        let whole = isBeside ? room.size.width : room.size.height
+                        // As it is by now: this may be told more than once before it is drawn.
+                        if let now = model.shown.split { model.setShare(now.share + Double(by / max(whole, 1))) }
+                    }
+                }
             }
         }
-        .overlay(alignment: .bottom) {
-            if model.shown.isTerminalSeen, let name = model.state.usedBy { UsedBy(name: name) { model.act("takeControl") } }
-        }
         .overlay(alignment: .bottomTrailing) { Cards(model: model) }
-        .overlay(alignment: .top) { MessageBanner(model: model).padding(12) }
+        .overlay(alignment: .top) { MessageBanner(model: model).padding(12).padding(.top, 36) }
         .clipped()
+    }
+}
+
+/// One half or two, and the line between them: as `places` of core/desktop.
+private struct HalvesLayout: Layout {
+    private static let line: CGFloat = 1
+    let split: Shown.Split?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
+        for (part, place) in zip(subviews, places(in: bounds)) {
+            part.place(at: place.origin, proposal: ProposedViewSize(place.size))
+        }
+    }
+
+    private func places(in bounds: CGRect) -> [CGRect] {
+        guard let split else { return [bounds] }
+        let isBeside = split.axis == .sideBySide
+        let edge: CGRectEdge = isBeside ? .minX : .minY
+        let room = (isBeside ? bounds.width : bounds.height) - Self.line
+        let (first, rest) = bounds.divided(atDistance: (room * CGFloat(split.share)).rounded(), from: edge)
+        let (line, second) = rest.divided(atDistance: Self.line, from: edge)
+        return [first, second, line]
+    }
+}
+
+private struct TopPanel: View {
+    let model: WindowModel
+
+    var body: some View {
+        if let top = model.shown.view(in: .top) {
+            Panel(model: model, area: .top, shown: top)
+                .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)
+            Theme.edge.frame(height: 1)
+        }
+    }
+}
+
+/// The tabs of a half, and its terminal or what is in the terminal's place.
+private struct HalfView: View {
+    let model: WindowModel
+    let half: Shown.Half
+    let terminal: TerminalView
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TabBar(model: model, half: half)
+            Theme.edge.frame(height: 1)
+            if model.shown.split == nil { TopPanel(model: model) }
+            ZStack {
+                // It stays, under what is in its place: a session is not drawn anew each time.
+                Terminal(view: terminal, settings: model.settings)
+                if let center = half.center {
+                    PluginPage(model: model, view: center).background(Theme.canvas)
+                } else if !half.isTerminalSeen {
+                    StartPage(model: model, side: half.side)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if half.isTerminalSeen, let name = half.onScreen.usedBy {
+                    UsedBy(name: name) { model.core?.on(half.side).act("takeControl") }
+                }
+            }
+        }
+        .clipped()
+        // The user goes on where they press. The terminal says so itself.
+        .simultaneousGesture(TapGesture().onEnded { model.turn(to: half.side) })
     }
 }
 
@@ -97,16 +168,18 @@ struct ToolBar: View {
                 pills(areLabelled: false)
                 pills(areLabelled: false, isShort: true)
             }
-            .padding(.leading, Self.lights)
+            .padding(.leading, Self.lights + 38)
             .padding(.trailing, 48)
             HStack {
+                IconButton(symbol: "macwindow.badge.plus", label: "\(Words.newWindow) (⌘N)", size: 30, font: 14) {
+                    NSApp.sendAction(#selector(AppDelegate.newWindow), to: nil, from: nil)
+                }
                 Spacer()
-                if model.shown.views[.right]?.isEmpty == false {
-                    IconButton(symbol: "sidebar.right", label: Words.panel, size: 30, font: 14) {
-                        model.settings.isPanelOpen.toggle()
-                    }
+                IconButton(symbol: "sidebar.right", label: Words.panel, size: 30, font: 14) {
+                    model.settings.isPanelOpen.toggle()
                 }
             }
+            .padding(.leading, Self.lights)
             .padding(.trailing, 8)
         }
         .frame(height: Self.height)
@@ -126,20 +199,12 @@ struct ToolBar: View {
                         symbol: "desktopcomputer", label: computer.label, tint: state.isConnected ? .white : Theme.orange,
                         back: state.isConnected ? back : nil, hasMenu: true, isLabelled: !isShort)
                 }
-                divider
-            }
-            Menu {
-                FoldersMenu(model: model)
-            } label: {
-                Pill(
-                    symbol: "folder", label: model.shown.folder.map(Folders.name) ?? Words.openFolder, tint: Theme.blue,
-                    hasMenu: true, isLabelled: !isShort)
             }
             if state.isConnected {
-                divider
+                if state.computer != nil { divider }
                 ForEach(state.launchers) { launcher in
                     Button {
-                        model.start(launcher)
+                        model.start(.launcher(launcher))
                     } label: {
                         Pill(
                             symbol: Symbols.named(launcher.icon), label: launcher.title, tint: launcher.color.color,
@@ -147,21 +212,18 @@ struct ToolBar: View {
                     }
                 }
                 Button {
-                    model.start(nil)
+                    model.start(.terminal)
                 } label: {
                     Pill(symbol: "terminal", label: Words.terminal, isLabelled: areLabelled)
                 }
             }
             if state.isHere {
                 divider
-                let connected = state.devices.first(where: \.isConnected)
                 Button {
                     model.pairDevice()
                 } label: {
                     Pill(
-                        symbol: "iphone", label: connected?.name ?? Words.pair,
-                        tint: connected == nil ? .white : Theme.green, back: connected == nil ? Theme.main : nil,
-                        isLabelled: !isShort)
+                        symbol: "iphone", label: Words.pair, tint: .white, back: Theme.main, isLabelled: !isShort)
                 }
             }
         }
@@ -190,16 +252,28 @@ struct ComputersMenu: View {
     }
 }
 
-struct FoldersMenu: View {
+/// Asks what to start: one of the agents there are, or a terminal of one of the shells.
+struct StartButton: View {
     let model: WindowModel
+    /// Where it is started, when it is not where the user is.
+    var side: Side?
 
     var body: some View {
-        ForEach(model.shown.recent, id: \.self) { folder in
-            let isNow = model.shown.folder.map { Folders.isSame($0, folder) } ?? false
-            Toggle(Folders.shortened(folder), isOn: Binding(get: { isNow }, set: { _ in model.open(folder: folder) }))
+        Menu {
+            ForEach(model.state.launchers) { launcher in
+                Button(launcher.title) { model.start(.launcher(launcher), in: side) }
+            }
+            if !model.state.launchers.isEmpty { Divider() }
+            Button(model.shown.terminal) { model.start(.terminal, in: side) }
+            ForEach(model.shown.shells, id: \.self) { shell in
+                Button(shell) { model.start(.shell(shell), in: side) }
+            }
+        } label: {
+            Image(systemName: "plus").font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.dim).frame(width: 26, height: 26).contentShape(.rect)
         }
-        if !model.shown.recent.isEmpty { Divider() }
-        Button(Words.openFolder) { model.chooseFolder() }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .help(Words.start).accessibilityLabel(Words.start)
     }
 }
 
@@ -281,7 +355,7 @@ struct SideList: View {
                     .font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.dim)
                 Spacer()
                 if view == nil, model.state.isConnected {
-                    IconButton(symbol: "plus", label: Words.newTerminal) { model.start(nil) }
+                    StartButton(model: model)
                 }
             }
             .padding(.leading, 14).padding(.trailing, 8)
@@ -308,7 +382,7 @@ private struct SessionRow: View {
     @State private var isUnder = false
 
     var body: some View {
-        let isChosen = model.state.shown == session.id
+        let isChosen = model.shown.halves.contains { $0.center == nil && $0.onScreen.shown == session.id }
         HStack(spacing: 8) {
             SessionIcon(model: model, session: session)
             Text(session.title).lineLimit(1).layoutPriority(1)
@@ -345,14 +419,37 @@ private struct SessionIcon: View {
 /// The sessions, and the views that were opened in the place of the terminal.
 struct TabBar: View {
     let model: WindowModel
+    let half: Shown.Half
 
     var body: some View {
+        let isInUse = model.shown.split != nil && model.shown.side == half.side
+        HStack(spacing: 0) {
+            tabs
+            if model.shown.canSplit, half.isAtTheCorner {
+                splitButton(.sideBySide, "square.split.2x1", Words.splitRight, "⌘D")
+                splitButton(.stacked, "square.split.1x2", Words.splitDown, "⇧⌘D").padding(.trailing, 8)
+            }
+        }
+        .frame(height: 36)
+        .background(Theme.chrome)
+        .overlay(alignment: .top) { if isInUse { Theme.main.frame(height: 2) } }
+    }
+
+    /// That of the way the window is split already makes it one again.
+    private func splitButton(_ axis: Shown.Axis, _ symbol: String, _ name: String, _ keys: String) -> some View {
+        let isSo = model.shown.split?.axis == axis
+        return IconButton(
+            symbol: symbol, label: "\(isSo ? Words.join : name) (\(keys))", tint: isSo ? Theme.blue : Theme.dim
+        ) { model.split(by: axis) }
+    }
+
+    private var tabs: some View {
         let state = model.state
-        let shown = model.shown.center == nil ? state.shown : nil
-        ScrollViewReader { reader in
+        let shown = half.center == nil ? half.onScreen.shown : nil
+        return ScrollViewReader { reader in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
-                    ForEach(state.sessions) { session in
+                    ForEach(state.sessions.filter { half.tabs.contains($0.id) }) { session in
                         Tab(
                             title: session.title, isOpen: shown == session.id, open: { model.open(session.id) },
                             close: { model.askEnd(session.id) }
@@ -360,9 +457,9 @@ struct TabBar: View {
                         .help(session.cwd)
                         .id(session.id)
                     }
-                    ForEach(model.shown.opened) { view in
+                    ForEach(half.opened) { view in
                         Tab(
-                            title: view.title, isOpen: model.shown.center == view.id, open: { model.show(view.id) },
+                            title: view.title, isOpen: half.center == view.id, open: { model.show(view.id) },
                             close: { model.hide(view.id) }
                         ) {
                             Image(systemName: Symbols.named(view.icon)).font(.system(size: 12)).foregroundStyle(Theme.blue)
@@ -370,7 +467,7 @@ struct TabBar: View {
                         .contextMenu { ViewMenu(model: model, view: view) }
                     }
                     if state.isConnected {
-                        IconButton(symbol: "plus", label: "\(Words.newTerminal) (⌘T)") { model.start(nil) }
+                        StartButton(model: model, side: half.side)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -378,8 +475,6 @@ struct TabBar: View {
             }
             .onChange(of: shown) { _, shown in if let shown { reader.scrollTo(shown) } }
         }
-        .frame(height: 36)
-        .background(Theme.chrome)
     }
 
     private struct Tab<Icon: View>: View {
@@ -417,7 +512,7 @@ struct StatusBar: View {
         HStack(spacing: 8) {
             Dot(color: state.isConnected ? Theme.green : Theme.orange)
             // Which computer it is, the tool bar says.
-            let path = state.session(state.open)?.cwd
+            let path = state.session(model.shown.half?.onScreen.open)?.cwd
             Text(state.isConnected ? path ?? Words.connected : Words.connecting)
                 .foregroundStyle(Theme.dim).lineLimit(1).truncationMode(.head)
             Spacer()
@@ -444,6 +539,7 @@ struct StatusBar: View {
 
 struct StartPage: View {
     let model: WindowModel
+    let side: Side
 
     var body: some View {
         let state = model.state
@@ -468,10 +564,17 @@ struct StartPage: View {
                     VStack(spacing: 6) {
                         ForEach(state.launchers) { launcher in
                             Choice(symbol: Symbols.named(launcher.icon), label: launcher.title, tint: launcher.color.color) {
-                                model.start(launcher)
+                                model.start(.launcher(launcher), in: side)
                             }
                         }
-                        Choice(symbol: "terminal", label: Words.terminal, tint: Theme.text, keys: "⌘T") { model.start(nil) }
+                        Choice(symbol: "terminal", label: model.shown.terminal, tint: Theme.text, keys: "⌘T") {
+                            model.start(.terminal, in: side)
+                        }
+                        ForEach(model.shown.shells, id: \.self) { shell in
+                            Choice(symbol: "terminal", label: shell, tint: Theme.text) {
+                                model.start(.shell(shell), in: side)
+                            }
+                        }
                     }
                     .frame(width: 300)
                 }

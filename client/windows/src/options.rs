@@ -42,55 +42,31 @@ impl Column<'_, '_> {
         self.y = line.bottom() + self.p.px(2.0);
     }
 
-    /// A name with a line under it, and room at the right for what changes it.
+    /// A name, which `detail` explains under the pointer, and room at the right for what changes it.
     fn row(&mut self, title: &str, detail: &str, control: f32) -> Rect {
         let p = &mut *self.p;
-        let room = self.w - control - p.px(16.0);
-        let small = p.style(SMALL).wrapped();
-        let under = if detail.is_empty() {
-            0.0
-        } else {
-            p.to.measure(detail, small, room).1 + p.px(2.0)
-        };
-        let height = p.px(20.0) + under + p.px(16.0);
-        let name = Rect::new(self.x, self.y + p.px(8.0), room, p.px(20.0));
+        let line = Rect::new(self.x, self.y, self.w, p.px(40.0));
+        let name = Rect::new(line.x, line.y, line.w - control - p.px(12.0), line.h);
         p.to.text(title, name, p.style(TEXT), theme::TEXT);
-        if !detail.is_empty() {
-            let place = Rect::new(self.x, name.bottom() + p.px(2.0), room, under);
-            p.to.text(detail, place, small, theme::DIM);
+        if !detail.is_empty() && self.list.contains((name.x, name.y + name.h / 2.0)) {
+            p.explain(name, detail);
         }
-        let rect = Rect::new(self.x + self.w - control, self.y, control, height);
-        self.y += height;
-        rect
+        self.y = line.bottom();
+        Rect::new(line.right() - control, line.y, control, line.h)
     }
 
     fn switch(&mut self, title: &str, detail: &str, is_on: bool, action: Action) {
         let width = self.p.px(34.0);
         let place = self.row(title, detail, width);
-        let height = self.p.px(18.0);
-        let knob = Rect::new(
-            place.x,
-            (place.y + (place.h - height) / 2.0).round(),
-            width,
-            height,
-        );
+        let knob = middle(place, self.p.px(18.0));
         self.p.switch(knob, is_on);
         let around = knob.inset(-self.p.px(6.0), -self.p.px(6.0));
         self.p.hit(around, action);
     }
 
     /// Shows what is chosen, and opens what there is.
-    fn select(&mut self, title: &str, detail: &str, chosen: &str, action: Action) {
-        let width = self.p.px(190.0);
-        let place = self.row(title, detail, width);
+    fn select(&mut self, rect: Rect, chosen: &str, action: Action) {
         let p = &mut *self.p;
-        let height = p.px(30.0);
-        let rect = Rect::new(
-            place.x,
-            (place.y + (place.h - height) / 2.0).round(),
-            width,
-            height,
-        );
         p.to.round(rect, p.px(5.0), theme::EDGE);
         p.light(rect, 5.0);
         let label = Rect::new(rect.x + p.px(10.0), rect.y, rect.w - p.px(34.0), rect.h);
@@ -101,26 +77,17 @@ impl Column<'_, '_> {
     }
 
     /// One of a few that are all seen.
-    fn segments(&mut self, title: &str, parts: &[(&str, bool, Action)]) {
-        let style = self.p.style(TEXT).aligned(Align::Middle);
-        let each = self.p.px(72.0);
-        let width = each * parts.len() as f32;
-        let place = self.row(title, "", width);
+    fn segments(&mut self, rect: Rect, parts: &[(&str, bool, Action)]) {
         let p = &mut *self.p;
-        let height = p.px(30.0);
-        let rect = Rect::new(
-            place.x,
-            (place.y + (place.h - height) / 2.0).round(),
-            width,
-            height,
-        );
+        let style = p.style(TEXT).aligned(Align::Middle);
+        let each = rect.w / parts.len() as f32;
         p.to.round(rect, p.px(5.0), theme::EDGE);
         for (index, (label, is_chosen, action)) in parts.iter().enumerate() {
-            let part = Rect::new(rect.x + index as f32 * each, rect.y, each, height);
+            let part = Rect::new(rect.x + index as f32 * each, rect.y, each, rect.h);
             let inner = part.inset(p.px(2.0), p.px(2.0));
             if *is_chosen {
                 p.to.round(inner, p.px(4.0), theme::BLUE);
-            } else if p.is_under(part) {
+            } else if p.is_under(part) && *action != Action::Nothing {
                 p.to.round(inner, p.px(4.0), theme::HOVER);
             }
             let color = if *is_chosen { theme::TERMINAL } else { theme::TEXT };
@@ -129,17 +96,18 @@ impl Column<'_, '_> {
         }
     }
 
+    /// It is saved with the dialog's end.
     fn startup(&mut self, saved: &str) {
         self.row(words::STARTUP, words::STARTUP_DETAIL, 0.0);
         let p = &mut *self.p;
-        let rect = Rect::new(self.x, self.y, self.w, p.px(72.0));
+        let rect = Rect::new(self.x, self.y, self.w, p.px(52.0));
         p.to.round(rect, p.px(5.0), theme::TERMINAL);
         p.to.outline(rect, p.px(5.0), p.px(1.0), theme::EDGE);
         let is_whole = rect.y >= self.list.y && rect.bottom() <= self.list.bottom();
         let is_shown = p.is_live && is_whole;
-        let written = fields::written(STARTUP.0, STARTUP.1);
         if !is_shown {
             // The field itself is a window, which is whole or not there.
+            let written = fields::written(STARTUP.0, STARTUP.1);
             let text = written.as_deref().unwrap_or(saved);
             let place = rect.inset(p.px(13.0), p.px(8.0));
             p.to.text(text, place, p.style(TEXT).wrapped(), theme::TEXT);
@@ -153,20 +121,17 @@ impl Column<'_, '_> {
             hint: String::new(),
             is_long: true,
             is_shown,
-            main: Some(Action::SaveStartup),
+            main: Some(Action::ClosePopup),
             is_in_dialog: false,
         });
-        let y = rect.bottom() + p.px(8.0);
-        let right = self.x + self.w;
-        // Not written yet is not changed either: the field comes after it was drawn once.
-        let is_changed = written.is_some_and(|text| text != saved);
-        if is_changed {
-            p.button(words::SAVE, right, y, true, Action::SaveStartup);
-        } else {
-            p.idle_button(words::SAVE, right, y);
-        }
-        self.y = y + p.px(32.0 + 8.0);
+        self.y = rect.bottom() + p.px(8.0);
     }
+}
+
+/// As high as that, in the middle of `place`.
+fn middle(place: Rect, height: f32) -> Rect {
+    let y = (place.y + (place.h - height) / 2.0).round();
+    Rect::new(place.x, y, place.w, height)
 }
 
 /// Another text has another one, so that the field takes over what was changed elsewhere.
@@ -177,16 +142,16 @@ fn revision(text: &str) -> u32 {
 
 /// Returns how much taller it all is than the room for it.
 pub fn options(p: &mut Painter, window: Rect, desk: &Desk, scrolled: f32) -> f32 {
-    let (width, height) = (p.px(560.0), p.px(640.0).min(window.h - p.px(16.0)));
+    let (width, height) = (p.px(520.0), p.px(602.0).min(window.h - p.px(16.0)));
     let area = chrome::dialog(p, window, width, height);
     let line = chrome::heading(p, area, words::OPTIONS);
     let foot = area.bottom() - p.px(32.0);
-    let top = line.bottom() + p.px(6.0);
+    let top = line.bottom() + p.px(2.0);
     let list = Rect::new(
         area.x - p.px(8.0),
         top,
         area.w + p.px(16.0),
-        foot - p.px(12.0) - top,
+        foot - p.px(10.0) - top,
     );
     let first_hit = p.hits.len();
     p.to.clip(list);
@@ -197,18 +162,30 @@ pub fn options(p: &mut Painter, window: Rect, desk: &Desk, scrolled: f32) -> f32
         y: list.y - scrolled,
         p,
     };
-
-    general(&mut column, &desk.state, &desk.settings);
     terminal(&mut column, &desk.state, &desk.settings);
-    column.heading(words::ABOUT);
-    let place = column.row(&words::about(env!("CARGO_PKG_VERSION")), "", 0.0);
-    let (y, end) = (place.y, column.y);
-    let p = column.p;
-    let next = p.button(words::SOURCE, area.right(), y, false, Action::OpenLink(SOURCE));
-    p.button(words::PROJECT_PAGE, next, y, false, Action::OpenLink(PAGE));
+    general(&mut column, &desk.state, &desk.settings);
+    let (end, p) = (column.y, column.p);
     p.to.unclip();
     p.keep_hits_within(first_hit, list);
+
     p.button(words::DONE, area.right(), foot, true, Action::ClosePopup);
+    let mut x = area.x;
+    let version = words::about(env!("CARGO_PKG_VERSION"));
+    let style = p.style(SMALL);
+    let room = p.to.measure(&version, style, f32::MAX).0.ceil() + p.px(10.0);
+    p.to.text(
+        &version,
+        Rect::new(x, foot, room, p.px(32.0)),
+        style,
+        theme::FAINT,
+    );
+    x += room;
+    for (name, page) in [(words::PROJECT_PAGE, PAGE), (words::SOURCE, SOURCE)] {
+        let room = p.to.measure(name, p.style(TEXT), f32::MAX).0.ceil() + p.px(16.0);
+        let place = Rect::new(x, foot + p.px(4.0), room, p.px(24.0));
+        p.word_button(name, place, Action::OpenLink(page));
+        x += room;
+    }
     (end + scrolled - list.bottom()).max(0.0)
 }
 
@@ -239,34 +216,45 @@ fn general(column: &mut Column, state: &State, settings: &Settings) {
         settings.notifies,
         Action::SetFlashes(!settings.notifies),
     );
+    let width = column.p.push_button_width(words::RESTART);
+    let place = column.row(words::HOST, words::HOST_DETAIL, width);
+    let button = middle(place, column.p.px(30.0));
+    column
+        .p
+        .push_button(words::RESTART, button, false, Action::AskRestart);
 }
 
 fn terminal(column: &mut Column, state: &State, settings: &Settings) {
+    let (wide, high, gap) = (column.p.px(210.0), column.p.px(30.0), column.p.px(8.0));
     column.heading(words::TERMINAL_HEADING);
-    match &state.settings {
-        Some(host) => {
-            column.select(words::SHELL, words::SHELL_DETAIL, &host.shell, Action::ShowShells);
-            column.startup(&host.startup);
-        }
-        None => _ = column.row(words::SHELL, words::SHELL_THERE, 0.0),
+    if let Some(host) = &state.settings {
+        let place = column.row(words::SHELL, words::SHELL_DETAIL, wide);
+        column.select(middle(place, high), &host.shell, Action::ShowShells);
+    } else {
+        column.row(words::SHELL_THERE, "", 0.0);
     }
+
     let font = match settings.font.as_str() {
         "" => words::USUAL_FONT,
         font => font,
     };
-    column.select(words::FONT, "", font, Action::ShowFonts);
+    let sizes = column.p.px(108.0);
+    let place = middle(column.row(words::FONT, "", wide + gap + sizes), high);
+    column.select(Rect { w: wide, ..place }, font, Action::ShowFonts);
     let size = format!("{}", settings.font_size);
     column.segments(
-        words::FONT_SIZE,
+        Rect::new(place.right() - sizes, place.y, sizes, place.h),
         &[
             ("−", false, Action::FontBy(-1)),
             (&size, false, Action::Nothing),
             ("+", false, Action::FontBy(1)),
         ],
     );
+
+    let place = middle(column.row(words::CURSOR, "", wide), high);
     let shape = |label, shape| (label, settings.cursor == shape, Action::SetCursor(shape));
     column.segments(
-        words::CURSOR,
+        place,
         &[
             shape(words::CURSOR_BLOCK, CursorShape::Block),
             shape(words::CURSOR_LINE, CursorShape::Underline),
@@ -279,6 +267,9 @@ fn terminal(column: &mut Column, state: &State, settings: &Settings) {
         settings.blinks,
         Action::SetBlinks(!settings.blinks),
     );
+    if let Some(host) = &state.settings {
+        column.startup(&host.startup);
+    }
 }
 
 fn item(label: &str, is_chosen: bool, action: Action) -> Item {

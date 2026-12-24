@@ -83,12 +83,21 @@ char *at_folder(void);
 /// Starts the computer's own host, `agenttermd` beside the app, when none runs. It goes on when the
 /// app ends. NULL when it answers, else why it does not. It blocks until then.
 char *at_start_host(void);
+/// Ends the host with all its sessions, and starts the one beside the app. NULL when that answers,
+/// else why it does not. It blocks until then.
+char *at_restart_host(void);
 
 /// Starts the core. It is there until the program ends, and so must `context` be. `folder` holds
 /// what it keeps. With `has_host` the computer's own host is among the computers, with the id "here",
 /// and is started when it is connected to.
 ATApp *at_start(const char *folder, const char *device, ATDevice kind, bool has_host, void *context,
                 ATChanged changed);
+
+typedef enum : int32_t { ATSideFirst = 0, ATSideSecond = 1 } ATSide;
+/// The app as one half of a split window has it: what is done with it is done to the session there.
+/// Without one, it is done to that in the half in use. Ask once for each: it is there until the
+/// program ends.
+ATApp *at_half(const ATApp *app, ATSide side);
 
 /// Everything the app shows but the terminal, as JSON.
 char *at_state(const ATApp *app);
@@ -127,6 +136,8 @@ char *at_screen_cluster(const ATScreen *screen, uint32_t cell);
 /// What the Mac's window works on, over the core: `Desk` of core/desktop. It is there until the program
 /// ends, and only for the main thread. `file` is what it remembers itself in.
 ATDesk *at_desk_new(const char *file);
+/// For a window that is made for a folder of a computer, before that is connected to.
+void at_desk_begin(ATDesk *desk, const char *computer, const char *folder);
 
 /// What came with a new state.
 typedef enum : int32_t {
@@ -144,12 +155,13 @@ typedef enum : int32_t {
     ATOutcomeUnknown = 0,       // the name or the value is not known
     ATOutcomeDone = 1,          // or said by the core why not
     ATOutcomeChooseFolder = 2,  // nothing starts before there is one
+    ATOutcomeOpenWindow = 3,    // for the folder that was to be opened: this one has another
 } ATOutcome;
 /// What the user did to the window: the names are in core/desktop/src/acts.rs. `app` is NULL before
 /// the core is started.
 ATOutcome at_desk_act(ATDesk *desk, const ATApp *app, const char *name, const char *value);
 /// NULL when what it remembers is kept, else why it is not.
-char *at_desk_save(const ATDesk *desk);
+char *at_desk_save(ATDesk *desk);
 
 typedef struct {
     float x, y;

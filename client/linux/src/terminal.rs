@@ -7,7 +7,7 @@ use std::{
 };
 
 use agentterm_desktop::rect::Rect;
-use agentterm_model::{Action, App, Button, Key, Modifiers, Place, Screen};
+use agentterm_model::{Action, App, Button, Key, Modifiers, Place, Screen, Side};
 use agentterm_protocol::SessionId;
 use gtk::{gdk, gio, glib, graphene, prelude::*, subclass::prelude::*};
 
@@ -48,6 +48,8 @@ mod imp {
 
     pub struct Terminal {
         pub owner: OnceCell<Window>,
+        /// The half it is in.
+        pub side: Cell<Side>,
         pub grid: RefCell<Option<Grid>>,
         /// What `grid` was made for.
         pub font: RefCell<(String, f32)>,
@@ -72,6 +74,7 @@ mod imp {
         fn default() -> Self {
             Self {
                 owner: OnceCell::new(),
+                side: Cell::new(Side::First),
                 grid: RefCell::default(),
                 font: RefCell::default(),
                 screen: RefCell::default(),
@@ -139,8 +142,9 @@ glib::wrapper! {
 }
 
 impl Terminal {
-    pub fn new() -> Self {
+    pub fn new(side: Side) -> Self {
         let terminal: Self = glib::Object::new();
+        terminal.imp().side.set(side);
         terminal.set_focusable(true);
         terminal.set_hexpand(true);
         terminal.set_vexpand(true);
@@ -161,8 +165,12 @@ impl Terminal {
         self.imp().owner.get().expect("it is made with a window")
     }
 
-    fn app(&self) -> &App {
-        self.owner().app()
+    fn app(&self) -> App {
+        self.owner().app().on(self.side())
+    }
+
+    fn side(&self) -> Side {
+        self.imp().side.get()
     }
 
     // What is shown
@@ -178,7 +186,7 @@ impl Terminal {
         if open.is_none() && !is_opening {
             imp.screen.replace(None);
             imp.screen_of.set(None);
-            self.owner().set_grid_size(None);
+            self.owner().set_grid_size(self.side(), None);
         }
         self.forget_composing();
         self.queue_draw();
@@ -202,7 +210,7 @@ impl Terminal {
         if let Some(screen) = screen.as_ref().filter(|screen| screen.cols > 0) {
             let cols = usize::from(screen.cols);
             self.owner()
-                .set_grid_size(Some((cols, screen.cells.len() / cols)));
+                .set_grid_size(self.side(), Some((cols, screen.cells.len() / cols)));
         }
     }
 
@@ -353,6 +361,11 @@ impl Terminal {
         glib::ControlFlow::Continue
     }
 
+    fn is_seen(&self) -> bool {
+        self.owner()
+            .with(|data| data.desk.is_terminal_seen_on(self.side()))
+    }
+
     fn has_keys(&self) -> bool {
         self.imp().over.borrow().has_focus
     }
@@ -425,7 +438,7 @@ impl Terminal {
     pub fn commit(&self, text: &str) {
         self.imp().over.borrow_mut().composing.clear();
         self.touch();
-        if self.owner().is_terminal_seen() {
+        if self.is_seen() {
             self.app().text(text, Modifiers::default());
         }
     }
@@ -445,7 +458,7 @@ impl Terminal {
 
     /// A key no input method took. False when it is of no use here.
     pub fn press(&self, key: gdk::Key, code: u32, modifiers: Modifiers) -> bool {
-        if !self.owner().is_terminal_seen() {
+        if !self.is_seen() {
             return false;
         }
         let shift = Modifiers {
@@ -502,7 +515,7 @@ impl Terminal {
     }
 
     fn paste_text(&self, text: &str) {
-        if self.owner().is_terminal_seen() {
+        if self.is_seen() {
             self.touch();
             self.app().paste(text);
         }
@@ -624,7 +637,7 @@ impl Terminal {
     pub fn press_button(&self, button: Button, point: (f32, f32), modifiers: Modifiers) {
         let imp = self.imp();
         imp.pointer.set(Some(point));
-        if !self.owner().is_terminal_seen() {
+        if !self.is_seen() {
             return;
         }
         self.touch();
@@ -674,7 +687,7 @@ impl Terminal {
             return self.scroll_to(point.1, at);
         }
         self.follow(modifiers);
-        if self.owner().is_terminal_seen() {
+        if self.is_seen() {
             self.mouse(Action::Move, None, point, modifiers);
         }
     }
@@ -711,7 +724,7 @@ impl Terminal {
 
     fn turn(&self, lines: f64, modifiers: Modifiers) {
         let imp = self.imp();
-        if !self.owner().is_terminal_seen() {
+        if !self.is_seen() {
             return;
         }
         let turned = imp.wheel.get() + lines;
@@ -726,7 +739,7 @@ impl Terminal {
     /// Finds the link under the pointer, while Control is held.
     fn follow(&self, modifiers: Modifiers) {
         let point = self.imp().pointer.get();
-        let is_asked = modifiers.control && self.owner().is_terminal_seen();
+        let is_asked = modifiers.control && self.is_seen();
         let found = point
             .filter(|_| is_asked)
             .and_then(|point| self.app().link_at(self.place(point)));

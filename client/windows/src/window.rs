@@ -20,8 +20,8 @@ use std::{
 };
 
 use agentterm_client::local;
-use agentterm_desktop::{Desk, settings::Settings};
-use agentterm_model::{Action as Press, App, Change, Screen};
+use agentterm_desktop::{Beginning, Desk, settings::Settings};
+use agentterm_model::{Action as Press, App, Change, Screen, Side};
 use agentterm_protocol::{DeviceKind, SessionId};
 use windows::{
     Win32::{
@@ -41,7 +41,7 @@ use windows::{
 
 use self::mouse::{Drag, button_of, is_window_button};
 use crate::{
-    chrome::{Action, Hit, Item, Layout, Pointer, Popup},
+    chrome::{Action, HalfPlace, Hit, Item, Layout, Pointer, Popup},
     draw::{Card, Pace, Renderer},
     fields, folders,
     grid::Grid,
@@ -64,6 +64,9 @@ const SCROLL: usize = 3;
 /// A cursor nobody types at stops blinking, and the window then does nothing at all.
 const BLINKS_FOR: Duration = Duration::from_secs(10);
 
+/// Before the computer and the folder that the window is for, when the program is started.
+const BEGINNING: &str = "--in";
+const CLASS: PCWSTR = w!("AgentTermWindow");
 const SMALLEST: (f32, f32) = (480.0, 320.0);
 
 thread_local! {
@@ -109,6 +112,20 @@ impl Signal {
     }
 }
 
+/// A terminal as it was read last.
+struct Shown {
+    screen: Screen,
+    /// The session it was read from.
+    of: Option<SessionId>,
+}
+
+impl Shown {
+    fn new() -> Result<Self> {
+        let screen = Screen::new().map_err(|error| failed(&error.to_string()))?;
+        Ok(Self { screen, of: None })
+    }
+}
+
 struct Window {
     handle: HWND,
     app: App,
@@ -121,10 +138,10 @@ struct Window {
     loading: Option<Receiver<Result<Card>>>,
     pace: Pace,
     grid: Option<Grid>,
-    screen: Screen,
-    /// The session `screen` was read from.
-    screen_of: Option<SessionId>,
+    /// What each half shows.
+    screens: [Shown; 2],
     layout: Layout,
+    halves: Vec<HalfPlace>,
     size: (f32, f32),
     scale: f32,
     hits: Vec<Hit>,
@@ -169,20 +186,19 @@ pub fn run() -> Result<()> {
         // The manifest says it too; without one, as in a test, this does.
         _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let module = GetModuleHandleW(None)?;
-        let class = w!("AgentTermWindow");
         RegisterClassExW(&WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(procedure),
             hInstance: module.into(),
             hIcon: LoadIconW(Some(module.into()), PCWSTR(ICON as *const u16)).unwrap_or_default(),
-            lpszClassName: class,
+            lpszClassName: CLASS,
             ..Default::default()
         });
         let folder = local::folder(CHANNEL).map_err(|error| failed(&error.to_string()))?;
         let settings = Settings::load(folder.join("window.json"));
         let handle = CreateWindowExW(
             WINDOW_EX_STYLE(0),
-            class,
+            CLASS,
             &HSTRING::from(words::APP),
             USUAL_STYLE,
             CW_USEDEFAULT,
@@ -204,7 +220,7 @@ pub fn run() -> Result<()> {
         DragAcceptFiles(handle, true);
 
         let show = native::place(handle, &settings);
-        let window = Window::new(handle, folder.join("app"), settings)?;
+        let window = Window::new(handle, folder.join("app"), settings, beginning())?;
         WINDOW.with(|slot| *slot.borrow_mut() = Some(window));
         _ = ShowWindow(handle, show);
 
@@ -225,6 +241,16 @@ pub fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn beginning() -> Option<Beginning> {
+    let mut given = std::env::args()
+        .skip_while(|argument| argument != BEGINNING)
+        .skip(1);
+    Some(Beginning {
+        computer: given.next()?,
+        folder: given.next()?,
+    })
 }
 
 pub fn failed(text: &str) -> windows::core::Error {
@@ -320,7 +346,7 @@ fn point(l: LPARAM) -> (i32, i32) {
 }
 
 impl Window {
-    fn new(handle: HWND, folder: PathBuf, settings: Settings) -> Result<Self> {
+    fn new(handle: HWND, folder: PathBuf, settings: Settings, beginning: Option<Beginning>) -> Result<Self> {
         let signal = Arc::new(Signal::default());
         signal.window.store(handle.0 as isize, Ordering::Release);
         let said = signal.clone();
@@ -332,10 +358,17 @@ impl Window {
             move |change| said.say(change),
         );
         app.set_cursor(settings.cursor.style());
-        app.connect(App::HERE);
+        let computer = beginning
+            .as_ref()
+            .map_or(App::HERE, |begin| begin.computer.as_str());
+        app.connect(computer);
+        let mut desk = Desk::new(settings);
+        if let Some(beginning) = beginning {
+            desk.begin_in(beginning);
+        }
         let mut window = Self {
             handle,
-            desk: Desk::new(settings),
+            desk,
             app,
             signal,
             renderer: None,
@@ -343,9 +376,9 @@ impl Window {
             loading: None,
             pace: Pace::default(),
             grid: None,
-            screen: Screen::new().map_err(|error| failed(&error.to_string()))?,
-            screen_of: None,
+            screens: [Shown::new()?, Shown::new()?],
             layout: Layout::default(),
+            halves: Vec::new(),
             size: (0.0, 0.0),
             scale: native::scale_of(handle),
             hits: Vec::new(),
@@ -551,7 +584,7 @@ impl Window {
     fn follow(&mut self) {
         let news = self.desk.follow(self.app.state());
         if news.is_elsewhere {
-            self.screen_of = None;
+            self.screens.iter_mut().for_each(|shown| shown.of = None);
             if matches!(self.popup, Some(Popup::AddComputer { .. })) {
                 self.popup = None;
             }
@@ -588,18 +621,26 @@ impl Window {
         _ = unsafe { FlashWindowEx(&flash) };
     }
 
-    fn read_screen(&mut self) {
-        let open = self.desk.state.open;
-        if open.is_none() || open == self.screen_of {
-            self.app.draw(&mut self.screen);
-            return;
-        }
-        // The old one stays until the new one is there, all at once.
-        if let Ok(mut fresh) = Screen::new()
-            && self.app.draw(&mut fresh)
-        {
-            self.screen = fresh;
-            self.screen_of = open;
+    /// The one in use.
+    fn screen(&self) -> &Screen {
+        &self.screens[self.desk.side() as usize].screen
+    }
+
+    fn read_screens(&mut self) {
+        for side in Side::BOTH {
+            let (app, shown) = (self.app.on(side), &mut self.screens[side as usize]);
+            let open = self.desk.state.on(side).open;
+            if open.is_none() || open == shown.of {
+                app.draw(&mut shown.screen);
+                continue;
+            }
+            // The old one stays until the new one is there, all at once.
+            if let Ok(mut fresh) = Shown::new()
+                && app.draw(&mut fresh.screen)
+            {
+                fresh.of = open;
+                *shown = fresh;
+            }
         }
     }
 
@@ -629,17 +670,20 @@ impl Window {
             }
             COUNTDOWN => self.popup != Some(Popup::Pair),
             _ => {
-                let place = self.pointer.filter(|_| self.drag == Some(Drag::Terminal));
-                let area = self.text_area();
-                match place {
-                    Some(at) if at.1 < area.y => self.app.scroll(-1),
-                    Some(at) if at.1 > area.bottom() => self.app.scroll(1),
-                    _ => {}
+                let held = match self.drag {
+                    Some(Drag::Terminal(side)) => self.pointer.map(|at| (side, at)),
+                    _ => None,
+                };
+                if let Some((side, at)) = held {
+                    let area = self.text_area(side);
+                    if at.1 < area.y {
+                        self.app.on(side).scroll(-1);
+                    } else if at.1 > area.bottom() {
+                        self.app.on(side).scroll(1);
+                    }
+                    self.mouse(side, Press::Move, None, at);
                 }
-                if let Some(at) = place {
-                    self.mouse(Press::Move, None, at);
-                }
-                place.is_none()
+                held.is_none()
             }
         };
         if is_over {

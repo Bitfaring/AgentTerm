@@ -1,6 +1,6 @@
 //! The keyboard, and input methods.
 
-use agentterm_desktop::settings::FONT_SIZE;
+use agentterm_desktop::{Axis, Program, settings::FONT_SIZE};
 use agentterm_model::Modifiers;
 use agentterm_protocol::SessionId;
 use windows::Win32::{
@@ -41,7 +41,7 @@ impl Window {
             return true;
         }
         // Nobody types in a terminal that is not seen.
-        if self.desk.center.is_some() {
+        if self.desk.center().is_some() {
             return true;
         }
         if let Some(key) = keys::special(key) {
@@ -68,10 +68,14 @@ impl Window {
             }
         };
         match shortcut {
-            Shortcut::NewTerminal => self.act(Action::Start { launcher: None }),
+            Shortcut::NewTerminal => self.act(Action::Start(Program::Terminal)),
             Shortcut::OpenFolder => self.act(Action::ChooseFolder),
+            Shortcut::NewWindow => self.act(Action::NewWindow),
+            Shortcut::SplitRight => self.act(Action::SplitBy(Axis::SideBySide)),
+            Shortcut::SplitDown => self.act(Action::SplitBy(Axis::Stacked)),
+            Shortcut::OtherHalf => self.act(Action::OtherHalf),
             Shortcut::CloseTab => {
-                if let Some(view) = self.desk.center.clone() {
+                if let Some(view) = self.desk.center().cloned() {
                     self.act(Action::HideView(view));
                 } else if let Some(open) = self.desk.shown() {
                     self.act(Action::AskEnd(open));
@@ -93,7 +97,7 @@ impl Window {
                 self.after.push(After::FullScreen(self.desk.is_bare));
             }
             Shortcut::PageUp | Shortcut::PageDown => {
-                let page = self.screen.scroll.in_view.saturating_sub(1) as isize;
+                let page = self.screen().scroll.in_view.saturating_sub(1) as isize;
                 let is_up = shortcut == Shortcut::PageUp;
                 self.app.scroll(if is_up { -page } else { page });
             }
@@ -103,7 +107,7 @@ impl Window {
 
     /// Characters, from the keyboard or from a program that types for one.
     pub(super) fn typed(&mut self, unit: u16) {
-        if self.popup.is_some() || self.desk.center.is_some() {
+        if self.popup.is_some() || self.desk.center().is_some() {
             return;
         }
         let units = match (self.half.take(), unit) {
@@ -140,10 +144,10 @@ impl Window {
     // An input method
 
     pub(super) fn place_composition(&mut self) {
-        let (Some(grid), Some(cursor)) = (&self.grid, self.screen.cursor) else {
+        let (Some(grid), Some(cursor)) = (&self.grid, self.screen().cursor) else {
             return;
         };
-        let cell = grid.cursor_cell(self.origin(), cursor);
+        let cell = grid.cursor_cell(self.origin(self.desk.side()), cursor);
         let at = POINT {
             x: cell.x as i32,
             y: cell.y as i32,
@@ -188,7 +192,7 @@ impl Window {
         if what & GCS_RESULTSTR.0 != 0 {
             let text = read(GCS_RESULTSTR);
             self.composing.clear();
-            if self.popup.is_none() && self.desk.center.is_none() && !text.is_empty() {
+            if self.popup.is_none() && self.desk.center().is_none() && !text.is_empty() {
                 self.app.text(&text, Modifiers::default());
             }
         }

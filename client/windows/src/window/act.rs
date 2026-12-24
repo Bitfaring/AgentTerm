@@ -1,7 +1,9 @@
 //! What is clicked, or asked for with a key.
 
-use agentterm_desktop::Next;
-use agentterm_model::App;
+use std::process::Command;
+
+use agentterm_desktop::{Beginning, Next};
+use agentterm_model::{App, Side};
 use agentterm_protocol::{PairingLink, SessionId, SettingsChange, ui::Area};
 use windows::{
     Win32::UI::{
@@ -11,14 +13,14 @@ use windows::{
     core::{HSTRING, w},
 };
 
-use super::{After, COUNTDOWN, Window};
+use super::{After, BEGINNING, COUNTDOWN, Window};
 use crate::{
     autostart,
     chrome::{self, Action, Item, Popup, icons},
     clipboard,
     draw::monospaced,
-    fields, folders,
-    host::CHANNEL,
+    fields,
+    host::{self, CHANNEL},
     options, words,
 };
 
@@ -31,17 +33,30 @@ impl Window {
         }
         match action {
             Action::Nothing
-            | Action::Terminal
-            | Action::Scrollbar
+            | Action::Terminal(_)
+            | Action::Scrollbar(_)
+            | Action::SplitEdge
             | Action::ListEdge
             | Action::RightEdge
             | Action::BottomEdge => {}
 
             // Sessions
             Action::Open(session) => self.open(session),
-            Action::ShowStartMenu => self.menu(chrome::start_items(&self.desk.state)),
-            Action::Start { launcher } => {
-                let next = self.desk.start(launcher);
+            Action::ShowStartMenu => {
+                let items = chrome::start_items(&self.desk);
+                if let [only] = &items[..] {
+                    return self.act(only.action.clone());
+                }
+                self.menu(items);
+            }
+            Action::NewWindow => self.open_another(None),
+            Action::SplitBy(axis) => {
+                let next = self.desk.split_by(axis);
+                self.go_on(next);
+            }
+            Action::OtherHalf => self.turn_to(self.desk.side().other()),
+            Action::Start(program) => {
+                let next = self.desk.start(program);
                 self.go_on(next);
             }
             Action::AskEnd(id) => match self.desk.careful(id) {
@@ -58,13 +73,6 @@ impl Window {
             Action::TakeControl => self.app.take_control(),
 
             // Folders
-            Action::ShowFolders => {
-                let items = folders::items(&self.desk);
-                if let [only] = &items[..] {
-                    return self.act(only.action.clone());
-                }
-                self.menu(items);
-            }
             Action::ChooseFolder => self.choose_folder(),
             Action::LookInto(folder) => {
                 self.scrolled.1 = 0.0;
@@ -159,13 +167,6 @@ impl Window {
             // Settings
             Action::ShowOptions => self.show_list(Popup::Options),
             Action::ChangeHost(change) => self.app.change_settings(change),
-            Action::SaveStartup => {
-                let (view, id) = options::STARTUP;
-                self.app.change_settings(SettingsChange {
-                    startup: fields::written(view, id),
-                    ..Default::default()
-                });
-            }
             Action::ShowShells => self.choose_from(options::shells(&self.desk.state)),
             Action::ShowFonts => self.show_fonts(),
             Action::SetFont(font) => {
@@ -186,6 +187,15 @@ impl Window {
                 if let Err(error) = autostart::set(is_on) {
                     self.app.say(&error.to_string());
                 }
+            }
+            Action::AskRestart => {
+                self.close_popup();
+                let title = words::RESTART_QUESTION.into();
+                self.ask(title, words::RESTART_WARNING, words::RESTART, Action::Restart);
+            }
+            Action::Restart => {
+                self.popup = None;
+                host::restart(&self.app);
             }
             Action::OpenLink(link) => self.browse(link),
 
@@ -224,9 +234,22 @@ impl Window {
 
     /// Does what follows from what was decided.
     pub(super) fn go_on(&mut self, next: Option<Next>) {
-        self.desk.tell(&self.app);
-        if next.is_some_and(|next| next.go_on(&self.app)) {
-            self.choose_folder();
+        // First, so that what starts in a new half has its size at once.
+        self.arrange();
+        match next.and_then(|next| next.go_on(&self.app)) {
+            Some(Next::ChooseFolder) => self.choose_folder(),
+            Some(Next::OpenWindow(beginning)) => self.open_another(Some(&beginning)),
+            _ => {}
+        }
+    }
+
+    /// The keys go to that half from here on.
+    pub(super) fn turn_to(&mut self, side: Side) {
+        if side != self.desk.side() {
+            self.desk.turn_to(side);
+            self.composing.clear();
+            self.desk.tell(&self.app);
+            self.touch();
         }
     }
 
@@ -271,6 +294,22 @@ impl Window {
     fn below_pointer(&self) -> (f32, f32) {
         let at = self.pointer.unwrap_or_default();
         self.hit_at(at).map_or(at, |hit| (hit.rect.x, hit.rect.bottom()))
+    }
+
+    /// Each window is a program of its own: one that fails takes no other with it.
+    fn open_another(&mut self, beginning: Option<&Beginning>) {
+        // It begins as this one is now.
+        self.remember();
+        let started = std::env::current_exe().and_then(|program| {
+            let mut another = Command::new(program);
+            if let Some(Beginning { computer, folder }) = beginning {
+                another.args([BEGINNING, computer, folder]);
+            }
+            another.spawn()
+        });
+        if let Err(error) = started {
+            self.app.say(&words::no_window(&error));
+        }
     }
 
     fn menu(&mut self, items: Vec<Item>) {
@@ -335,13 +374,29 @@ impl Window {
                 self.act(Action::ShowPlugins);
             }
             Some(Popup::Pair) => self.app.end_pairing(),
-            Some(Popup::Options) => self.remember(),
+            Some(Popup::Options) => {
+                self.save_startup();
+                self.remember();
+            }
             Some(Popup::Folders) => {
                 self.desk.choose_none();
                 self.app.end_listing();
             }
             Some(Popup::AddComputer { .. }) => self.app.cancel_pair(),
             _ => {}
+        }
+    }
+
+    /// What is written in the settings' field.
+    fn save_startup(&self) {
+        let (view, id) = options::STARTUP;
+        let saved = self.desk.state.settings.as_ref().map(|host| &host.startup);
+        let written = fields::written(view, id);
+        if written.is_some() && saved.is_some() && written.as_ref() != saved {
+            self.app.change_settings(SettingsChange {
+                startup: written,
+                ..Default::default()
+            });
         }
     }
 

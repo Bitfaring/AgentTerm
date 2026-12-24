@@ -29,6 +29,31 @@ struct Shown: Decodable, Equatable {
         let isShown: Bool
     }
 
+    enum Axis: String, Decodable { case sideBySide, stacked }
+
+    struct Split: Decodable, Equatable {
+        let axis: Axis
+        /// Of the room, for the half that is at the left or above.
+        let share: Double
+        let first: Side
+    }
+
+    /// Each has tabs of its own.
+    struct Half: Decodable, Equatable, Identifiable {
+        let side: Side
+        let onScreen: OnScreen
+        /// The sessions that have a tab. The others are in the list only.
+        let tabs: [SessionID]
+        /// The views that have a tab, and the one in the place of the terminal.
+        let opened: [PluginView]
+        let center: String?
+        let isTerminalSeen: Bool
+        /// It has the buttons that split the window.
+        let isAtTheCorner: Bool
+
+        var id: Side { side }
+    }
+
     var settings = Settings()
     var title = Words.app
     /// Where all that is started here starts. None until one is chosen, or a session is shown.
@@ -36,17 +61,28 @@ struct Shown: Decodable, Equatable {
     /// Where choosing one begins.
     var firstFolder: String?
     var recent: [String] = []
+    /// The half in use, and those there are from the left or the top: one while it is not split.
+    var side = Side.first
+    var halves: [Half] = []
+    var split: Split?
+    var canSplit = false
+    /// What the usual terminal is called, and the other shells there are.
+    var terminal = Words.terminal
+    var shells: [String] = []
     /// The views of each area, and the one that it shows.
     var views: [Area: [PluginView]] = [:]
     var shown: [Area: String] = [:]
-    /// The views that have a tab, and the one in the place of the terminal.
-    var opened: [PluginView] = []
-    var center: String?
     /// The views without a place of their own in the window's bars.
     var loose: [Loose] = []
     /// What waits for the user in sessions that are not on screen.
     var cards: [Notice] = []
     var isTerminalSeen = false
+
+    /// That in use.
+    var half: Half? { half(side) }
+    var center: String? { half?.center }
+
+    func half(_ side: Side) -> Half? { halves.first { $0.side == side } }
 
     func view(in area: Area) -> PluginView? {
         views[area]?.first { $0.id == shown[area] }
@@ -57,8 +93,22 @@ struct Shown: Decodable, Equatable {
     }
 }
 
+/// What can be started.
+enum Program: Equatable {
+    /// With the shell that is chosen in the settings.
+    case terminal
+    case shell(String)
+    case launcher(Launcher)
+}
+
+/// Where a window begins.
+struct Beginning: Equatable {
+    let computer: String
+    let folder: String
+}
+
 /// What the window works on, over the core: `Desk` of core/desktop, which is the same in the Windows
-/// and the Linux app. There is one, until the program ends.
+/// and the Linux app. Each window has one, which is there until the program ends.
 @MainActor
 final class Desk {
     struct News: OptionSet {
@@ -67,6 +117,12 @@ final class Desk {
 
         static let elsewhere = Self(rawValue: ATNewsElsewhere.rawValue)
         static let offered = Self(rawValue: ATNewsOffered.rawValue)
+    }
+
+    enum Next {
+        case chooseFolder
+        /// For the folder that was to be opened: this window has another.
+        case openWindow
     }
 
     private let desk: OpaquePointer
@@ -87,11 +143,15 @@ final class Desk {
         try JSONDecoder().decode(T.self, from: Data((taken(text) ?? "{}").utf8))
     }
 
-    /// The names are in core/desktop/src/acts.rs. False when the user has to choose a folder first.
-    func act(_ name: String, _ value: String? = nil, on core: Core?) -> Bool {
+    /// For a window that is made for a folder, before anything is connected to.
+    func begin(in beginning: Beginning) { at_desk_begin(desk, beginning.computer, beginning.folder) }
+
+    /// The names are in core/desktop/src/acts.rs. Returns what only the app can do.
+    func act(_ name: String, _ value: String? = nil, on core: Core?) -> Next? {
         let outcome = at_desk_act(desk, core?.app, name, value)
         assert(outcome != ATOutcomeUnknown, "the desk does not know \(name)")
-        return outcome != ATOutcomeChooseFolder
+        if outcome == ATOutcomeChooseFolder { return .chooseFolder }
+        return outcome == ATOutcomeOpenWindow ? .openWindow : nil
     }
 
     /// Why it could not be.

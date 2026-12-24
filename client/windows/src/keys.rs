@@ -8,6 +8,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 pub enum Shortcut {
     NewTerminal,
     OpenFolder,
+    NewWindow,
+    SplitRight,
+    SplitDown,
+    OtherHalf,
     CloseTab,
     NextTab,
     PreviousTab,
@@ -34,6 +38,10 @@ pub fn shortcut(key: VIRTUAL_KEY, modifiers: Modifiers) -> Option<Shortcut> {
         (true, true, false) => match key {
             VK_T => Shortcut::NewTerminal,
             VK_O => Shortcut::OpenFolder,
+            VK_N => Shortcut::NewWindow,
+            VK_D => Shortcut::SplitRight,
+            VK_E => Shortcut::SplitDown,
+            VK_J => Shortcut::OtherHalf,
             VK_W => Shortcut::CloseTab,
             VK_TAB => Shortcut::PreviousTab,
             VK_C => Shortcut::Copy { or_types: false },

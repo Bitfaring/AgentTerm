@@ -1,8 +1,8 @@
-//! The Mac's window: `Desk` of core/desktop, of which there is one until the program ends.
+//! The Mac's window: `Desk` of core/desktop, which is there until the program ends.
 
 use std::{ffi::c_char, path::PathBuf, ptr};
 
-use agentterm_desktop::{Desk, Next, Outcome, settings::Settings};
+use agentterm_desktop::{Beginning, Desk, Next, Outcome, settings::Settings};
 use agentterm_model::App;
 
 use crate::{given, read};
@@ -14,6 +14,7 @@ const OFFERED: i32 = 1 << 1;
 const UNKNOWN: i32 = 0;
 const DONE: i32 = 1;
 const CHOOSE_FOLDER: i32 = 2;
+const OPEN_WINDOW: i32 = 3;
 
 // Each takes the desk that `at_desk_new` gave, on the main thread only: that is what "as the header
 // says" stands for here.
@@ -28,6 +29,19 @@ pub unsafe extern "C" fn at_desk_new(file: *const c_char) -> *mut Desk {
         let settings = Settings::load(PathBuf::from(file));
         Box::into_raw(Box::new(Desk::new(settings)))
     })
+}
+
+/// # Safety
+/// As the header says, with texts as for [`read`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_desk_begin(desk: &mut Desk, computer: *const c_char, folder: *const c_char) {
+    // SAFETY: as the caller promises.
+    if let (Some(computer), Some(folder)) = unsafe { (read(computer), read(folder)) } {
+        desk.begin_in(Beginning {
+            computer: computer.into(),
+            folder: folder.into(),
+        });
+    }
 }
 
 /// # Safety
@@ -84,17 +98,17 @@ pub unsafe extern "C" fn at_desk_act(
 }
 
 fn go_on(next: Option<Next>, app: &App) -> i32 {
-    if next.is_some_and(|next| next.go_on(app)) {
-        CHOOSE_FOLDER
-    } else {
-        DONE
+    match next.and_then(|next| next.go_on(app)) {
+        Some(Next::ChooseFolder) => CHOOSE_FOLDER,
+        Some(Next::OpenWindow(_)) => OPEN_WINDOW,
+        _ => DONE,
     }
 }
 
 /// # Safety
 /// As the header says.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn at_desk_save(desk: &Desk) -> *mut c_char {
+pub unsafe extern "C" fn at_desk_save(desk: &mut Desk) -> *mut c_char {
     given(desk.settings.save().err().map(|error| error.to_string()))
 }
 

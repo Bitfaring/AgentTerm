@@ -405,8 +405,13 @@ impl Client {
     }
 
     fn create(&mut self, command: Option<&str>, typed: Option<&str>) -> SessionId {
+        self.create_in(None, command, typed)
+    }
+
+    fn create_in(&mut self, shell: Option<&str>, command: Option<&str>, typed: Option<&str>) -> SessionId {
         self.connection.send(&ClientMessage::Create(CreateRequest {
             command: command.map(Into::into),
+            shell: shell.map(Into::into),
             cwd: None,
             title: None,
             size: WINDOW,
@@ -939,6 +944,7 @@ fn no_program_outlives_the_host() {
         owner.seen.clear();
         owner.connection.send(&ClientMessage::Create(CreateRequest {
             command: None,
+            shell: None,
             cwd: Some(folder.to_str().unwrap().into()),
             title: None,
             size: WINDOW,
@@ -1063,6 +1069,7 @@ fn every_shell_says_its_folder_and_is_typed_what_the_owner_wants_first() {
     }));
     let shells = window.wait(settings).shells;
     assert!(shells.len() >= if cfg!(windows) { 2 } else { 1 }, "{shells:?}");
+    let first = shells[0].clone();
     for shell in shells {
         window.connection.send(&change(SettingsChange {
             shell: Some(shell.clone()),
@@ -1075,6 +1082,19 @@ fn every_shell_says_its_folder_and_is_typed_what_the_owner_wants_first() {
         window.connection.send(&ClientMessage::Kill { session });
         window.wait(|message| matches!(message, ServerMessage::Exited { .. }).then_some(()));
     }
+
+    // One can be asked for by its name, whichever is chosen: the last one is.
+    window.seen.clear();
+    let session = window.create_in(Some(&first), None, None);
+    let title = window.wait(|message| match message {
+        ServerMessage::Sessions { sessions } => {
+            let started = sessions.iter().find(|one| one.id == session)?;
+            Some(started.title.clone())
+        }
+        _ => None,
+    });
+    assert_eq!(title, Shell::of_the_user(&folder)[0].title());
+    window.connection.send(&ClientMessage::Kill { session });
 
     // A command is not typed into, and has the usual shell.
     window.seen.clear();

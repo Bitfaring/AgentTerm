@@ -75,10 +75,11 @@ private func heard(_ context: UnsafeMutableRawPointer?, _ change: ATChange) {
     Unmanaged<Signal>.fromOpaque(context).takeUnretainedValue().say(change)
 }
 
-/// The Rust core. There is one, until the program ends.
+/// The Rust core. Each window has one, which is there until the program ends.
 @MainActor
 public final class Core {
     package let app: OpaquePointer
+    private var halves: [Side: Core] = [:]
 
     /// Where this build keeps what it has to.
     public static var folder: URL? {
@@ -88,6 +89,9 @@ public final class Core {
     /// Starts this computer's host when none runs. Says why it could not be.
     public nonisolated static func startHost() -> String? { taken(at_start_host()) }
 
+    /// Ends it with its sessions, and starts the one beside this app. Says why it could not be.
+    public nonisolated static func restartHost() -> String? { taken(at_restart_host()) }
+
     public init?(
         folder: URL, device: String, kind: ATDevice, hasHost: Bool,
         changed: @escaping @MainActor (_ state: Bool, _ screen: Bool) -> Void
@@ -96,6 +100,16 @@ public final class Core {
         let context = Unmanaged.passRetained(Signal(changed: changed)).toOpaque()
         guard let started = at_start(folder.path, device, kind, hasHost, context, heard) else { return nil }
         app = started
+    }
+
+    private init(half: OpaquePointer) { app = half }
+
+    /// For the session in that half of a split window.
+    public func on(_ side: Side) -> Core {
+        if let half = halves[side] { return half }
+        let half = Core(half: at_half(app, side == .first ? ATSideFirst : ATSideSecond))
+        halves[side] = half
+        return half
     }
 
     public func state() throws -> CoreState {

@@ -11,6 +11,8 @@ final class TerminalView: NSView {
     private static let scrollEvery: TimeInterval = 0.04
 
     private let model: WindowModel
+    /// The half it is in.
+    let side: Side
     private var grid: GridPainter
     private var screen: Screen?
     /// The session `screen` was read from, and the one that is to be.
@@ -29,8 +31,8 @@ final class TerminalView: NSView {
     private var heldThumb: CGFloat?
     private var fontOf: (String, Double, CGFloat)
 
-    init(model: WindowModel) {
-        self.model = model
+    init(model: WindowModel, side: Side) {
+        (self.model, self.side) = (model, side)
         fontOf = (model.settings.font, model.settings.fontSize, 2)
         grid = GridPainter(family: fontOf.0, size: fontOf.1, scale: fontOf.2)
         super.init(frame: .zero)
@@ -40,7 +42,11 @@ final class TerminalView: NSView {
         registerForDraggedTypes([.fileURL, .string])
         setAccessibilityRole(.textArea)
         setAccessibilityLabel(Words.terminal)
+        model.add(self)
     }
+
+    private var core: Core? { model.core?.on(side) }
+    private var isSeen: Bool { model.shown.half(side)?.isTerminalSeen == true }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("it is made in code") }
@@ -56,7 +62,7 @@ final class TerminalView: NSView {
 
     /// Reads what is in view, when something changed.
     func read() {
-        guard let core = model.core, let session, session == model.state.open else { return }
+        guard let core, let session, session == model.shown.half(side)?.onScreen.open else { return }
         if session == screenOf, let screen {
             if core.draw(screen) { changed() }
             return
@@ -68,12 +74,15 @@ final class TerminalView: NSView {
         }
     }
 
-    func sessionChanged(to open: SessionID?) {
-        session = open
-        if open == nil, model.state.opening == nil {
+    /// Another session may be the one to show now, or none.
+    func follow(_ onScreen: OnScreen) {
+        if onScreen.shown == nil, screen != nil {
             (screen, screenOf) = (nil, nil)
-            model.gridSize = nil
+            model.gridSizes[side] = nil
+            needsDisplay = true
         }
+        guard onScreen.open != session else { return }
+        session = onScreen.open
         over.composing = ""
         needsDisplay = true
     }
@@ -82,7 +91,7 @@ final class TerminalView: NSView {
         needsDisplay = true
         guard let info = screen?.info, info.cols > 0 else { return }
         let size = (Int(info.cols), info.count / Int(info.cols))
-        if model.gridSize.map({ $0 != size }) ?? true { model.gridSize = size }
+        if model.gridSizes[side].map({ $0 != size }) ?? true { model.gridSizes[side] = size }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -120,6 +129,13 @@ final class TerminalView: NSView {
         fit()
     }
 
+    /// A half that was split off has its terminal only once it is laid out.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        Task { if model.shown.side == side { model.focusTerminal() } }
+    }
+
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         fit()
@@ -136,7 +152,7 @@ final class TerminalView: NSView {
         layer?.contentsScale = font.2
         needsDisplay = true
         guard window != nil, bounds.width > 1, bounds.height > 1 else { return }
-        model.core?.resize(cols: Int(room.width / grid.cell.width), rows: Int(room.height / grid.cell.height))
+        core?.resize(cols: Int(room.width / grid.cell.width), rows: Int(room.height / grid.cell.height))
     }
 
     // The cursor
@@ -185,7 +201,7 @@ final class TerminalView: NSView {
     // The keyboard
 
     override func keyDown(with event: NSEvent) {
-        guard let core = model.core, model.shown.isTerminalSeen else { return }
+        guard let core, isSeen else { return }
         let flags = event.modifierFlags
         if flags.contains(.command) { return super.keyDown(with: event) }
         touch()
@@ -214,7 +230,7 @@ final class TerminalView: NSView {
     /// What an input method leaves to the terminal, as Return after it was used to take a word.
     override func doCommand(by selector: Selector) {
         guard let handled, let key = Key(handled) else { return }
-        model.core?.key(key, Modifiers(handled.modifierFlags))
+        core?.key(key, Modifiers(handled.modifierFlags))
     }
 
     override func flagsChanged(with event: NSEvent) {
@@ -226,27 +242,28 @@ final class TerminalView: NSView {
     // The clipboard
 
     @objc func copy(_ sender: Any?) {
-        guard let text = model.core?.selectedText, !text.isEmpty else { return }
+        guard let text = core?.selectedText, !text.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
 
     @objc func paste(_ sender: Any?) {
-        guard model.shown.isTerminalSeen, let text = NSPasteboard.general.string(forType: .string) else { return }
+        guard isSeen, let text = NSPasteboard.general.string(forType: .string) else { return }
         touch()
-        model.act("paste", text)
+        core?.act("paste", text)
     }
 
-    override func selectAll(_ sender: Any?) { model.act("selectAll") }
+    override func selectAll(_ sender: Any?) { core?.act("selectAll") }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { .copy }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        model.turn(to: side)
         let board = sender.draggingPasteboard
         let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
         guard let files, !files.isEmpty else {
             guard let text = board.string(forType: .string) else { return false }
-            model.act("paste", text)
+            core?.act("paste", text)
             return true
         }
         // They are of no use on another computer.
@@ -254,7 +271,7 @@ final class TerminalView: NSView {
         if files.count == 1, files[0].pathExtension.lowercased() == "wasm" {
             model.act("lookAtPluginFile", files[0].path)
         } else {
-            model.act("paste", files.map { Self.quoted($0.path) }.joined(separator: " "))
+            core?.act("paste", files.map { Self.quoted($0.path) }.joined(separator: " "))
         }
         window?.makeFirstResponder(self)
         return true
@@ -288,13 +305,13 @@ final class TerminalView: NSView {
 
     private func mouse(_ action: MouseAction, _ button: MouseButton, _ event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        model.core?.mouse(action, button, place(point), Modifiers(event.modifierFlags), at: event.timestamp)
+        core?.mouse(action, button, place(point), Modifiers(event.modifierFlags), at: event.timestamp)
     }
 
     /// Finds the link under the pointer, while Command is held.
     private func follow(_ point: CGPoint, _ flags: NSEvent.ModifierFlags) {
-        let isAsked = flags.contains(.command) && bounds.contains(point) && model.shown.isTerminalSeen
-        let found = isAsked ? model.core?.link(at: place(point)) : nil
+        let isAsked = flags.contains(.command) && bounds.contains(point) && isSeen
+        let found = isAsked ? core?.link(at: place(point)) : nil
         guard found != link else { return }
         link = found
         toolTip = found.map(Words.openLink)
@@ -304,7 +321,7 @@ final class TerminalView: NSView {
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         follow(point, event.modifierFlags)
-        if model.shown.isTerminalSeen { mouse(.move, .none, event) }
+        if isSeen { mouse(.move, .none, event) }
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -313,8 +330,9 @@ final class TerminalView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        model.turn(to: side)
         window?.makeFirstResponder(self)
-        guard model.shown.isTerminalSeen else { return }
+        guard isSeen else { return }
         touch()
         let point = convert(event.locationInWindow, from: nil)
         follow(point, event.modifierFlags)
@@ -347,7 +365,7 @@ final class TerminalView: NSView {
     }
 
     private func goOnSelecting() {
-        guard let window, let core = model.core, !(core.wantsMouse) else { return }
+        guard let window, let core, !(core.wantsMouse) else { return }
         let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         guard point.y < room.minY || point.y > room.maxY else { return }
         core.act("scroll", point.y < room.minY ? "-1" : "1")
@@ -355,7 +373,7 @@ final class TerminalView: NSView {
     }
 
     private func isForProgram(_ event: NSEvent) -> Bool {
-        model.shown.isTerminalSeen && !event.modifierFlags.contains(.shift) && model.core?.wantsMouse == true
+        isSeen && !event.modifierFlags.contains(.shift) && core?.wantsMouse == true
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -368,7 +386,8 @@ final class TerminalView: NSView {
     override func otherMouseUp(with event: NSEvent) { if isForProgram(event) { mouse(.release, .middle, event) } }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard model.shown.isTerminalSeen, !isForProgram(event) else { return nil }
+        guard isSeen, !isForProgram(event) else { return nil }
+        model.turn(to: side)
         window?.makeFirstResponder(self)
         let menu = NSMenu()
         menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
@@ -378,7 +397,7 @@ final class TerminalView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard let core = model.core, model.shown.isTerminalSeen else { return }
+        guard let core, isSeen else { return }
         if event.phase == .began { wheel = 0 }
         // A trackpad says points, a wheel lines.
         wheel -= event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / grid.cell.height : event.scrollingDeltaY * 3
@@ -405,7 +424,7 @@ final class TerminalView: NSView {
         let part = ((y - heldThumb) / max(track.height - thumb.height, 1)).clamped(to: 0...1)
         let wanted = part * CGFloat(info.lines - info.lines_in_view)
         let lines = Int(wanted.rounded()) - Int(info.lines_above)
-        if lines != 0 { model.act("scroll", String(lines)) }
+        if lines != 0 { core?.act("scroll", String(lines)) }
     }
 
     // For who does not see it
@@ -425,7 +444,7 @@ extension TerminalView: @preconcurrency NSTextInputClient {
         over.composing = ""
         needsDisplay = true
         let text = plain(string)
-        if model.shown.isTerminalSeen, !text.isEmpty { model.core?.type(text) }
+        if isSeen, !text.isEmpty { core?.type(text) }
     }
 
     func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -438,7 +457,7 @@ extension TerminalView: @preconcurrency NSTextInputClient {
         let text = over.composing
         over.composing = ""
         needsDisplay = true
-        if !text.isEmpty { model.core?.type(text) }
+        if !text.isEmpty { core?.type(text) }
         inputContext?.discardMarkedText()
     }
 

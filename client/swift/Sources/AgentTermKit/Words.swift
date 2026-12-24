@@ -6,6 +6,7 @@ public enum Words {
     public static let tagline = "Your terminals go on when this window is closed."
     public static let sessions = "Sessions"
     public static let panel = "Side panel"
+    public static let panelEmpty = "No plugin shows anything here."
     public static let thisComputer = "This computer"
     public static let addComputer = "Pair with another computer…"
     public static let addTitle = "Pair with another computer"
@@ -28,6 +29,12 @@ public enum Words {
     public static let openThis = "Open this folder"
     public static let terminal = "Terminal"
     public static let newTerminal = "New terminal"
+    public static let newWindow = "New window"
+    public static let splitRight = "Split right"
+    public static let splitDown = "Split down"
+    /// Over the button of the way the window is split already.
+    public static let join = "Join the halves"
+    public static let otherHalf = "Other half"
     public static let cancel = "Cancel"
     public static let ok = "OK"
     public static let end = "End session"
@@ -49,22 +56,26 @@ public enum Words {
     public static let general = "GENERAL"
     public static let autostart = "Start when you log in"
     public static let autostartDetail =
-        "After a restart your phone reaches this computer without AgentTerm opened. No window shows."
-    public static let keepAwake = "Keep the computer awake while there are sessions"
+        "So that your phone reaches this computer after a restart. No window shows."
+    public static let keepAwake = "Stay awake while there are sessions"
     public static let keepAwakeDetail =
-        "So agents go on, and your phone can reach them. The display may turn off, and shutting the lid still puts it "
-        + "to sleep."
+        "The display may turn off, and shutting the lid still puts the computer to sleep."
+    public static let host = "Background program (agenttermd)"
+    public static let hostDetail =
+        "It runs your terminals and answers your phone, also while no window is open. After an update the one from before goes on until it is restarted."
+    public static let restart = "Restart"
+    public static let restartQuestion = "Restart agenttermd?"
+    public static let restartWarning =
+        "Every session on this computer ends, with the program in it. Paired devices stay paired."
     public static let bounces = "Bounce the Dock icon when a session needs you"
     public static let bouncesDetail = "Only while this window is not the one in use."
     public static let terminalHeading = "TERMINAL"
     public static let shell = "Shell"
     public static let shellDetail =
-        "Of each new terminal, also from your phone. Agents start through the usual one."
+        "Of each new terminal, also from your phone. The + beside the tabs has the others."
     public static let shellThere = "What terminals start with is set on that computer itself."
     public static let startup = "Run when a terminal opens"
-    public static let startupDetail =
-        "Typed at the prompt with Return: a line a command. Not in what agents run in."
-    public static let save = "Save"
+    public static let startupDetail = "Typed in each new terminal, a line a command. Not where agents run."
     public static let font = "Font"
     public static let usualFont = "Default"
     public static let fontSize = "Size"
@@ -76,7 +87,6 @@ public enum Words {
     public static let optionIsAlt = "Use Option as Alt"
     public static let optionIsAltDetail =
         "For shortcuts of shells and editors. When off, Option types the other characters of your keyboard."
-    public static let about = "ABOUT"
     public static let projectPage = "Project page"
     public static let source = "Source"
 

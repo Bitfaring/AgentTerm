@@ -1,6 +1,7 @@
 //! The sessions, and the views that were opened in the place of the terminal.
 
-use agentterm_desktop::{Desk, rect::Rect};
+use agentterm_desktop::{Axis, Desk, rect::Rect};
+use agentterm_model::Side;
 use agentterm_protocol::{SessionInfo, ui::Notice};
 
 use super::{Action, Painter, icons};
@@ -11,13 +12,19 @@ use crate::{
 
 const TAB: std::ops::RangeInclusive<f32> = 44.0..=220.0;
 
-pub fn tabs(p: &mut Painter, desk: &Desk, area: Rect) {
+/// Those of one half.
+pub fn tabs(p: &mut Painter, desk: &Desk, side: Side, area: Rect) {
     p.to.fill(area, theme::CHROME);
     p.hit(area, Action::Nothing);
     let line = p.px(1.0);
     p.to.fill(Rect::new(area.x, area.bottom() - line, area.w, line), theme::EDGE);
-    let shown = desk.shown().filter(|_| desk.center.is_none());
-    let sessions = desk.state.sessions.iter().map(|session| {
+    let is_in_use = side == desk.side();
+    if is_in_use && desk.split().is_some() {
+        p.to.fill(Rect::new(area.x, area.y, area.w, p.px(2.0)), theme::MAIN);
+    }
+    let center = desk.half_on(side).center.as_ref();
+    let shown = desk.state.on(side).shown().filter(|_| center.is_none());
+    let sessions = desk.tabs_on(side).map(|session| {
         let (icon, color) = look_of(session);
         Tab {
             icon,
@@ -29,18 +36,20 @@ pub fn tabs(p: &mut Painter, desk: &Desk, area: Rect) {
             close: Action::AskEnd(session.id),
         }
     });
-    let views = desk.opened_views().map(|view| Tab {
+    let views = desk.opened_views_on(side).map(|view| Tab {
         icon: icons::named(&view.icon),
         color: theme::BLUE,
         title: &view.title,
-        is_open: desk.center.as_ref() == Some(&view.id),
+        is_open: center == Some(&view.id),
         dot: None,
         open: Action::ShowView(view.id.clone()),
         close: Action::HideView(view.id.clone()),
     });
     let tabs: Vec<Tab> = sessions.chain(views).collect();
-    let (gap, side, size) = (p.px(4.0), p.px(8.0), p.px(26.0));
-    let room = area.w - 2.0 * side - size;
+    let (gap, margin, size) = (p.px(4.0), p.px(8.0), p.px(26.0));
+    let has_splits = desk.can_split() && desk.is_at_the_corner(side);
+    let splits = if has_splits { 2.0 * size + gap } else { 0.0 };
+    let room = area.w - 2.0 * margin - size - splits;
     // Each as wide as its name, until they are too many: then all alike.
     let alike = (room / tabs.len().max(1) as f32 - gap).max(p.px(*TAB.start()));
     let widths: Vec<f32> = tabs.iter().map(|tab| tab.width(p)).collect();
@@ -54,7 +63,7 @@ pub fn tabs(p: &mut Painter, desk: &Desk, area: Rect) {
         0
     };
     let count = if is_full { fitting } else { tabs.len() };
-    let mut x = area.x + side;
+    let mut x = area.x + margin;
     let height = area.h - p.px(10.0);
     for (tab, width) in tabs.into_iter().zip(widths).skip(first).take(count) {
         let width = if is_full { alike.min(width) } else { width };
@@ -63,11 +72,43 @@ pub fn tabs(p: &mut Painter, desk: &Desk, area: Rect) {
     }
     if desk.is_connected() {
         let add = Rect::new(x, area.y + (area.h - size) / 2.0, size, size);
-        p.icon_button(icons::ADD, add, 11.0, Action::Start { launcher: None });
+        p.icon_button(icons::ADD, add, 11.0, Action::ShowStartMenu);
+        p.explain(add, words::START);
+    }
+    if has_splits {
+        split_buttons(p, desk, area, size);
+    }
+}
+
+/// The one of the way the window is split already makes it one again.
+fn split_buttons(p: &mut Painter, desk: &Desk, area: Rect, size: f32) {
+    let y = area.y + (area.h - size) / 2.0;
+    let mut x = area.right() - p.px(8.0) - size;
+    for (axis, icon, name, keys) in [
+        (
+            Axis::Stacked,
+            icons::SPLIT_DOWN,
+            words::SPLIT_DOWN,
+            words::SPLIT_DOWN_KEYS,
+        ),
+        (
+            Axis::SideBySide,
+            icons::SPLIT_RIGHT,
+            words::SPLIT_RIGHT,
+            words::SPLIT_RIGHT_KEYS,
+        ),
+    ] {
+        let is_so = desk.split().is_some_and(|split| split.axis == axis);
+        let button = Rect::new(x, y, size, size);
+        if is_so {
+            p.to.round(button, p.px(4.0), theme::CHOSEN);
+        }
+        p.icon_button(icon, button, 14.0, Action::SplitBy(axis));
         p.explain(
-            add,
-            &format!("{} ({})", words::NEW_TERMINAL, words::NEW_TERMINAL_KEYS),
+            button,
+            &format!("{} ({keys})", if is_so { words::JOIN } else { name }),
         );
+        x -= size;
     }
 }
 

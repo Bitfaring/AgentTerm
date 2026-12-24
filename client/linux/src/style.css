@@ -52,6 +52,8 @@ button.place.shown { color: #e6e8f0; box-shadow: inset 2px 0 #85affa; }
 .list, .panel, .tabs, .status { background: #1a1c23; }
 .list-head { min-height: 37px; padding: 0 8px 0 14px; }
 .panel-head { min-height: 36px; padding: 0 8px; border-bottom: 1px solid #2e3240; }
+.panel-empty { padding: 14px; }
+.panel-empty button { margin-top: 12px; }
 button.panel-tab { border-radius: 6px; padding: 4px 8px; color: #969bad; font-size: 12px; font-weight: 600; }
 button.panel-tab.shown { background: rgba(255, 255, 255, 0.11); color: #e6e8f0; }
 .edge-upright { background: #2e3240; min-width: 1px; border-right: 3px solid #1a1c23; }
@@ -61,6 +63,8 @@ button.panel-tab.shown { background: rgba(255, 255, 255, 0.11); color: #e6e8f0; 
 .session:hover { background: rgba(255, 255, 255, 0.08); }
 .session.shown { background: rgba(133, 175, 250, 0.12); }
 .tabs { min-height: 36px; border-bottom: 1px solid #2e3240; }
+.tabs.in-use { box-shadow: inset 0 2px #4a74da; }
+.splits { padding-right: 8px; }
 .tab { border-radius: 6px; padding: 0 4px 0 9px; min-height: 27px; min-width: 84px; font-size: 12.5px; color: #969bad; }
 .tab:hover { background: rgba(255, 255, 255, 0.08); }
 .tab.shown { background: rgba(255, 255, 255, 0.11); color: #e6e8f0; }

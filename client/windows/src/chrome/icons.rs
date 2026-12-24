@@ -16,12 +16,15 @@ pub const MINIMIZE: char = '\u{E921}';
 pub const MAXIMIZE: char = '\u{E922}';
 pub const RESTORE: char = '\u{E923}';
 pub const CLOSE_WINDOW: char = '\u{E8BB}';
+pub const NEW_WINDOW: char = '\u{E78B}';
 pub const DONE: char = '\u{E73E}';
 pub const HOME: char = '\u{E80F}';
 pub const RIGHT: char = '\u{E76C}';
 pub const PLUGIN: char = '\u{EA86}';
-/// Windows has none: it is drawn.
+/// Windows has none of these: they are drawn.
 pub const BRANCH: char = '\u{F0000}';
+pub const SPLIT_RIGHT: char = '\u{F0001}';
+pub const SPLIT_DOWN: char = '\u{F0002}';
 
 /// By the names plugins use, which docs/PLUGINS.md lists. Another is shown as a plugin's.
 pub fn named(name: &str) -> char {

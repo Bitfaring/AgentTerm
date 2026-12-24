@@ -3,6 +3,7 @@
 
 mod acts;
 mod computers;
+mod halves;
 mod link;
 mod plugins;
 mod session;
@@ -27,6 +28,8 @@ use serde_json::Map;
 
 use computers::Computers;
 pub use computers::{Computer, Here};
+use halves::{Half, Held};
+pub use halves::{OnScreen, Side};
 pub use plugins::Market;
 use plugins::{Contents, Panes};
 use session::OpenSession;
@@ -94,18 +97,20 @@ pub struct State {
     pub revealed: Option<(u32, String)>,
     /// What the user has not seen, or answered.
     pub notices: Vec<Notice>,
+    /// What the sessions the user looks at ask, which is not told as news. A text sent to one of
+    /// them now would be taken as the answer.
+    pub asked: Vec<Notice>,
     pub plugins: Vec<PluginInfo>,
     /// `None` until it was asked for and heard of.
     pub market: Option<Market>,
     /// The plugin the user is asked about.
     pub offered: Option<PluginInfo>,
-    /// The session on screen.
-    pub open: Option<SessionId>,
-    /// The one asked for, until it is there.
-    pub opening: Option<SessionId>,
-    /// Whether it has this window's size; else who it is used by.
-    pub is_ours: bool,
-    pub used_by: Option<String>,
+    /// What is on screen, in the half of the window that is in use.
+    #[serde(flatten)]
+    pub on_screen: OnScreen,
+    /// That half, and what the other one has.
+    pub side: Side,
+    pub beside: OnScreen,
     /// The devices paired with this computer. Only its owner is told.
     pub devices: Vec<DeviceInfo>,
     /// Why no other device can reach the computer in use.
@@ -129,13 +134,6 @@ pub struct Adding {
     pub problem: Option<String>,
 }
 
-/// Who a held mouse button belongs to, from the press to the release.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Held {
-    Selection,
-    Program(Button),
-}
-
 struct Inner {
     state: State,
     computers: Computers,
@@ -145,20 +143,13 @@ struct Inner {
     /// The same for pairing with another computer, and the connection that does it.
     adding: u64,
     adding_with: Option<Connection>,
-    session: Option<OpenSession>,
-    /// What this window has room for.
-    size: TermSize,
+    halves: [Half; 2],
     next_request: i64,
-    /// The session was opened here, and is used here unless somebody else uses it.
-    wants_size: bool,
     /// This device's name.
     device: String,
     /// The computer's name, and where other devices reach it.
     host: String,
     address: Option<String>,
-    held: Option<Held>,
-    /// The cell a program was last told the mouse is in.
-    pointed: Option<(i64, i64)>,
     panes: Panes,
     /// How the cursor looks where a program does not say.
     cursor: u8,
@@ -172,8 +163,9 @@ struct Shared {
     changed: Box<dyn Fn(Change) + Send + Sync>,
 }
 
+/// For one half of the window, or for the one in use: see [`App::on`].
 #[derive(Clone)]
-pub struct App(Arc<Shared>);
+pub struct App(Arc<Shared>, Option<Side>);
 
 impl App {
     /// The id of the computer the window is on, when it has a host.
@@ -217,29 +209,44 @@ impl App {
             attempt: 0,
             adding: 0,
             adding_with: None,
-            session: None,
-            size: TermSize::DEFAULT,
+            halves: Default::default(),
             next_request: 1,
-            wants_size: false,
             device: device.clone(),
             host: String::new(),
             address: None,
-            held: None,
-            pointed: None,
             panes: Panes::default(),
             cursor: cursors::BLOCK,
         };
-        Self(Arc::new(Shared {
+        let shared = Shared {
             inner: Mutex::new(inner),
             device,
             kind,
             here,
             changed: Box::new(changed),
-        }))
+        };
+        Self(Arc::new(shared), None)
+    }
+
+    /// The same, whose sessions and terminal are those of that half, in use or not.
+    pub fn on(&self, side: Side) -> Self {
+        Self(self.0.clone(), Some(side))
+    }
+
+    /// The half the user goes on in. The views follow its session.
+    pub fn turn_to(&self, side: Side) {
+        if self.lock().state.side != side {
+            self.update(|inner| inner.state.side = side);
+        }
     }
 
     pub fn state(&self) -> State {
-        self.lock().state.clone()
+        let inner = self.lock();
+        let side = inner.state.side;
+        State {
+            on_screen: inner.halves[side as usize].on_screen.clone(),
+            beside: inner.halves[side.other() as usize].on_screen.clone(),
+            ..inner.state.clone()
+        }
     }
 
     /// Pairs with the computer a scanned or pasted link leads to, and goes over to it.
@@ -344,7 +351,7 @@ impl App {
     pub fn set_cursor(&self, style: u8) {
         let mut inner = self.lock();
         inner.cursor = style;
-        if let Some(session) = &mut inner.session {
+        for session in inner.halves.iter_mut().filter_map(|half| half.session.as_mut()) {
             session.terminal.set_cursor(style);
         }
         drop(inner);
@@ -354,22 +361,33 @@ impl App {
     /// Starts a session, a shell without a command, and puts it on screen. Without a folder it
     /// starts in that of the one that is on screen, and in the user's own when there is none.
     pub fn create(&self, command: Option<&str>, title: Option<&str>, folder: Option<&str>) {
+        self.launch(command, None, title, folder);
+    }
+
+    /// One of the host's shells, by its name.
+    pub fn create_shell(&self, shell: &str, folder: Option<&str>) {
+        self.launch(None, Some(shell), None, folder);
+    }
+
+    fn launch(&self, command: Option<&str>, shell: Option<&str>, title: Option<&str>, folder: Option<&str>) {
         self.update(|inner| {
-            let state = &inner.state;
+            let half = &mut inner.halves[self.side(&inner.state) as usize];
             let beside = || {
-                let mut sessions = state.sessions.iter();
-                let open = sessions.find(|session| state.open == Some(session.id));
+                let mut sessions = inner.state.sessions.iter();
+                let open = sessions.find(|session| half.on_screen.open == Some(session.id));
                 open.map(|session| session.cwd.clone())
             };
             let request = CreateRequest {
                 command: command.map(Into::into),
+                shell: shell.map(Into::into),
                 cwd: folder.map(Into::into).or_else(beside),
                 title: title.map(Into::into),
-                size: inner.size,
+                size: half.size,
                 typed: None,
                 request_id: Some(inner.next_request),
                 extra: Map::new(),
             };
+            half.creating = Some(inner.next_request);
             inner.next_request += 1;
             inner.send(&ClientMessage::Create(request));
         });
@@ -377,10 +395,16 @@ impl App {
 
     pub fn open(&self, session: SessionId) {
         self.update(|inner| {
-            inner.close();
-            let size = inner.size;
-            inner.wants_size = true;
-            inner.state.opening = Some(session);
+            let side = self.side(&inner.state);
+            // One size is kept for each device, so that it can be in one half only.
+            if inner.halves[side.other() as usize].on_screen.shown() == Some(session) {
+                inner.close(side.other());
+            }
+            inner.close(side);
+            let half = &mut inner.halves[side as usize];
+            half.wants_size = true;
+            half.on_screen.opening = Some(session);
+            let size = half.size;
             inner.send(&ClientMessage::Attach {
                 session,
                 size,
@@ -393,7 +417,7 @@ impl App {
     /// Takes the session off the screen. It goes on.
     pub fn close(&self) {
         self.update(|inner| {
-            inner.close();
+            inner.close(self.side(&inner.state));
             // What it asked while it was looked at is still to be answered.
             inner.look_at_notices();
         });
@@ -405,21 +429,24 @@ impl App {
 
     // The terminal
 
-    /// The room this window has. The session follows when it is this window's.
+    /// The room there is. The session follows when it is this window's.
     pub fn resize(&self, cols: i64, rows: i64) {
         let mut inner = self.lock();
         let size = TermSize::new(cols, rows).clamped();
-        if inner.size == size {
+        let half = self.half(&mut inner);
+        if half.size == size {
             return;
         }
-        inner.size = size;
-        if let Some(session) = inner.state.open {
+        half.size = size;
+        if let Some(session) = half.on_screen.open {
             inner.send(&ClientMessage::Resize { session, size });
         }
     }
 
     pub fn take_control(&self) {
-        self.lock().take_control();
+        let mut inner = self.lock();
+        let side = self.side(&inner.state);
+        inner.take_control(side);
     }
 
     pub fn text(&self, text: &str, modifiers: Modifiers) {
@@ -442,14 +469,16 @@ impl App {
 
     fn input(&self, encode: impl FnOnce(&OpenSession) -> Result<Vec<u8>, agentterm_vt::Error>) {
         let mut inner = self.lock();
-        let Some(session) = &mut inner.session else { return };
+        let side = self.side(&inner.state);
+        let half = &mut inner.halves[side as usize];
+        let Some(session) = &mut half.session else { return };
         let (id, encoded) = (session.id, encode(session));
         session.terminal.clear_selection();
         session.terminal.scroll_to_bottom();
         let Ok(bytes) = encoded else { return };
         // The size of whoever types: asked for first, so that the program answers at that size.
-        if !inner.state.is_ours {
-            inner.take_control();
+        if !half.on_screen.is_ours {
+            inner.take_control(side);
         }
         if let Some(connection) = &inner.connection {
             connection.input(id, &bytes);
@@ -468,9 +497,10 @@ impl App {
         at: Duration,
     ) {
         let mut inner = self.lock();
-        let is_ours = inner.state.is_ours;
-        let (held, pointed) = (inner.held, inner.pointed);
-        let Some(session) = &mut inner.session else { return };
+        let half = self.half(&mut inner);
+        let is_ours = half.on_screen.is_ours;
+        let (held, pointed) = (half.held, half.pointed);
+        let Some(session) = &mut half.session else { return };
         let terminal = &mut session.terminal;
         let is_for_program = match held {
             Some(held) => matches!(held, Held::Program(_)),
@@ -489,8 +519,8 @@ impl App {
                 (Action::Move, Some(Held::Program(button))) => Some(button),
                 _ => button,
             };
-            inner.pointed = Some(cell);
-            inner.held = match (action, button) {
+            half.pointed = Some(cell);
+            half.held = match (action, button) {
                 (Action::Press, Some(button)) => Some(Held::Program(button)),
                 (Action::Release, _) => None,
                 _ => held,
@@ -502,12 +532,12 @@ impl App {
         match (action, button) {
             (Action::Press, Some(Button::Left)) => {
                 _ = terminal.select_from(place, at);
-                inner.held = Some(Held::Selection);
+                half.held = Some(Held::Selection);
             }
             (Action::Move, _) if held.is_some() => _ = terminal.select_to(place, modifiers.alt),
             (Action::Release, _) if held.is_some() => {
                 _ = terminal.end_select();
-                inner.held = None;
+                half.held = None;
             }
             _ => return,
         }
@@ -518,7 +548,7 @@ impl App {
     /// The wheel, up for a negative number of lines: for a program that asks for it, for one that
     /// fills the screen as arrow keys, and else through the lines above.
     pub fn wheel(&self, lines: isize, place: Place, modifiers: Modifiers) {
-        let (wants_mouse, is_full_screen) = match &self.lock().session {
+        let (wants_mouse, is_full_screen) = match &self.half(&mut self.lock()).session {
             Some(session) => (
                 session.terminal.wants_mouse(),
                 session.terminal.is_alternate_screen(),
@@ -546,30 +576,38 @@ impl App {
 
     /// The web address at a place, to be opened on this device.
     pub fn link_at(&self, place: Place) -> Option<String> {
-        self.lock().session.as_ref()?.terminal.link_at(place)
+        self.half(&mut self.lock())
+            .session
+            .as_ref()?
+            .terminal
+            .link_at(place)
     }
 
     /// Whether clicks are the program's.
     pub fn wants_mouse(&self) -> bool {
-        self.lock()
+        self.half(&mut self.lock())
             .session
             .as_ref()
             .is_some_and(|session| session.terminal.wants_mouse())
     }
 
     pub fn selected_text(&self) -> Option<String> {
-        self.lock().session.as_ref()?.terminal.selected_text()
+        self.half(&mut self.lock())
+            .session
+            .as_ref()?
+            .terminal
+            .selected_text()
     }
 
     pub fn select_all(&self) {
-        if let Some(session) = &mut self.lock().session {
+        if let Some(session) = &mut self.half(&mut self.lock()).session {
             _ = session.terminal.select_all();
         }
         (self.0.changed)(Change::Screen);
     }
 
     pub fn clear_selection(&self) {
-        if let Some(session) = &mut self.lock().session {
+        if let Some(session) = &mut self.half(&mut self.lock()).session {
             session.terminal.clear_selection();
         }
         (self.0.changed)(Change::Screen);
@@ -577,7 +615,7 @@ impl App {
 
     /// Up into the lines above for a negative number.
     pub fn scroll(&self, lines: isize) {
-        if let Some(session) = &mut self.lock().session {
+        if let Some(session) = &mut self.half(&mut self.lock()).session {
             session.terminal.scroll(lines);
         }
         (self.0.changed)(Change::Screen);
@@ -586,7 +624,7 @@ impl App {
     /// Reads what is in view into `screen`. False when nothing changed since it last did, or when
     /// no session is open. What a session wrote before is not shown running past.
     pub fn draw(&self, screen: &mut Screen) -> bool {
-        match &mut self.lock().session {
+        match &mut self.half(&mut self.lock()).session {
             Some(session) if !session.is_replaying => screen.update(&mut session.terminal).unwrap_or(false),
             _ => false,
         }
@@ -597,19 +635,29 @@ impl App {
     /// Sends the program what is not typed: what is selected stays, and what is in view.
     fn tell(&self, encode: impl FnOnce(&agentterm_vt::Terminal) -> Result<Vec<u8>, agentterm_vt::Error>) {
         let mut inner = self.lock();
-        let Some(session) = &inner.session else { return };
+        let side = self.side(&inner.state);
+        let half = &inner.halves[side as usize];
+        let Some(session) = &half.session else { return };
         let (id, Ok(bytes)) = (session.id, encode(&session.terminal)) else {
             return;
         };
         if bytes.is_empty() {
             return;
         }
-        if !inner.state.is_ours {
-            inner.take_control();
+        if !half.on_screen.is_ours {
+            inner.take_control(side);
         }
         if let Some(connection) = &inner.connection {
             connection.input(id, &bytes);
         }
+    }
+
+    fn side(&self, state: &State) -> Side {
+        self.1.unwrap_or(state.side)
+    }
+
+    fn half<'a>(&self, inner: &'a mut Inner) -> &'a mut Half {
+        &mut inner.halves[self.side(&inner.state) as usize]
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -644,25 +692,21 @@ impl Inner {
         }
     }
 
-    fn take_control(&mut self) {
-        if let Some(session) = self.state.open {
-            let size = self.size;
+    fn take_control(&mut self, side: Side) {
+        let half = &self.halves[side as usize];
+        if let Some(session) = half.on_screen.open {
+            let size = half.size;
             self.send(&ClientMessage::TakeControl { session, size });
         }
     }
 
-    fn close(&mut self) {
-        if let Some(session) = self.state.open.take()
+    fn close(&mut self, side: Side) {
+        let open = self.halves[side as usize].empty();
+        if let Some(session) = open
             && self.connection.is_some()
         {
             self.send(&ClientMessage::Detach { session });
         }
-        self.session = None;
-        self.held = None;
-        self.pointed = None;
-        self.state.opening = None;
-        self.state.is_ours = false;
-        self.state.used_by = None;
     }
 
     fn stop_adding(&mut self) {
@@ -674,7 +718,8 @@ impl Inner {
     fn leave(&mut self) {
         self.stop_adding();
         self.attempt += 1;
-        self.close();
+        self.close(Side::First);
+        self.close(Side::Second);
         self.connection = None;
         self.panes.forget();
         let computers = std::mem::take(&mut self.state.computers);
@@ -704,15 +749,16 @@ impl Inner {
                 self.panes.forget();
                 self.state.message = None;
                 // What was on screen when the connection was lost goes on where it stopped.
-                if let Some(session) = &self.session {
-                    let (session, have) = (session.id, Some(session.position));
-                    let size = self.size;
-                    self.send(&ClientMessage::Attach {
-                        session,
-                        size,
-                        have,
+                let goes_on = |half: &Half| {
+                    half.session.as_ref().map(|session| ClientMessage::Attach {
+                        session: session.id,
+                        size: half.size,
+                        have: Some(session.position),
                         history: None,
-                    });
+                    })
+                };
+                for attach in self.halves.each_ref().map(goes_on).into_iter().flatten() {
+                    self.send(&attach);
                 }
             }
             ServerMessage::Sessions { sessions } => {
@@ -742,31 +788,14 @@ impl Inner {
                     self.state.unreachable.get_or_insert_with(|| reason.into());
                 }
             },
-            ServerMessage::Attached { session, .. } => match &mut self.session {
-                Some(open) if open.id == session.id => open.resize(session.size),
-                _ => match OpenSession::new(&session) {
-                    Ok(mut open) => {
-                        open.terminal.set_cursor(self.cursor);
-                        self.close();
-                        self.state.open = Some(session.id);
-                        self.session = Some(open);
-                        // The window became another size while the session was on its way.
-                        if self.size != session.size {
-                            let (session, size) = (session.id, self.size);
-                            self.send(&ClientMessage::Resize { session, size });
-                        }
-                        self.look_at_notices();
-                    }
-                    Err(error) => self.state.message = Some(error.to_string()),
-                },
-            },
+            ServerMessage::Attached { session, request } => self.attached(&session, request),
             ServerMessage::Replaying { session, from, .. } => {
-                if let Some(open) = self.session.as_mut().filter(|open| open.id == session) {
+                if let Some(open) = self.open_session(session) {
                     open.start_replay(from);
                 }
             }
             ServerMessage::Replayed { session } => {
-                if let Some(open) = self.session.as_mut().filter(|open| open.id == session) {
+                if let Some(open) = self.open_session(session) {
                     open.is_replaying = false;
                 }
             }
@@ -775,27 +804,36 @@ impl Inner {
                 size,
                 driver,
                 by,
-            } if self.state.open == Some(session) => {
-                self.state.is_ours = driver;
-                self.state.used_by = by.map(|by| by.name);
-                if let Some(open) = &mut self.session {
+            } => {
+                let Some(side) = self.side_of(session) else { return };
+                let half = &mut self.halves[side as usize];
+                half.on_screen.is_ours = driver;
+                half.on_screen.used_by = by.map(|by| by.name);
+                if let Some(open) = &mut half.session {
                     open.resize(size);
                 }
                 // The computer may not know yet that this device's connection of before is lost.
-                let is_free = self.state.used_by.as_ref().is_none_or(|by| *by == self.device);
-                if std::mem::take(&mut self.wants_size) && !driver && is_free {
-                    self.take_control();
+                let used_by = half.on_screen.used_by.as_ref();
+                let is_free = used_by.is_none_or(|by| *by == self.device);
+                if std::mem::take(&mut half.wants_size) && !driver && is_free {
+                    self.take_control(side);
                 }
             }
-            ServerMessage::Exited { session, .. } if self.state.open == Some(session) => {
-                self.state.open = None;
-                self.close();
+            ServerMessage::Exited { session, .. } => {
+                if let Some(side) = self.side_of(session) {
+                    self.halves[side as usize].empty();
+                }
             }
             ServerMessage::Error { text, .. } => {
                 // The session that was open is gone, as after a restart of the computer.
                 if text == "no such session" {
-                    self.state.open = None;
-                    self.close();
+                    let sessions = &self.state.sessions;
+                    let is_there = |id| sessions.iter().any(|known| known.id == id);
+                    for half in &mut self.halves {
+                        if half.on_screen.shown().is_some_and(|id| !is_there(id)) {
+                            half.empty();
+                        }
+                    }
                 } else {
                     self.state.message = Some(text);
                 }
@@ -807,8 +845,47 @@ impl Inner {
         }
     }
 
+    /// A session is there to be shown: in the half that asked for it.
+    fn attached(&mut self, info: &SessionInfo, request: Option<i64>) {
+        if let Some(open) = self.open_session(info.id) {
+            return open.resize(info.size);
+        }
+        let has_asked = |half: &Half| {
+            half.on_screen.opening == Some(info.id) || (request.is_some() && half.creating == request)
+        };
+        let asked = Side::BOTH
+            .into_iter()
+            .find(|side| has_asked(&self.halves[*side as usize]));
+        let side = asked.unwrap_or(self.state.side);
+        let mut session = match OpenSession::new(info) {
+            Ok(session) => session,
+            Err(error) => return self.state.message = Some(error.to_string()),
+        };
+        session.terminal.set_cursor(self.cursor);
+        self.close(side);
+        let half = &mut self.halves[side as usize];
+        half.on_screen.open = Some(info.id);
+        half.session = Some(session);
+        // The window became another size while the session was on its way.
+        if half.size != info.size {
+            let (session, size) = (info.id, half.size);
+            self.send(&ClientMessage::Resize { session, size });
+        }
+        self.look_at_notices();
+    }
+
+    fn side_of(&self, session: SessionId) -> Option<Side> {
+        let is_there = |side: &Side| self.halves[*side as usize].on_screen.open == Some(session);
+        Side::BOTH.into_iter().find(is_there)
+    }
+
+    fn open_session(&mut self, session: SessionId) -> Option<&mut OpenSession> {
+        let mut open = self.halves.iter_mut().filter_map(|half| half.session.as_mut());
+        open.find(|open| open.id == session)
+    }
+
     fn output(&mut self, session: SessionId, bytes: &[u8]) {
-        let Some(open) = self.session.as_mut().filter(|open| open.id == session) else {
+        let Some(open) = self.open_session(session) else {
             return;
         };
         let answers = open.feed(bytes);

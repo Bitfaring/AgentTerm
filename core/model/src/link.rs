@@ -221,9 +221,10 @@ fn take(app: &App, attempt: u64, event: Event) -> bool {
             change(app, attempt, |inner| {
                 inner.connection = None;
                 // Not lost for good: asked for again with the session, when nobody else took it.
-                inner.wants_size |= inner.state.is_ours;
-                inner.state.is_ours = false;
-                inner.state.used_by = None;
+                for half in &mut inner.halves {
+                    half.wants_size |= std::mem::take(&mut half.on_screen.is_ours);
+                    half.on_screen.used_by = None;
+                }
                 inner.state.status = Status::Connecting;
             });
             false

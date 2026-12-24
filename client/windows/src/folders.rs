@@ -23,30 +23,12 @@ use windows::{
 };
 
 use crate::{
-    chrome::{self, Action, Item, Painter, icons},
+    chrome::{self, Action, Painter, icons},
     draw::Align,
     theme, words,
 };
 
 const ROW: f32 = 40.0;
-
-/// What the button that says the folder opens.
-pub fn items(desk: &Desk) -> Vec<Item> {
-    let is_now = |folder: &str| desk.folder.as_ref().is_some_and(|now| is_same(now, folder));
-    let known = desk.recent().iter().map(|folder| {
-        let icon = if is_now(folder) {
-            icons::DONE
-        } else {
-            icons::FOLDER
-        };
-        Item::new(icon, folder, Action::OpenFolder(folder.clone()))
-    });
-    let mut items: Vec<_> = known.collect();
-    let open = Item::new(icons::named("open"), words::OPEN_FOLDER, Action::ChooseFolder)
-        .with_keys(words::OPEN_FOLDER_KEYS);
-    items.push(if items.is_empty() { open } else { open.apart() });
-    items
-}
 
 /// What the window opens with: nothing runs until a folder is chosen.
 pub fn page(p: &mut Painter, desk: &Desk, area: Rect) {

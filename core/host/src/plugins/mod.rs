@@ -891,6 +891,7 @@ impl Hub {
     ) {
         let request = agentterm_protocol::CreateRequest {
             command,
+            shell: None,
             cwd: folder.map(|folder| to_wire(&files::from_wire(&folder))),
             title,
             size: self.size_of(client),

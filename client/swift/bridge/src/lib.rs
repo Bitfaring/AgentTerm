@@ -12,7 +12,7 @@ use std::{
 };
 
 use agentterm_client::{local, start};
-use agentterm_model::{Action, App, Button, Cell, Change, Here, Key, Modifiers, Place, Screen};
+use agentterm_model::{Action, App, Button, Cell, Change, Here, Key, Modifiers, Place, Screen, Side};
 use agentterm_protocol::{Channel, DeviceKind};
 
 const CHANNEL: Channel = if cfg!(feature = "release-channel") {
@@ -156,6 +156,15 @@ pub unsafe extern "C" fn at_start(
     Box::into_raw(Box::new(app))
 }
 
+/// # Safety
+/// As the header says.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn at_half(app: &App, side: i32) -> *const App {
+    let side = if side == 0 { Side::First } else { Side::Second };
+    // Never freed, as the app itself: there are two for each at most.
+    Box::into_raw(Box::new(app.on(side)))
+}
+
 /// Where this build keeps what it has to, or null when the account has no folder for it.
 #[unsafe(no_mangle)]
 pub extern "C" fn at_folder() -> *mut c_char {
@@ -167,6 +176,12 @@ pub extern "C" fn at_folder() -> *mut c_char {
 #[unsafe(no_mangle)]
 pub extern "C" fn at_start_host() -> *mut c_char {
     given(start::reach(CHANNEL).err().map(|error| error.to_string()))
+}
+
+/// Null when another one runs in its place, else why not.
+#[unsafe(no_mangle)]
+pub extern "C" fn at_restart_host() -> *mut c_char {
+    given(start::restart(CHANNEL).err().map(|error| error.to_string()))
 }
 
 // Each function below takes the app that `at_start` gave, which lives for ever, and texts as for
@@ -406,6 +421,8 @@ pub(crate) mod tests {
             assert!(!at_act(app, c"showViews".as_ptr(), c"not JSON".as_ptr()));
             assert_eq!(taken(at_pairing_link(app)), None);
             assert_eq!(taken(at_selected_text(app)), None);
+            let half = at_half(app, 1).as_ref().unwrap();
+            assert_eq!(taken(at_state(half)).unwrap(), state);
             let screen = at_screen_new();
             assert!(!at_draw(app, screen.as_mut().unwrap()));
             let info = at_screen_info(screen.as_ref().unwrap());

@@ -5,6 +5,7 @@ pub const APP: &str = "AgentTerm";
 pub const TAGLINE: &str = "Your terminals go on when this window is closed.";
 pub const SESSIONS: &str = "Sessions";
 pub const PANEL: &str = "Side panel";
+pub const PANEL_EMPTY: &str = "No plugin shows anything here.";
 pub const THIS_COMPUTER: &str = "This computer";
 pub const ADD_COMPUTER: &str = "Pair with another computer…";
 pub const ADD_TITLE: &str = "Pair with another computer";
@@ -15,8 +16,15 @@ pub const ADD_NETWORK: &str =
 pub const ADDING: &str = "Pairing…";
 pub const ADD: &str = "Pair";
 pub const OPEN_FOLDER: &str = "Open folder…";
-pub const OPEN_FOLDER_KEYS: &str = "Ctrl+Shift+O";
 pub const FOLDER_WHY: &str = "Choose the folder to work in. Terminals and agents start there.";
+pub const NEW_WINDOW: &str = "New window";
+pub const NEW_WINDOW_KEYS: &str = "Ctrl+Shift+N";
+pub const SPLIT_RIGHT: &str = "Split right";
+pub const SPLIT_RIGHT_KEYS: &str = "Ctrl+Shift+D";
+pub const SPLIT_DOWN: &str = "Split down";
+pub const SPLIT_DOWN_KEYS: &str = "Ctrl+Shift+E";
+/// Over the button of the way the window is split already.
+pub const JOIN: &str = "Join the halves";
 pub const RECENT: &str = "RECENT";
 pub const HOME: &str = "Home";
 pub const FORGET_FOLDER: &str = "Take off this list";
@@ -27,7 +35,6 @@ pub const DRIVES: &str = "Drives";
 pub const OPEN_THIS: &str = "Open this folder";
 pub const START: &str = "Start";
 pub const TERMINAL: &str = "Terminal";
-pub const NEW_TERMINAL: &str = "New terminal";
 pub const CANCEL: &str = "Cancel";
 pub const OK: &str = "OK";
 pub const END: &str = "End session";
@@ -51,18 +58,24 @@ pub const OPTIONS: &str = "Settings";
 pub const OPTIONS_KEYS: &str = "Settings (Ctrl+,)";
 pub const GENERAL: &str = "GENERAL";
 pub const AUTOSTART_DETAIL: &str =
-    "After a restart your phone reaches this computer without AgentTerm opened. No window shows.";
-pub const KEEP_AWAKE: &str = "Keep the computer awake while there are sessions";
-pub const KEEP_AWAKE_DETAIL: &str = "So agents go on, and your phone can reach them. The display may turn off, and shutting the lid still puts it to sleep.";
+    "So that your phone reaches this computer after a restart. No window shows.";
+pub const KEEP_AWAKE: &str = "Stay awake while there are sessions";
+pub const KEEP_AWAKE_DETAIL: &str =
+    "The display may turn off, and shutting the lid still puts the computer to sleep.";
+pub const HOST: &str = "Background program (agenttermd)";
+pub const HOST_DETAIL: &str = "It runs your terminals and answers your phone, also while no window is open. \
+     After an update the one from before goes on until it is restarted.";
+pub const RESTART: &str = "Restart";
+pub const RESTART_QUESTION: &str = "Restart agenttermd?";
+pub const RESTART_WARNING: &str =
+    "Every session on this computer ends, with the program in it. Paired devices stay paired.";
 pub const TERMINAL_HEADING: &str = "TERMINAL";
 pub const SHELL: &str = "Shell";
 pub const SHELL_DETAIL: &str =
-    "Of each new terminal, also from your phone. Agents start through the usual one.";
+    "Of each new terminal, also from your phone. The + beside the tabs has the others.";
 pub const SHELL_THERE: &str = "What terminals start with is set on that computer itself.";
 pub const STARTUP: &str = "Run when a terminal opens";
-pub const STARTUP_DETAIL: &str =
-    "Typed at the prompt with Return: a line a command. Not in what agents run in.";
-pub const SAVE: &str = "Save";
+pub const STARTUP_DETAIL: &str = "Typed in each new terminal, a line a command. Not where agents run.";
 pub const FONT: &str = "Font";
 pub const USUAL_FONT: &str = "Default";
 pub const FONT_SIZE: &str = "Size";
@@ -71,7 +84,6 @@ pub const CURSOR_BLOCK: &str = "Block";
 pub const CURSOR_LINE: &str = "Underline";
 pub const CURSOR_BAR: &str = "Bar";
 pub const BLINKS: &str = "Cursor blinks";
-pub const ABOUT: &str = "ABOUT";
 pub const PROJECT_PAGE: &str = "Project page";
 pub const SOURCE: &str = "Source";
 pub const PLUGINS: &str = "Plugins";
@@ -118,6 +130,10 @@ pub fn no_browser(link: &str) -> String {
 
 pub fn folder_on(name: &str) -> String {
     format!("Open a folder on {name}")
+}
+
+pub fn no_window(why: &std::io::Error) -> String {
+    format!("No other window could be opened: {why}")
 }
 
 pub fn no_folder(path: &str) -> String {

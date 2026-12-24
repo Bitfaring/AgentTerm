@@ -1,6 +1,6 @@
 //! What plugins show, drawn as they say it, in whatever area of the window it is.
 
-use agentterm_desktop::rect::Rect;
+use agentterm_desktop::{Desk, rect::Rect};
 use agentterm_model::State;
 use agentterm_protocol::ui::{self, Content, LineKind, Part, View};
 
@@ -8,6 +8,7 @@ use crate::{
     chrome::{Action, Painter, icons},
     draw::{Align, Style},
     theme::{self, Color},
+    words,
 };
 
 const ROW: f32 = 28.0;
@@ -351,16 +352,8 @@ pub fn switch_row(p: &mut Painter, at: Rect, title: &str, detail: &str, is_on: b
     height
 }
 
-/// A panel of the window: its views as tabs, and the one that is shown. Returns what
-/// [`page`] does.
-pub fn panel(
-    p: &mut Painter,
-    state: &State,
-    views: &[&View],
-    shown: &View,
-    area: Rect,
-    scrolled: f32,
-) -> f32 {
+/// Behind a panel, its head and where the button that closes it goes.
+fn panel_head(p: &mut Painter, area: Rect) -> (Rect, Rect) {
     p.to.fill(area, theme::CHROME);
     p.hit(area, Action::Nothing);
     let head = Rect::new(area.x, area.y, area.w, p.px(37.0));
@@ -373,6 +366,40 @@ pub fn panel(
         size,
         size,
     );
+    (head, close)
+}
+
+/// The panel at the right while no view is in it: why, and where to get one.
+pub fn empty_panel(p: &mut Painter, desk: &Desk, area: Rect) {
+    let (head, close) = panel_head(p, area);
+    p.icon_button(icons::CLOSE, close, 10.0, Action::TogglePanel);
+    if !desk.is_connected() {
+        return;
+    }
+    let side = p.px(14.0);
+    let (x, width) = (area.x + side, area.w - 2.0 * side);
+    let style = p.style(TEXT).wrapped();
+    let height = p.to.measure(words::PANEL_EMPTY, style, width).1.ceil();
+    let line = Rect::new(x, head.bottom() + side, width, height);
+    p.to.text(words::PANEL_EMPTY, line, style, theme::DIM);
+    if desk.is_here() {
+        let width = p.push_button_width(words::PLUGINS);
+        let button = Rect::new(x, line.bottom() + p.px(12.0), width, p.px(32.0));
+        p.push_button(words::PLUGINS, button, false, Action::ShowPlugins);
+    }
+}
+
+/// A panel of the window: its views as tabs, and the one that is shown. Returns what
+/// [`page`] does.
+pub fn panel(
+    p: &mut Painter,
+    state: &State,
+    views: &[&View],
+    shown: &View,
+    area: Rect,
+    scrolled: f32,
+) -> f32 {
+    let (head, close) = panel_head(p, area);
     let start = head.x + p.px(8.0);
     let style = p.style(SMALL).strong();
     let width_of =

@@ -3,11 +3,16 @@
 
 use std::{collections::BTreeMap, str::FromStr};
 
-use agentterm_protocol::ui::{Area, Notice, View};
+use agentterm_model::{OnScreen, Side};
+use agentterm_protocol::{
+    SessionId,
+    ui::{Area, Notice, View},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
-    desk::{Desk, Next},
+    desk::{Desk, Next, Program},
+    halves::{Axis, Split},
     settings::Settings,
 };
 
@@ -33,15 +38,35 @@ pub struct Shown<'a> {
     folder: Option<&'a str>,
     first_folder: Option<&'a str>,
     recent: &'a [String],
+    /// The half in use, both or the one there is from the left or the top, and how they are split.
+    side: Side,
+    halves: Vec<ShownHalf<'a>>,
+    split: Option<Split>,
+    can_split: bool,
+    /// What the usual terminal is called, and the other shells there are.
+    terminal: &'a str,
+    shells: Vec<&'a str>,
     /// The views of each area, and the one that it shows.
     views: BTreeMap<&'static str, Vec<&'a View>>,
     shown: BTreeMap<&'static str, &'a str>,
-    /// The views that have a tab, and the one in the place of the terminal.
-    opened: Vec<&'a View>,
-    center: Option<&'a str>,
     loose: Vec<Loose<'a>>,
     cards: Vec<&'a Notice>,
     is_terminal_seen: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShownHalf<'a> {
+    side: Side,
+    on_screen: &'a OnScreen,
+    /// The sessions that have a tab, in their order.
+    tabs: Vec<SessionId>,
+    /// The views that have a tab, and the one in the place of the terminal.
+    opened: Vec<&'a View>,
+    center: Option<&'a str>,
+    is_terminal_seen: bool,
+    /// It has the buttons that split the window.
+    is_at_the_corner: bool,
 }
 
 #[derive(Serialize)]
@@ -78,13 +103,29 @@ impl Desk {
             folder: self.folder.as_deref(),
             first_folder: self.first_folder(),
             recent: self.recent(),
+            side: self.side(),
+            halves: self.sides().iter().map(|side| self.half_to_show(*side)).collect(),
+            split: self.split(),
+            can_split: self.can_split(),
+            terminal: self.terminal_name(),
+            shells: self.other_shells().map(String::as_str).collect(),
             views: AREAS.map(|area| (name_of(area), self.views_in(area))).into(),
             shown: shown.collect(),
-            opened: self.opened_views().collect(),
-            center: self.center.as_deref(),
             loose: loose.map(|(view, is_shown)| Loose { view, is_shown }).collect(),
             cards: self.cards().collect(),
             is_terminal_seen: self.is_terminal_seen(),
+        }
+    }
+
+    fn half_to_show(&self, side: Side) -> ShownHalf<'_> {
+        ShownHalf {
+            side,
+            on_screen: self.state.on(side),
+            tabs: self.tabs_on(side).map(|one| one.id).collect(),
+            opened: self.opened_views_on(side).collect(),
+            center: self.half_on(side).center.as_deref(),
+            is_terminal_seen: self.is_terminal_seen_on(side),
+            is_at_the_corner: self.is_at_the_corner(side),
         }
     }
 
@@ -101,18 +142,31 @@ impl Desk {
                 let mut launchers = self.state.launchers.iter();
                 match value.map(|id| launchers.find(|one| one.id == id).cloned()) {
                     Some(None) => None,
-                    launcher => self.start(launcher.flatten()),
+                    Some(Some(launcher)) => self.start(Program::Launcher(launcher)),
+                    None => self.start(Program::Terminal),
                 }
             }
+            "startShell" => self.start(Program::Shell(given.into())),
             "open" => self.open(number(given)?),
             "openTabAfter" => self.tab_after(number(given)?).and_then(|tab| self.open(tab)),
             "openTabAt" => self.tab_at(number(given)?).and_then(|tab| self.open(tab)),
+            "splitBy" => self.split_by(match given {
+                "sideBySide" => Axis::SideBySide,
+                "stacked" => Axis::Stacked,
+                _ => return None,
+            }),
             "openFolder" => match self.open_folder(given) {
                 Ok(next) => next,
                 Err(why) => return Some(Outcome::Failed(why)),
             },
             _ => {
                 match name {
+                    "turnTo" => self.turn_to(match given {
+                        "first" => Side::First,
+                        "second" => Side::Second,
+                        _ => return None,
+                    }),
+                    "setShare" => self.set_share(number(given)?),
                     "chooseNone" => self.choose_none(),
                     "forgetFolder" => self.forget_folder(given),
                     "showView" => self.show_view(given),
@@ -180,14 +234,15 @@ mod tests {
         assert_eq!(desk.act_by_name("showView", Some("web/page")), DONE);
         let now = shown(&desk);
         assert_eq!(now["shown"], json!({ "left": "files/tree" }));
-        assert_eq!(now["center"], "web/page");
+        assert_eq!(now["halves"][0]["center"], "web/page");
         assert_eq!(now["loose"][0]["isShown"], true);
         assert_eq!(now["isTerminalSeen"], false);
         let to = r#"{"view": "web/page", "area": "right"}"#;
         assert_eq!(desk.act_by_name("moveView", Some(to)), DONE);
         let now = shown(&desk);
         assert_eq!(now["views"]["right"][0]["id"], "web/page");
-        assert_eq!((&now["center"], &now["opened"]), (&Value::Null, &json!([])));
+        let half = &now["halves"][0];
+        assert_eq!((&half["center"], &half["opened"]), (&Value::Null, &json!([])));
     }
 
     #[test]
@@ -211,7 +266,7 @@ mod tests {
             desk.act_by_name("start", None),
             Outcome::Done(Some(Next::ChooseFolder))
         );
-        let create = Next::Create(None, "/work".into());
+        let create = Next::Create(Side::First, Program::Terminal, "/work".into());
         assert_eq!(
             desk.act_by_name("openFolder", Some("/work")),
             Outcome::Done(Some(create))

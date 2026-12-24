@@ -1,7 +1,6 @@
 //! What is in the place of the terminal while none is open, and over it.
 
-use agentterm_desktop::rect::Rect;
-use agentterm_model::{State, Status};
+use agentterm_desktop::{Desk, rect::Rect};
 
 use super::{
     Action, Painter, ROW, TEXT, icons,
@@ -11,11 +10,11 @@ use super::{
 use crate::{draw::Align, theme, words};
 
 /// Shown where a terminal would be when none is open.
-pub fn start_page(p: &mut Painter, state: &State, area: Rect) {
+pub fn start_page(p: &mut Painter, desk: &Desk, area: Rect) {
     let middle = |y: f32, height: f32| Rect::new(area.x, y, area.w, height);
-    let is_connected = state.status == Status::Connected;
+    let is_connected = desk.is_connected();
     let items = if is_connected {
-        start_items(state)
+        start_items(desk)
     } else {
         Vec::new()
     };

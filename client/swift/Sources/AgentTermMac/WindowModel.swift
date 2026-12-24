@@ -34,12 +34,18 @@ final class WindowModel {
     private(set) var written = Written()
     /// Whether the window is the one in use.
     var isActive = false { didSet { if isActive != oldValue { desk("isActive", String(isActive)) } } }
-    /// Of the session on screen.
-    var gridSize: (cols: Int, rows: Int)?
+    /// Of the session in each half.
+    var gridSizes: [Side: (cols: Int, rows: Int)] = [:]
+    var gridSize: (cols: Int, rows: Int)? { gridSizes[shown.side] }
+    /// What is written in the settings' field, which is saved when they are closed.
+    var startup: String?
 
     @ObservationIgnored private(set) var core: Core?
-    @ObservationIgnored weak var terminal: TerminalView?
+    /// One for each half, which say so themselves.
+    @ObservationIgnored private let terminals = NSHashTable<TerminalView>.weakObjects()
     @ObservationIgnored weak var window: NSWindow?
+    /// Makes another window, for a folder that this one is not in.
+    @ObservationIgnored var openWindow: (@MainActor (Beginning) -> Void)?
     @ObservationIgnored private let desk: Desk
 
     /// The core keeps what it has to in `folder`.
@@ -49,11 +55,21 @@ final class WindowModel {
         look()
     }
 
+    func add(_ terminal: TerminalView) { terminals.add(terminal) }
+
+    /// That of the half in use.
+    var terminal: TerminalView? { terminals.allObjects.first { $0.side == shown.side } }
+
     /// Has the desk do something, and shows what came of it.
     private func desk(_ name: String, _ value: String? = nil) {
-        let isDone = desk.act(name, value, on: core)
+        let next = desk.act(name, value, on: core)
         look()
-        if !isDone { chooseFolder() }
+        switch next {
+        case .chooseFolder: chooseFolder()
+        case .openWindow:
+            if let folder = value, let computer = state.current { openWindow?(Beginning(computer: computer, folder: folder)) }
+        case nil: break
+        }
     }
 
     private func look() {
@@ -66,27 +82,31 @@ final class WindowModel {
         }
     }
 
-    func start(folder: URL) -> Bool {
+    func start(folder: URL, in beginning: Beginning? = nil) -> Bool {
         let name = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         let kept = folder.appendingPathComponent("app", isDirectory: true)
         core = Core(folder: kept, device: name, kind: .init(rawValue: 0), hasHost: true) { [weak self] state, screen in
             if state { self?.changed() }
-            if screen { self?.terminal?.read() }
+            if screen { self?.terminals.allObjects.forEach { $0.read() } }
         }
         guard let core else { return false }
         core.act("setCursor", String(settings.cursor.style))
         // The window was laid out before there was anybody to tell its size.
-        terminal?.fit()
-        core.act("connect", Computer.here)
+        terminals.allObjects.forEach { $0.fit() }
+        if let beginning { desk.begin(in: beginning) }
+        core.act("connect", beginning?.computer ?? Computer.here)
         changed()
         return true
     }
+
+    /// The window is closed for good.
+    func leave() { act("disconnect") }
 
     // The core
 
     private func changed() {
         guard let core else { return }
-        let before = state
+        let (before, used, open) = (state, shown.side, shown.half?.onScreen.open)
         let news = desk.follow(core)
         look()
         do {
@@ -95,8 +115,8 @@ final class WindowModel {
             NSLog("AgentTerm: the core's state could not be read: \(error)")
             return
         }
-        let now = core.pairing
-        if now != pairing { pairing = now }
+        let link = core.pairing
+        if link != pairing { pairing = link }
         if news.contains(.elsewhere), case .addComputer = popup { popup = nil }
         if news.contains(.offered) { popup = .offer }
         if state.contents != before.contents { written.follow(state.contents) }
@@ -106,16 +126,40 @@ final class WindowModel {
             let waiting = state.notices.count(where: \.isQuestion)
             NSApp.dockTile.badgeLabel = waiting > 0 ? String(waiting) : nil
         }
-        if state.open != before.open || state.opening != before.opening {
-            terminal?.sessionChanged(to: state.open)
-            if state.open != nil, before.open != state.open { focusTerminal() }
+        for terminal in terminals.allObjects {
+            terminal.follow(shown.half(terminal.side)?.onScreen ?? OnScreen())
+            terminal.read()
         }
+        // The half in use may have gone with its last session.
+        let now = shown.half?.onScreen.open
+        if shown.side != used || now != nil && now != open { focusTerminal() }
         window?.title = shown.title
-        terminal?.read()
     }
 
-    /// What a plugin starts, or a shell.
-    func start(_ launcher: Launcher?) { desk("start", launcher?.id) }
+    /// In the half in use, or in the one that is said.
+    func start(_ program: Program, in side: Side? = nil) {
+        if let side { turn(to: side) }
+        switch program {
+        case .terminal: desk("start")
+        case .shell(let name): desk("startShell", name)
+        case .launcher(let launcher): desk("start", launcher.id)
+        }
+    }
+
+    /// Split like that already, it is one again.
+    func split(by axis: Shown.Axis) {
+        desk("splitBy", axis.rawValue)
+        focusTerminal()
+    }
+
+    /// The user goes on in that half.
+    func turn(to side: Side) {
+        guard side != shown.side, shown.half(side) != nil else { return }
+        desk("turnTo", side.rawValue)
+        focusTerminal()
+    }
+
+    func setShare(_ share: Double) { desk("setShare", String(share)) }
 
     func open(_ session: SessionID) {
         desk("open", String(session))
@@ -132,7 +176,7 @@ final class WindowModel {
     private func end(_ session: SessionID) { core?.end(session) }
 
     func closeTab() {
-        if let center = shown.center { hide(center) } else if let shown = state.shown { askEnd(shown) }
+        if let center = shown.center { hide(center) } else if let shown = shown.half?.onScreen.shown { askEnd(shown) }
     }
 
     /// The one after the one on screen, or before it for -1.
@@ -225,10 +269,20 @@ final class WindowModel {
             desk("chooseNone")
             act("endListing")
         case .addComputer: act("cancelPair")
-        case .options: remember()
+        case .options:
+            saveStartup()
+            remember()
         case .plugins, nil: break
         }
         if popup == nil { focusTerminal() }
+    }
+
+    /// What was written in the settings' field, when it is another than before.
+    private func saveStartup() {
+        if let startup, let saved = state.settings?.startup, startup != saved {
+            core?.act("changeSettings", json: SettingsChange(startup: startup))
+        }
+        startup = nil
     }
 
     func takeOffer() {
@@ -249,6 +303,16 @@ final class WindowModel {
         ask(Words.removePlugin(plugin.name), Words.removePluginWarning, yes: Words.remove) { [weak self] in
             self?.act("removePlugin", plugin.id)
             self?.act("visitMarket")
+        }
+    }
+
+    func askRestart() {
+        ask(Words.restartQuestion, Words.restartWarning, yes: Words.restart) { [weak self] in
+            Task { [weak self] in
+                // It takes its time. The windows connect again by themselves.
+                let problem = await Task.detached { Core.restartHost() }.value
+                if let problem { self?.say(problem) }
+            }
         }
     }
 

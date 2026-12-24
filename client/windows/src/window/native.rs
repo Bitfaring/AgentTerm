@@ -12,11 +12,13 @@ use windows::{
     core::{PCWSTR, PWSTR},
 };
 
-use super::USUAL_STYLE;
+use super::{CLASS, USUAL_STYLE};
 use crate::words;
 
 /// Wide and high, until the user has it otherwise.
 const USUAL: (f32, f32) = (1180.0, 760.0);
+/// How far a window is from the one before it.
+const STEP: f32 = 32.0;
 
 /// Puts the window where it was, when a screen is still there.
 pub(super) fn place(handle: HWND, settings: &Settings) -> SHOW_WINDOW_CMD {
@@ -52,6 +54,7 @@ pub(super) fn place(handle: HWND, settings: &Settings) -> SHOW_WINDOW_CMD {
                 bottom: top + height,
             }
         });
+        let rect = beside_others(handle, rect);
         move_to(handle, rect, SWP_FRAMECHANGED);
         if settings.is_maximized && wanted.is_some() {
             SW_SHOWMAXIMIZED
@@ -59,6 +62,37 @@ pub(super) fn place(handle: HWND, settings: &Settings) -> SHOW_WINDOW_CMD {
             SW_SHOWNORMAL
         }
     }
+}
+
+/// A little lower than the app's other windows, which would be hidden under it.
+fn beside_others(handle: HWND, wanted: RECT) -> RECT {
+    let step = (STEP * scale_of(handle)) as i32;
+    let mut others = Vec::new();
+    let mut last = None;
+    // SAFETY: plain calls, which fail when there is no other, and a valid place for the result.
+    unsafe {
+        while let Ok(other) = FindWindowExW(None, last, CLASS, None) {
+            let mut placement = WINDOWPLACEMENT {
+                length: size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            if other != handle && GetWindowPlacement(other, &mut placement).is_ok() {
+                let place = placement.rcNormalPosition;
+                others.push((place.left, place.top));
+            }
+            last = Some(other);
+        }
+    }
+    let mut rect = wanted;
+    while others.contains(&(rect.left, rect.top)) {
+        rect = RECT {
+            left: rect.left + step,
+            top: rect.top + step,
+            right: rect.right + step,
+            bottom: rect.bottom + step,
+        };
+    }
+    rect
 }
 
 pub(super) fn move_to(handle: HWND, rect: RECT, flags: SET_WINDOW_POS_FLAGS) {

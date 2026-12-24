@@ -9,9 +9,12 @@ use std::{
 };
 
 use agentterm_client::local;
-use agentterm_desktop::settings::CursorShape;
-use agentterm_model::{Button, Modifiers};
-use agentterm_protocol::ui::{Area, Part};
+use agentterm_desktop::{Axis, Beginning, Program, settings::CursorShape};
+use agentterm_model::{App, Button, Modifiers, Side};
+use agentterm_protocol::{
+    SettingsChange,
+    ui::{Area, Part},
+};
 use gtk::{gdk, glib, prelude::*};
 
 use crate::{
@@ -185,7 +188,7 @@ impl Trial {
         self.enter("echo aft\"\"er");
         self.wait_text("Ctrl+C stopped it", |text| text.contains("\nafter"));
 
-        let size = self.window.with(|data| data.grid_size);
+        let size = self.window.with(|data| data.grid_size());
         assert!(
             size.is_some_and(|(cols, rows)| cols > 80 && rows > 20),
             "it is {size:?}"
@@ -220,6 +223,51 @@ impl Trial {
         self.wait_for("what can be started is shown", || {
             self.find(words::TAGLINE).is_some()
         });
+    }
+
+    fn each_half_has_its_own_terminal(&self) {
+        self.begin();
+        let first = self.window.with(|data| data.desk.state.open).unwrap();
+        self.enter("clear; echo in-the-first");
+        self.wait_text("it is written", |text| {
+            text.contains("\nin-the-first") || text.starts_with("in-the-first")
+        });
+        let whole = self.window.terminal().width();
+        self.press(gdk::Key::D, BOTH);
+        self.wait("the other half has a terminal", |data| {
+            data.desk.split().is_some() && data.desk.state.open.is_some_and(|open| open != first)
+        });
+        let side = self.window.with(|data| data.desk.side());
+        assert_eq!(side, Side::Second);
+        self.wait_text("its shell is ready", |text| !text.trim().is_empty());
+        self.enter("clear; echo in-the-second");
+        self.wait_text("it is typed there", |text| text.contains("in-the-second"));
+        let other = self.window.terminal_on(side.other());
+        assert!(other.text().contains("in-the-first") && !other.text().contains("in-the-second"));
+        let widths = || Side::BOTH.map(|side| self.window.terminal_on(side).width());
+        let [left, right] = widths();
+        assert!(
+            left < whole && (left - right).abs() <= 1,
+            "{left} and {right} of {whole}"
+        );
+        self.picture("split");
+        self.window.move_split(-100.0);
+        self.wait_for("the line is moved", || {
+            widths()[0] < left - 90 && widths()[1] > right + 90
+        });
+        self.press(gdk::Key::J, BOTH);
+        assert_eq!(self.window.with(|data| data.desk.shown()), Some(first));
+        self.window.split_by(Axis::Stacked);
+        self.wait_for("they are above each other", || {
+            widths()[0] == whole && widths()[1] == whole
+        });
+        self.picture("split down");
+        self.press(gdk::Key::J, BOTH);
+        self.press(gdk::Key::W, BOTH);
+        self.wait("the window is one again", |data| {
+            data.desk.split().is_none() && data.desk.shown() == Some(first)
+        });
+        self.wait_text("with what was there", |text| text.contains("in-the-first"));
     }
 
     fn what_is_dragged_over_is_copied(&self) {
@@ -274,6 +322,11 @@ impl Trial {
             .look_at_plugin(Some(&file.to_string_lossy()), None);
         self.wait("it is asked about", |data| data.popup == Some(Popup::Offer));
         assert!(self.window.with(|data| data.desk.state.views.is_empty()));
+        self.window.change_settings(|own| own.is_panel_open = true);
+        self.wait_for("an empty panel says so", || {
+            self.find(words::PANEL_EMPTY).is_some()
+        });
+        self.window.change_settings(|own| own.is_panel_open = false);
         self.picture("offer");
         self.click(words::INSTALL);
         self.wait("it has a view", |data| !data.desk.state.views.is_empty());
@@ -314,12 +367,13 @@ impl Trial {
         });
         self.window
             .act(&view.id, &action.expect("a file can be read"), None);
-        self.wait("it is in the terminal's place", |data| data.desk.center.is_some());
+        self.wait("it is in the terminal's place", |data| {
+            data.desk.center().is_some()
+        });
         self.wait("it has something in it", |data| {
             let content = data
                 .desk
-                .center
-                .as_ref()
+                .center()
                 .and_then(|view| data.desk.state.contents.get(view));
             content.is_some_and(|content| !content.0.is_empty())
         });
@@ -337,9 +391,9 @@ impl Trial {
         // Words of the tool bar go where there is no room.
         self.window.win().set_default_size(620, 500);
         self.picture("narrow");
-        assert!(self.find(words::PAIR).is_none());
+        assert!(self.find(words::TERMINAL).is_none());
         self.window.win().set_default_size(1180, 760);
-        self.wait_for("they are back", || self.find(words::PAIR).is_some());
+        self.wait_for("they are back", || self.find(words::TERMINAL).is_some());
         assert!(self.window.with(|data| data.desk.settings.is_panel_open));
         self.window.move_view(&view.id, Area::Center);
         assert!(!self.window.is_terminal_seen());
@@ -357,7 +411,8 @@ impl Trial {
         };
         // Found by the computer's shell, which takes its time on a busy one.
         self.wait("Claude Code can be started", |data| claude(data).is_some());
-        self.window.start(self.window.with(claude));
+        let launcher = self.window.with(claude).unwrap();
+        self.window.start(Program::Launcher(launcher));
         self.wait("it has its own tab", |data| {
             data.desk.state.open.is_some_and(|open| open != shell)
         });
@@ -394,6 +449,40 @@ impl Trial {
         self.wait("it is gone", |data| data.desk.session(agent).is_none());
     }
 
+    fn another_window_has_tabs_of_its_own(&self) {
+        self.begin();
+        let first = self.window.with(|data| data.desk.state.open).unwrap();
+        let folder = Path::new(&self.home).join("another");
+        fs::create_dir_all(&folder).unwrap();
+        let beginning = Beginning {
+            computer: App::HERE.into(),
+            folder: folder.to_string_lossy().into(),
+        };
+        let second = Self {
+            window: Window::open_in(&local::folder(host::CHANNEL).unwrap(), Some(beginning)),
+            home: self.home.clone(),
+        };
+        second.window.win().present();
+        second.wait("it has a session", |data| data.desk.state.open.is_some());
+        second.picture("another window");
+        let own = second.window.with(|data| data.desk.state.open).unwrap();
+        self.wait("the first sees it too", |data| data.desk.session(own).is_some());
+        let tabs =
+            |window: &Window| window.with(|data| data.desk.tabs().map(|tab| tab.id).collect::<Vec<_>>());
+        assert_eq!(
+            (tabs(&self.window), tabs(&second.window)),
+            (vec![first], vec![own])
+        );
+        second.window.win().close();
+        assert_eq!(Window::all().len(), 1);
+        self.go_on(Duration::from_millis(100));
+        assert!(
+            self.window.with(|data| data.desk.session(own).is_some()),
+            "it goes on"
+        );
+        self.window.app().end(own);
+    }
+
     fn a_folder_that_is_gone_is_said(&self) {
         self.wait("the host answers", |data| data.desk.is_here());
         self.window.open_folder("/no such folder");
@@ -410,12 +499,23 @@ impl Trial {
         self.press(gdk::Key::comma, CONTROL);
         self.wait("they are heard of", |data| data.desk.state.settings.is_some());
         self.picture("options");
-        let before = self.window.with(|data| data.grid_size);
+        let programs = self.window.with(|data| data.desk.programs());
+        assert!(programs.contains(&Program::Terminal));
+        self.window.write_startup("echo typed-first".into());
+        let before = self.window.with(|data| data.grid_size());
         self.click(words::CURSOR_BAR);
         self.window.change_settings(|own| own.set_font_size(20.0));
         self.press(gdk::Key::Escape, NONE);
         assert!(self.window.with(|data| data.popup.is_none()));
-        self.wait("larger characters are fewer", |data| data.grid_size < before);
+        let startup = |data: &Data| data.desk.state.settings.as_ref().map(|host| host.startup.clone());
+        self.wait("what was written is saved", |data| {
+            startup(data).as_deref() == Some("echo typed-first")
+        });
+        self.window.app().change_settings(SettingsChange {
+            startup: Some(String::new()),
+            ..SettingsChange::default()
+        });
+        self.wait("larger characters are fewer", |data| data.grid_size() < before);
         let kept = fs::read_to_string(local::folder(host::CHANNEL).unwrap().join("window.json")).unwrap();
         assert!(kept.contains(r#""fontSize": 20.0"#) && kept.contains(r#""cursor": "bar""#));
         assert!(
@@ -423,7 +523,7 @@ impl Trial {
                 .with(|data| data.desk.settings.cursor == CursorShape::Bar)
         );
         self.press(gdk::Key::_0, CONTROL);
-        self.wait("the usual size is back", |data| data.grid_size == before);
+        self.wait("the usual size is back", |data| data.grid_size() == before);
     }
 
     fn pairing_says_why_it_cannot_be(&self) {
@@ -466,21 +566,23 @@ fn the_window() {
         "not with the user's own"
     );
     let trial = Trial {
-        window: Window::open_in(&folder),
+        window: Window::open_in(&folder, None),
         home: env::var("TRIAL_HOME").unwrap(),
     };
     trial.window.win().present();
     trial.window.set_active(true);
-    let scenes: [Scene; 10] = [
+    let scenes: [Scene; 12] = [
         (
             "a folder opens a terminal",
             Trial::a_folder_opens_a_terminal_that_is_typed_in,
         ),
         ("tabs", Trial::tabs_are_opened_and_closed),
+        ("two halves", Trial::each_half_has_its_own_terminal),
         ("copying", Trial::what_is_dragged_over_is_copied),
         ("links", Trial::a_link_in_the_terminal_is_found),
         ("a plugin", Trial::a_plugin_from_a_file_shows_its_views),
         ("an agent", Trial::an_agent_is_answered_from_another_tab),
+        ("another window", Trial::another_window_has_tabs_of_its_own),
         ("a folder that is gone", Trial::a_folder_that_is_gone_is_said),
         ("settings", Trial::settings_are_changed_and_kept),
         ("pairing", Trial::pairing_says_why_it_cannot_be),

@@ -7,10 +7,12 @@ mod desk;
 
 pub mod boxes;
 pub mod folders;
+mod halves;
 pub mod rect;
 pub mod settings;
 pub mod theme;
 pub mod words;
 
 pub use acts::{Outcome, Shown};
-pub use desk::{Desk, News, Next};
+pub use desk::{Beginning, Desk, News, Next, Program};
+pub use halves::{Axis, Half, Split};

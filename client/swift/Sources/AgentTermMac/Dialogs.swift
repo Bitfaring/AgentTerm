@@ -201,75 +201,90 @@ struct OptionsDialog: View {
 
     @Bindable var model: WindowModel
     @State private var startsAtLogin = Autostart.isOn
-    @State private var startup = ""
 
     var body: some View {
-        let host = model.state.settings
         Title(text: Words.options)
         Form {
-            Section(Words.general) {
-                Toggle(isOn: Binding(get: { startsAtLogin }, set: setAutostart)) {
-                    Named(title: Words.autostart, detail: Words.autostartDetail)
-                }
-                if let isAwake = host?.keepAwake {
-                    Toggle(isOn: Binding(get: { isAwake }, set: { change(.init(keepAwake: $0)) })) {
-                        Named(title: Words.keepAwake, detail: Words.keepAwakeDetail)
-                    }
-                }
-                Toggle(isOn: $model.settings.notifies) { Named(title: Words.bounces, detail: Words.bouncesDetail) }
-            }
-            Section(Words.terminalHeading) {
-                if let host {
-                    Picker(selection: Binding(get: { host.shell }, set: { change(.init(shell: $0)) })) {
-                        ForEach(host.shells, id: \.self) { Text($0) }
-                    } label: {
-                        Named(title: Words.shell, detail: Words.shellDetail)
-                    }
-                    VStack(alignment: .leading) {
-                        Named(title: Words.startup, detail: Words.startupDetail)
-                        TextEditor(text: $startup).font(.system(size: 12, design: .monospaced))
-                            .scrollContentBackground(.hidden).padding(4).frame(height: 60)
-                            .background(Theme.canvas, in: .rect(cornerRadius: 4))
-                        HStack {
-                            Spacer()
-                            Button(Words.save) { change(.init(startup: startup)) }.disabled(startup == host.startup)
-                        }
-                    }
-                } else {
-                    Named(title: Words.shell, detail: Words.shellThere)
-                }
-                Picker(Words.font, selection: $model.settings.font) {
-                    Text(Words.usualFont).tag("")
-                    ForEach(Self.fonts, id: \.self) { Text($0) }
-                }
-                Stepper(
-                    "\(Words.fontSize): \(model.settings.fontSize.formatted())", value: $model.settings.fontSize, in: 8...40)
-                Picker(Words.cursor, selection: $model.settings.cursor) {
-                    Text(Words.cursorBlock).tag(CursorShape.block)
-                    Text(Words.cursorLine).tag(CursorShape.underline)
-                    Text(Words.cursorBar).tag(CursorShape.bar)
-                }
-                .pickerStyle(.segmented)
-                Toggle(Words.blinks, isOn: $model.settings.blinks)
-                Toggle(isOn: $model.settings.optionIsAlt) {
-                    Named(title: Words.optionIsAlt, detail: Words.optionIsAltDetail)
-                }
-            }
-            Section(Words.about) {
-                HStack {
-                    Text("\(Words.app) \(AppDelegate.version)")
-                    Spacer()
-                    Button(Words.projectPage) { model.browse(Self.page) }
-                    Button(Words.source) { model.browse(Self.source) }
-                }
-            }
+            terminal
+            general
         }
         .formStyle(.grouped)
         .tint(Theme.blue)
         .scrollContentBackground(.hidden)
-        .frame(width: 540, height: 520)
-        .onChange(of: host?.startup, initial: true) { _, saved in startup = saved ?? "" }
-        Foot(main: Words.done, act: model.closePopup) {}
+        .frame(width: 540, height: 540)
+        HStack {
+            Text("\(Words.app) \(AppDelegate.version)").font(.system(size: 12)).foregroundStyle(Theme.faint)
+            Button(Words.projectPage) { model.browse(Self.page) }
+            Button(Words.source) { model.browse(Self.source) }
+            Foot(main: Words.done, act: model.closePopup) {}
+        }
+        .buttonStyle(.link)
+    }
+
+    private var terminal: some View {
+        let host = model.state.settings
+        return Section(Words.terminalHeading) {
+            if let host {
+                Picker(selection: Binding(get: { host.shell }, set: { change(.init(shell: $0)) })) {
+                    ForEach(host.shells, id: \.self) { Text($0) }
+                } label: {
+                    Named(title: Words.shell, detail: Words.shellDetail)
+                }
+            } else {
+                Text(Words.shellThere)
+            }
+            LabeledContent(Words.font) {
+                HStack {
+                    Picker(Words.font, selection: $model.settings.font) {
+                        Text(Words.usualFont).tag("")
+                        ForEach(Self.fonts, id: \.self) { Text($0) }
+                    }
+                    .labelsHidden()
+                    Stepper(value: $model.settings.fontSize, in: 8...40) {
+                        Text(model.settings.fontSize.formatted()).monospacedDigit()
+                    }
+                    .help(Words.fontSize).accessibilityLabel(Words.fontSize)
+                }
+            }
+            Picker(Words.cursor, selection: $model.settings.cursor) {
+                Text(Words.cursorBlock).tag(CursorShape.block)
+                Text(Words.cursorLine).tag(CursorShape.underline)
+                Text(Words.cursorBar).tag(CursorShape.bar)
+            }
+            .pickerStyle(.segmented)
+            Toggle(Words.blinks, isOn: $model.settings.blinks)
+            Toggle(isOn: $model.settings.optionIsAlt) {
+                Named(title: Words.optionIsAlt, detail: Words.optionIsAltDetail)
+            }
+            if let host {
+                VStack(alignment: .leading) {
+                    Named(title: Words.startup, detail: Words.startupDetail)
+                    TextEditor(text: Binding(get: { model.startup ?? host.startup }, set: { model.startup = $0 }))
+                        .font(.system(size: 12, design: .monospaced))
+                        .scrollContentBackground(.hidden).padding(4).frame(height: 52)
+                        .background(Theme.canvas, in: .rect(cornerRadius: 4))
+                }
+            }
+        }
+    }
+
+    private var general: some View {
+        Section(Words.general) {
+            Toggle(isOn: Binding(get: { startsAtLogin }, set: setAutostart)) {
+                Named(title: Words.autostart, detail: Words.autostartDetail)
+            }
+            if let isAwake = model.state.settings?.keepAwake {
+                Toggle(isOn: Binding(get: { isAwake }, set: { change(.init(keepAwake: $0)) })) {
+                    Named(title: Words.keepAwake, detail: Words.keepAwakeDetail)
+                }
+            }
+            Toggle(isOn: $model.settings.notifies) { Named(title: Words.bounces, detail: Words.bouncesDetail) }
+            LabeledContent {
+                Button(Words.restart, action: model.askRestart).buttonStyle(.bordered)
+            } label: {
+                Named(title: Words.host, detail: Words.hostDetail)
+            }
+        }
     }
 
     /// The families whose characters are all as wide.
@@ -287,13 +302,11 @@ struct OptionsDialog: View {
         startsAtLogin = Autostart.isOn
     }
 
+    /// What a setting is, which `detail` explains under the pointer.
     private struct Named: View {
         let title: String
         let detail: String
-        var body: some View {
-            Text(title)
-            Text(detail).font(.system(size: 11.5)).foregroundStyle(Theme.dim)
-        }
+        var body: some View { Text(title).help(detail).accessibilityHint(detail) }
     }
 }
 

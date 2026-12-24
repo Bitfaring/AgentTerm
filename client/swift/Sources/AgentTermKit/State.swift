@@ -44,6 +44,24 @@ public struct CoreState: Decodable, Equatable, Sendable {
     public func notice(of session: SessionID) -> Notice? { notices.first { $0.session == session } }
 }
 
+/// One of the two halves a window can have.
+public enum Side: String, Codable, CaseIterable, Sendable {
+    case first, second
+    public var other: Self { self == .first ? .second : .first }
+}
+
+/// What the terminal of a half shows.
+public struct OnScreen: Decodable, Equatable, Sendable {
+    public var open: SessionID?
+    public var opening: SessionID?
+    public var isOurs = false
+    public var usedBy: String?
+
+    public init() {}
+
+    public var shown: SessionID? { opening ?? open }
+}
+
 public enum Status: String, Decodable, Sendable { case idle, connecting, connected }
 
 public struct Computer: Decodable, Equatable, Identifiable, Sendable {

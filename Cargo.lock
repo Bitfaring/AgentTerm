@@ -44,7 +44,9 @@ version = "0.1.0"
 dependencies = [
  "agentterm-protocol",
  "agentterm-websocket",
+ "libc",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

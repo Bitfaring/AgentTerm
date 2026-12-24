@@ -38,7 +38,8 @@ enum MainMenu {
             "Shell",
             [
                 item(Words.newTerminal, #selector(AppDelegate.newTerminal), "t", for: target),
-                item(Words.openFolder, #selector(AppDelegate.openFolder), "o", for: target), line(),
+                item(Words.openFolder, #selector(AppDelegate.openFolder), "o", for: target),
+                item(Words.newWindow, #selector(AppDelegate.newWindow), "n", for: target), line(),
                 item(Words.pair, #selector(AppDelegate.pairDevice), for: target),
                 item(Words.addComputer, #selector(AppDelegate.addComputer), for: target), line(),
                 item("Close Tab", #selector(AppDelegate.closeTab), "w", for: target),
@@ -57,6 +58,9 @@ enum MainMenu {
             [
                 item(Words.sessions, #selector(AppDelegate.toggleList), "b", for: target),
                 item(Words.panel, #selector(AppDelegate.togglePanel), "b", [.command, .option], for: target), line(),
+                item(Words.splitRight, #selector(AppDelegate.splitRight), "d", for: target),
+                item(Words.splitDown, #selector(AppDelegate.splitDown), "d", [.command, .shift], for: target),
+                item(Words.otherHalf, #selector(AppDelegate.otherHalf), "]", for: target), line(),
                 item("Larger", #selector(AppDelegate.larger), "+", for: target),
                 item("Smaller", #selector(AppDelegate.smaller), "-", for: target),
                 item("Actual Size", #selector(AppDelegate.usualSize), "0", for: target), line(),

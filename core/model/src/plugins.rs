@@ -40,7 +40,6 @@ pub struct Panes {
     /// All there are, also those the user has seen.
     notices: Vec<Notice>,
     seen: HashMap<String, f64>,
-    is_in_front: bool,
 }
 
 impl Panes {
@@ -73,10 +72,10 @@ impl App {
         });
     }
 
-    /// Whether the user sees this window. What is told of the session on screen is seen then.
+    /// Whether the user sees the terminal. What is told of the session on screen is seen then.
     pub fn set_in_front(&self, is_in_front: bool) {
         self.update(|inner| {
-            inner.panes.is_in_front = is_in_front;
+            self.half(inner).is_in_front = is_in_front;
             inner.look_at_notices();
         });
     }
@@ -192,7 +191,7 @@ impl Inner {
         if self.connection.is_none() || self.state.status != crate::Status::Connected {
             return;
         }
-        let beside = self.state.opening.or(self.state.open);
+        let beside = self.halves[self.state.side as usize].on_screen.shown();
         let views = &self.state.views;
         let wanted: Vec<String> = self
             .panes
@@ -236,11 +235,12 @@ impl Inner {
 
     /// What is told is news until its session was seen. What waits for the user stays.
     pub fn look_at_notices(&mut self) {
-        let panes = &mut self.panes;
-        let (open, before) = (self.state.open, &self.state.notices);
-        let mut news = Vec::new();
+        let (panes, before) = (&mut self.panes, &self.state.notices);
+        let seen = self.halves.iter().filter(|half| half.is_in_front);
+        let seen: Vec<SessionId> = seen.filter_map(|half| half.on_screen.open).collect();
+        let (mut news, mut asked) = (Vec::new(), Vec::new());
         for notice in &panes.notices {
-            let is_looked_at = panes.is_in_front && notice.session.is_some() && open == notice.session;
+            let is_looked_at = notice.session.is_some_and(|session| seen.contains(&session));
             if !notice.is_question {
                 let is_known = before.iter().any(|known| known.id == notice.id);
                 if is_looked_at || (!is_known && now() - notice.since > NEWS) {
@@ -250,20 +250,18 @@ impl Inner {
                     continue;
                 }
             }
-            if is_looked_at {
-                continue;
-            }
             let text = &notice.text;
             let is_whole = text.chars().count() <= LONGEST_SHOWN && text.lines().count() <= MOST_LINES_SHOWN;
             let mut notice = notice.clone();
             notice.buttons.retain(|button| is_whole || !button.is_careful);
-            news.push(notice);
+            if is_looked_at { &mut asked } else { &mut news }.push(notice);
         }
         let notices = &panes.notices;
         panes
             .seen
             .retain(|id, _| notices.iter().any(|notice| notice.id == *id));
         self.state.notices = news;
+        self.state.asked = asked;
     }
 }
 

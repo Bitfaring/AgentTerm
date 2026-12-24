@@ -6,18 +6,21 @@ use std::{
     collections::BTreeMap,
     path::Path,
     rc::Rc,
-    sync::atomic::{AtomicU8, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU8, AtomicUsize, Ordering},
+    },
 };
 
 use agentterm_client::local;
 use agentterm_desktop::{
-    Desk, Next,
+    Axis, Beginning, Desk, Next, Program,
     settings::{self, Settings},
 };
-use agentterm_model::{App, Change, State};
+use agentterm_model::{App, Change, Side, State};
 use agentterm_protocol::{
-    DeviceKind, SessionId,
-    ui::{self, Area, Launcher, Part},
+    DeviceKind, SessionId, SettingsChange,
+    ui::{self, Area, Part},
 };
 use gtk::{gdk, gio, glib, prelude::*};
 use serde_json::{Map, Value};
@@ -92,8 +95,10 @@ pub struct Data {
     pub popup: Option<Popup>,
     pub question: Option<Question>,
     written: Written,
-    /// Of the session on screen.
-    pub grid_size: Option<(usize, usize)>,
+    /// Of the session in each half.
+    grid_sizes: [Option<(usize, usize)>; 2],
+    /// What is written in the settings' field, saved when they are closed.
+    startup: Option<String>,
 }
 
 impl Data {
@@ -101,6 +106,11 @@ impl Data {
     pub fn written(&self, view: &str, field: &str) -> Option<&str> {
         let fields = self.written.0.get(view)?;
         fields.get(field).map(|(_, text)| text.as_str())
+    }
+
+    /// Of the session in the half in use.
+    pub fn grid_size(&self) -> Option<(usize, usize)> {
+        self.grid_sizes[self.desk.side() as usize]
     }
 
     /// No dialog is over the window.
@@ -112,57 +122,69 @@ impl Data {
 pub struct Inner {
     app: App,
     pub win: gtk::Window,
-    pub terminal: Terminal,
+    /// One for each half.
+    terminals: [Terminal; 2],
     layout: OnceCell<Layout>,
     data: RefCell<Data>,
     /// It is to be drawn anew once what goes on now is done.
     is_stale: Cell<bool>,
+    /// What the core tells of is this one's.
+    number: usize,
 }
 
 #[derive(Clone)]
 pub struct Window(Rc<Inner>);
 
 thread_local! {
-    /// The one there is, for what the core says on threads of its own.
-    static WINDOW: RefCell<Option<Window>> = const { RefCell::new(None) };
+    /// Those that are open, the one used last at the end. What a core says on threads of its own
+    /// finds its window here.
+    static WINDOWS: RefCell<Vec<Window>> = const { RefCell::new(Vec::new()) };
 }
 
 const STATE: u8 = 1;
 const SCREEN: u8 = 2;
-/// What the core said since the window last listened.
-static SAID: AtomicU8 = AtomicU8::new(0);
+/// Of the windows there were.
+static COUNT: AtomicUsize = AtomicUsize::new(0);
 
-fn say_to_window(change: Change) {
+/// `said` is what the core said since the window last listened.
+fn say_to_window(number: usize, said: &Arc<AtomicU8>, change: Change) {
     let what = match change {
         Change::State => STATE,
         Change::Screen => SCREEN,
     };
-    if SAID.fetch_or(what, Ordering::AcqRel) != 0 {
+    if said.fetch_or(what, Ordering::AcqRel) != 0 {
         return;
     }
-    glib::idle_add_full(glib::Priority::DEFAULT, || {
-        let said = SAID.swap(0, Ordering::AcqRel);
-        // Not held meanwhile: it may be asked for again.
-        if let Some(window) = WINDOW.with(|window| window.borrow().clone()) {
+    let said = said.clone();
+    glib::idle_add_full(glib::Priority::DEFAULT, move || {
+        let said = said.swap(0, Ordering::AcqRel);
+        if let Some(window) = Window::all().into_iter().find(|one| one.0.number == number) {
             if said & STATE != 0 {
                 window.changed();
             }
-            window.terminal().changed();
+            window.terminals().iter().for_each(Terminal::changed);
         }
         glib::ControlFlow::Break
     });
 }
 
 impl Window {
+    /// A copy: they may be asked for again meanwhile.
+    pub fn all() -> Vec<Self> {
+        WINDOWS.with_borrow(Clone::clone)
+    }
+
     /// The core keeps what it has to in `folder`.
-    pub fn open_in(folder: &Path) -> Self {
+    pub fn open_in(folder: &Path, beginning: Option<Beginning>) -> Self {
         let settings = Settings::load(folder.join("window.json"));
+        let number = COUNT.fetch_add(1, Ordering::Relaxed);
+        let said = Arc::new(AtomicU8::new(0));
         let app = App::on_a_host(
             folder.join("app"),
             local::computer_name(),
             DeviceKind::Linux,
             Some(Box::new(host::reach)),
-            say_to_window,
+            move |change| say_to_window(number, &said, change),
         );
         app.set_cursor(settings.cursor.style());
         let (width, height) = settings.place.map_or(USUAL_SIZE, |[left, top, right, bottom]| {
@@ -177,26 +199,38 @@ impl Window {
         if settings.is_maximized {
             win.maximize();
         }
+        let computer = beginning
+            .as_ref()
+            .map_or(App::HERE, |begin| begin.computer.as_str());
+        let computer = computer.to_owned();
+        let mut desk = Desk::new(settings);
+        if let Some(beginning) = beginning {
+            desk.begin_in(beginning);
+        }
         let data = Data {
-            desk: Desk::new(settings),
+            desk,
             popup: None,
             question: None,
             written: Written::default(),
-            grid_size: None,
+            grid_sizes: [None; 2],
+            startup: None,
         };
         let window = Self(Rc::new(Inner {
             app,
             win,
-            terminal: Terminal::new(),
+            terminals: Side::BOTH.map(Terminal::new),
             layout: OnceCell::new(),
             data: RefCell::new(data),
             is_stale: Cell::new(false),
+            number,
         }));
-        window.terminal().set_owner(&window);
+        for terminal in window.terminals() {
+            terminal.set_owner(&window);
+        }
         _ = window.0.layout.set(Layout::new(&window));
         window.listen();
-        WINDOW.with(|only| only.replace(Some(window.clone())));
-        window.app().connect(App::HERE);
+        WINDOWS.with_borrow_mut(|all| all.push(window.clone()));
+        window.app().connect(&computer);
         window.changed();
         window
     }
@@ -209,8 +243,17 @@ impl Window {
         &self.0.win
     }
 
+    fn terminals(&self) -> &[Terminal; 2] {
+        &self.0.terminals
+    }
+
+    pub fn terminal_on(&self, side: Side) -> &Terminal {
+        &self.0.terminals[side as usize]
+    }
+
+    /// That of the half in use.
     pub fn terminal(&self) -> &Terminal {
-        &self.0.terminal
+        self.terminal_on(self.with(|data| data.desk.side()))
     }
 
     /// Reads what the window knows. Nothing that changes it is called meanwhile.
@@ -272,6 +315,9 @@ impl Window {
         let window = self.clone();
         self.win().connect_close_request(move |_| {
             window.remember();
+            // Its sessions go on, and nobody looks at them from here.
+            window.app().disconnect();
+            WINDOWS.with_borrow_mut(|all| all.retain(|one| one.0.number != window.0.number));
             glib::Propagation::Proceed
         });
     }
@@ -280,6 +326,7 @@ impl Window {
 
     fn changed(&self) {
         let state = self.app().state();
+        let used = self.with(|data| data.desk.side());
         let news = self.arrange(|desk| desk.follow(state));
         let (before, now) = (news.before, self.with(|data| data.desk.state.clone()));
         self.change(|data| {
@@ -297,24 +344,66 @@ impl Window {
         if now.notices != before.notices {
             self.tell_notices(&before);
         }
-        if now.open != before.open || now.opening != before.opening {
-            self.terminal().session_changed(now.open, now.opening.is_some());
-            if now.open.is_some() && now.open != before.open {
-                self.focus_terminal();
+        for side in Side::BOTH {
+            let (is, was) = (now.on(side), before.on(side));
+            if is.open != was.open || is.opening != was.opening {
+                self.terminal_on(side)
+                    .session_changed(is.open, is.opening.is_some());
             }
+        }
+        // The half in use may have gone with its last session.
+        let side = self.with(|data| data.desk.side());
+        let open = now.on(side).open;
+        if side != used || open.is_some() && open != before.on(side).open {
+            self.focus_terminal();
         }
         self.win().set_title(Some(&self.with(|data| data.desk.title())));
     }
 
     fn go_on(&self, next: Option<Next>) {
-        if next.is_some_and(|next| next.go_on(self.app())) {
-            self.choose_folder();
+        match next.and_then(|next| next.go_on(self.app())) {
+            Some(Next::ChooseFolder) => self.choose_folder(),
+            Some(Next::OpenWindow(beginning)) => self.open_another(Some(beginning)),
+            _ => {}
         }
     }
 
-    /// What a plugin starts, or a shell.
-    pub fn start(&self, launcher: Option<Launcher>) {
-        self.go_on(self.arrange(|desk| desk.start(launcher)));
+    pub fn start(&self, program: Program) {
+        self.go_on(self.arrange(|desk| desk.start(program)));
+    }
+
+    /// Split like that already, it is one again.
+    pub fn split_by(&self, axis: Axis) {
+        self.go_on(self.arrange(|desk| desk.split_by(axis)));
+        self.focus_terminal();
+    }
+
+    /// The user goes on in that half.
+    pub fn turn_to(&self, side: Side) {
+        if self.with(|data| data.desk.split().is_some() && data.desk.side() != side) {
+            self.arrange(|desk| desk.turn_to(side));
+            self.focus_terminal();
+        }
+    }
+
+    /// The line between the halves was dragged that far.
+    pub fn move_split(&self, by: f32) {
+        let Some(layout) = self.0.layout.get() else { return };
+        let (width, height) = layout.halves_size();
+        self.arrange(|desk| {
+            if let Some(split) = desk.split() {
+                let room = if split.axis == Axis::SideBySide {
+                    width
+                } else {
+                    height
+                };
+                desk.set_share(split.share + by / (room as f32).max(1.0));
+            }
+        });
+    }
+
+    pub fn write_startup(&self, text: String) {
+        self.0.data.borrow_mut().startup = Some(text);
     }
 
     pub fn open(&self, session: SessionId) {
@@ -339,7 +428,7 @@ impl Window {
     }
 
     pub fn close_tab(&self) {
-        let (center, shown) = self.with(|data| (data.desk.center.clone(), data.desk.shown()));
+        let (center, shown) = self.with(|data| (data.desk.center().cloned(), data.desk.shown()));
         match (center, shown) {
             (Some(view), _) => self.hide(&view),
             (None, Some(session)) => self.ask_end(session),
@@ -358,10 +447,18 @@ impl Window {
         let Some(desktop) = self.win().application() else {
             return;
         };
-        let (now, tells) = self.with(|data| {
-            let tells = data.desk.settings.notifies && !data.desk.is_active;
-            (data.desk.state.clone(), tells)
-        });
+        let now = self.with(|data| data.desk.state.clone());
+        let (is_in_use, is_told_by) = {
+            let all = Self::all();
+            let mut there = all
+                .iter()
+                .filter(|one| one.with(|data| data.desk.state.current == now.current));
+            let first = there.next().map(|one| one.0.number);
+            (all.iter().any(|one| one.with(|data| data.desk.is_active)), first)
+        };
+        // Once, however many windows are on that computer.
+        let tells =
+            self.with(|data| data.desk.settings.notifies) && !is_in_use && is_told_by == Some(self.0.number);
         for old in &before.notices {
             if !now.notices.iter().any(|notice| notice.id == old.id) {
                 desktop.withdraw_notification(&old.id);
@@ -383,6 +480,17 @@ impl Window {
                 Some(&session.to_variant()),
             );
             desktop.send_notification(Some(&notice.id), &news);
+        }
+    }
+
+    /// For a folder, or to choose one in.
+    pub fn open_another(&self, beginning: Option<Beginning>) {
+        // It begins as this one is now.
+        self.remember();
+        if let Some(app) = self.win().application()
+            && let Some(window) = app::open(&app, beginning)
+        {
+            window.win().present();
         }
     }
 
@@ -481,6 +589,18 @@ impl Window {
         self.change(|data| data.popup = Some(popup));
     }
 
+    /// What was written in the settings' field, when it is another than before.
+    fn save_startup(&self) {
+        let written = self.0.data.borrow_mut().startup.take();
+        let saved = self.with(|data| data.desk.state.settings.as_ref().map(|host| host.startup.clone()));
+        if written.is_some() && saved.is_some() && written != saved {
+            self.app().change_settings(SettingsChange {
+                startup: written,
+                ..SettingsChange::default()
+            });
+        }
+    }
+
     pub fn close_popup(&self) {
         match self.change(|data| data.popup.take()) {
             Some(Popup::Offer) => {
@@ -493,7 +613,10 @@ impl Window {
                 self.app().end_listing();
             }
             Some(Popup::AddComputer(_)) => self.app().cancel_pair(),
-            Some(Popup::Options) => self.remember(),
+            Some(Popup::Options) => {
+                self.save_startup();
+                self.remember();
+            }
             Some(Popup::Plugins) | None => {}
         }
         self.focus_terminal();
@@ -524,6 +647,14 @@ impl Window {
         self.ask(title, words::REMOVE_PLUGIN_WARNING, words::REMOVE, move || {
             app.remove_plugin(&id);
             app.visit_market();
+        });
+    }
+
+    pub fn ask_restart(&self) {
+        let app = self.app().clone();
+        let title = words::RESTART_QUESTION.to_owned();
+        self.ask(title, words::RESTART_WARNING, words::RESTART, move || {
+            host::restart(&app);
         });
     }
 
@@ -618,7 +749,10 @@ impl Window {
 
     pub fn set_active(&self, is_active: bool) {
         self.arrange(|desk| desk.is_active = is_active);
-        self.terminal().focus_changed();
+        if is_active {
+            WINDOWS.with_borrow_mut(|all| all.sort_by_key(|one| one.0.number == self.0.number));
+        }
+        self.terminals().iter().for_each(Terminal::focus_changed);
     }
 
     pub fn is_terminal_seen(&self) -> bool {
@@ -636,9 +770,10 @@ impl Window {
         self.show();
     }
 
-    pub fn set_grid_size(&self, size: Option<(usize, usize)>) {
-        if self.with(|data| data.grid_size != size) {
-            self.change(|data| data.grid_size = size);
+    pub fn set_grid_size(&self, side: Side, size: Option<(usize, usize)>) {
+        let index = side as usize;
+        if self.with(|data| data.grid_sizes[index] != size) {
+            self.change(|data| data.grid_sizes[index] = size);
         }
     }
 
@@ -651,8 +786,10 @@ impl Window {
         if let Some(cursor) = cursor {
             self.app().set_cursor(cursor.style());
         }
-        self.terminal().fit();
-        self.terminal().touch();
+        for terminal in self.terminals() {
+            terminal.fit();
+            terminal.touch();
+        }
     }
 
     pub fn remember(&self) {
@@ -689,15 +826,20 @@ impl Window {
         };
         let is_in_terminal = self.terminal().is_focus();
         match shortcut {
-            Shortcut::NewTerminal => self.start(None),
+            Shortcut::NewTerminal => self.start(Program::Terminal),
+            Shortcut::Split(axis) => self.split_by(axis),
+            Shortcut::OtherHalf => self.turn_to(self.with(|data| data.desk.side().other())),
             Shortcut::OpenFolder => self.choose_folder(),
+            Shortcut::NewWindow => self.open_another(None),
             Shortcut::CloseTab => self.close_tab(),
             Shortcut::NextTab => self.open_tab(|desk| desk.tab_after(1)),
             Shortcut::PreviousTab => self.open_tab(|desk| desk.tab_after(-1)),
             Shortcut::Tab(place) => self.open_tab(|desk| desk.tab_at(place)),
             Shortcut::Copy if is_in_terminal => self.terminal().copy(),
             Shortcut::Paste if is_in_terminal => self.terminal().paste(),
-            Shortcut::SelectAll if is_in_terminal => self.app().select_all(),
+            Shortcut::SelectAll if is_in_terminal => {
+                self.app().on(self.with(|data| data.desk.side())).select_all()
+            }
             // Of a field.
             Shortcut::Copy | Shortcut::Paste | Shortcut::SelectAll => return false,
             Shortcut::Larger => self.change_settings(|own| own.set_font_size(own.font_size + 1.0)),

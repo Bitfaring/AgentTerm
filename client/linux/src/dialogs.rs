@@ -459,19 +459,21 @@ fn folders(window: &Window, data: &Data, dialog: &gtk::Box) -> Made {
 
 // Settings
 
-/// What a setting is, with its control at the end of the line.
+/// What a setting is, which `detail` explains under the pointer, with its control at the end of the
+/// line.
 fn setting(title: &str, detail: &str, control: Option<&gtk::Widget>) -> gtk::Box {
-    let line = row(16, &[]);
-    let said = column(2, &[]);
-    said.set_hexpand(true);
-    said.set_valign(gtk::Align::Center);
-    said.append(&text(title, &[]));
+    let line = row(16, &["setting"]);
+    let name = text(title, &[]);
+    name.set_hexpand(true);
     if !detail.is_empty() {
-        said.append(&wide_text(detail, &["smaller", "dim"]));
+        name.set_tooltip_text(Some(detail));
     }
-    line.append(&said);
+    line.append(&name);
     if let Some(control) = control {
         control.set_valign(gtk::Align::Center);
+        if !detail.is_empty() {
+            control.update_property(&[gtk::accessible::Property::Description(detail)]);
+        }
         line.append(control);
     }
     line
@@ -499,6 +501,42 @@ fn options(window: &Window, data: &Data, dialog: &gtk::Box) -> Made {
     list.set_margin_end(14);
     dialog.append(&scrolled(&list, 520));
 
+    section(&list, words::TERMINAL_HEADING);
+    let shell = Region::new(gtk::Orientation::Vertical, &[]);
+    list.append(&shell.holder);
+    let mut fonts = vec![words::USUAL_FONT.to_owned()];
+    fonts.extend(families(window));
+    let now = fonts
+        .iter()
+        .position(|name| *name == data.desk.settings.font)
+        .unwrap_or(0);
+    let (to, names) = (window.clone(), fonts.clone());
+    let font = choose_from(&fonts, now, words::FONT, move |chosen| {
+        let name = names.get(chosen).filter(|_| chosen > 0).cloned();
+        to.change_settings(|own| own.font = name.unwrap_or_default());
+    });
+    let size = gtk::SpinButton::with_range(8.0, 40.0, 1.0);
+    size.set_value(data.desk.settings.font_size.into());
+    controls::name(&size, words::FONT_SIZE);
+    let to = window.clone();
+    size.connect_value_changed(move |size| {
+        let size = size.value() as f32;
+        to.change_settings(|own| own.set_font_size(size));
+    });
+    let both = row(8, &[]);
+    both.append(&font);
+    both.append(&size);
+    list.append(&setting(words::FONT, "", Some(both.upcast_ref())));
+    let cursor = Region::new(gtk::Orientation::Horizontal, &["segments"]);
+    list.append(&setting(words::CURSOR, "", Some(cursor.holder.upcast_ref())));
+    let to = window.clone();
+    let blinks = views::switch(words::BLINKS, data.desk.settings.blinks, move |is_on| {
+        to.change_settings(|own| own.blinks = is_on);
+    });
+    list.append(&setting(words::BLINKS, "", Some(blinks.upcast_ref())));
+    let startup = Region::new(gtk::Orientation::Vertical, &[]);
+    list.append(&startup.holder);
+
     section(&list, words::GENERAL);
     list.append(&setting(
         words::AUTOSTART,
@@ -516,51 +554,27 @@ fn options(window: &Window, data: &Data, dialog: &gtk::Box) -> Made {
         words::NOTIFIES_DETAIL,
         Some(notifies.upcast_ref()),
     ));
-
-    section(&list, words::TERMINAL_HEADING);
-    let shell = Region::new(gtk::Orientation::Vertical, &[]);
-    list.append(&shell.holder);
-    let startup = Region::new(gtk::Orientation::Vertical, &[]);
-    list.append(&startup.holder);
-    let mut fonts = vec![words::USUAL_FONT.to_owned()];
-    fonts.extend(families(window));
-    let now = fonts
-        .iter()
-        .position(|name| *name == data.desk.settings.font)
-        .unwrap_or(0);
-    let (to, names) = (window.clone(), fonts.clone());
-    let font = choose_from(&fonts, now, words::FONT, move |chosen| {
-        let name = names.get(chosen).filter(|_| chosen > 0).cloned();
-        to.change_settings(|own| own.font = name.unwrap_or_default());
-    });
-    list.append(&setting(words::FONT, "", Some(&font)));
-    let size = gtk::SpinButton::with_range(8.0, 40.0, 1.0);
-    size.set_value(data.desk.settings.font_size.into());
     let to = window.clone();
-    size.connect_value_changed(move |size| {
-        let size = size.value() as f32;
-        to.change_settings(|own| own.set_font_size(size));
-    });
-    list.append(&setting(words::FONT_SIZE, "", Some(size.upcast_ref())));
-    let cursor = Region::new(gtk::Orientation::Horizontal, &["segments"]);
-    list.append(&setting(words::CURSOR, "", Some(cursor.holder.upcast_ref())));
-    let to = window.clone();
-    let blinks = views::switch(words::BLINKS, data.desk.settings.blinks, move |is_on| {
-        to.change_settings(|own| own.blinks = is_on);
-    });
-    list.append(&setting(words::BLINKS, "", Some(blinks.upcast_ref())));
+    let restart = button(words::RESTART, false, move || to.ask_restart());
+    list.append(&setting(
+        words::HOST,
+        words::HOST_DETAIL,
+        Some(restart.upcast_ref()),
+    ));
 
-    section(&list, words::ABOUT);
-    let about = row(8, &[]);
-    about.append(&label(&words::about(env!("CARGO_PKG_VERSION")), &[]));
-    about.append(&space());
+    let foot = row(8, &[]);
+    foot.append(&label(
+        &words::about(env!("CARGO_PKG_VERSION")),
+        &["smaller", "faint"],
+    ));
     for (name, link) in [(words::PROJECT_PAGE, PAGE), (words::SOURCE, SOURCE)] {
         let to = window.clone();
-        about.append(&button(name, false, move || to.browse(link)));
+        foot.append(&button(name, false, move || to.browse(link)));
     }
-    list.append(&about);
+    foot.append(&space());
     let done = close_button(window, words::DONE, true);
-    foot(dialog).append(&done);
+    foot.append(&done);
+    dialog.append(&foot);
 
     let to = window.clone();
     let follow = move |data: &Data| {
@@ -584,7 +598,7 @@ fn options(window: &Window, data: &Data, dialog: &gtk::Box) -> Made {
         let shells = host.map(|host| (host.shell.clone(), host.shells.clone()));
         shell.show(shells, |holder, shells| {
             let Some((shell, shells)) = shells else {
-                return holder.append(&setting(words::SHELL, words::SHELL_THERE, None));
+                return holder.append(&setting(words::SHELL_THERE, "", None));
             };
             let now = shells.iter().position(|one| one == shell).unwrap_or(0);
             let (app, names) = (to.app().clone(), shells.clone());
@@ -629,26 +643,17 @@ fn autostart_switch(window: &Window) -> gtk::Switch {
     switch
 }
 
+/// It is saved when the settings are closed.
 fn show_startup(window: &Window, holder: &gtk::Box, saved: &str) {
     holder.set_spacing(6);
     holder.append(&setting(words::STARTUP, words::STARTUP_DETAIL, None));
     let (scroller, field) = views::text_field(saved, 3, words::STARTUP);
     field.set_monospace(true);
     holder.append(&scroller);
-    let (app, buffer) = (window.app().clone(), field.buffer());
-    let save = button(words::SAVE, false, move || {
-        app.change_settings(SettingsChange {
-            startup: Some(views::text_of(&buffer).into()),
-            ..SettingsChange::default()
-        });
-    });
-    save.set_halign(gtk::Align::End);
-    save.set_sensitive(false);
-    holder.append(&save);
-    let saved = saved.to_owned();
+    let to = window.clone();
     field
         .buffer()
-        .connect_changed(move |buffer| save.set_sensitive(views::text_of(buffer) != saved));
+        .connect_changed(move |buffer| to.write_startup(views::text_of(buffer).into()));
 }
 
 fn show_cursors(window: &Window, holder: &gtk::Box, now: CursorShape) {

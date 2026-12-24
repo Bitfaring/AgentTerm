@@ -19,7 +19,7 @@ mod title_bar;
 
 pub use action::{Action, Item, Popup};
 pub use dialogs::{ask, dialog, heading};
-pub use layout::{Areas, Layout};
+pub use layout::{Areas, HalfPlace, Layout};
 pub use menu::{computer_items, menu, start_items};
 pub use painter::{Hit, Painter, Pointer, panel, shortened, tip};
 pub use pairing::{LINK, add_computer, pair};

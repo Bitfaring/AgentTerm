@@ -3,12 +3,12 @@
 use std::{
     collections::{BTreeMap, HashMap},
     fs, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use agentterm_model::{State, cursors};
 use agentterm_protocol::ui::{Area, View};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
 use crate::folders::is_same;
@@ -78,6 +78,9 @@ pub struct Settings {
     pub recent: BTreeMap<String, Vec<String>>,
     #[serde(skip)]
     file: PathBuf,
+    /// As they were when they were last read or written: what is another since was changed here.
+    #[serde(skip)]
+    before: Value,
 }
 
 impl Default for Settings {
@@ -100,6 +103,7 @@ impl Default for Settings {
             bottom_height: 260.0,
             recent: BTreeMap::new(),
             file: PathBuf::new(),
+            before: Value::Null,
         }
     }
 }
@@ -107,14 +111,17 @@ impl Default for Settings {
 impl Settings {
     /// As they were, or the usual ones: a file that cannot be read loses nothing of worth.
     pub fn load(file: PathBuf) -> Self {
-        let read = fs::read(&file)
-            .ok()
-            .and_then(|json| serde_json::from_slice(&json).ok());
-        let settings: Self = read.unwrap_or_default();
-        Self {
+        let settings = read::<Self>(&file).unwrap_or_default();
+        let mut settings = Self {
             file,
             ..settings.within_bounds()
-        }
+        };
+        settings.before = settings.as_json();
+        settings
+    }
+
+    fn as_json(&self) -> Value {
+        serde_json::to_value(self).unwrap_or_default()
     }
 
     /// With what `change` names, as JSON. None when it is not of settings.
@@ -125,6 +132,7 @@ impl Settings {
         let settings: Self = serde_json::from_value(all).ok()?;
         Some(Self {
             file: self.file.clone(),
+            before: self.before.clone(),
             ..settings.within_bounds()
         })
     }
@@ -138,11 +146,46 @@ impl Settings {
         settings
     }
 
-    pub fn save(&self) -> io::Result<()> {
+    /// Another window may have written meanwhile: only what was changed in this one is changed there.
+    pub fn save(&mut self) -> io::Result<()> {
+        let there = read::<Self>(&self.file);
+        if let Some(there) = &there {
+            self.take_recent(&there.recent);
+        }
+        let own = self.as_json();
+        let mut all = own.clone();
+        if let (Some(all), Some(there)) = (all.as_object_mut(), there.map(|there| there.as_json())) {
+            for (name, value) in all {
+                let is_changed = self.before.get(name) != Some(value);
+                if let Some(other) = there.get(name).filter(|_| !is_changed) {
+                    *value = other.clone();
+                }
+            }
+        }
         if let Some(folder) = self.file.parent() {
             fs::create_dir_all(folder)?;
         }
-        fs::write(&self.file, serde_json::to_vec_pretty(self)?)
+        fs::write(&self.file, serde_json::to_vec_pretty(&all)?)?;
+        self.before = own;
+        Ok(())
+    }
+
+    /// The folders another window opened since, after those of this one.
+    fn take_recent(&mut self, there: &BTreeMap<String, Vec<String>>) {
+        for (computer, folders) in there {
+            let known = &self.before["recent"][computer];
+            let was_known = |folder: &String| {
+                let mut known = known.as_array().into_iter().flatten();
+                known.any(|known| known.as_str().is_some_and(|known| is_same(known, folder)))
+            };
+            let own = self.recent.entry(computer.clone()).or_default();
+            for folder in folders {
+                if !was_known(folder) && !own.iter().any(|known| is_same(known, folder)) {
+                    own.push(folder.clone());
+                }
+            }
+            own.truncate(MOST_RECENT);
+        }
     }
 
     pub fn recent_on(&self, computer: &str) -> &[String] {
@@ -203,6 +246,10 @@ impl Settings {
     }
 }
 
+fn read<T: DeserializeOwned>(file: &Path) -> Option<T> {
+    serde_json::from_slice(&fs::read(file).ok()?).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,5 +281,34 @@ mod tests {
         fs::write(&file, "{").unwrap();
         assert_eq!(Settings::load(file.clone()).font_size, FONT_SIZE);
         fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn windows_do_not_undo_what_another_changed() {
+        let folder = std::env::temp_dir().join(format!("agentterm-windows-{}", std::process::id()));
+        let file = folder.join("window.json");
+        let mut first = Settings::load(file.clone());
+        first.opened_folder("here", "/a");
+        first.save().unwrap();
+        let mut second = Settings::load(file.clone());
+        first.set_font_size(20.0);
+        first.opened_folder("here", "/b");
+        first.save().unwrap();
+        second.is_list_open = true;
+        second.opened_folder("here", "/c");
+        second.forget_folder("here", "/a");
+        second.save().unwrap();
+        // Again, with nothing changed since.
+        first.save().unwrap();
+        let kept = Settings::load(file);
+        assert_eq!((kept.font_size, kept.is_list_open), (20.0, true));
+        let mut recent = kept.recent_on("here").to_vec();
+        recent.sort();
+        assert_eq!(
+            recent,
+            ["/a", "/b", "/c"],
+            "the first window still has what the second forgot"
+        );
+        fs::remove_dir_all(folder).unwrap();
     }
 }

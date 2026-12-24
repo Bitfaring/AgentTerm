@@ -36,7 +36,11 @@ pub fn status_bar(p: &mut Painter, desk: &Desk, area: Rect, size: Option<(u16, u
         right -= p.px(90.0);
     }
     // Which computer it is, the tool bar says.
-    let open = desk.state.open.and_then(|open| desk.session(open));
+    let open = desk
+        .state
+        .on(desk.side())
+        .open
+        .and_then(|open| desk.session(open));
     let (color, text) = match (desk.is_connected(), open) {
         (true, Some(session)) => (theme::GREEN, session.cwd.as_str()),
         (true, None) => (theme::GREEN, words::CONNECTED),

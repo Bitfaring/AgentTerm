@@ -1,6 +1,7 @@
 //! The mouse.
 
-use agentterm_model::{Action as Press, Button, Place};
+use agentterm_desktop::Axis;
+use agentterm_model::{Action as Press, Button, Place, Side};
 use agentterm_protocol::ui::Area;
 use windows::Win32::{
     Foundation::{LPARAM, LRESULT, POINT, WPARAM},
@@ -23,9 +24,10 @@ const WHEEL_STEP: f32 = 120.0;
 /// What the held left button does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Drag {
-    Terminal,
+    Terminal(Side),
     /// Where on the thumb it is held.
-    Scrollbar(f32),
+    Scrollbar(Side, f32),
+    Split,
     List,
     Right,
     Bottom,
@@ -71,23 +73,31 @@ impl Window {
     }
 
     pub(super) fn pointer_shape(&self) -> Pointer {
+        let is_stacked = self.desk.split().is_some_and(|split| split.axis == Axis::Stacked);
+        let across = if is_stacked {
+            Pointer::ResizeHeight
+        } else {
+            Pointer::Resize
+        };
         match self.drag {
+            Some(Drag::Split) => return across,
             Some(Drag::List | Drag::Right) => return Pointer::Resize,
             Some(Drag::Bottom) => return Pointer::ResizeHeight,
             _ => {}
         }
         let found = self.pointer.and_then(|at| self.hit_at(at));
         match found.map(|hit| &hit.action) {
-            Some(Action::Terminal) if self.link.is_some() => Pointer::Hand,
-            Some(Action::Terminal) => Pointer::Text,
+            Some(Action::Terminal(_)) if self.link.is_some() => Pointer::Hand,
+            Some(Action::Terminal(_)) => Pointer::Text,
+            Some(Action::SplitEdge) => across,
             Some(Action::ListEdge | Action::RightEdge) => Pointer::Resize,
             Some(Action::BottomEdge) => Pointer::ResizeHeight,
             _ => Pointer::Arrow,
         }
     }
 
-    fn place(&self, at: (f32, f32)) -> Option<Place> {
-        let (grid, origin) = (self.grid.as_ref()?, self.origin());
+    fn place(&self, side: Side, at: (f32, f32)) -> Option<Place> {
+        let (grid, origin) = (self.grid.as_ref()?, self.origin(side));
         Some(Place {
             x: f64::from(at.0 - origin.0),
             y: f64::from(at.1 - origin.1),
@@ -96,9 +106,10 @@ impl Window {
         })
     }
 
-    pub(super) fn mouse(&self, action: Press, button: Option<Button>, at: (f32, f32)) {
-        if let Some(place) = self.place(at) {
+    pub(super) fn mouse(&self, side: Side, action: Press, button: Option<Button>, at: (f32, f32)) {
+        if let Some(place) = self.place(side, at) {
             self.app
+                .on(side)
                 .mouse(action, button, place, keys::modifiers(), self.started.elapsed());
         }
     }
@@ -120,8 +131,9 @@ impl Window {
             _ = unsafe { TrackMouseEvent(&mut wanted) };
         }
         match self.drag {
-            Some(Drag::Terminal) => return self.mouse(Press::Move, None, at),
-            Some(Drag::Scrollbar(held)) => return self.scroll_to(at.1, held),
+            Some(Drag::Terminal(side)) => return self.mouse(side, Press::Move, None, at),
+            Some(Drag::Scrollbar(side, held)) => return self.scroll_to(side, at.1, held),
+            Some(Drag::Split) => return self.move_split(at),
             Some(Drag::List) => {
                 let width = (at.0 - self.layout.list.x) / self.scale;
                 self.desk.settings.set_list_width(width);
@@ -148,8 +160,8 @@ impl Window {
             self.redraw();
         }
         let found = self.hit_at(at).cloned();
-        if found.as_ref().map(|hit| &hit.action) == Some(&Action::Terminal) {
-            self.mouse(Press::Move, None, at);
+        if let Some(Action::Terminal(side)) = found.as_ref().map(|hit| &hit.action) {
+            self.mouse(*side, Press::Move, None, at);
         }
         let old = before.and_then(|before| self.hit_at(before)).cloned();
         if old != found {
@@ -161,6 +173,12 @@ impl Window {
         self.pointer = Some(at);
         if !self.has_focus {
             self.after.push(After::Focus);
+        }
+        if self.popup.is_none()
+            && self.choices.is_none()
+            && let Some(side) = self.half_at(at)
+        {
+            self.turn_to(side);
         }
         let Some(hit) = self.hit_at(at).cloned() else {
             return;
@@ -176,37 +194,38 @@ impl Window {
             return self.act(Action::AskEnd(session));
         }
         match hit.action {
-            Action::Terminal => {
+            Action::Terminal(side) => {
                 self.touch();
                 if button == Button::Left
                     && let Some(link) = self.link_under(at)
                 {
                     return self.browse(&link);
                 }
-                if button != Button::Left && !self.wants_mouse() {
+                if button != Button::Left && !self.wants_mouse(side) {
                     return if button == Button::Right {
                         self.copy_or_paste();
                     };
                 }
-                self.mouse(Press::Press, Some(button), at);
+                self.mouse(side, Press::Press, Some(button), at);
                 if button == Button::Left {
-                    self.hold(Drag::Terminal);
+                    self.hold(Drag::Terminal(side));
                     // SAFETY: a timer of this window.
                     unsafe { SetTimer(Some(self.handle), SCROLL, SCROLL_EVERY, None) };
                 }
             }
             _ if button != Button::Left => {}
-            Action::Scrollbar => {
-                if let Some((_, thumb)) = self.scrollbar() {
+            Action::Scrollbar(side) => {
+                if let Some((_, thumb)) = self.scrollbar(side) {
                     let held = if thumb.contains(at) {
                         at.1 - thumb.y
                     } else {
                         thumb.h / 2.0
                     };
-                    self.hold(Drag::Scrollbar(held));
-                    self.scroll_to(at.1, held);
+                    self.hold(Drag::Scrollbar(side, held));
+                    self.scroll_to(side, at.1, held);
                 }
             }
+            Action::SplitEdge => self.hold(Drag::Split),
             Action::ListEdge => self.hold(Drag::List),
             Action::RightEdge => self.hold(Drag::Right),
             Action::BottomEdge => self.hold(Drag::Bottom),
@@ -214,6 +233,20 @@ impl Window {
             Action::Open(_) | Action::ClosePopup if hit.rect.contains(at) => self.act(hit.action),
             action => self.pressed = Some(action),
         }
+    }
+
+    fn move_split(&mut self, at: (f32, f32)) {
+        let ([first, second], Some(split)) = (&self.halves[..], self.desk.split()) else {
+            return;
+        };
+        let share = if split.axis == Axis::SideBySide {
+            (at.0 - first.tabs.x) / (second.tabs.right() - first.tabs.x)
+        } else {
+            (at.1 - first.tabs.y) / (second.terminal.bottom() - first.tabs.y)
+        };
+        self.desk.set_share(share);
+        self.arrange();
+        self.redraw();
     }
 
     fn hold(&mut self, drag: Drag) {
@@ -224,14 +257,15 @@ impl Window {
 
     pub(super) fn release(&mut self, at: (f32, f32), button: Button) {
         if button != Button::Left {
-            if self.wants_mouse() {
-                self.mouse(Press::Release, Some(button), at);
+            let side = self.desk.side();
+            if self.wants_mouse(side) {
+                self.mouse(side, Press::Release, Some(button), at);
             }
             return;
         }
         if let Some(drag) = self.drag.take() {
-            if drag == Drag::Terminal {
-                self.mouse(Press::Release, Some(button), at);
+            if let Drag::Terminal(side) = drag {
+                self.mouse(side, Press::Release, Some(button), at);
             }
             // SAFETY: a plain call.
             _ = unsafe { ReleaseCapture() };
@@ -246,14 +280,16 @@ impl Window {
 
     /// The one in the terminal under the pointer, while Control is held.
     fn link_under(&self, at: (f32, f32)) -> Option<String> {
-        if !keys::modifiers().control || self.hit_at(at)?.action != Action::Terminal {
-            return None;
+        match self.hit_at(at)?.action {
+            Action::Terminal(side) if keys::modifiers().control => {
+                self.app.on(side).link_at(self.place(side, at)?)
+            }
+            _ => None,
         }
-        self.app.link_at(self.place(at)?)
     }
 
-    fn wants_mouse(&self) -> bool {
-        self.app.wants_mouse() && !keys::modifiers().shift
+    fn wants_mouse(&self, side: Side) -> bool {
+        self.app.on(side).wants_mouse() && !keys::modifiers().shift
     }
 
     pub(super) fn turned(&mut self, at: (f32, f32), turned: f32) {
@@ -307,9 +343,10 @@ impl Window {
         self.wheel -= whole;
         if whole != 0.0
             && self.popup.is_none()
-            && let Some(place) = self.place(at)
+            && let Some(side) = self.half_at(at)
+            && let Some(place) = self.place(side, at)
         {
-            self.app.wheel(whole as isize, place, modifiers);
+            self.app.on(side).wheel(whole as isize, place, modifiers);
         }
     }
 
@@ -325,7 +362,8 @@ impl Window {
                 return self.desk.shown_in(area).map(|view| view.id.clone());
             }
         }
-        self.desk.center.clone().filter(|_| layout.terminal.contains(at))
+        let half = self.halves.iter().find(|half| half.terminal.contains(at))?;
+        self.desk.half_on(half.side).center.clone()
     }
 }
 

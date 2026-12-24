@@ -62,7 +62,7 @@ impl Window {
             }
         };
         let text = paths.iter().map(quoted).collect::<Vec<_>>().join(" ");
-        if self.popup.is_none() && self.desk.center.is_none() {
+        if self.popup.is_none() && self.desk.center().is_none() {
             self.app.paste(&text);
         }
     }

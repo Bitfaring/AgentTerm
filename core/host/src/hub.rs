@@ -25,7 +25,7 @@ use crate::{
     files,
     plugins::{Asked, Plugins, Start},
     session::{Session, cells},
-    settings::Settings,
+    settings::{Settings, find as find_shell},
 };
 
 /// A little more than a session is given to end by itself.
@@ -249,6 +249,22 @@ impl Hub {
             .command
             .as_deref()
             .filter(|command| !command.trim().is_empty());
+        let shells = &self.config.shells;
+        let shell = match (command, &request.shell) {
+            (Some(_), _) => &shells[0],
+            (None, None) => self.settings.shell(shells),
+            (None, Some(name)) => match find_shell(shells, name) {
+                Ok(shell) => shell,
+                Err(error) => {
+                    match client {
+                        Some(client) => self.error(client, &error.to_string(), request.request_id),
+                        None => eprintln!("agenttermd: a session was not started: {error}"),
+                    }
+                    return;
+                }
+            },
+        }
+        .clone();
         let size = request.size.clamped();
         let (cols, rows) = cells(size);
         let session = self.next_session;
@@ -261,10 +277,6 @@ impl Hub {
             }
         };
         let mut env = self.environment(session);
-        let shell = match command {
-            Some(_) => &self.config.shells[0],
-            None => self.settings.shell(&self.config.shells),
-        };
         if command.is_none() {
             env.extend(shell.env_to_type_in(&mark));
         }

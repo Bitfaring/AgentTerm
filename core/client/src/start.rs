@@ -13,9 +13,9 @@ use std::{
 
 use agentterm_protocol::Channel;
 
-use crate::local;
+use crate::{local, running};
 
-const PROGRAM: &str = if cfg!(windows) {
+pub(crate) const PROGRAM: &str = if cfg!(windows) {
     "agenttermd.exe"
 } else {
     "agenttermd"
@@ -25,25 +25,50 @@ const PROGRAM: &str = if cfg!(windows) {
 const ANSWER: Duration = Duration::from_millis(20);
 const PATIENCE: Duration = Duration::from_secs(8);
 
+/// Two tries at once would start two.
+static STARTING: Mutex<()> = Mutex::new(());
+
 /// Its address and the owner's secret, once it answers.
 pub fn reach(channel: Channel) -> io::Result<(String, String)> {
-    // Two tries at once would start two.
-    static STARTING: Mutex<()> = Mutex::new(());
     let _one = STARTING.lock().unwrap();
     let port = local::port(channel)?;
     if is_free(port) {
-        start(channel)?;
-        let deadline = Instant::now() + PATIENCE;
-        while !answers(port) {
-            if Instant::now() > deadline {
-                let log = local::folder(channel)?.join("host.log");
-                let said = format!("{PROGRAM} did not start. What it said is in {}", log.display());
-                return Err(io::Error::new(ErrorKind::TimedOut, said));
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
+        start_and_wait(channel, port)?;
     }
     local::access(channel)
+}
+
+/// Ends the host with all its sessions, and starts the one beside this app: after an update the one
+/// from before still runs. It is not asked to end, for that one may not know the question.
+pub fn restart(channel: Channel) -> io::Result<()> {
+    let _one = STARTING.lock().unwrap();
+    let port = local::port(channel)?;
+    if !is_free(port) {
+        running::stop(port)?;
+        let deadline = Instant::now() + PATIENCE;
+        while !is_free(port) {
+            if Instant::now() > deadline {
+                let said = format!("{PROGRAM} did not stop.");
+                return Err(io::Error::new(ErrorKind::TimedOut, said));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+    start_and_wait(channel, port)
+}
+
+fn start_and_wait(channel: Channel, port: u16) -> io::Result<()> {
+    start(channel)?;
+    let deadline = Instant::now() + PATIENCE;
+    while !answers(port) {
+        if Instant::now() > deadline {
+            let log = local::folder(channel)?.join("host.log");
+            let said = format!("{PROGRAM} did not start. What it said is in {}", log.display());
+            return Err(io::Error::new(ErrorKind::TimedOut, said));
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
 }
 
 /// Known at once, which [`answers`] is not. Only before the host is started: it needs the port.

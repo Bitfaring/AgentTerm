@@ -16,6 +16,8 @@ mod folders;
 #[cfg(target_os = "linux")]
 mod grid;
 #[cfg(target_os = "linux")]
+mod halves;
+#[cfg(target_os = "linux")]
 mod host;
 #[cfg(target_os = "linux")]
 mod icons;

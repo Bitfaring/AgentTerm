@@ -2,17 +2,19 @@
 
 use std::cell::{Cell, RefCell};
 
-use agentterm_desktop::settings::Settings;
+use agentterm_desktop::{Program, settings::Settings};
+use agentterm_model::Side;
 use agentterm_protocol::{
     SessionId, SessionInfo,
-    ui::{Area, Launcher, Look, Notice, View},
+    ui::{Area, Look, Notice, View},
 };
-use gtk::{glib, prelude::*};
+use gtk::prelude::*;
 
 use crate::{
     controls::{self, Region, column, dot, icon_button, label, row, space, text},
     dialogs::Dialogs,
     folders,
+    halves::{Halves, start_button},
     icons::Icon,
     menu::Item,
     theme,
@@ -24,37 +26,50 @@ use crate::{
 const MOST_CARDS: usize = 3;
 const CARD_WIDTH: i32 = 360;
 const TOP_HEIGHT: i32 = 220;
-/// Beside the buttons in the middle of the tool bar: the window's own, and that of the panel.
-const BAR_SIDES: i32 = 220;
+/// Beside the buttons in the middle of the tool bar: the window's own, that for another one, and that
+/// of the panel.
+const BAR_SIDES: i32 = 256;
 
 /// One session, as the lists show it.
 #[derive(Clone, PartialEq)]
-struct Shown {
-    id: SessionId,
-    title: String,
-    cwd: String,
+pub struct Shown {
+    pub id: SessionId,
+    pub title: String,
+    pub cwd: String,
     look: Option<Look>,
     /// Whether what is for the user in it is a question.
     news: Option<bool>,
-    is_shown: bool,
+    pub is_shown: bool,
 }
 
 impl Shown {
     fn all(data: &Data) -> Vec<Self> {
-        let shown = data.desk.shown().filter(|_| data.desk.center.is_none());
+        Self::these(data, data.desk.state.sessions.iter())
+    }
+
+    /// Those with a tab in that half.
+    pub fn tabs(data: &Data, side: Side) -> Vec<Self> {
+        Self::these(data, data.desk.tabs_on(side))
+    }
+
+    fn these<'a>(data: &Data, sessions: impl Iterator<Item = &'a SessionInfo>) -> Vec<Self> {
+        let seen = Side::BOTH.map(|side| {
+            let is_seen = data.desk.is_there(side) && data.desk.is_terminal_seen_on(side);
+            data.desk.state.on(side).shown().filter(|_| is_seen)
+        });
         let of = |one: &SessionInfo| Self {
             id: one.id,
             title: one.title.clone(),
             cwd: one.cwd.clone(),
             look: one.look(),
             news: data.desk.notice_of(one.id).map(|notice| notice.is_question),
-            is_shown: shown == Some(one.id),
+            is_shown: seen.contains(&Some(one.id)),
         };
-        data.desk.state.sessions.iter().map(of).collect()
+        sessions.map(of).collect()
     }
 
     /// With a dot when something in it is for the user.
-    fn icon(&self) -> gtk::Overlay {
+    pub fn icon(&self) -> gtk::Overlay {
         let (name, tint) = match &self.look {
             Some(look) => (look.icon.as_str(), theme::tint(look.color)),
             None => ("terminal", "dim"),
@@ -84,6 +99,8 @@ struct Panel {
     whole: gtk::Box,
     head: Region,
     page: Page,
+    /// In the page's place while no view is here.
+    empty: Region,
 }
 
 impl Panel {
@@ -93,23 +110,32 @@ impl Panel {
         let page = Page::new();
         whole.append(&head.holder);
         whole.append(page.widget());
+        let empty = Region::new(gtk::Orientation::Vertical, &["panel-empty"]);
+        whole.append(&empty.holder);
         Self {
             area,
             whole,
             head,
             page,
+            empty,
         }
     }
 
-    /// False when there is nothing in it.
+    /// False when it is not there: one with nothing in it is, at the right, for as long as it is open.
     fn show(&self, window: &Window) -> bool {
         let data = window.data();
         let shown = data.desk.shown_in(self.area).cloned();
-        self.whole.set_visible(shown.is_some());
-        let Some(shown) = shown else { return false };
+        let is_open = shown.is_some() || (self.area == Area::Right && data.desk.settings.is_panel_open);
+        self.whole.set_visible(is_open);
+        if !is_open {
+            return false;
+        }
+        self.page.widget().set_visible(shown.is_some());
+        self.empty.holder.set_visible(shown.is_none());
         let views = data.desk.views_in(self.area);
         let views: Vec<View> = views.into_iter().cloned().collect();
-        self.head.show((views, shown.id.clone()), |head, (views, shown)| {
+        let shown = shown.map(|view| view.id);
+        self.head.show((views, shown.clone()), |head, (views, shown)| {
             for view in views {
                 let button = gtk::Button::builder()
                     .css_classes(["bare", "panel-tab"])
@@ -120,7 +146,7 @@ impl Panel {
                 inside.append(&Icon::new(&view.icon, 14));
                 inside.append(&label(&view.title, &[]));
                 button.set_child(Some(&inside));
-                if view.id == *shown {
+                if Some(&view.id) == shown.as_ref() {
                     button.add_css_class("shown");
                 }
                 let (to, id) = (window.clone(), view.id.clone());
@@ -130,15 +156,33 @@ impl Panel {
             }
             head.append(&space());
             let (to, id) = (window.clone(), shown.clone());
-            head.append(&icon_button("close", words::HIDE, 12, move || to.hide(&id)));
+            head.append(&icon_button("close", words::HIDE, 12, move || match &id {
+                Some(id) => to.hide(id),
+                None => to.change_settings(|own| own.is_panel_open = false),
+            }));
         });
-        self.page.show(window, &data, &shown.id);
+        if let Some(shown) = shown {
+            self.page.show(window, &data, &shown);
+            return true;
+        }
+        let from = (data.desk.is_connected(), data.desk.is_here());
+        self.empty.show(from, |holder, (is_connected, is_here)| {
+            if *is_connected {
+                holder.append(&controls::text(words::PANEL_EMPTY, &["dim"]));
+            }
+            if *is_here {
+                let to = window.clone();
+                let plugins = controls::button(words::PLUGINS, false, move || to.show_popup(Popup::Plugins));
+                plugins.set_halign(gtk::Align::Start);
+                holder.append(&plugins);
+            }
+        });
         true
     }
 }
 
 /// Where a view can go.
-fn on_view_menu(widget: &impl IsA<gtk::Widget>, window: &Window, view: &View) {
+pub fn on_view_menu(widget: &impl IsA<gtk::Widget>, window: &Window, view: &View) {
     let (window, view) = (window.clone(), view.clone());
     controls::on_right_click(widget, move |widget, point| {
         let now = window.with(|data| data.desk.settings.area(&view));
@@ -178,12 +222,8 @@ pub struct Layout {
     sessions: Region,
     list_page: Page,
     list_edge: gtk::Box,
-    tabs: Region,
-    tab_scroller: gtk::ScrolledWindow,
     top: Panel,
-    center: Page,
-    start: Region,
-    over: Region,
+    halves: Halves,
     cards: Region,
     banner: Region,
     bottom: Panel,
@@ -211,19 +251,12 @@ impl Layout {
         let panel_button = icon_button("panel", words::PANEL, 17, move || {
             to.change_settings(|own| own.is_panel_open = !own.is_panel_open);
         });
-        let sideways = || {
-            gtk::ScrolledWindow::builder()
-                .hscrollbar_policy(gtk::PolicyType::External)
-                .vscrollbar_policy(gtk::PolicyType::Never)
-                .propagate_natural_width(true)
-                .build()
-        };
         let layout = Self {
             root: gtk::Overlay::new(),
             main: column(0, &["window"]),
             pills: Region::new(gtk::Orientation::Horizontal, &[]),
             pill_labels: RefCell::default(),
-            pill_scroller: sideways(),
+            pill_scroller: controls::sideways(),
             panel_button,
             places: Region::new(gtk::Orientation::Vertical, &["places"]),
             list: column(0, &["list"]),
@@ -231,12 +264,8 @@ impl Layout {
             sessions: Region::new(gtk::Orientation::Vertical, &[]),
             list_page: Page::new(),
             list_edge,
-            tabs: Region::new(gtk::Orientation::Horizontal, &[]),
-            tab_scroller: sideways(),
             top: Panel::new(Area::Top),
-            center: Page::new(),
-            start: Region::new(gtk::Orientation::Vertical, &[]),
-            over: Region::new(gtk::Orientation::Vertical, &[]),
+            halves: Halves::new(window),
             cards: Region::new(gtk::Orientation::Vertical, &[]),
             banner: Region::new(gtk::Orientation::Vertical, &[]),
             bottom: Panel::new(Area::Bottom),
@@ -255,6 +284,11 @@ impl Layout {
         &self.root
     }
 
+    /// Of the room both halves have.
+    pub fn halves_size(&self) -> (i32, i32) {
+        (self.halves.holder.width(), self.halves.holder.height())
+    }
+
     fn put_together(&self, window: &Window) {
         self.pills.holder.set_spacing(8);
         self.pills.holder.set_valign(gtk::Align::Center);
@@ -262,6 +296,9 @@ impl Layout {
         let bar = gtk::HeaderBar::builder()
             .title_widget(&self.pill_scroller)
             .build();
+        let to = window.clone();
+        let name = format!("{} ({})", words::NEW_WINDOW, words::NEW_WINDOW_KEYS);
+        bar.pack_start(&icon_button("window", &name, 17, move || to.open_another(None)));
         bar.pack_end(&self.panel_button);
         window.win().set_titlebar(Some(&bar));
 
@@ -285,31 +322,10 @@ impl Layout {
         self.list.append(&scroller);
         self.list.append(self.list_page.widget());
 
-        self.tabs.holder.set_spacing(4);
-        self.tabs.holder.set_margin_start(8);
-        self.tabs.holder.set_margin_end(8);
-        self.tab_scroller.set_child(Some(&self.tabs.holder));
-        self.tab_scroller.add_css_class("tabs");
-        // A wheel goes along the tabs.
-        let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
-        let along = self.tab_scroller.hadjustment();
-        wheel.connect_scroll(move |_, _, by| {
-            along.set_value(along.value() + by * 40.0);
-            glib::Propagation::Stop
-        });
-        self.tab_scroller.add_controller(wheel);
-
-        // The terminal stays, under what is in its place: a session is not drawn anew each time.
-        let stack = gtk::Overlay::builder()
-            .child(window.terminal())
-            .vexpand(true)
-            .build();
-        self.center.widget().add_css_class("start");
-        stack.add_overlay(self.center.widget());
-        stack.add_overlay(&self.start.holder);
-        self.over.holder.set_halign(gtk::Align::Center);
-        self.over.holder.set_valign(gtk::Align::End);
-        stack.add_overlay(&self.over.holder);
+        // What is over both of them has another place when there are two.
+        let halves = column(0, &[]);
+        halves.append(&self.halves.holder);
+        let stack = gtk::Overlay::builder().child(&halves).vexpand(true).build();
         self.cards.holder.set_halign(gtk::Align::End);
         self.cards.holder.set_valign(gtk::Align::End);
         self.cards.holder.set_spacing(10);
@@ -322,8 +338,6 @@ impl Layout {
         self.top.whole.set_size_request(-1, TOP_HEIGHT);
         let middle = column(0, &[]);
         middle.set_hexpand(true);
-        middle.append(&self.tab_scroller);
-        middle.append(&self.top.whole);
         middle.append(&stack);
         middle.append(&self.bottom_edge);
         middle.append(&self.bottom.whole);
@@ -350,7 +364,8 @@ impl Layout {
         self.show_pills(window, &data);
         self.show_places(window, &data);
         self.show_list(window, &data);
-        self.show_tabs(window, &data);
+        self.halves.show(window, &data);
+        self.halves.place_top(&data.desk, &self.top.whole);
         self.show_middle(window, &data);
         self.show_status(window, &data);
         let settings = &data.desk.settings;
@@ -373,94 +388,77 @@ impl Layout {
     /// Which computer all of the window is about, what can be started on it, and pairing.
     fn show_pills(&self, window: &Window, data: &Data) {
         let state = &data.desk.state;
-        let has_views = !data.desk.views_in(Area::Right).is_empty();
-        self.panel_button.set_visible(has_views);
-        let devices = &state.devices;
-        let device = devices
-            .iter()
-            .find(|one| one.is_connected)
-            .map(|one| one.name.clone());
         let computer = data.desk.computer().map(|one| (one.is_here, one.name.clone()));
-        let folder = data.desk.folder.as_deref().map(folders::name).map(str::to_owned);
         let launchers = state.launchers.clone();
-        let from = (computer, data.desk.is_connected(), folder, launchers, device);
-        self.pills.show(
-            from,
-            |bar, (computer, is_connected, folder, launchers, device)| {
-                let mut labels: [Vec<gtk::Label>; 2] = Default::default();
-                let mut pill =
-                    |icon: &str, tint: &str, name: &str, back: &str, has_menu: bool, goes_first: bool| {
-                        let button = gtk::Button::builder()
-                            .css_classes(["bare", "pill"])
-                            .focus_on_click(false)
-                            .build();
-                        if !back.is_empty() {
-                            button.add_css_class(back);
-                        }
-                        let inside = row(6, &[]);
-                        let icon = Icon::new(icon, 15);
-                        if !tint.is_empty() {
-                            icon.add_css_class(tint);
-                        }
-                        inside.append(&icon);
-                        let text = label(name, &[]);
-                        text.set_max_width_chars(28);
-                        inside.append(&text);
-                        labels[usize::from(!goes_first)].push(text);
-                        if has_menu {
-                            inside.append(&Icon::new("down", 10));
-                        }
-                        button.set_child(Some(&inside));
-                        controls::name(&button, name);
-                        bar.append(&button);
-                        button
-                    };
-                let divider = || {
-                    let divider = gtk::Box::builder().css_classes(["divider"]).build();
-                    bar.append(&divider);
-                };
-                if let Some((is_here, name)) = computer {
-                    let name = if *is_here { words::THIS_COMPUTER } else { name };
-                    // Another color for another computer, which is hard to miss.
-                    let (tint, back) = match (is_connected, is_here) {
-                        (false, _) => ("orange", ""),
-                        (true, true) => ("", "main"),
-                        (true, false) => ("", "away"),
-                    };
-                    let to = window.clone();
-                    pill("computer", tint, name, back, true, false)
-                        .connect_clicked(move |button| show_computers(&to, button));
-                    divider();
-                }
-                let name = folder.as_deref().unwrap_or(words::OPEN_FOLDER);
-                let to = window.clone();
-                pill("folder", "blue", name, "", true, false)
-                    .connect_clicked(move |button| show_folders(&to, button));
-                if *is_connected {
-                    divider();
-                    for launcher in launchers {
-                        let (to, what) = (window.clone(), launcher.clone());
-                        let tint = theme::tint(launcher.color);
-                        pill(&launcher.icon, tint, &launcher.title, "", false, true)
-                            .connect_clicked(move |_| to.start(Some(what.clone())));
+        let from = (computer, data.desk.is_connected(), launchers);
+        self.pills.show(from, |bar, (computer, is_connected, launchers)| {
+            let mut labels: [Vec<gtk::Label>; 2] = Default::default();
+            let mut pill =
+                |icon: &str, tint: &str, name: &str, back: &str, has_menu: bool, goes_first: bool| {
+                    let button = gtk::Button::builder()
+                        .css_classes(["bare", "pill"])
+                        .focus_on_click(false)
+                        .build();
+                    if !back.is_empty() {
+                        button.add_css_class(back);
                     }
-                    let to = window.clone();
-                    pill("terminal", "", words::TERMINAL, "", false, true)
-                        .connect_clicked(move |_| to.start(None));
-                }
-                if *is_connected && computer.as_ref().is_some_and(|(is_here, _)| *is_here) {
+                    let inside = row(6, &[]);
+                    let icon = Icon::new(icon, 15);
+                    if !tint.is_empty() {
+                        icon.add_css_class(tint);
+                    }
+                    inside.append(&icon);
+                    let text = label(name, &[]);
+                    text.set_max_width_chars(28);
+                    inside.append(&text);
+                    labels[usize::from(!goes_first)].push(text);
+                    if has_menu {
+                        inside.append(&Icon::new("down", 10));
+                    }
+                    button.set_child(Some(&inside));
+                    controls::name(&button, name);
+                    bar.append(&button);
+                    button
+                };
+            let divider = || {
+                let divider = gtk::Box::builder().css_classes(["divider"]).build();
+                bar.append(&divider);
+            };
+            if let Some((is_here, name)) = computer {
+                let name = if *is_here { words::THIS_COMPUTER } else { name };
+                // Another color for another computer, which is hard to miss.
+                let (tint, back) = match (is_connected, is_here) {
+                    (false, _) => ("orange", ""),
+                    (true, true) => ("", "main"),
+                    (true, false) => ("", "away"),
+                };
+                let to = window.clone();
+                pill("computer", tint, name, back, true, false)
+                    .connect_clicked(move |button| show_computers(&to, button));
+            }
+            if *is_connected {
+                if computer.is_some() {
                     divider();
-                    let (tint, name, back) = match device {
-                        Some(name) => ("green", name.as_str(), ""),
-                        None => ("", words::PAIR, "main"),
-                    };
-                    let to = window.clone();
-                    pill("phone", tint, name, back, false, false).connect_clicked(move |_| to.pair_device());
                 }
-                self.pill_labels.replace(labels);
-                self.bar_width.set(0);
-            },
-        );
+                for launcher in launchers {
+                    let (to, what) = (window.clone(), launcher.clone());
+                    let tint = theme::tint(launcher.color);
+                    pill(&launcher.icon, tint, &launcher.title, "", false, true)
+                        .connect_clicked(move |_| to.start(Program::Launcher(what.clone())));
+                }
+                let to = window.clone();
+                pill("terminal", "", words::TERMINAL, "", false, true)
+                    .connect_clicked(move |_| to.start(Program::Terminal));
+            }
+            if *is_connected && computer.as_ref().is_some_and(|(is_here, _)| *is_here) {
+                divider();
+                let to = window.clone();
+                pill("phone", "", words::PAIR, "main", false, false)
+                    .connect_clicked(move |_| to.pair_device());
+            }
+            self.pill_labels.replace(labels);
+            self.bar_width.set(0);
+        });
     }
 
     /// Leaves out words of the tool bar where they do not all fit.
@@ -545,10 +543,7 @@ impl Layout {
                 head.append(&label(title, &["heading", "dim"]));
                 head.append(&space());
                 if *can_start {
-                    let to = window.clone();
-                    head.append(&icon_button("add", words::NEW_TERMINAL, 14, move || {
-                        to.start(None)
-                    }));
+                    head.append(&start_button(window));
                 }
             });
         if let Some(view) = view {
@@ -572,71 +567,6 @@ impl Layout {
         });
     }
 
-    /// The sessions, and the views that were opened in the place of the terminal.
-    fn show_tabs(&self, window: &Window, data: &Data) {
-        let opened: Vec<View> = data.desk.opened_views().cloned().collect();
-        let from = (
-            Shown::all(data),
-            opened,
-            data.desk.center.clone(),
-            data.desk.is_connected(),
-        );
-        self.tabs
-            .show(from, |bar, (sessions, opened, center, is_connected)| {
-                let mut open = None;
-                for session in sessions {
-                    let tab = row(6, &["tab"]);
-                    if session.is_shown {
-                        tab.add_css_class("shown");
-                        open = Some(tab.clone());
-                    }
-                    tab.set_valign(gtk::Align::Center);
-                    tab.set_hexpand(false);
-                    tab.set_tooltip_text(Some(&session.cwd));
-                    tab.append(&session.icon());
-                    let title = label(&session.title, &[]);
-                    title.set_max_width_chars(24);
-                    title.set_hexpand(true);
-                    tab.append(&title);
-                    tab.append(&end_button(window, session.id));
-                    let (to, id) = (window.clone(), session.id);
-                    controls::pressable(&tab, move || to.open(id));
-                    bar.append(&tab);
-                }
-                for view in opened {
-                    let tab = row(6, &["tab"]);
-                    if center.as_ref() == Some(&view.id) {
-                        tab.add_css_class("shown");
-                        open = Some(tab.clone());
-                    }
-                    tab.set_valign(gtk::Align::Center);
-                    tab.set_hexpand(false);
-                    let icon = Icon::new(&view.icon, 15);
-                    icon.add_css_class("blue");
-                    tab.append(&icon);
-                    let title = label(&view.title, &[]);
-                    title.set_hexpand(true);
-                    tab.append(&title);
-                    let (to, id) = (window.clone(), view.id.clone());
-                    let close = icon_button("close", words::CLOSE, 10, move || to.hide(&id));
-                    close.add_css_class("close");
-                    tab.append(&close);
-                    let (to, id) = (window.clone(), view.id.clone());
-                    controls::pressable(&tab, move || to.show_view(&id));
-                    on_view_menu(&tab, window, view);
-                    bar.append(&tab);
-                }
-                if *is_connected {
-                    let to = window.clone();
-                    let name = format!("{} ({})", words::NEW_TERMINAL, words::NEW_TERMINAL_KEYS);
-                    bar.append(&icon_button("add", &name, 14, move || to.start(None)));
-                }
-                if let Some(open) = open {
-                    bring_into_view(&self.tab_scroller, &open);
-                }
-            });
-    }
-
     fn show_status(&self, window: &Window, data: &Data) {
         let state = &data.desk.state;
         let is_connected = data.desk.is_connected();
@@ -649,7 +579,7 @@ impl Layout {
             (true, None) => words::CONNECTED.into(),
             (false, _) => words::CONNECTING.into(),
         };
-        let size = data.grid_size.filter(|_| data.desk.is_terminal_seen());
+        let size = data.grid_size().filter(|_| data.desk.is_terminal_seen());
         let others = data.desk.loose_views().into_iter();
         let others: Vec<(View, bool)> = others.map(|(view, is_shown)| (view.clone(), is_shown)).collect();
         self.status.show(
@@ -684,29 +614,6 @@ impl Layout {
 
     fn show_middle(&self, window: &Window, data: &Data) {
         let state = &data.desk.state;
-        self.center.widget().set_visible(data.desk.center.is_some());
-        if let Some(view) = &data.desk.center {
-            self.center.show(window, data, view);
-        }
-        let is_start = data.desk.center.is_none() && !data.desk.is_terminal_seen();
-        self.start.holder.set_visible(is_start);
-        if is_start {
-            self.show_start(window, data);
-        }
-        let used_by = state.used_by.clone().filter(|_| data.desk.is_terminal_seen());
-        self.over.show(used_by, |over, name| {
-            let Some(name) = name else { return };
-            let card = row(16, &["floating", "used-by"]);
-            card.append(&label(&words::used_by(name), &[]));
-            let to = window.clone();
-            let take = controls::button(words::USE_HERE, true, move || {
-                to.app().take_control();
-                to.focus_terminal();
-            });
-            card.append(&take);
-            over.append(&card);
-        });
-        self.over.holder.set_visible(state.used_by.is_some());
         let cards: Vec<Notice> = data.desk.cards().cloned().collect();
         self.cards.holder.set_visible(!cards.is_empty());
         self.cards.show(cards, |list, cards| {
@@ -733,132 +640,6 @@ impl Layout {
             banner.append(&card);
         });
     }
-
-    fn show_start(&self, window: &Window, data: &Data) {
-        let from = (
-            data.desk.folder.is_some(),
-            data.desk.recent().to_vec(),
-            data.desk.is_connected(),
-            data.desk.is_on_this_computer(),
-            data.desk.state.launchers.clone(),
-        );
-        self.start.show(
-            from,
-            |page, (has_folder, recent, is_connected, is_here, launchers)| {
-                page.add_css_class("start");
-                let middle = column(0, &[]);
-                middle.set_valign(gtk::Align::Center);
-                middle.set_halign(gtk::Align::Center);
-                middle.set_vexpand(true);
-                page.append(&middle);
-                let name = label(words::APP, &["name"]);
-                name.set_halign(gtk::Align::Center);
-                middle.append(&name);
-                let says = |said: &str, below: i32| {
-                    let said = text(said, &["dim"]);
-                    said.set_halign(gtk::Align::Center);
-                    said.set_margin_bottom(below);
-                    middle.append(&said);
-                };
-                if *has_folder {
-                    says(
-                        if *is_connected {
-                            words::TAGLINE
-                        } else {
-                            words::CONNECTING
-                        },
-                        24,
-                    );
-                    if *is_connected {
-                        show_what_starts(window, &middle, launchers);
-                    }
-                    return;
-                }
-                says(words::FOLDER_WHY, 20);
-                let to = window.clone();
-                let open = controls::button(words::OPEN_FOLDER, true, move || to.choose_folder());
-                open.add_css_class("wide");
-                open.set_size_request(440, -1);
-                open.set_margin_bottom(18);
-                middle.append(&open);
-                let home = folders::home()
-                    .filter(|_| *is_here)
-                    .filter(|home| !recent.iter().any(|one| folders::is_same(one, home)));
-                if home.is_some() || !recent.is_empty() {
-                    let heading = label(words::RECENT, &["heading", "faint"]);
-                    heading.set_margin_start(10);
-                    heading.set_margin_bottom(8);
-                    middle.append(&heading);
-                }
-                let list = column(4, &[]);
-                middle.append(&list);
-                for folder in recent {
-                    let shown = if *is_here {
-                        folders::shortened(folder)
-                    } else {
-                        folder.clone()
-                    };
-                    let line = choice("folder", "dim", &shown, "");
-                    let (to, path) = (window.clone(), folder.clone());
-                    let forget =
-                        icon_button("close", words::FORGET_FOLDER, 11, move || to.forget_folder(&path));
-                    forget.add_css_class("close");
-                    line.append(&forget);
-                    open_on_press(window, &line, folder);
-                    list.append(&line);
-                }
-                if let Some(home) = home {
-                    let line = choice("home", "dim", "~", "");
-                    open_on_press(window, &line, &home);
-                    list.append(&line);
-                }
-            },
-        );
-    }
-}
-
-fn open_on_press(window: &Window, line: &gtk::Box, folder: &str) {
-    let act = {
-        let (window, folder) = (window.clone(), folder.to_owned());
-        move || window.open_folder(&folder)
-    };
-    controls::with_keys(line, act.clone());
-    controls::pressable(line, act);
-}
-
-fn show_what_starts(window: &Window, middle: &gtk::Box, launchers: &[Launcher]) {
-    let list = column(6, &[]);
-    list.set_size_request(300, -1);
-    list.set_halign(gtk::Align::Center);
-    middle.append(&list);
-    let starts = |line: &gtk::Box, what: Option<Launcher>| {
-        let window = window.clone();
-        let act = move || window.start(what.clone());
-        controls::with_keys(line, act.clone());
-        controls::pressable(line, act);
-        list.append(line);
-    };
-    for launcher in launchers {
-        let line = choice(&launcher.icon, theme::tint(launcher.color), &launcher.title, "");
-        starts(&line, Some(launcher.clone()));
-    }
-    let line = choice("terminal", "", words::TERMINAL, words::NEW_TERMINAL_KEYS);
-    starts(&line, None);
-}
-
-fn choice(icon: &str, tint: &str, name: &str, keys: &str) -> gtk::Box {
-    let line = row(10, &["choice", "pressable"]);
-    let icon = Icon::new(icon, 17);
-    if !tint.is_empty() {
-        icon.add_css_class(tint);
-    }
-    line.append(&icon);
-    let name = label(name, &[]);
-    name.set_ellipsize(gtk::pango::EllipsizeMode::Start);
-    name.set_hexpand(true);
-    line.append(&name);
-    line.append(&label(keys, &["faint"]));
-    line
 }
 
 /// What waits for the user in a session that is not on screen, in the corner of the terminal.
@@ -897,7 +678,7 @@ fn card(window: &Window, notice: &Notice) -> gtk::Box {
     card
 }
 
-fn end_button(window: &Window, session: SessionId) -> gtk::Button {
+pub fn end_button(window: &Window, session: SessionId) -> gtk::Button {
     let window = window.clone();
     let button = icon_button("close", words::END, 10, move || window.ask_end(session));
     button.add_css_class("close");
@@ -924,43 +705,4 @@ fn show_computers(window: &Window, button: &gtk::Button) {
         items.push(Item::new(words::forget(&name), move || to.ask_forget(&id, &name)));
     }
     window.show_menu(button, None, items);
-}
-
-fn show_folders(window: &Window, button: &gtk::Button) {
-    let data = window.data();
-    let is_here = data.desk.is_on_this_computer();
-    let known = data.desk.recent().iter().map(|folder| {
-        let is_now = data
-            .desk
-            .folder
-            .as_ref()
-            .is_some_and(|now| folders::is_same(now, folder));
-        let name = if is_here {
-            folders::shortened(folder)
-        } else {
-            folder.clone()
-        };
-        let (to, path) = (window.clone(), folder.clone());
-        Item::new(name, move || to.open_folder(&path)).chosen(is_now)
-    });
-    let mut items: Vec<_> = known.collect();
-    let to = window.clone();
-    items.push(Item::new(words::OPEN_FOLDER, move || to.choose_folder()).apart());
-    window.show_menu(button, None, items);
-}
-
-/// Once it has a place.
-fn bring_into_view(scroller: &gtk::ScrolledWindow, tab: &gtk::Box) {
-    let (scroller, tab) = (scroller.downgrade(), tab.downgrade());
-    glib::idle_add_local_full(glib::Priority::LOW, move || {
-        if let (Some(scroller), Some(tab)) = (scroller.upgrade(), tab.upgrade())
-            && let Some(bounds) = tab.parent().and_then(|bar| tab.compute_bounds(&bar))
-        {
-            let start = f64::from(bounds.x());
-            scroller
-                .hadjustment()
-                .clamp_page(start, start + f64::from(bounds.width()));
-        }
-        glib::ControlFlow::Break
-    });
 }

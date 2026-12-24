@@ -1,6 +1,7 @@
 //! Where the parts of the window are.
 
-use agentterm_desktop::rect::Rect;
+use agentterm_desktop::{Desk, rect::Rect};
+use agentterm_model::Side;
 
 pub const TITLE: f32 = 44.0;
 pub const TABS: f32 = 37.0;
@@ -24,6 +25,15 @@ pub struct Layout {
     pub top: Rect,
     pub right: Rect,
     pub bottom: Rect,
+}
+
+/// A half of the middle, or all of it while the window is not split.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HalfPlace {
+    pub side: Side,
+    pub tabs: Rect,
+    /// Where the terminal is, or a view in its place.
+    pub terminal: Rect,
 }
 
 /// How large the areas for views are, before the window's scale. 0 for one that is not there.
@@ -67,6 +77,35 @@ impl Layout {
             status: Rect::new(x, height - status, middle, status),
             right: Rect::new(x + middle, title, right, below),
         }
+    }
+
+    /// Where the halves are. The area at the top is then over both, and the terminal's place is what
+    /// is under the tabs.
+    pub fn halves(&mut self, desk: &Desk, line: f32) -> Vec<HalfPlace> {
+        let tabs = self.tabs;
+        if desk.split().is_none() {
+            return vec![HalfPlace {
+                side: desk.side(),
+                tabs,
+                terminal: self.terminal,
+            }];
+        }
+        if !desk.is_bare {
+            self.top.y = tabs.y;
+        }
+        let area = Rect::new(
+            self.terminal.x,
+            self.terminal.y - tabs.h,
+            self.terminal.w,
+            self.terminal.h + tabs.h,
+        );
+        let halves = desk.places(area, line).into_iter();
+        let half = |(side, place): (Side, Rect)| HalfPlace {
+            side,
+            tabs: Rect { h: tabs.h, ..place },
+            terminal: Rect::new(place.x, place.y + tabs.h, place.w, (place.h - tabs.h).max(0.0)),
+        };
+        halves.map(half).collect()
     }
 }
 

@@ -17,6 +17,11 @@ struct Chosen {
     keep_awake: bool,
 }
 
+pub fn find<'a>(shells: &'a [Shell], name: &str) -> io::Result<&'a Shell> {
+    let found = shells.iter().find(|shell| shell.name == name);
+    found.ok_or_else(|| io::Error::other(format!("there is no shell called “{name}”")))
+}
+
 pub struct Settings {
     file: PathBuf,
     chosen: Chosen,
@@ -42,9 +47,7 @@ impl Settings {
     pub fn change(&mut self, change: SettingsChange, shells: &[Shell]) -> io::Result<()> {
         let mut chosen = self.chosen.clone();
         if let Some(shell) = change.shell {
-            if !shells.iter().any(|known| known.name == shell) {
-                return Err(io::Error::other(format!("there is no shell called “{shell}”")));
-            }
+            find(shells, &shell)?;
             chosen.shell = shell;
         }
         chosen.startup = change.startup.unwrap_or(chosen.startup);

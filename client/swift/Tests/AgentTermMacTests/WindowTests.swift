@@ -70,13 +70,12 @@ import Testing
         _ = NSApplication.shared
         let folder = Core.folder!
         let model = WindowModel(folder: folder)!
-        let terminal = TerminalView(model: model)
-        model.terminal = terminal
+        let terminals = Side.allCases.map { TerminalView(model: model, side: $0) }
         // As the app's own, and never in front of the user.
-        let window = AppDelegate.makeWindow(model, terminal)
+        let window = AppDelegate.makeWindow(model, terminals)
         window.layoutIfNeeded()
         windows.append(window)
-        views.append(terminal)
+        views = terminals
         #expect(model.start(folder: folder))
         return model
     }()
@@ -90,7 +89,8 @@ import Testing
     static var windows: [NSWindow] = []
 
     private var model: WindowModel { Self.model }
-    private var terminal: TerminalView { Self.views[0] }
+    /// That of the half in use.
+    private var terminal: TerminalView { model.terminal! }
 
     private func wait(_ what: Comment, until isSo: () -> Bool) async throws {
         for _ in 0..<1000 {
@@ -176,7 +176,7 @@ import Testing
         model.open(folder: Self.home)
         try await wait("one is on screen") { model.state.open != nil }
         let first = model.state.open
-        model.start(nil)
+        model.start(.terminal)
         try await wait("a second one is on screen") { model.state.sessions.count == 2 && model.state.open != first }
         model.openTab(by: 1)
         try await wait("the first is back") { model.state.open == first }
@@ -186,6 +186,65 @@ import Testing
         model.closeTab()
         try await wait("none is left") { model.state.sessions.isEmpty && model.state.open == nil }
         #expect(!model.shown.isTerminalSeen)
+    }
+
+    @Test func eachHalfHasItsOwnTerminal() async throws {
+        let model = model
+        try await wait("the host answers") { model.state.isHere }
+        for session in model.state.sessions { model.askEnd(session.id) }
+        try await wait("those of other tests are gone") { model.state.sessions.isEmpty }
+        model.open(folder: Self.home)
+        try await wait("one is on screen") { model.state.open != nil }
+        let (first, side) = (model.state.open, model.shown.side)
+        let left = terminal
+        type("clear; echo in-the-first")
+        try await wait("it is written") { left.text.contains("\nin-the-first") || left.text.hasPrefix("in-the-first") }
+        let whole = left.bounds.width
+        model.split(by: .sideBySide)
+        try await wait("the other half has a terminal") {
+            model.shown.side == side.other && model.shown.half?.onScreen.open != nil
+        }
+        let right = terminal
+        #expect(right !== left && right.side == side.other)
+        try await wait("its shell is ready") { !right.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        type("clear; echo in-the-second")
+        try await wait("it is typed there") { right.text.contains("in-the-second") }
+        #expect(left.text.contains("in-the-first") && !left.text.contains("in-the-second"))
+        try await wait("they share the room") { left.bounds.width < whole && abs(left.bounds.width - right.bounds.width) <= 2 }
+        try picture("split")
+        model.setShare(0.25)
+        try await wait("the line is moved") { left.bounds.width < right.bounds.width / 2 }
+        model.split(by: .stacked)
+        try await wait("they are above each other") { left.bounds.width == whole && right.bounds.width == whole }
+        model.closeTab()
+        try await wait("the window is one again") { model.shown.split == nil && model.shown.half?.onScreen.open == first }
+        #expect(left.window != nil && left.text.contains("in-the-first"))
+    }
+
+    @Test func aShellIsChosenForOneTerminal() async throws {
+        let model = model
+        try await wait("the host answers") { model.state.isHere && model.state.settings != nil }
+        model.open(folder: Self.home)
+        try await wait("one is on screen") { model.state.open != nil }
+        let before = model.state.open
+        let shell = try #require(model.shown.shells.first { $0 == "bash" || $0 == "sh" || $0 == "zsh" })
+        model.start(.shell(shell))
+        try await wait("it has its own tab") { model.state.open != nil && model.state.open != before }
+        type("echo it-is-$(ps -o comm= -p $$ | sed 's|.*/||; s|^-||')")
+        try await wait("it is that shell") { terminal.text.contains("\nit-is-\(shell)") }
+        model.closeTab()
+        try await wait("it is gone") { model.state.open == before }
+    }
+
+    @Test func whatIsWrittenInTheSettingsIsKeptWhenTheyClose() async throws {
+        let model = model
+        try await wait("they are heard of") { model.state.settings != nil }
+        model.show(.options)
+        model.startup = "echo typed-first"
+        model.closePopup()
+        try await wait("it is saved") { model.state.settings?.startup == "echo typed-first" }
+        model.core?.act("changeSettings", json: SettingsChange(startup: ""))
+        try await wait("it is as before") { model.state.settings?.startup.isEmpty == true }
     }
 
     @Test func theToolBarIsUnderNothing() throws {
@@ -257,7 +316,7 @@ import Testing
         // Found by the computer's shell, which takes its time on a busy one.
         try await wait("Claude Code can be started") { model.state.launchers.contains { $0.id == "claude/claude" } }
         let claude = try #require(model.state.launchers.first { $0.id == "claude/claude" })
-        model.start(claude)
+        model.start(.launcher(claude))
         try await wait("it has its own tab") { model.state.open != nil && model.state.open != shell }
         let agent = try #require(model.state.open)
         model.open(shell)

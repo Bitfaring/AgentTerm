@@ -1,8 +1,9 @@
-//! The program: one window, links that open it, and what the desktop is told.
+//! The program: its windows, links that open one, and what the desktop is told.
 
-use std::{cell::OnceCell, env, rc::Rc};
+use std::env;
 
 use agentterm_client::local;
+use agentterm_desktop::Beginning;
 use gtk::{gdk, gio, glib, prelude::*};
 
 use crate::{autostart, host, theme, window::Window};
@@ -29,11 +30,9 @@ pub fn run() -> glib::ExitCode {
         .application_id(host::ID)
         .flags(flags)
         .build();
-    let window: Rc<OnceCell<Window>> = Rc::default();
     app.connect_startup(|_| use_style());
-    let there = window.clone();
-    app.connect_command_line(move |app, line| {
-        let Some(window) = open(app, &there) else {
+    app.connect_command_line(|app, line| {
+        let Some(window) = in_use(app) else {
             return glib::ExitCode::FAILURE;
         };
         window.win().present();
@@ -44,21 +43,23 @@ pub fn run() -> glib::ExitCode {
         glib::ExitCode::SUCCESS
     });
     // From the desktop, which starts the program for it when it has to.
-    let there = window.clone();
-    app.connect_activate(move |app| {
-        if let Some(window) = open(app, &there) {
+    app.connect_activate(|app| {
+        if let Some(window) = in_use(app) {
             window.win().present();
         }
     });
     let show = gio::SimpleAction::new(SHOW, Some(glib::VariantTy::STRING));
     let of = app.downgrade();
     show.connect_activate(move |_, session| {
-        let Some(window) = of.upgrade().and_then(|app| open(&app, &window).cloned()) else {
+        let session = session.and_then(|session| session.get::<String>());
+        let session = session.and_then(|session| session.parse().ok());
+        let has_tab = |one: &Window| one.with(|data| data.desk.tabs().any(|tab| Some(tab.id) == session));
+        let its_own = Window::all().into_iter().rev().find(has_tab);
+        let Some(window) = its_own.or_else(|| in_use(&of.upgrade()?)) else {
             return;
         };
         window.win().present();
-        let session = session.and_then(|session| session.get::<String>());
-        if let Some(session) = session.and_then(|session| session.parse().ok()) {
+        if let Some(session) = session {
             window.open_if_there(session);
         }
     });
@@ -66,21 +67,23 @@ pub fn run() -> glib::ExitCode {
     app.run()
 }
 
-/// The window, made when there is none.
-fn open<'a>(app: &gtk::Application, there: &'a OnceCell<Window>) -> Option<&'a Window> {
-    if there.get().is_none() {
-        let folder = match local::folder(host::CHANNEL) {
-            Ok(folder) => folder,
-            Err(error) => {
-                eprintln!("AgentTerm: there is no folder for its files: {error}");
-                return None;
-            }
-        };
-        let window = Window::open_in(&folder);
-        window.win().set_application(Some(app));
-        _ = there.set(window);
-    }
-    there.get()
+/// The window that was used last, made when there is none.
+fn in_use(app: &gtk::Application) -> Option<Window> {
+    Window::all().pop().or_else(|| open(app, None))
+}
+
+/// One more, for a folder when it is known.
+pub fn open(app: &gtk::Application, beginning: Option<Beginning>) -> Option<Window> {
+    let folder = match local::folder(host::CHANNEL) {
+        Ok(folder) => folder,
+        Err(error) => {
+            eprintln!("AgentTerm: there is no folder for its files: {error}");
+            return None;
+        }
+    };
+    let window = Window::open_in(&folder, beginning);
+    window.win().set_application(Some(app));
+    Some(window)
 }
 
 pub fn use_style() {

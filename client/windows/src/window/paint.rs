@@ -6,8 +6,8 @@ use std::{
     time::Instant,
 };
 
-use agentterm_desktop::rect::Rect;
-use agentterm_model::Change;
+use agentterm_desktop::{Axis, rect::Rect};
+use agentterm_model::{Change, Side};
 use agentterm_protocol::ui::Area;
 use windows::{
     Win32::{Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::IsZoomed},
@@ -16,7 +16,7 @@ use windows::{
 
 use super::{After, Window, mouse::Drag};
 use crate::{
-    chrome::{self, Action, Areas, Layout, Painter, Popup},
+    chrome::{self, Action, Areas, HalfPlace, Layout, Painter, Popup},
     draw::{Card, Pace},
     folders,
     grid::{Grid, Over},
@@ -52,10 +52,15 @@ impl Window {
             } else {
                 0.0
             },
-            right: of(Area::Right, settings.right_width),
+            right: if settings.is_panel_open {
+                settings.right_width
+            } else {
+                0.0
+            },
             bottom: of(Area::Bottom, settings.bottom_height),
         };
         self.layout = Layout::new(width, height, self.scale, areas, self.desk.is_bare);
+        self.halves = self.layout.halves(&self.desk, self.px(1.0));
         let listed = settings.shown.get(&Area::Left);
         if listed != self.listed.as_ref() {
             self.listed = listed.cloned();
@@ -63,19 +68,34 @@ impl Window {
         }
         self.desk.tell(&self.app);
         let Some(grid) = &self.grid else { return };
-        let area = self.text_area();
         let count = |room: f32, size: f32| (room / size).floor().max(1.0) as i64;
-        self.app
-            .resize(count(area.w, grid.cell_width), count(area.h, grid.cell_height));
+        for half in &self.halves {
+            let area = self.text_area(half.side);
+            self.app
+                .on(half.side)
+                .resize(count(area.w, grid.cell_width), count(area.h, grid.cell_height));
+        }
     }
 
     pub(super) fn px(&self, size: f32) -> f32 {
         (size * self.scale).round()
     }
 
+    /// Of a half that is not there it is empty.
+    fn terminal_on(&self, side: Side) -> Rect {
+        let half = self.halves.iter().find(|half| half.side == side);
+        half.map_or(Rect::default(), |half| half.terminal)
+    }
+
+    /// The half that is there, with its tabs.
+    pub(super) fn half_at(&self, at: (f32, f32)) -> Option<Side> {
+        let is_there = |half: &&HalfPlace| half.tabs.contains(at) || half.terminal.contains(at);
+        self.halves.iter().find(is_there).map(|half| half.side)
+    }
+
     /// Where the terminal's cells are.
-    pub(super) fn text_area(&self) -> Rect {
-        let area = self.layout.terminal;
+    pub(super) fn text_area(&self, side: Side) -> Rect {
+        let area = self.terminal_on(side);
         let (left, top) = (self.px(PADDING), self.px(PADDING * 0.8));
         Rect::new(
             area.x + left,
@@ -87,9 +107,9 @@ impl Window {
 
     /// Where the first cell is. A session that has another window's size may not fit in this one:
     /// then it is moved up as far as the cursor needs.
-    pub(super) fn origin(&self) -> (f32, f32) {
-        let area = self.text_area();
-        let (Some(grid), Some(cursor)) = (&self.grid, self.screen.cursor) else {
+    pub(super) fn origin(&self, side: Side) -> (f32, f32) {
+        let (area, screen) = (self.text_area(side), &self.screens[side as usize].screen);
+        let (Some(grid), Some(cursor)) = (&self.grid, screen.cursor) else {
             return (area.x, area.y);
         };
         let needed = f32::from(cursor.y + 1) * grid.cell_height;
@@ -109,7 +129,7 @@ impl Window {
             }
             return;
         }
-        self.read_screen();
+        self.read_screens();
         match self.draw() {
             Ok(true) => {
                 if self.loading.is_none() && self.pace.is_much(Instant::now()) {
@@ -168,7 +188,9 @@ impl Window {
             fields: Vec::new(),
             tip: None,
         };
-        self.draw_middle(&mut painter, grid, &mut turned)?;
+        for half in &self.halves {
+            self.draw_middle(half, &mut painter, grid, &mut turned)?;
+        }
         if !self.desk.is_bare {
             self.draw_bars(&mut painter);
             self.draw_areas(&mut painter, &mut turned);
@@ -177,6 +199,7 @@ impl Window {
                 self.can_scroll.0 = chrome::list(&mut painter, &self.desk, area, scrolled);
             }
         }
+        self.draw_split(&mut painter);
         // The part of the terminal's place that no card is over.
         let mut free = self.layout.terminal;
         free.h = manager::notices(&mut painter, self.desk.cards(), free) + painter.px(12.0) - free.y;
@@ -215,55 +238,89 @@ impl Window {
     }
 
     /// Whether the terminal is there to be drawn.
-    fn is_terminal_drawn(&self) -> bool {
-        let state = &self.desk.state;
-        let is_read = state.open.is_some() && self.screen_of.is_some();
-        self.desk.center.is_none() && (is_read || state.opening.is_some())
+    fn is_terminal_drawn(&self, side: Side) -> bool {
+        let on_screen = self.desk.state.on(side);
+        let is_read = on_screen.open.is_some() && self.screens[side as usize].of.is_some();
+        self.desk.half_on(side).center.is_none() && (is_read || on_screen.opening.is_some())
     }
 
     /// The terminal, or what is in its place. `turned` is given how much taller each view is than
     /// the room for it.
-    fn draw_middle(&self, painter: &mut Painter, grid: &Grid, turned: &mut Vec<(String, f32)>) -> Result<()> {
-        let (state, area) = (&self.desk.state, self.layout.terminal);
-        if self.is_terminal_drawn() {
-            return self.draw_terminal(painter, grid);
+    fn draw_middle(
+        &self,
+        half: &HalfPlace,
+        painter: &mut Painter,
+        grid: &Grid,
+        turned: &mut Vec<(String, f32)>,
+    ) -> Result<()> {
+        let (state, area) = (&self.desk.state, half.terminal);
+        if self.is_terminal_drawn(half.side) {
+            return self.draw_terminal(half, painter, grid);
         }
-        if let Some(view) = &self.desk.center {
+        if let Some(view) = &self.desk.half_on(half.side).center {
             painter.hit(area, Action::Nothing);
             let over = views::page(painter, state, view, area, self.scrolled_to(view));
             turned.push((view.clone(), over));
         } else if self.desk.folder.is_none() {
             folders::page(painter, &self.desk, area);
         } else {
-            chrome::start_page(painter, state, area);
+            chrome::start_page(painter, &self.desk, area);
         }
         Ok(())
     }
 
-    fn draw_terminal(&self, painter: &mut Painter, grid: &Grid) -> Result<()> {
-        let (renderer, area) = (painter.to, self.layout.terminal);
-        painter.hit(area, Action::Terminal);
+    fn draw_terminal(&self, half: &HalfPlace, painter: &mut Painter, grid: &Grid) -> Result<()> {
+        let (renderer, side, area) = (painter.to, half.side, half.terminal);
+        let is_in_use = side == self.desk.side();
+        painter.hit(area, Action::Terminal(side));
         renderer.clip(area);
         let over = Over {
-            has_focus: self.has_focus && self.popup.is_none(),
+            has_focus: self.has_focus && is_in_use && self.popup.is_none(),
             is_lit: self.is_lit,
-            composing: &self.composing,
+            composing: if is_in_use { &self.composing } else { "" },
         };
-        grid.draw(renderer, &self.screen, self.origin(), &over)?;
+        grid.draw(
+            renderer,
+            &self.screens[side as usize].screen,
+            self.origin(side),
+            &over,
+        )?;
         renderer.unclip();
-        if let Some((track, thumb)) = self.scrollbar() {
-            let is_wide = matches!(self.drag, Some(Drag::Scrollbar(_)))
+        if let Some((track, thumb)) = self.scrollbar(side) {
+            let is_wide = matches!(self.drag, Some(Drag::Scrollbar(held, _)) if held == side)
                 || self.pointer.is_some_and(|pointer| track.contains(pointer));
             let width = painter.px(if is_wide { 8.0 } else { 4.0 });
             let bar = Rect::new(track.right() - width - painter.px(3.0), thumb.y, width, thumb.h);
             let color = theme::DIM.faded(if is_wide { 0.7 } else { 0.35 });
             renderer.round(bar, width / 2.0, color);
-            painter.hit(track, Action::Scrollbar);
+            painter.hit(track, Action::Scrollbar(side));
         }
-        if let Some(name) = &self.desk.state.used_by {
+        if let Some(name) = &self.desk.state.on(side).used_by {
             chrome::used_by(painter, name, area);
         }
         Ok(())
+    }
+
+    /// The line between the halves, which is dragged.
+    fn draw_split(&self, painter: &mut Painter) {
+        let (Some(split), [first, second]) = (self.desk.split(), &self.halves[..]) else {
+            return;
+        };
+        let (line, grip) = (painter.px(1.0), painter.px(3.0));
+        let (edge, grip) = if split.axis == Axis::SideBySide {
+            let edge = Rect::new(
+                first.tabs.right(),
+                first.tabs.y,
+                line,
+                first.tabs.h + first.terminal.h,
+            );
+            (edge, edge.inset(-grip, 0.0))
+        } else {
+            let edge = Rect::new(second.tabs.x, second.tabs.y - line, second.tabs.w, line);
+            (edge, edge.inset(0.0, -grip))
+        };
+        painter.to.fill(edge, theme::EDGE);
+        painter.hit(grip, Action::SplitEdge);
     }
 
     fn draw_bars(&self, painter: &mut Painter) {
@@ -272,9 +329,12 @@ impl Window {
         let is_maximized = unsafe { IsZoomed(self.handle).as_bool() };
         chrome::title_bar(painter, desk, layout.title, is_maximized);
         chrome::places(painter, desk, layout.places);
-        chrome::tabs(painter, desk, layout.tabs);
-        let rows = self.screen.cells.len() / usize::from(self.screen.cols.max(1));
-        let size = self.is_terminal_drawn().then_some((self.screen.cols, rows));
+        for half in &self.halves {
+            chrome::tabs(painter, desk, half.side, half.tabs);
+        }
+        let screen = self.screen();
+        let rows = screen.cells.len() / usize::from(screen.cols.max(1));
+        let size = self.is_terminal_drawn(desk.side()).then_some((screen.cols, rows));
         chrome::status_bar(painter, desk, layout.status, size);
     }
 
@@ -341,13 +401,19 @@ impl Window {
             (Area::Bottom, self.layout.bottom),
             (Area::Right, self.layout.right),
         ] {
-            let Some(shown) = self.desk.shown_in(area).filter(|_| rect.h > 0.0) else {
+            if rect.w <= 0.0 || rect.h <= 0.0 {
                 continue;
-            };
-            let scrolled = self.scrolled_to(&shown.id);
-            let all = self.desk.views_in(area);
-            let over = views::panel(painter, &self.desk.state, &all, shown, rect, scrolled);
-            turned.push((shown.id.clone(), over));
+            }
+            if let Some(shown) = self.desk.shown_in(area) {
+                let scrolled = self.scrolled_to(&shown.id);
+                let all = self.desk.views_in(area);
+                let over = views::panel(painter, &self.desk.state, &all, shown, rect, scrolled);
+                turned.push((shown.id.clone(), over));
+            } else if area == Area::Right {
+                views::empty_panel(painter, &self.desk, rect);
+            } else {
+                continue;
+            }
             let edge = match area {
                 Area::Top => Rect::new(rect.x, rect.bottom() - line, rect.w, line),
                 Area::Right => Rect::new(rect.x, rect.y, line, rect.h),
@@ -363,12 +429,12 @@ impl Window {
     }
 
     /// The whole of it and the thumb, when there is something to scroll to.
-    pub(super) fn scrollbar(&self) -> Option<(Rect, Rect)> {
-        let scroll = self.screen.scroll;
+    pub(super) fn scrollbar(&self, side: Side) -> Option<(Rect, Rect)> {
+        let scroll = self.screens[side as usize].screen.scroll;
         if scroll.total <= scroll.in_view || scroll.in_view == 0 {
             return None;
         }
-        let area = self.layout.terminal;
+        let area = self.terminal_on(side);
         let width = self.px(GUTTER);
         let track = Rect::new(area.right() - width, area.y, width, area.h);
         let part = |rows: u64| rows as f32 / scroll.total as f32;
@@ -378,16 +444,16 @@ impl Window {
         Some((track, Rect::new(track.x, y, width, height)))
     }
 
-    pub(super) fn scroll_to(&self, y: f32, held: f32) {
-        let Some((track, thumb)) = self.scrollbar() else {
+    pub(super) fn scroll_to(&self, side: Side, y: f32, held: f32) {
+        let Some((track, thumb)) = self.scrollbar(side) else {
             return;
         };
-        let scroll = self.screen.scroll;
+        let scroll = self.screens[side as usize].screen.scroll;
         let part = ((y - held - track.y) / (track.h - thumb.h).max(1.0)).clamp(0.0, 1.0);
         let wanted = part * (scroll.total - scroll.in_view) as f32;
         let lines = wanted.round() as isize - scroll.above as isize;
         if lines != 0 {
-            self.app.scroll(lines);
+            self.app.on(side).scroll(lines);
         }
     }
 }

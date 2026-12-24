@@ -1,7 +1,7 @@
 use std::{
     fmt, fs,
     io::{self, ErrorKind},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,18 @@ struct Kept {
     token: String,
 }
 
+fn read(file: &Path) -> io::Result<Vec<Computer>> {
+    let computer = |kept: Kept| Computer {
+        id: kept.id,
+        name: kept.name,
+        url: kept.url,
+        token: kept.token,
+        is_here: false,
+    };
+    let kept: Vec<Kept> = serde_json::from_slice(&fs::read(file)?)?;
+    Ok(kept.into_iter().map(computer).collect())
+}
+
 pub struct Computers {
     file: PathBuf,
     list: Vec<Computer>,
@@ -52,8 +64,7 @@ pub struct Computers {
 
 impl Computers {
     pub fn load(file: PathBuf, here: Option<Computer>) -> (Self, Option<String>) {
-        let read = fs::read(&file).and_then(|json| Ok(serde_json::from_slice::<Vec<Kept>>(&json)?));
-        let (list, problem) = match read {
+        let (list, problem) = match read(&file) {
             Ok(kept) => (kept, None),
             Err(error) if error.kind() == ErrorKind::NotFound => (Vec::new(), None),
             Err(error) => (
@@ -61,14 +72,7 @@ impl Computers {
                 Some(format!("The paired computers could not be read: {error}")),
             ),
         };
-        let computer = |kept: Kept| Computer {
-            id: kept.id,
-            name: kept.name,
-            url: kept.url,
-            token: kept.token,
-            is_here: false,
-        };
-        let list = here.into_iter().chain(list.into_iter().map(computer)).collect();
+        let list = here.into_iter().chain(list).collect();
         (
             Self {
                 file,
@@ -83,8 +87,17 @@ impl Computers {
         &self.list
     }
 
+    /// As another window left them: what is written next is not to undo that.
+    fn read_again(&mut self) {
+        if let Ok(kept) = read(&self.file) {
+            self.list.retain(|known| known.is_here);
+            self.list.extend(kept);
+        }
+    }
+
     /// In the place of an earlier pairing with the same computer.
     pub fn add(&mut self, computer: Computer) -> io::Result<()> {
+        self.read_again();
         self.list
             .retain(|known| known.is_here || known.url != computer.url);
         self.list.push(computer);
@@ -92,6 +105,7 @@ impl Computers {
     }
 
     pub fn remove(&mut self, id: &str) -> io::Result<()> {
+        self.read_again();
         self.list.retain(|known| known.is_here || known.id != id);
         self.save()
     }
@@ -129,5 +143,34 @@ impl Computers {
             fs::set_permissions(&part, fs::Permissions::from_mode(0o600))?;
         }
         fs::rename(part, &self.file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_do_not_undo_what_another_paired_or_forgot() {
+        let folder = std::env::temp_dir().join(format!("agentterm-computers-{}", std::process::id()));
+        let file = folder.join("computers.json");
+        let computer = |id: &str| Computer {
+            id: id.into(),
+            name: id.into(),
+            url: format!("ws://{id}"),
+            token: String::new(),
+            is_here: false,
+        };
+        let (mut first, _) = Computers::load(file.clone(), None);
+        first.add(computer("a")).unwrap();
+        let (mut second, _) = Computers::load(file.clone(), None);
+        first.add(computer("b")).unwrap();
+        first.remove("a").unwrap();
+        second.add(computer("c")).unwrap();
+        let (kept, problem) = Computers::load(file, None);
+        assert_eq!(problem, None);
+        let ids: Vec<_> = kept.list().iter().map(|one| one.id.as_str()).collect();
+        assert_eq!(ids, ["b", "c"]);
+        fs::remove_dir_all(folder).unwrap();
     }
 }

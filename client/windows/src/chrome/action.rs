@@ -1,10 +1,8 @@
 //! What a click does, and what is over the window until it is done.
 
-use agentterm_desktop::settings::CursorShape;
-use agentterm_protocol::{
-    SessionId, SettingsChange,
-    ui::{Area, Launcher},
-};
+use agentterm_desktop::{Axis, Program, settings::CursorShape};
+use agentterm_model::Side;
+use agentterm_protocol::{SessionId, SettingsChange, ui::Area};
 
 use crate::theme::{self, Color};
 
@@ -13,8 +11,12 @@ use crate::theme::{self, Color};
 pub enum Action {
     /// A place that is not for what is under it.
     Nothing,
-    Terminal,
-    Scrollbar,
+    Terminal(Side),
+    Scrollbar(Side),
+    /// Between the halves.
+    SplitEdge,
+    SplitBy(Axis),
+    OtherHalf,
     ListEdge,
     RightEdge,
     BottomEdge,
@@ -27,14 +29,11 @@ pub enum Action {
     AskEnd(SessionId),
     End(SessionId),
     ShowStartMenu,
-    Start {
-        /// What a plugin starts, or none for a shell.
-        launcher: Option<Launcher>,
-    },
+    NewWindow,
+    Start(Program),
     /// The folder to work in, from now on.
     OpenFolder(String),
     ChooseFolder,
-    ShowFolders,
     ForgetFolder(String),
     /// Of another computer, while one is chosen.
     LookInto(String),
@@ -73,7 +72,6 @@ pub enum Action {
     HideNotice(String),
     ShowOptions,
     ChangeHost(SettingsChange),
-    SaveStartup,
     ShowShells,
     ShowFonts,
     SetFont(String),
@@ -83,6 +81,8 @@ pub enum Action {
     SetBlinks(bool),
     SetFlashes(bool),
     SetAutostart(bool),
+    AskRestart,
+    Restart,
     OpenLink(&'static str),
     ShowPlugins,
     SwitchPlugin(String, bool),

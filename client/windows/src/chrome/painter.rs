@@ -50,8 +50,26 @@ impl Painter<'_> {
         if icon == icons::BRANCH {
             return self.branch(rect, size * self.scale, color);
         }
+        if matches!(icon, icons::SPLIT_RIGHT | icons::SPLIT_DOWN) {
+            return self.split(rect, size * self.scale, color, icon == icons::SPLIT_DOWN);
+        }
         let style = Style::icon(size * self.scale);
         self.to.text(icon.encode_utf8(&mut [0; 4]), rect, style, color);
+    }
+
+    /// A window in two halves.
+    fn split(&self, rect: Rect, size: f32, color: Color, is_down: bool) {
+        let place = |room: f32, start: f32| (start + (room - size) / 2.0).round() + 0.5;
+        let (x, y, size) = (place(rect.w, rect.x), place(rect.h, rect.y), size.round() - 1.0);
+        let (width, middle) = (self.scale, (size / 2.0).round());
+        let around = Rect::new(x, y, size, size);
+        self.to.outline(around, self.px(2.0), width, color);
+        let (from, to) = if is_down {
+            ((x, y + middle), (x + size, y + middle))
+        } else {
+            ((x + middle, y), (x + middle, y + size))
+        };
+        self.to.line(from, to, width, color);
     }
 
     fn branch(&self, rect: Rect, size: f32, color: Color) {

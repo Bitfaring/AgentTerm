@@ -5,13 +5,14 @@ import SwiftUI
 struct Panel: View {
     let model: WindowModel
     let area: Area
-    let shown: PluginView
+    /// None in the panel at the right while no view is there.
+    let shown: PluginView?
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
                 ForEach(model.shown.views[area] ?? []) { view in
-                    let isShown = view.id == shown.id
+                    let isShown = view.id == shown?.id
                     Button {
                         model.show(view.id)
                     } label: {
@@ -28,14 +29,25 @@ struct Panel: View {
                     .contextMenu { ViewMenu(model: model, view: view) }
                 }
                 Spacer()
-                IconButton(symbol: "xmark", label: Words.hide, font: 10) { model.hide(shown.id) }
+                IconButton(symbol: "xmark", label: Words.hide, font: 10) {
+                    if let shown { model.hide(shown.id) } else { model.settings.isPanelOpen = false }
+                }
             }
             .padding(.horizontal, 8)
             .frame(height: 36)
             Theme.edge.frame(height: 1)
-            PluginPage(model: model, view: shown.id)
+            if let shown { PluginPage(model: model, view: shown.id) } else { empty }
         }
         .background(Theme.chrome)
+    }
+
+    private var empty: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if model.state.isConnected { Text(Words.panelEmpty).foregroundStyle(Theme.dim) }
+            if model.state.isHere { Button(Words.plugins) { model.show(.plugins) } }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 

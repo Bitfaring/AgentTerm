@@ -1,7 +1,7 @@
 //! Menus, and what is in those of the tool bar.
 
-use agentterm_desktop::{Desk, rect::Rect};
-use agentterm_model::{Computer, State};
+use agentterm_desktop::{Desk, Program, rect::Rect};
+use agentterm_model::Computer;
 
 use super::{Action, Item, Painter, ROW, TEXT, icons, panel};
 use crate::{draw::Align, theme, views, words};
@@ -58,19 +58,27 @@ pub fn item_line(p: &mut Painter, item: &Item, rect: Rect) {
     p.to.text(item.keys, label, style.aligned(Align::End), theme::FAINT);
 }
 
-/// All that plugins start, and a shell.
-pub fn start_items(state: &State) -> Vec<Item> {
-    let launchers = state.launchers.iter().map(|launcher| {
-        let start = Action::Start {
-            launcher: Some(launcher.clone()),
-        };
-        Item::new(icons::named(&launcher.icon), &launcher.title, start).colored(views::color(launcher.color))
-    });
-    let shell = Action::Start { launcher: None };
-    let shell = Item::new(icons::TERMINAL, words::TERMINAL, shell)
-        .colored(theme::TEXT)
-        .with_keys(words::NEW_TERMINAL_KEYS);
-    launchers.chain([shell]).collect()
+/// All that plugins start, and the shells.
+pub fn start_items(desk: &Desk) -> Vec<Item> {
+    let item = |program: Program| {
+        let start = Action::Start(program.clone());
+        let shell = |name: &str| Item::new(icons::TERMINAL, name, start.clone()).colored(theme::TEXT);
+        match &program {
+            Program::Terminal => {
+                let usual = shell(desk.terminal_name()).with_keys(words::NEW_TERMINAL_KEYS);
+                if desk.state.launchers.is_empty() {
+                    usual
+                } else {
+                    usual.apart()
+                }
+            }
+            Program::Shell(name) => shell(name),
+            Program::Launcher(one) => {
+                Item::new(icons::named(&one.icon), &one.title, start).colored(views::color(one.color))
+            }
+        }
+    };
+    desk.programs().into_iter().map(item).collect()
 }
 
 /// The computers there are, pairing with another, and forgetting one.

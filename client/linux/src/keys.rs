@@ -1,5 +1,6 @@
 //! Which key is what: for the window, or for the program in the terminal.
 
+use agentterm_desktop::Axis;
 use agentterm_model::{Key, Modifiers};
 use gtk::{gdk, prelude::*};
 
@@ -8,6 +9,7 @@ use gtk::{gdk, prelude::*};
 pub enum Shortcut {
     NewTerminal,
     OpenFolder,
+    NewWindow,
     CloseTab,
     NextTab,
     PreviousTab,
@@ -22,6 +24,8 @@ pub enum Shortcut {
     Panel,
     Options,
     FullScreen,
+    Split(Axis),
+    OtherHalf,
 }
 
 /// As in the terminals of Linux: what is held with Control alone is the program's, but for what no
@@ -32,6 +36,7 @@ pub fn shortcut(key: gdk::Key, modifiers: Modifiers) -> Option<Shortcut> {
         (true, true, false) => match key.to_lower() {
             gdk::Key::t => Shortcut::NewTerminal,
             gdk::Key::o => Shortcut::OpenFolder,
+            gdk::Key::n => Shortcut::NewWindow,
             gdk::Key::w => Shortcut::CloseTab,
             gdk::Key::ISO_Left_Tab | gdk::Key::Tab => Shortcut::PreviousTab,
             gdk::Key::c => Shortcut::Copy,
@@ -39,6 +44,9 @@ pub fn shortcut(key: gdk::Key, modifiers: Modifiers) -> Option<Shortcut> {
             gdk::Key::a => Shortcut::SelectAll,
             gdk::Key::b => Shortcut::List,
             gdk::Key::p => Shortcut::Panel,
+            gdk::Key::d => Shortcut::Split(Axis::SideBySide),
+            gdk::Key::e => Shortcut::Split(Axis::Stacked),
+            gdk::Key::j => Shortcut::OtherHalf,
             gdk::Key::plus | gdk::Key::equal => Shortcut::Larger,
             _ => return None,
         },

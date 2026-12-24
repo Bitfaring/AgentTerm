@@ -18,7 +18,7 @@ use std::{
 use agentterm_agent_kit::{Agent, AgentPlugin, Event as Said, Reply, Start, State as Doing, Wants};
 use agentterm_client::{Connection, Credential, Event, Identity};
 use agentterm_host::{Config, Host, Included};
-use agentterm_model::{Action, App, Button, Key, Modifiers, Place, Screen, State, Status};
+use agentterm_model::{Action, App, Button, Key, Modifiers, Place, Screen, Side, State, Status};
 use agentterm_plugin::{Event as Told, Plugin, ui};
 use agentterm_protocol::{
     ClientMessage, DeviceKind, Features, HostMessage, PairingLink, ServerMessage, SettingsChange, TERMINAL,
@@ -426,9 +426,12 @@ fn an_agent_is_answered_from_afar() {
 
     // On screen it is asked there. Who leaves without an answer is still asked.
     app.set_in_front(true);
-    assert_eq!(app.state().notices, []);
+    let looked_at = app.state();
+    assert_eq!(looked_at.notices, []);
+    assert_eq!(looked_at.asked, state.notices);
     app.close();
     assert_eq!(app.state().notices, state.notices);
+    assert_eq!(app.state().asked, []);
 }
 
 #[test]
@@ -536,6 +539,51 @@ impl Relay {
     fn connections(&self) -> usize {
         self.sockets.lock().unwrap().len()
     }
+}
+
+#[test]
+fn two_sessions_are_on_screen_at_once() {
+    let test = Test::new();
+    let host = test.host();
+    let app = test.app();
+    app.pair(&test.link());
+    wait(&app, "the connection", |state| state.status == Status::Connected);
+    let halves = Side::BOTH.map(|side| app.on(side));
+    let mut screens = [Screen::new().unwrap(), Screen::new().unwrap()];
+    for (half, (cols, text)) in halves.iter().zip([(60, "left"), (50, "right")]) {
+        half.resize(cols, 20);
+        half.create(None, None, None);
+        half.set_in_front(true);
+        let side = Side::BOTH[usize::from(cols == 50)];
+        wait(&app, "its session", |state| {
+            state.on(side).open.is_some() && state.on(side).is_ours
+        });
+        wait_shown(half, &mut screens[side as usize], ">");
+        half.text(&format!("echo {text}-{text}"), Modifiers::default());
+        half.key(Key::Enter, Modifiers::default());
+    }
+    for (half, (screen, text)) in halves
+        .iter()
+        .zip(screens.iter_mut().zip(["left-left", "right-right"]))
+    {
+        wait_shown(half, screen, text);
+    }
+    assert_eq!(screens.each_ref().map(|screen| screen.cols), [60, 50]);
+    let state = app.state();
+    let (first, second) = (state.open.unwrap(), state.beside.open.unwrap());
+    app.turn_to(Side::Second);
+    let state = app.state();
+    assert_eq!((state.open, state.beside.open), (Some(second), Some(first)));
+
+    // Both go on after the connection was lost.
+    drop(host);
+    wait(&app, "that it is lost", |state| {
+        state.status == Status::Connecting
+    });
+    let _host = test.host();
+    wait(&app, "that both are gone with the host", |state| {
+        state.status == Status::Connected && state.open.is_none() && state.beside.open.is_none()
+    });
 }
 
 #[test]

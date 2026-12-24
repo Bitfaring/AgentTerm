@@ -196,3 +196,12 @@ pub fn edge(is_upright: bool, moved: impl Fn(f32) + 'static) -> gtk::Box {
     edge.add_controller(drag);
     edge
 }
+
+/// Goes sideways, without a bar that says so.
+pub fn sideways() -> gtk::ScrolledWindow {
+    gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::External)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(true)
+        .build()
+}
