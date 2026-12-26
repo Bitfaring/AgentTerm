@@ -32,7 +32,7 @@ PAIRING AND PRIVACY
 
 REQUIREMENTS
 • AgentTerm for macOS 14 or later on the computer, free at github.com/Bitfaring/AgentTerm.
-• Tailscale on both devices to connect from outside your home network.
+• Tailscale, free for personal use, on both devices, signed in to the same account. The iPhone reaches the computer through it at home too.
 • At least one agent CLI installed on the computer. AgentTerm does not include the agents or an account for them.
 
 Claude Code, Codex, Antigravity and GitHub Copilot are products of their respective owners. AgentTerm is an independent app and is not affiliated with or endorsed by them.

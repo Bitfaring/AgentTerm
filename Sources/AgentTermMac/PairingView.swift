@@ -1,5 +1,6 @@
 import AgentTermHost
 import AgentTermProtocol
+import AgentTermTelemetry
 import Combine
 import CoreImage.CIFilterBuiltins
 import SwiftUI
@@ -313,10 +314,21 @@ struct PairingView: View {
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Tailscale.status()
             DispatchQueue.main.async {
+                if status == nil { Telemetry.shared.record(.pairDeviceOpened(tailscale: Self.readiness(of: result))) }
                 if status != result { status = result }
                 checking = false
                 renewCodeIfNeeded()
             }
+        }
+    }
+
+    /// What the usage statistics say of it: never the Mac's name or address.
+    private static func readiness(of status: TailscaleStatus) -> TelemetryEvent.TailscaleReadiness {
+        switch status {
+        case .ready: return .ready
+        case .notInstalled: return .notInstalled
+        case .needsLogin: return .signedOut
+        case .notConnected: return .notConnected
         }
     }
 

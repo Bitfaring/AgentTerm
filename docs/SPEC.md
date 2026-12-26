@@ -1446,9 +1446,12 @@ panel.
 
 A released build of either app can send two things to its developer
 through Google's Firebase: crash reports, and usage statistics, counts of
-which features are used, and how far pairing a phone got (begun, by scan,
-pasted link or outside link; failed, with one of a fixed set of reasons; the
-Mac app's link shared; Tailscale opened). Never what a terminal shows, prompts, file names
+which features are used, and how far pairing a phone got (the pairing screen
+shown; the scanner opened; begun, by scan, pasted link or outside link;
+failed, with one of a fixed set of reasons; the Mac app's link shared;
+Tailscale opened; on the Mac, Pair a Device opened, and whether Tailscale was
+ready, not installed, signed out or not connected). The iPhone app's say
+whether it came from the App Store or is TestFlight's or App Review's. Never what a terminal shows, prompts, file names
 or folders. At its first launch such a build asks it (#48), never in an
 alert that could be taken for one of the system's, and never as a second
 sheet over another (the owner's decision, 2026-11-21): on the Mac it is

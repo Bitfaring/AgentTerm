@@ -10,6 +10,8 @@ final class TelemetryTests: XCTestCase {
 
         func setUsageStatistics(enabled: Bool) { usage = enabled }
         func setCrashReports(enabled: Bool) { crashes = enabled }
+        var sources: [InstallSource] = []
+        func setInstallSource(_ source: InstallSource) { sources.append(source) }
         func record(_ event: TelemetryEvent) { events.append(event) }
         func recordProblem(_ kind: TelemetryProblem) { problems.append(kind) }
     }
@@ -138,6 +140,18 @@ final class TelemetryTests: XCTestCase {
         XCTAssertNil(TelemetryPreferences(telemetry: served).stoppedBy)
     }
 
+    /// The names Firebase keeps for its own events and drops when an app logs
+    /// them, from the header of `logEvent` (FIRAnalytics.h).
+    private static let reservedNames: Set<String> = [
+        "ad_activeview", "ad_click", "ad_exposure", "ad_query", "ad_reward", "adunit_exposure", "app_clear_data", "app_exception", "app_remove",
+        "app_store_refund", "app_store_subscription_cancel", "app_store_subscription_convert", "app_store_subscription_renew", "app_update",
+        "app_upgrade", "dynamic_link_app_open", "dynamic_link_app_update", "dynamic_link_first_open", "error", "firebase_campaign", "first_open",
+        "first_visit", "notification_dismiss", "notification_foreground", "notification_open", "notification_receive", "os_update", "session_start",
+        "session_start_with_rollout", "user_engagement",
+    ]
+
+    /// TEL-7: no event has a name Firebase drops, and every one carries only
+    /// fixed words.
     func testEventsCarryOnlyWordsFromAFixedSet() {
         XCTAssertEqual(TelemetryEvent.Agent(id: "codex"), .codex)
         XCTAssertEqual(TelemetryEvent.Agent(id: nil), .shell)
@@ -146,13 +160,17 @@ final class TelemetryTests: XCTestCase {
             [
                 .appOpen, .devicePaired, .sessionStart(agent: .agy), .versionMismatch(hostIsOlder: true),
                 .handoff(from: .claude, to: .copilot, otherFolder: true), .macLinkShared, .tailscaleOpened,
-            ] + TelemetryEvent.PairingWay.allCases.map(TelemetryEvent.pairingStarted) + TelemetryEvent.PairingFailure.allCases.map(TelemetryEvent.pairingFailed)
+                .pairingShown, .scannerOpened,
+            ] + TelemetryEvent.TailscaleReadiness.allCases.map(TelemetryEvent.pairDeviceOpened) + TelemetryEvent.PairingWay.allCases.map(TelemetryEvent.pairingStarted)
+            + TelemetryEvent.PairingFailure.allCases.map(TelemetryEvent.pairingFailed)
         let allowed = Set(
             TelemetryEvent.Agent.allCases.map(\.rawValue) + TelemetryEvent.PairingWay.allCases.map(\.rawValue)
-                + TelemetryEvent.PairingFailure.allCases.map(\.rawValue) + ["yes", "no", "older", "newer"]
+                + TelemetryEvent.PairingFailure.allCases.map(\.rawValue) + TelemetryEvent.TailscaleReadiness.allCases.map(\.rawValue)
+                + ["yes", "no", "older", "newer"]
         )
         for event in all {
             XCTAssertTrue(event.name.allSatisfy { $0.isLowercase || $0 == "_" }, event.name)
+            XCTAssertFalse(Self.reservedNames.contains(event.name), "TEL-7: Firebase drops an app's \(event.name)")
             for value in event.parameters.values { XCTAssertTrue(allowed.contains(value), "\(event.name): \(value)") }
         }
         XCTAssertEqual(TelemetryEvent.handoff(from: .claude, to: .codex, otherFolder: false).parameters, ["from": "claude", "to": "codex", "other_folder": "no"])
@@ -167,5 +185,20 @@ final class TelemetryTests: XCTestCase {
         XCTAssertEqual(TelemetryEvent.pairingFailed(reason: .olderHost).name, "pairing_failed")
         XCTAssertEqual(TelemetryEvent.macLinkShared.name, "mac_link_shared")
         XCTAssertEqual(TelemetryEvent.tailscaleOpened.parameters, [:])
+        XCTAssertEqual(TelemetryEvent.pairDeviceOpened(tailscale: .notInstalled).parameters, ["tailscale": "not_installed"])
+    }
+
+    /// TEL-8: where the app came from is told only while usage statistics are
+    /// allowed, and once they are.
+    func testTheInstallSourceWaitsForTheAnswer() {
+        let telemetry = Telemetry()
+        let sink = Recorder()
+        telemetry.start(sink: sink, defaults: defaults)
+        telemetry.setInstallSource(.testing)
+        XCTAssertEqual(sink.sources, [], "not before the user has been asked")
+        TelemetryPreferences(telemetry: telemetry).answer()
+        XCTAssertEqual(sink.sources, [.testing])
+        telemetry.settings.usageStatistics = false
+        XCTAssertEqual(sink.sources, [.testing], "not while switched off")
     }
 }

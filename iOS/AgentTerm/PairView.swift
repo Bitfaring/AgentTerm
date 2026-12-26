@@ -6,6 +6,7 @@ import VisionKit
 /// First run: pair this iPhone with a Mac.
 struct PairView: View {
     @EnvironmentObject private var model: PhoneModel
+    @EnvironmentObject private var privacy: TelemetryPreferences
     /// True when this is the sheet for adding a Mac to the ones already paired.
     var addingAnother = false
     @State private var scanning = false
@@ -26,6 +27,11 @@ struct PairView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(Palette.canvas.ignoresSafeArea())
+        // Once the first launch's question is answered: nothing is sent
+        // before, and that screen is over this one.
+        .task(id: privacy.needsAsking) {
+            if !privacy.needsAsking { Telemetry.shared.record(.pairingShown) }
+        }
         .sheet(isPresented: $scanning) {
             ScannerSheet { url in
                 scanning = false
@@ -118,6 +124,7 @@ struct PairView: View {
                 .padding(.bottom, 14)
             }
             Button {
+                Telemetry.shared.record(.scannerOpened)
                 scanning = true
             } label: {
                 Label("Scan Code", systemImage: "qrcode.viewfinder")

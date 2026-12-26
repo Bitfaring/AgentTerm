@@ -1175,6 +1175,8 @@ and the test talks to the real `agenttermd mcp` with it.
 Bugs that came to light while these tests were written, as a record of
 what the layers are good for:
 
+| TEL-7 | Every event the apps may send | Its name, its values | None has a name Firebase keeps for itself (it dropped every "session_start"); only fixed words. `TelemetryTests.testEventsCarryOnlyWordsFromAFixedSet` | H |
+| TEL-8 | A build with a reporting service that knows where it was installed from | Before the first screen is answered; answered; usage statistics off | Not told; told; not told again. `TelemetryTests.testTheInstallSourceWaitsForTheAnswer` | H |
 - Ending one session on the Mac (⌘W, End Session) did not ask first, though
   closing many tabs did and the iPhone always asks. It asks now (SES-10).
 - The two main switches of Settings > General on the Mac had no name for

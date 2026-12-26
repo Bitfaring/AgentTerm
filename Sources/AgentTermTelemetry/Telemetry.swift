@@ -9,6 +9,13 @@ public enum TelemetryEvent: Equatable, Sendable {
     case appOpen
     /// A session was started.
     case sessionStart(agent: Agent)
+    /// The phone's pairing screen was shown, with nothing over it.
+    case pairingShown
+    /// The phone's camera was opened to scan a pairing code.
+    case scannerOpened
+    /// The Mac's Pair a Device was opened, and whether Tailscale let it show
+    /// a code.
+    case pairDeviceOpened(tailscale: TailscaleReadiness)
     /// A phone was paired with a Mac.
     case devicePaired
     /// A phone began pairing with a Mac, and how the code reached it.
@@ -23,6 +30,14 @@ public enum TelemetryEvent: Equatable, Sendable {
     case handoff(from: Agent, to: Agent, otherFolder: Bool)
     /// The host and the app were of different versions.
     case versionMismatch(hostIsOlder: Bool)
+
+    /// Whether a Mac could be reached over Tailscale as Pair a Device opened.
+    public enum TailscaleReadiness: String, Sendable, CaseIterable {
+        case ready
+        case notInstalled = "not_installed"
+        case signedOut = "signed_out"
+        case notConnected = "not_connected"
+    }
 
     /// How a pairing code reached the phone.
     public enum PairingWay: String, Sendable, CaseIterable {
@@ -60,7 +75,12 @@ public enum TelemetryEvent: Equatable, Sendable {
     public var name: String {
         switch self {
         case .appOpen: return "app_open"
-        case .sessionStart: return "session_start"
+        // Not "session_start", which Firebase keeps for itself: it drops an
+        // app's event of that name (TEL-7).
+        case .sessionStart: return "agent_started"
+        case .pairingShown: return "pairing_shown"
+        case .scannerOpened: return "scanner_opened"
+        case .pairDeviceOpened: return "pair_device_opened"
         case .devicePaired: return "device_paired"
         case .pairingStarted: return "pairing_started"
         case .pairingFailed: return "pairing_failed"
@@ -73,7 +93,8 @@ public enum TelemetryEvent: Equatable, Sendable {
 
     public var parameters: [String: String] {
         switch self {
-        case .appOpen, .devicePaired, .macLinkShared, .tailscaleOpened: return [:]
+        case .appOpen, .devicePaired, .macLinkShared, .tailscaleOpened, .pairingShown, .scannerOpened: return [:]
+        case .pairDeviceOpened(let tailscale): return ["tailscale": tailscale.rawValue]
         case .pairingStarted(let way): return ["via": way.rawValue]
         case .pairingFailed(let reason): return ["reason": reason.rawValue]
         case .sessionStart(let agent): return ["agent": agent.rawValue]
@@ -82,6 +103,14 @@ public enum TelemetryEvent: Equatable, Sendable {
         case .versionMismatch(let hostIsOlder): return ["host": hostIsOlder ? "older" : "newer"]
         }
     }
+}
+
+/// Where an app was installed from, sent with its events so that App Review's
+/// and TestFlight's can be told from those of people who use it.
+public enum InstallSource: String, Sendable, CaseIterable {
+    case store
+    /// TestFlight or App Review.
+    case testing
 }
 
 /// What the user has allowed. Usage statistics are on until switched off;
@@ -117,6 +146,7 @@ public struct TelemetrySettings: Equatable, Sendable {
 public protocol TelemetrySink: AnyObject {
     func setUsageStatistics(enabled: Bool)
     func setCrashReports(enabled: Bool)
+    func setInstallSource(_ source: InstallSource)
     func record(_ event: TelemetryEvent)
     /// Something went wrong that is worth knowing about but did not end the
     /// app: the host died, for one. `detail` is one of a fixed set of words.
@@ -137,6 +167,8 @@ public final class Telemetry: @unchecked Sendable {
     private var sink: TelemetrySink?
     private var defaults: UserDefaults = .standard
     private var current = TelemetrySettings()
+    /// Where the app came from, until the service is told.
+    private var untoldInstallSource: InstallSource?
 
     public init() {}
 
@@ -161,6 +193,7 @@ public final class Telemetry: @unchecked Sendable {
     private final class NothingSent: TelemetrySink {
         func setUsageStatistics(enabled: Bool) {}
         func setCrashReports(enabled: Bool) {}
+        func setInstallSource(_ source: InstallSource) {}
         func record(_ event: TelemetryEvent) {}
         func recordProblem(_ kind: TelemetryProblem) {}
     }
@@ -203,6 +236,17 @@ public final class Telemetry: @unchecked Sendable {
     /// reports is what says it was answered.
     public var shouldAskAboutCrashReports: Bool { isAvailable && settings.crashReports == nil }
 
+    /// Where the app came from, once that is known. Told to the service only
+    /// while usage statistics are allowed.
+    public func setInstallSource(_ source: InstallSource) {
+        lock.lock()
+        untoldInstallSource = source
+        let settings = current
+        let sink = sink
+        lock.unlock()
+        apply(settings, to: sink)
+    }
+
     public func record(_ event: TelemetryEvent) {
         lock.lock()
         let sink = current.usageStatistics && current.crashReports != nil ? sink : nil
@@ -219,7 +263,13 @@ public final class Telemetry: @unchecked Sendable {
 
     private func apply(_ settings: TelemetrySettings, to sink: TelemetrySink?) {
         // Not before the first-launch screen was answered, on as its switch may be.
-        sink?.setUsageStatistics(enabled: settings.usageStatistics && settings.crashReports != nil)
+        let usage = settings.usageStatistics && settings.crashReports != nil
+        sink?.setUsageStatistics(enabled: usage)
+        lock.lock()
+        let source = usage && sink != nil ? untoldInstallSource : nil
+        if source != nil { untoldInstallSource = nil }
+        lock.unlock()
+        if let source { sink?.setInstallSource(source) }
         sink?.setCrashReports(enabled: settings.crashReports == true)
     }
 }

@@ -2686,3 +2686,10 @@ service never reads it.
 - A host that cannot even start (its port taken at login) is started
   again by launchd every ten seconds while the app is closed: it is not
   counted as dying, since it never ran.
+An event's name is none of those Firebase keeps for itself, which it drops
+when an app logs them: a started session was "session_start" until 0.15.2 and
+none was ever counted; it is `agent_started` since. `InstallSource`
+(`AppTransaction`'s environment, in a build that can report) is the user
+property `install_source`, `store` or `testing`, told only while usage
+statistics are on.
+
