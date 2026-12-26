@@ -108,10 +108,10 @@ final class AgentStateTests: XCTestCase {
 
     // MARK: - What each agent is given, in its own configuration (#129)
 
-    private func setup(_ root: URL, name: String = "agentterm-dev", prompt: String? = nil) -> AgentSetup {
+    private func setup(_ root: URL, name: String = "agentterm-dev") -> AgentSetup {
         AgentSetup(
             directory: root.appendingPathComponent("setup"), tool: "/Apps/My App's/agenttermd", home: root.appendingPathComponent("home").path, name: name,
-            environment: [:], locate: { [] }, prompt: { _ in prompt }, run: { _ in nil })
+            environment: [:], locate: { [] }, run: { _ in nil })
     }
 
     private func json(_ file: URL) throws -> [String: Any] {
@@ -122,8 +122,7 @@ final class AgentStateTests: XCTestCase {
     /// its own configuration, has its hooks, the one of its start among
     /// them, each running `agenttermd hook <agent> <event>`: the same
     /// command for every session, so that an agent that trusts a hook by
-    /// its command asks once. AgentTerm's MCP server is in none of them:
-    /// each agent has a command of its own for that (AGENT-15).
+    /// its command asks once.
     func testEachAgentsPluginHasItsHooksTheSameForEverySession() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("agentterm-hooks-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -138,7 +137,6 @@ final class AgentStateTests: XCTestCase {
         XCTAssertEqual(Set(hooks.keys), Set(["SessionStart"] + AgentHooks.claudeEvents))
         let stop = try XCTUnwrap((hooks["Stop"] as? [[String: Any]])?.first?["hooks"] as? [[String: Any]])
         XCTAssertEqual(stop.first?["command"] as? String, "'/Apps/My App'\\''s/agenttermd' hook claude Stop")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: claude.appendingPathComponent("plugin/.mcp.json").path), "the server is in the plugin")
 
         // Codex has no plugin: its hooks are in config.toml (AGENT-14).
 
@@ -150,7 +148,6 @@ final class AgentStateTests: XCTestCase {
         XCTAssertEqual(Set(copilotHooks.keys), Set(["sessionStart"] + AgentHooks.copilotEvents))
         XCTAssertEqual(copilotHooks["agentStop"]?.first?["bash"] as? String, "'/Apps/My App'\\''s/agenttermd' hook copilot agentStop")
         XCTAssertNotNil(FileManager.default.contents(atPath: copilot.appendingPathComponent("plugin/plugin.json").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: copilot.appendingPathComponent("plugin/.mcp.json").path), "the server is in the plugin")
 
         // Antigravity: its own layout: a tool's hooks for every tool.
         let agy = try setup.writeAntigravityPlugin()
@@ -158,7 +155,6 @@ final class AgentStateTests: XCTestCase {
         XCTAssertEqual(Set(agyHooks.keys), Set(["SessionStart"] + AgentHooks.antigravityEvents))
         XCTAssertEqual(agyHooks["PreToolUse"]?.first?["matcher"] as? String, "*")
         XCTAssertEqual(agyHooks["Stop"]?.first?["command"] as? String, "'/Apps/My App'\\''s/agenttermd' hook agy Stop")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: agy.appendingPathComponent("mcp_config.json").path), "the server is in the plugin")
 
         // Nothing of a session is in any of it.
         for folder in [claude, copilot, agy] {
@@ -168,75 +164,6 @@ final class AgentStateTests: XCTestCase {
                 XCTAssertFalse(text.contains("session-"), file)
             }
         }
-    }
-
-    /// AGENT-15 (#129): AgentTerm's MCP server is added with each agent's
-    /// own command, and taken out with it, as each agent's `mcp add --help`
-    /// says and as each was tried (2026-11-18); shown to the user as typed
-    /// in a terminal, by the agent's name, a word quoted only when it has
-    /// to be. What an agent has no command for is AgentTerm's own command,
-    /// last. For Codex, the session's variable is named in the table its
-    /// command wrote, which has no option for it.
-    func testTheServerIsAddedWithEachAgentsOwnCommand() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("agentterm-server-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let setup = setup(root)
-        let tool = "/Apps/My App's/agenttermd"
-        XCTAssertEqual(setup.serverCommand("claude", program: "claude"), ["claude", "mcp", "add", "--scope", "user", "agentterm-dev", "--", tool, "mcp"])
-        XCTAssertEqual(setup.serverCommand("claude", program: "claude", remove: true), ["claude", "mcp", "remove", "--scope", "user", "agentterm-dev"])
-        XCTAssertEqual(setup.serverCommand("codex", program: "/bin/codex"), ["/bin/codex", "mcp", "add", "agentterm-dev", "--", tool, "mcp"])
-        XCTAssertEqual(setup.serverCommand("copilot", program: "copilot"), ["copilot", "mcp", "add", "agentterm-dev", "--", tool, "mcp"])
-        // Antigravity takes the program and its arguments after the name.
-        XCTAssertEqual(setup.serverCommand("agy", program: "agy"), ["agy", "mcp", "add", "agentterm-dev", tool, "mcp"])
-        for agent in ["codex", "copilot", "agy"] {
-            XCTAssertEqual(setup.serverCommand(agent, program: agent, remove: true), [agent, "mcp", "remove", "agentterm-dev"])
-        }
-        XCTAssertNil(setup.serverCommand("vim", program: "vim"))
-
-        // As typed.
-        XCTAssertEqual(
-            AgentSetup.typed(["claude", "mcp", "add", "--scope", "user", "agentterm", "--", "/Applications/AgentTerm.app/Contents/MacOS/agenttermd", "mcp"]),
-            "claude mcp add --scope user agentterm -- /Applications/AgentTerm.app/Contents/MacOS/agenttermd mcp")
-        let steps = setup.steps(for: "claude", name: "Claude Code")
-        XCTAssertEqual(steps.map(\.command), ["claude mcp add --scope user agentterm-dev -- '/Apps/My App'\\''s/agenttermd' mcp", "'/Apps/My App'\\''s/agenttermd' setup claude"])
-        XCTAssertEqual(steps.map(\.title), [AgentSetupWords.serverStep("Claude Code"), AgentSetupWords.ownStep(agent: "claude", name: "Claude Code")])
-        XCTAssertEqual(
-            setup.steps(for: "agy", name: "Antigravity", remove: true).map(\.command), ["agy mcp remove agentterm-dev", "'/Apps/My App'\\''s/agenttermd' setup agy --remove"])
-
-        // Codex's table, as `codex mcp add` writes it: the variable goes
-        // under its own lines, once, and the rest is left as it was.
-        let table = "model = \"o3\"\n\n[mcp_servers.agentterm-dev]\ncommand = \"/x/agenttermd\"\nargs = [\"mcp\"]\n\n[features]\ndaemon_auto_start = false\n"
-        let named = try XCTUnwrap(setup.withCodexServerVariable(table))
-        XCTAssertEqual(
-            named, "model = \"o3\"\n\n[mcp_servers.agentterm-dev]\ncommand = \"/x/agenttermd\"\nargs = [\"mcp\"]\nenv_vars = [\"AGENTTERM_MCP\"]\n\n[features]\ndaemon_auto_start = false\n")
-        XCTAssertEqual(setup.withCodexServerVariable(named), named)
-        XCTAssertNil(setup.withCodexServerVariable("model = \"o3\"\n\n[mcp_servers.agentterm]\ncommand = \"/x\"\n"), "another build's server taken for this one's")
-        // The last table of the file.
-        XCTAssertEqual(
-            setup.withCodexServerVariable("[mcp_servers.agentterm-dev]\ncommand = \"/x\"\nargs = [\"mcp\"]\n"),
-            "[mcp_servers.agentterm-dev]\ncommand = \"/x\"\nargs = [\"mcp\"]\nenv_vars = [\"AGENTTERM_MCP\"]\n")
-        // Not under the comment over the table that comes next: that one
-        // says whose a hook is, and stays right over it.
-        XCTAssertEqual(
-            setup.withCodexServerVariable("[mcp_servers.agentterm-dev]\ncommand = \"/x\"\nargs = [\"mcp\"]\n\n# AgentTerm's hook (agentterm-dev), added\n[[hooks.Stop]]\n"),
-            "[mcp_servers.agentterm-dev]\ncommand = \"/x\"\nargs = [\"mcp\"]\nenv_vars = [\"AGENTTERM_MCP\"]\n\n# AgentTerm's hook (agentterm-dev), added\n[[hooks.Stop]]\n")
-    }
-
-    /// SCHED-36 (#11, #129): a schedule's run of Antigravity trusts the
-    /// schedule's folder for that run, next to those the user trusts, whose
-    /// settings are left as they are.
-    func testAScheduledAntigravityTrustsItsFolderForThatRun() throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("agentterm-trust-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: home) }
-        try FileManager.default.createDirectory(at: home.appendingPathComponent(".gemini/antigravity-cli"), withIntermediateDirectories: true)
-        let settingsFile = home.appendingPathComponent(".gemini/antigravity-cli/settings.json")
-        try #"{"trustedWorkspaces":["/Users/someone/work"],"model":"x"}"#.write(to: settingsFile, atomically: true, encoding: .utf8)
-        let arguments = try XCTUnwrap(AgentHooks.antigravityTrust(["/Users/someone/project"], home: home.path))
-        let words = String(decoding: Subprocess.run("/bin/sh", ["-c", "printf '%s\\n' x" + arguments])?.output ?? Data(), as: UTF8.self).split(separator: "\n").map(String.init)
-        XCTAssertEqual(words.dropFirst().first, "--settings")
-        let trusted = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(words[2].utf8)) as? [String: Any])
-        XCTAssertEqual(trusted["trustedWorkspaces"] as? [String], ["/Users/someone/work", "/Users/someone/project"])
-        XCTAssertEqual(try String(contentsOf: settingsFile, encoding: .utf8), #"{"trustedWorkspaces":["/Users/someone/work"],"model":"x"}"#)
     }
 
     /// AGENT-14 (#129, #142, principle 7): Codex keeps hooks only in its
@@ -272,60 +199,6 @@ final class AgentStateTests: XCTestCase {
         XCTAssertEqual(left.components(separatedBy: "[[hooks.Stop]]").count, 2, left)
         try development.removeCodexHooks()
         XCTAssertEqual(try String(contentsOf: config, encoding: .utf8), own)
-    }
-
-    /// MCP-13: Copilot CLI and Antigravity are told to run their commands in
-    /// shells the user sees as Claude Code and Codex are by AgentTerm's MCP
-    /// server, which they do not hear: Copilot CLI through a folder of
-    /// instructions its environment names, in every session; Antigravity
-    /// through a rule of its plugin. Not when they are told nothing.
-    func testCopilotAndAntigravityAreToldToUseTheShells() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("agentterm-told-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let hooks = root.appendingPathComponent("hooks")
-
-        // Antigravity: a rule always on, in its plugin.
-        let plugin = try setup(root, prompt: AgentShellsInstructions.useShells).writeAntigravityPlugin()
-        let rule = plugin.appendingPathComponent("rules/agentterm-dev.md")
-        let text = try String(contentsOf: rule, encoding: .utf8)
-        XCTAssertTrue(text.hasPrefix("---\ntrigger: always_on\n---\n"), text)
-        XCTAssertTrue(text.contains(AgentShellsInstructions.useShells))
-        // Read outside AgentTerm too: it says when it holds.
-        XCTAssertTrue(text.contains("inside AgentTerm and nowhere else"), text)
-        _ = try setup(root, prompt: nil).writeAntigravityPlugin()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: rule.path), "turned off, the rule is still there")
-
-        // Copilot CLI: a folder of instructions it is told of, next to any
-        // the user's own environment names.
-        let environment = try AgentHooks.instructionsEnvironment(agent: "copilot", directory: hooks, prompt: AgentShellsInstructions.useShells, current: ["COPILOT_CUSTOM_INSTRUCTIONS_DIRS": "/mine"])
-        let folder = hooks.appendingPathComponent("copilot-instructions").path
-        XCTAssertEqual(environment, ["COPILOT_CUSTOM_INSTRUCTIONS_DIRS": "/mine," + folder])
-        let instructions = try String(contentsOfFile: folder + "/instructions/agentterm.instructions.md", encoding: .utf8)
-        XCTAssertTrue(instructions.hasPrefix("---\napplyTo: \"**\"\n---\n"), instructions)
-        XCTAssertTrue(instructions.contains(AgentShellsInstructions.useShells))
-        XCTAssertEqual(try AgentHooks.instructionsEnvironment(agent: "copilot", directory: hooks, prompt: nil, current: [:]), [:])
-        XCTAssertEqual(try AgentHooks.instructionsEnvironment(agent: "claude", directory: hooks, prompt: AgentShellsInstructions.useShells, current: [:]), [:])
-    }
-
-    /// PROMPT-1 (#129): Claude Code and Codex are told what AgentTerm says
-    /// through its MCP server's instructions, which both give the model
-    /// (Claude Code 2.1.326 was seen to on 2026-11-17): the user's words or
-    /// the default, and nothing when there is nothing to say; the default
-    /// names the browser's tools and the server they are of.
-    func testClaudeAndCodexAreToldThroughTheServersInstructions() throws {
-        func initialize(_ server: AgentShellsMCP) -> [String: Any]? {
-            let line = server.handle(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#)
-            return (line.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: Any])?["result"] as? [String: Any]
-        }
-        let told = AgentShellsMCP(ask: { _ in .done }, version: "test", useShells: true, instructions: "Use AgentTerm's browser.")
-        XCTAssertEqual(initialize(told)?["instructions"] as? String, "Use AgentTerm's browser.")
-
-        let both = try XCTUnwrap(AgentShellsInstructions.told(useShells: true, browser: true, server: "agentterm-dev"))
-        XCTAssertTrue(both.contains("shell_open") && both.contains("browser_open"), both)
-        XCTAssertTrue(both.contains("the agentterm-dev MCP server"), both)
-        XCTAssertTrue(both.contains("Claude in Chrome"), "the other way to a browser is not named: \(both)")
-        XCTAssertEqual(AgentShellsInstructions.told(useShells: false, browser: true, server: "x"), AgentShellsInstructions.browser(server: "x"))
-        XCTAssertNil(AgentShellsInstructions.told(useShells: false, browser: false))
     }
 
     func testWhatMayStopATurn() {
@@ -385,9 +258,7 @@ final class AgentStateHostTests: XCTestCase {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("agentterm-state-\(UUID().uuidString)").standardizedFileURL
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         var configuration = HostServer.Configuration(
-            port: 0, token: token, listenOnTailscale: false, detectAgents: { [] }, statusLineTool: tool.path,
-            usageDirectory: root.appendingPathComponent("usage"))
-        configuration.hooksDirectory = root.appendingPathComponent("hooks")
+            port: 0, token: token, listenOnTailscale: false, detectAgents: { [] }, usageDirectory: root.appendingPathComponent("usage"))
         configuration.home = root.path
         configuration.holdAwake = { [weak self] held, _ in
             self?.holdLock.lock()
@@ -422,7 +293,7 @@ final class AgentStateHostTests: XCTestCase {
     /// for a line on its input before each next step.
     private func standIn() throws -> URL {
         let script = root.appendingPathComponent("claude")
-        let hook = Handoff.shellQuote(tool.path) + " hook claude"
+        let hook = shellQuote(tool.path) + " hook claude"
         try """
         #!/bin/sh
         read line; printf '%s' '{"hook_event_name":"UserPromptSubmit","prompt":"go"}' | \(hook) UserPromptSubmit
@@ -436,12 +307,11 @@ final class AgentStateHostTests: XCTestCase {
         return script
     }
 
-    /// INBOX-1 (#67): an agent that is done is unseen, on every device,
-    /// until one of them shows its session; working again takes it out of
-    /// the Inbox, and done again puts it back.
+    /// UNSEEN-1 (#67): an agent that is done is unseen, on every device,
+    /// until one of them shows its session, and again once it is done again.
     func testADoneAgentIsUnseenUntilADeviceShowsIt() throws {
         let script = root.appendingPathComponent("claude")
-        let hook = Handoff.shellQuote(tool.path) + " hook claude"
+        let hook = shellQuote(tool.path) + " hook claude"
         try """
         #!/bin/sh
         read line; printf '%s' '{"hook_event_name":"UserPromptSubmit","prompt":"go"}' | \(hook) UserPromptSubmit
@@ -468,12 +338,10 @@ final class AgentStateHostTests: XCTestCase {
         XCTAssertNotEqual(session(mac)?.unseen, true, "unseen while it works")
         step("done") { session(mac)?.state == .done(said: "Done once.") }
         waitUntil("unseen on both devices") { session(mac)?.unseen == true && session(phone)?.unseen == true }
-        XCTAssertEqual(Inbox.items(sessions: phone.sessions, failures: []).map(\.id), ["session-\(id)"])
 
         // Shown on the phone: seen on the Mac too.
         phone.connection.send(.noticeSeen(session: id, state: .done(said: "Done once.")))
         waitUntil("seen on the Mac") { session(mac)?.unseen != true }
-        XCTAssertTrue(Inbox.items(sessions: mac.sessions, failures: []).isEmpty)
 
         // Working again, then done again: unseen again.
         step("working again") { session(mac)?.state?.isWorking == true }
@@ -482,93 +350,6 @@ final class AgentStateHostTests: XCTestCase {
         // A device that connects later is told it too.
         let later = Client(port: port, token: token, name: "later")
         waitUntil("the later device to be told") { session(later)?.unseen == true }
-    }
-
-    /// TURN-1 (#71): when a turn ends, every device is told what it came
-    /// to: the prompt, the last answer, the commands with their exit codes
-    /// from the agent's record, and the files of the folder that changed
-    /// while it worked; a device that connects later is told it too; with
-    /// its switch off in Settings, a turn is not looked at.
-    func testWhatATurnCameToIsToldToEveryDevice() throws {
-        let repository = root.appendingPathComponent("repository")
-        try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: true)
-        func git(_ arguments: String...) throws {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            process.arguments = ["-C", repository.path, "-c", "user.name=Test", "-c", "user.email=test@example.com"] + arguments
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            try process.run()
-            process.waitUntilExit()
-        }
-        try git("init", "-q")
-        try "one\n".write(to: repository.appendingPathComponent("parser.txt"), atomically: true, encoding: .utf8)
-        try "one\n".write(to: repository.appendingPathComponent("before.txt"), atomically: true, encoding: .utf8)
-        try git("add", ".")
-        try git("commit", "-qm", "first")
-        // Changed before the turn, and not by it.
-        try "one\nmine\n".write(to: repository.appendingPathComponent("before.txt"), atomically: true, encoding: .utf8)
-        let transcript = root.appendingPathComponent("transcript.jsonl")
-        try [
-            #"{"type":"user","message":{"role":"user","content":"Fix the parser"}}"#,
-            #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"swift test"}}]}}"#,
-            #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":false,"content":"ok"}]}}"#,
-            #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"make lint"}}]}}"#,
-            #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":"Exit code 2\nlint failed"}]}}"#,
-        ].joined(separator: "\n").write(to: transcript, atomically: true, encoding: .utf8)
-        let script = root.appendingPathComponent("claude")
-        let hook = Handoff.shellQuote(tool.path) + " hook claude"
-        let stop = #"{"hook_event_name":"Stop","last_assistant_message":"Fixed; lint fails.","transcript_path":"\#(transcript.path)"}"#
-        try """
-        #!/bin/sh
-        read line; printf '%s' '{"hook_event_name":"UserPromptSubmit","prompt":"Fix the parser"}' | \(hook) UserPromptSubmit
-        read line; printf 'two\\n' >> parser.txt; printf 'new\\n' > added.txt
-        printf '%s' '\(stop)' | \(hook) Stop
-        read line; printf '%s' '{"hook_event_name":"UserPromptSubmit","prompt":"Again"}' | \(hook) UserPromptSubmit
-        read line; printf '%s' '{"hook_event_name":"Stop","last_assistant_message":"Again."}' | \(hook) Stop
-        exec sleep 600
-        """.write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        let mac = Client(port: port, token: token, name: "mac")
-        waitUntil("connected") { !mac.messages.isEmpty }
-        mac.connection.send(.create(CreateRequest(command: script.path, cwd: repository.path, title: "agent")))
-        waitUntil("the session") { mac.sessions.count == 1 }
-        let id = try XCTUnwrap(mac.sessions.first?.id)
-        mac.connection.send(.attach(session: id, size: TermSize(cols: 80, rows: 24)))
-        func result(_ client: Client) -> TurnResult? {
-            client.messages.compactMap { if case .turnResult(id, let result) = $0 { return result } else { return nil } }.last
-        }
-        mac.connection.sendInput(Data("\n".utf8), to: id)
-        waitUntil("working") { mac.sessions.first?.state?.isWorking == true }
-        // The folder is looked at as the turn begins, away from the host's queue.
-        Thread.sleep(forTimeInterval: 1)
-        mac.connection.sendInput(Data("\n".utf8), to: id)
-        waitUntil("what the turn came to", timeout: 20) { result(mac) != nil }
-        let told = try XCTUnwrap(result(mac))
-        XCTAssertEqual(told.end, .done)
-        XCTAssertEqual(told.request, "Fix the parser")
-        XCTAssertEqual(told.reply, "Fixed; lint fails.")
-        XCTAssertEqual(told.commands, [TurnResult.Command(command: "swift test", exitCode: 0), TurnResult.Command(command: "make lint", exitCode: 2)])
-        XCTAssertEqual(
-            told.changes?.files, [TurnResult.File(path: "added.txt", status: "??"), TurnResult.File(path: "parser.txt", status: "M", added: 1, removed: 0)])
-        XCTAssertEqual(told.changes?.shared, false)
-        // A device that connects later is told it too.
-        let later = Client(port: port, token: token, name: "later")
-        waitUntil("the later device to be told") { result(later) == told }
-
-        // Turned off in Settings: the next turn is not looked at.
-        mac.connection.send(.setDisplaySettings(DisplaySettings(turnResults: false)))
-        waitUntil("turned off, as the other device is told") {
-            later.messages.contains { if case .displaySettings(let told?) = $0 { return !told.turnResults } else { return false } }
-        }
-        func results() -> Int { mac.messages.filter { if case .turnResult(id, _) = $0 { return true } else { return false } }.count }
-        let before = results()
-        mac.connection.sendInput(Data("\n".utf8), to: id)
-        waitUntil("working again") { mac.sessions.first?.state?.isWorking == true }
-        mac.connection.sendInput(Data("\n".utf8), to: id)
-        waitUntil("done again") { mac.sessions.first?.state == .done(said: "Again.") }
-        Thread.sleep(forTimeInterval: 1.5)
-        XCTAssertEqual(results(), before, "a turn was looked at with the switch off")
     }
 
     /// AGENT-5, AGENT-6, AGENT-7: each state is told when it begins, once,
@@ -628,7 +409,7 @@ final class AgentStateHostTests: XCTestCase {
     func testWhatIsSaidOfAnAgentWhoseStateCannotAllBeKnown() throws {
         let client = Client(port: port, token: token, name: "mac")
         waitUntil("connected") { !client.messages.isEmpty }
-        let hook = Handoff.shellQuote(tool.path) + " hook codex"
+        let hook = shellQuote(tool.path) + " hook codex"
         let prompt = #"{"hook_event_name":"UserPromptSubmit","prompt":"go"}"#
         let scripts = [
             // Its hooks report once something is typed into it.
@@ -839,7 +620,7 @@ final class AgentStateHostTests: XCTestCase {
             let typed = folder.appendingPathComponent("typed")
             let screen = folder.appendingPathComponent("screen")
             try claudeAsks("make test").replacingOccurrences(of: "\n", with: "\r\n").write(to: screen, atomically: true, encoding: .utf8)
-            let hook = Handoff.shellQuote(tool.path) + " hook claude"
+            let hook = shellQuote(tool.path) + " hook claude"
             try """
             #!/bin/sh
             printf '%s' '{"tool_name":"Bash","tool_input":{"command":"make test"}}' | \(hook) PermissionRequest
@@ -900,7 +681,7 @@ final class AgentStateHostTests: XCTestCase {
                 let script = bin.appendingPathComponent(agent)
                 try """
                 #!/bin/zsh -l
-                printf '%s' '{"tool_name":"Bash","tool_input":{"command":"touch made.txt"}}' | \(Handoff.shellQuote(tool.path)) hook \(agent) PermissionRequest
+                printf '%s' '{"tool_name":"Bash","tool_input":{"command":"touch made.txt"}}' | \(shellQuote(tool.path)) hook \(agent) PermissionRequest
                 exec \(agent) \(flags) \(ask)
                 """.write(to: script, atomically: true, encoding: .utf8)
                 try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
@@ -951,7 +732,7 @@ final class AgentStateHostTests: XCTestCase {
     func testALongNextInstructionReachesTheSessionAsAPaste() throws {
         let typed = root.appendingPathComponent("typed")
         let script = root.appendingPathComponent("codex")
-        let hook = Handoff.shellQuote(tool.path) + " hook codex"
+        let hook = shellQuote(tool.path) + " hook codex"
         let stop = #"{"hook_event_name":"Stop","last_assistant_message":"Done."}"#
         let long = String(repeating: "Write the tests first. ", count: 20)
         let expected = "\u{1b}[200~" + long + "\u{1b}[201~\r"
@@ -982,7 +763,7 @@ final class AgentStateHostTests: XCTestCase {
     func testAChoiceIsTypedAsKeysIntoTheSession() throws {
         let typed = root.appendingPathComponent("typed")
         let script = root.appendingPathComponent("claude")
-        let hook = Handoff.shellQuote(tool.path) + " hook claude"
+        let hook = shellQuote(tool.path) + " hook claude"
         let asks =
             #"{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which color?","options":[{"label":"Red"},{"label":"Green"},{"label":"Blue"}]}]}}"#
         // It asks, then writes down the next four bytes typed into it.
@@ -1100,9 +881,7 @@ final class AgentStateWatchTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let token = "test-token-0123456789abcdef0123456789"
         var configuration = HostServer.Configuration(
-            port: 0, token: token, listenOnTailscale: false, detectAgents: { [] }, statusLineTool: "/usr/bin/true",
-            usageDirectory: root.appendingPathComponent("usage"))
-        configuration.hooksDirectory = root.appendingPathComponent("hooks")
+            port: 0, token: token, listenOnTailscale: false, detectAgents: { [] }, usageDirectory: root.appendingPathComponent("usage"))
         configuration.home = root.path
         // No refresh within the test: only the watch can tell.
         configuration.refreshInterval = 600

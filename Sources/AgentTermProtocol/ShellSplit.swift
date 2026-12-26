@@ -3,7 +3,6 @@ import Foundation
 /// The parts of a split Shells tab (the owner's request, 2026-11-21): the
 /// shell picked on the left, as an agent is in its area, a shell on the
 /// right and one below, each turned on and off from the end of the row.
-/// Shells only: the Browser tab is not split.
 public enum ShellPart: String, Hashable, Sendable {
     case main, right, below
 }

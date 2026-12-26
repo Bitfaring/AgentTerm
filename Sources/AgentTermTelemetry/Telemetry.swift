@@ -26,8 +26,6 @@ public enum TelemetryEvent: Equatable, Sendable {
     case macLinkShared
     /// The phone's pairing screen opened Tailscale in the App Store.
     case tailscaleOpened
-    /// A conversation was handed to another agent.
-    case handoff(from: Agent, to: Agent, otherFolder: Bool)
     /// The host and the app were of different versions.
     case versionMismatch(hostIsOlder: Bool)
 
@@ -86,7 +84,6 @@ public enum TelemetryEvent: Equatable, Sendable {
         case .pairingFailed: return "pairing_failed"
         case .macLinkShared: return "mac_link_shared"
         case .tailscaleOpened: return "tailscale_opened"
-        case .handoff: return "handoff"
         case .versionMismatch: return "version_mismatch"
         }
     }
@@ -98,8 +95,6 @@ public enum TelemetryEvent: Equatable, Sendable {
         case .pairingStarted(let way): return ["via": way.rawValue]
         case .pairingFailed(let reason): return ["reason": reason.rawValue]
         case .sessionStart(let agent): return ["agent": agent.rawValue]
-        case .handoff(let from, let to, let otherFolder):
-            return ["from": from.rawValue, "to": to.rawValue, "other_folder": otherFolder ? "yes" : "no"]
         case .versionMismatch(let hostIsOlder): return ["host": hostIsOlder ? "older" : "newer"]
         }
     }

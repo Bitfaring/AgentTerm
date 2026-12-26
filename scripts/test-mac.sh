@@ -3,7 +3,7 @@
 # with stand-in agents, and driven through accessibility.
 #
 #   ./scripts/test-mac.sh                # all of them
-#   ./scripts/test-mac.sh GitTests       # one class, or any name `swift test --filter` takes
+#   ./scripts/test-mac.sh TabsTests      # one class, or any name `swift test --filter` takes
 #   SHOTS=/some/folder ./scripts/test-mac.sh   # a picture of the window for each test that fails
 #   SHOTS=/some/folder ALL_SHOTS=1 ./scripts/test-mac.sh   # one for each test, at its end
 #
@@ -17,14 +17,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # None of the installed app's variables reaches the tests (#207).
 source scripts/lib-own-environment.sh
-own_environment AGENTTERM_REAL_AGENTS AGENTTERM_EXTENSION_TRIAL AGENTTERM_MAC_UI_PORT
-# Chromium first, so that the first build already has it (#181).
-./scripts/fetch-cef.sh
+own_environment AGENTTERM_REAL_AGENTS AGENTTERM_MAC_UI_PORT
 swift build --build-tests
 export AGENTTERM_MAC_UI=1
-# The browser's tests (#76) need the app bundle, where Chromium runs: built
-# here, never into dist/ where a copy may be running, under an identifier
-# of its own so that its preferences are the tests' only.
+# Some tests need the app bundle (HostReleaseTests): built here, never into
+# dist/ where a copy may be running, under an identifier of its own so that
+# its preferences are the tests' only.
 # Always: a filter that names one of its tests by itself would skip it.
 TEST_BUNDLE_DIR="$PWD/.build/uitest-app"
 CONFIG=debug OUT="$TEST_BUNDLE_DIR" IDENTIFIER=com.manhpham.agentterm.uitest ./scripts/bundle-mac.sh > /dev/null
@@ -71,8 +69,8 @@ stop_the_tests() {
     exit 130
 }
 # What a test starts and must have ended by the time it is over: the app
-# under test, its host, the bundle's processes (Chromium's, a host the
-# bundled app started by itself), all of them told apart by their paths.
+# under test, its host, the bundle's processes (a host the bundled
+# app started by itself), all of them told apart by their paths.
 LEFT_BEHIND="$TEST_BUNDLE_DIR/|/AgentTermMacUITest( |\$)|agentterm-mac-ui-"
 # Anything of them still running once the tests are over is a test that
 # did not end what it started (#185): it is said, ended, and the run fails.

@@ -4,8 +4,8 @@ import Foundation
 /// an agent that asks, needs permission or is done, or a failure that
 /// stopped work. The host makes each one once and tells every device; once
 /// it is handled on one (answered, opened, dismissed) or its agent has
-/// moved on, it is handled on all. The host keeps the last 30 days of them,
-/// from which each device keeps an Inbox of its own.
+/// moved on, it is handled on all. The host keeps the last 30 days of them, for a
+/// device that was away.
 public struct Notice: Codable, Equatable, Sendable, Identifiable {
     public enum Kind: Codable, Equatable, Sendable {
         /// An agent in this state: done, waiting for permission or asking.
@@ -20,7 +20,7 @@ public struct Notice: Codable, Equatable, Sendable, Identifiable {
             case answered
             /// Its session was opened on a device.
             case opened
-            /// Dismissed on a device, from a notification or the Inbox.
+            /// Dismissed on a device, from its notification.
             case dismissed
             /// The agent works again, or asks something else, or the session ended.
             case movedOn
@@ -46,8 +46,6 @@ public struct Notice: Codable, Equatable, Sendable, Identifiable {
     public var folder: String
     public var kind: Kind
     public var handled: Handled?
-    /// Read on some device: read on every one. Nil while it is not.
-    public var read: Bool?
 
     public init(id: UInt64, at: Date, session: SessionID?, name: String, folder: String, kind: Kind, handled: Handled? = nil) {
         self.id = id
@@ -59,14 +57,8 @@ public struct Notice: Codable, Equatable, Sendable, Identifiable {
         self.handled = handled
     }
 
-    /// How long the host keeps them, and a device's Inbox too.
+    /// How long the host keeps them.
     public static let kept: TimeInterval = 30 * 24 * 3600
-
-    /// Whether being handled so makes it read: every way does (#321, the
-    /// owner's decision of 2026-11-23), moving on too. An agent that
-    /// waits goes on only once someone answered it, often in its session;
-    /// one that asks something else has a notice of its own for that.
-    public static func reads(_ how: Handled.How) -> Bool { true }
 
     /// What a notice about an agent says and offers: the words of #22.
     public var agentNotice: AgentNotice? {
@@ -79,8 +71,6 @@ public struct Notice: Codable, Equatable, Sendable, Identifiable {
         return nil
     }
 
-    /// Whether it is a notification too, or a banner and an Inbox item
-    /// only: every agent's, and a failure that stopped work.
     /// How long an agent's notice waits before it is a notification, on
     /// the iPhone and the Mac (#322, the owner's decision of 2026-11-23):
     /// one the user acted on meanwhile is handled, and none is shown.
@@ -94,6 +84,8 @@ public struct Notice: Codable, Equatable, Sendable, Identifiable {
         return false
     }
 
+    /// Whether it is a notification too, or a banner only: every agent's,
+    /// and a failure that stopped work.
     public var alerts: Bool {
         switch kind {
         case .agent: return true
@@ -101,12 +93,11 @@ public struct Notice: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
-    /// Whether a failure is told as a notification as well as in the banner
-    /// and the Inbox: one that stopped work (the owner's decision,
-    /// 2026-11-19). The others are banners and Inbox items only.
+    /// Whether a failure is told as a notification as well as in the banner:
+    /// one that stopped work (the owner's decision, 2026-11-19).
     public static func tells(_ failure: PartFailure) -> Bool {
         switch failure.part {
-        case .host, .session, .schedule: return true
+        case .host, .session: return true
         default: return false
         }
     }
@@ -130,43 +121,10 @@ public struct Notice: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
-    /// All of what the agent said or asks, its choices with a question's;
-    /// what a failure ended and why: for the Inbox, which shows it whole
-    /// on both apps (the owner's decision, 2026-11-21). `body` is a
-    /// notification's: the last 300 characters (`AgentNotice.detailLength`)
-    /// of what an agent said.
-    public var fullBody: String {
-        switch kind {
-        case .agent: return agentNotice?.full?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        case .failure(let failure): return failure.details
-        }
-    }
-
     /// "app on Studio": where it happened.
     public func place(macName: String) -> String {
         folder.isEmpty ? macName : "\((folder as NSString).lastPathComponent) on \(macName)"
     }
-
-    /// What the Inbox says of how it was handled.
-    public var handledWords: String? {
-        guard let handled else { return nil }
-        switch handled.how {
-        case .answered: return "Answered"
-        case .opened: return "Opened"
-        case .dismissed: return "Dismissed"
-        case .movedOn: return state == nil ? "Over" : "The agent moved on"
-        }
-    }
-}
-
-/// The words of the Inbox, the same on both apps.
-public enum InboxWords {
-    public static let deleteOne = "Delete"
-    public static let deleteRead = "Delete Read"
-    public static let deleteAll = "Delete All"
-    public static let deleteAllQuestion = "Delete everything in the Inbox on this device?"
-    public static let waitingCannotBeDeleted = "An agent still waits for an answer to this: it can be deleted once it is answered."
-    public static let empty = "Nothing yet. What agents ask and finish, and what stops, is kept here for 30 days."
 }
 
 /// The words of the notifications' switches (#66).
@@ -182,7 +140,7 @@ public enum NoticeWords {
     public static let macDetail =
         "A macOS notification, with the app in front or not, at once and at the same moment as on the iPhone."
     public static let macHelp =
-        "Every paired device is told too. Answered, opened, dismissed or read on one, it goes from all of them, and is read on all. Each device keeps its own Inbox for 30 days."
+        "Every paired device is told too. Answered, opened or dismissed on one, it goes from all of them."
 }
 
 /// What a host's `error` says, in the same words on both apps (#66: a
@@ -196,7 +154,7 @@ public enum HostErrorWords {
     public static let unreadable = "Something the Mac sent could not be read, so what it said is not shown. Restart the host if something looks wrong."
     /// The host's answer to a message larger than it joins (#289).
     public static let tooLargeMessage = "message too large"
-    public static let tooLarge = "What was sent to the Mac was larger than 64 MB, so it was not done. Send less at once: a smaller file or picture."
+    public static let tooLarge = "What was sent to the Mac was larger than 64 MB, so it was not done. Send less at once."
 
     /// What a client says when the host does not know its key: the device was
     /// removed there, or something else answered in the Mac's place.

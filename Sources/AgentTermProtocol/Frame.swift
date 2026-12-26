@@ -50,14 +50,13 @@ public struct DataFrame: Equatable, Sendable {
 }
 
 /// A message larger than `limit` is sent as pieces, each a frame of its own,
-/// one after the other, so that nothing sent is larger than that (#21): a
-/// folder's list, a file, a diff. The receiver joins them before reading.
+/// one after the other, so that nothing sent is larger than that (#21). The
+/// receiver joins them before reading.
 public enum MessageParts {
     /// The largest frame sent, header included.
     public static let limit = 256 * 1024
-    /// The largest message the host joins from a client's pieces (#289):
-    /// a text opened anyway (`FileContent.largestOpenedAnyway`) or a page's
-    /// picture fits, with room for its JSON; one larger is refused in words.
+    /// The largest message the host joins from a client's pieces (#289); one
+    /// larger is refused in words.
     public static let largestFromAClient = 64 * 1024 * 1024
 
     /// The frames for a message, or nil when it fits in one.

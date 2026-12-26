@@ -1,4 +1,3 @@
-import AgentTermEditor
 import AgentTermProtocol
 import AgentTermTerminal
 import SwiftUI
@@ -13,31 +12,18 @@ struct RootView: View {
             panes
         }
         .background(Theme.canvas)
-        // Where the browser's pages no pane shows are drawn (#76).
-        .background(alignment: .bottomLeading) { BrowserParkingLot().frame(width: 1, height: 1).accessibilityHidden(true) }
     }
 
     private var panes: some View {
         HSplitView {
             if model.showSidebar {
-                // History's list of conversations is the place's own and
-                // reads better wide (#50); the others' lists are narrow.
-                let wide = model.place == .history
-                PlaceList()
-                    .frame(minWidth: wide ? 340 : 210, idealWidth: wide ? 420 : 250, maxWidth: wide ? 640 : 380)
+                PlaceList().frame(minWidth: 210, idealWidth: 250, maxWidth: 380)
             }
             // In parts of their own: in one expression, the compiler of a
             // slower machine (CodeQL's) gave up on it.
             MiddleColumn()
                 .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
                 .layoutPriority(1)
-            // In Sessions only: in History, Schedules and Settings what is in
-            // the middle is what is looked at, and the folder's changes and
-            // files have nothing to do with it.
-            if model.showDiff && model.place == .sessions {
-                RightPanel()
-                    .frame(minWidth: 310, idealWidth: 420, maxWidth: 760)
-            }
         }
         .background(Theme.canvas)
         .toolbar {
@@ -56,23 +42,6 @@ struct RootView: View {
                         Theme.hairline.frame(width: 1, height: 16)
                         PairButton()
                     }
-                }
-            }
-            // Without this flexible space the items below sit right after
-            // the agents instead of at the window's edge.
-            ToolbarItem(placement: .primaryAction) {
-                Spacer()
-            }
-            // Far right: the side panel's toggle, in the corner above the
-            // panel it hides; only where the panel is, in Sessions.
-            ToolbarItemGroup(placement: .primaryAction) {
-                if model.place == .sessions {
-                    Button {
-                        model.showDiff.toggle()
-                    } label: {
-                        Label("Side Panel", systemImage: "sidebar.trailing")
-                    }
-                    .help(model.showDiff ? "Hide the side panel" : "Show the side panel")
                 }
             }
         }
@@ -105,40 +74,6 @@ private struct WindowSheets: ViewModifier {
             .sheet(item: $model.installGuide) { guide in
                 AgentInstallSheet(guide: guide)
             }
-            .sheet(item: $model.pendingHandoff) { conversation in
-                HandoffSheet(conversation: conversation)
-            }
-            .sheet(item: $model.panelConversation) { conversation in
-                ConversationSheet(conversation: conversation)
-            }
-            .sheet(item: $model.pendingPick, onDismiss: { model.pickDismissed() }) { pick in
-                SendToAgentSheet(pick: pick)
-            }
-    }
-}
-
-/// Whether to save a file closed with changes: a modifier of its own, so
-/// that the window's other questions do not follow the open files, which
-/// change with every file opened (#178).
-private struct SaveQuestion: ViewModifier {
-    @EnvironmentObject private var files: FilesModel
-
-    private var saveQuestion: String {
-        let name = files.pendingClose.map { ($0 as NSString).lastPathComponent } ?? ""
-        return "Save changes to \"\(name)\"?"
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .confirmationDialog(
-                saveQuestion,
-                isPresented: Binding(get: { files.pendingClose != nil }, set: { if !$0 { files.pendingClose = nil } }),
-                titleVisibility: .visible, presenting: files.pendingClose
-            ) { path in
-                Button("Save") { files.saveAndClose(path) }
-                Button("Don't Save", role: .destructive) { files.close(path) }
-                Button("Cancel", role: .cancel) {}
-            }
     }
 }
 
@@ -158,21 +93,14 @@ private struct WindowQuestions: ViewModifier {
     // machine it gives up.
     private var endQuestion: String { CloseWords.endQuestion(model.pendingEnd?.displayName ?? "this session") }
 
-    /// An agent's shells and pages end with it (#145).
+    /// An agent's shells end with it (#145).
     private var endMessage: String {
         let tab = model.pendingEnd.map(TabID.session) ?? ""
-        let own = model.companions
-        return CloseWords.endMessage(shells: own.shells[tab]?.count ?? 0, pages: own.browsers[tab]?.count ?? 0)
-    }
-
-    private var pushQuestion: String {
-        guard let push = model.pendingFirstPush else { return "" }
-        return "Push “\(push.branch)” to \(push.remote)?"
+        return CloseWords.endMessage(shells: model.companions.shells[tab]?.count ?? 0)
     }
 
     func body(content: Content) -> some View {
         content
-            .modifier(SaveQuestion())
             .confirmationDialog(
                 endQuestion,
                 isPresented: Binding(get: { model.pendingEnd != nil }, set: { if !$0 { model.pendingEnd = nil } }),
@@ -191,42 +119,30 @@ private struct WindowQuestions: ViewModifier {
                 Button("End Sessions and Close", role: .destructive) { model.closeTabsConfirmed(request) }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text("What is running in the terminals stops. Files with unsaved changes stay open.")
+                Text("What is running in the terminals stops.")
             }
-            .confirmationDialog(
-                pushQuestion,
-                isPresented: Binding(get: { model.pendingFirstPush != nil }, set: { if !$0 { model.pendingFirstPush = nil } }),
-                titleVisibility: .visible, presenting: model.pendingFirstPush
-            ) { push in
-                Button("Push") { model.pushConfirmed(push) }
-                Button("Cancel", role: .cancel) {}
-            } message: { push in
-                Text("The branch does not follow a branch on a remote yet. It is pushed as \(push.remote)/\(push.branch), which it follows from then on.")
-            }
-            .modifier(DeleteConversationQuestions(store: model.historyStore))
             .modifier(CloseGroupQuestion())
     }
 }
 
-/// Closing a tab of the user's own and all it holds is asked first (#145),
+/// Closing the user's Shells tab and all it holds is asked first (#145),
 /// in the words both apps use.
 private struct CloseGroupQuestion: ViewModifier {
     @EnvironmentObject private var model: AppModel
 
-    private var kind: HolderKind { model.pendingGroupClose.flatMap(TabID.holder(of:))?.kind ?? .shells }
     private var count: Int { model.pendingGroupClose.map { model.members(of: $0).count } ?? 0 }
 
     func body(content: Content) -> some View {
         content
             .confirmationDialog(
-                CloseWords.groupQuestion(kind, count: count),
+                CloseWords.shellsQuestion(count: count),
                 isPresented: Binding(get: { model.pendingGroupClose != nil }, set: { if !$0 { model.pendingGroupClose = nil } }),
                 titleVisibility: .visible, presenting: model.pendingGroupClose
             ) { group in
-                Button(CloseWords.groupButton(kind, count: count), role: .destructive) { model.closeGroup(group) }
+                Button(CloseWords.shellsButton(count: count), role: .destructive) { model.closeGroup(group) }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text(CloseWords.groupMessage(kind))
+                Text(CloseWords.shellsMessage)
             }
     }
 }
@@ -241,35 +157,6 @@ private struct WindowAlerts: ViewModifier {
             } message: {
                 Text(model.notice ?? "")
             }
-            // The new worktree starts from the last commit (#23).
-            .alert("The folder has changes that are not committed", isPresented: Binding(get: { model.worktreeQuestion != nil }, set: { if !$0 { model.worktreeQuestion = nil } })) {
-                Button("Start in a New Worktree") {
-                    let question = model.worktreeQuestion
-                    model.worktreeQuestion = nil
-                    if case .agent(let agent)? = question { model.launchInWorktree(agent, confirmed: true) } else { model.launchInWorktree(nil, confirmed: true) }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(
-                    "A new worktree starts from the last commit, without them: the agent there will not see them. Nothing git ignores is brought along either, such as .env or node_modules; a setup command for the folder can bring what is needed."
-                )
-            }
-            .alert("Worktree", isPresented: Binding(get: { model.worktreeSaid != nil }, set: { if !$0 { model.worktreeSaid = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(model.worktreeSaid ?? "")
-            }
-    }
-}
-
-/// "Start in a New Worktree", in an agent's launch menu (#23).
-private struct WorktreeLaunchItem: View {
-    @EnvironmentObject private var model: AppModel
-    let agent: AgentInfo?
-
-    var body: some View {
-        Button("Start \(agent?.name ?? "a Shell") in a New Worktree") { model.launchInWorktree(agent) }
-            .disabled(model.selectedFolder == nil || model.diff?.branch == nil)
     }
 }
 
@@ -285,8 +172,7 @@ struct LaunchBar: View {
             ForEach(model.agents) { agent in
                 if agent.isInstalled {
                     LaunchButton(title: agent.name, id: agent.id) { model.launch(agent) }
-                        .help("Start \(agent.name) in \(model.workingDirectory). Its menu starts it in a new worktree.")
-                        .contextMenu { WorktreeLaunchItem(agent: agent) }
+                        .help("Start \(agent.name) in \(model.workingDirectory)")
                 } else {
                     LaunchButton(title: agent.name, id: agent.id, notInstalled: true) { model.showInstallGuide(for: agent) }
                         .help(AgentInstallGuide.forAgent(agent.id, name: agent.name)?.help(on: model.macName) ?? "\(agent.name) is not installed.")
@@ -294,110 +180,8 @@ struct LaunchBar: View {
             }
             LaunchButton(title: "Shell", id: "shell") { model.launch(nil) }
                 .help("Start a shell in \(model.workingDirectory)")
-                .contextMenu { WorktreeLaunchItem(agent: nil) }
-            // A page, as a shell is started (#76); another Mac's opens there (#147).
-            BrowserLaunch()
-            SSHMenu()
         }
         .disabled(model.status != .connected)
-    }
-}
-
-/// The hosts of `~/.ssh/config`, each opening `ssh <host>` as a session.
-/// Not shown when the configuration names none.
-/// Opens a browser tab of the user's (#76): with one profile, in it; with
-/// several, a menu asks which, and a private tab is offered beside them.
-struct BrowserLaunch: View {
-    @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var profiles: BrowserProfiles
-    var large = false
-
-    var body: some View {
-        // This Mac's profiles: another Mac's page opens in that Mac's default.
-        if !model.isRemote, profiles.list.count > 1 {
-            Menu {
-                ForEach(profiles.infos) { profile in
-                    Button(profile.isDefault ? "\(profile.name) (default)" : profile.name) { model.openBrowserTab(profile: profile.id) }
-                }
-                Divider()
-                Button("Private") { model.openBrowserTab(isPrivate: true) }
-            } label: {
-                HStack(spacing: large ? 8 : 6) {
-                    Image(systemName: Theme.symbol(for: "browser"))
-                        .font(.system(size: large ? 13 : 11, weight: .semibold))
-                        .foregroundStyle(Theme.accent(for: "browser"))
-                    Text("Browser")
-                        .font(.system(size: large ? 13 : 12, weight: .medium))
-                        .lineLimit(large ? 1 : nil)
-                        .fixedSize(horizontal: large, vertical: false)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: large ? 9 : 8, weight: .bold))
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .ignore)
-                .padding(.horizontal, large ? 14 : 10)
-                .padding(.vertical, large ? 9 : 5)
-                .background(RoundedRectangle(cornerRadius: large ? 9 : 7, style: .continuous).fill(Theme.raised))
-                .overlay(RoundedRectangle(cornerRadius: large ? 9 : 7, style: .continuous).strokeBorder(Theme.hairline))
-                .contentShape(Rectangle())
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Open a browser tab in a profile, or a private one")
-            .accessibilityLabel("Browser")
-            .accessibilityIdentifier("browser-launch")
-        } else {
-            LaunchButton(title: "Browser", id: "browser", large: large) { model.openBrowserTab() }
-                .help("Open a browser tab")
-                .contextMenu {
-                    Button("New Private Tab") { model.openBrowserTab(isPrivate: true) }
-                }
-        }
-    }
-}
-
-struct SSHMenu: View {
-    @EnvironmentObject private var model: AppModel
-    var large = false
-
-    var body: some View {
-        if !model.sshHosts.isEmpty {
-            Menu {
-                Section("Hosts in ~/.ssh/config") {
-                    ForEach(model.sshHosts, id: \.self) { host in
-                        Button(host) { model.connectSSH(host) }
-                    }
-                }
-            } label: {
-                HStack(spacing: large ? 8 : 6) {
-                    Image(systemName: Theme.symbol(for: "ssh"))
-                        .font(.system(size: large ? 13 : 11, weight: .semibold))
-                        .foregroundStyle(Theme.accent(for: "ssh"))
-                    Text("SSH")
-                        .font(.system(size: large ? 13 : 12, weight: .medium))
-                        .lineLimit(large ? 1 : nil)
-                        .fixedSize(horizontal: large, vertical: false)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: large ? 9 : 8, weight: .bold))
-                        .foregroundStyle(.secondary)
-                }
-                // One element to assistive tools, not one per part of the label.
-                .accessibilityElement(children: .ignore)
-                .padding(.horizontal, large ? 14 : 10)
-                .padding(.vertical, large ? 9 : 5)
-                .background(RoundedRectangle(cornerRadius: large ? 9 : 7, style: .continuous).fill(Theme.raised))
-                .overlay(RoundedRectangle(cornerRadius: large ? 9 : 7, style: .continuous).strokeBorder(Theme.hairline))
-                .contentShape(Rectangle())
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Open a session on a host of this Mac's SSH configuration")
-            .accessibilityLabel("SSH")
-        }
     }
 }
 
@@ -479,6 +263,7 @@ struct LaunchButton: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .accessibilityLabel(notInstalled ? "\(title), not installed" : title)
+        .accessibilityIdentifier("launch-\(id)")
     }
 }
 
@@ -572,37 +357,6 @@ private struct FailureBanner: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(Color.orange.opacity(0.12))
-    }
-}
-
-/// Something keeps the agents from opening shells the user sees, although
-/// that is on (#58): what, and what to do about it. It stays until the
-/// host says it is over, or it is closed here.
-private struct AgentShellsFaultBanner: View {
-    @EnvironmentObject private var model: AppModel
-    let fault: AgentShellsFault
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(fault.headline(on: model.remote?.name))
-                    .font(.system(size: 12, weight: .medium))
-                Text(fault.advice)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            Button("Dismiss") { model.dismiss(fault) }
-                .controlSize(.small)
-                .help("Hide this until it happens again")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Color.yellow.opacity(0.12))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("agent-shells-fault")
     }
 }
 
@@ -875,15 +629,12 @@ private struct PlaceList: View {
     var body: some View {
         switch model.place {
         case .sessions: SidebarView()
-        case .inbox: InboxList()
-        case .history: HistorySidebar()
-        case .schedules: SchedulesSidebar()
         case .settings: SettingsSections()
         }
     }
 }
 
-/// The middle of the window: how the Mac is doing, what stopped, and the
+/// The middle of the window: what stopped, and the
 /// terminals with the place over them and the agents' notices floating
 /// over both.
 private struct MiddleColumn: View {
@@ -891,11 +642,8 @@ private struct MiddleColumn: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Right under the launch buttons: how this Mac is doing,
-            // with its sessions only.
-            if model.place == .sessions { SystemStatsLine(store: model.system) }
             Banners()
-            // History and Settings over the terminals rather than in
+            // Settings over the terminals rather than in
             // their place, which would start them again when left.
             ZStack {
                 Terminals()
@@ -931,10 +679,6 @@ private struct Banners: View {
         ForEach(model.failures) { failure in
             FailureBanner(failure: failure)
         }
-        // The agents cannot open shells, although that is on.
-        ForEach(model.shownShellsFaults) { fault in
-            AgentShellsFaultBanner(fault: fault)
-        }
     }
 }
 
@@ -944,10 +688,6 @@ private struct Terminals: View {
     var body: some View {
         let shown = model.place == .sessions
         CenterView()
-            .overlay {
-                // A conversation resumed, a handoff: until its session is here.
-                if let starting = model.starting { LoadingView(starting, cover: Theme.canvas.opacity(0.92)) }
-            }
             .opacity(shown ? 1 : 0)
             .allowsHitTesting(shown)
             .accessibilityHidden(!shown)
@@ -960,9 +700,6 @@ private struct PlaceInTheMiddle: View {
     var body: some View {
         switch model.place {
         case .sessions: EmptyView()
-        case .inbox: InboxDetail().background(Theme.canvas)
-        case .history: ConversationDetail()
-        case .schedules: SchedulesView().background(Theme.canvas)
         case .settings: SettingsPane()
         }
     }
@@ -1099,18 +836,13 @@ struct WelcomeView: View {
                     .controlSize(.large)
                     .keyboardShortcut(.defaultAction)
             }
-            // In rows, not one row: seven buttons do not fit beside an open
-            // side panel, and squeezed into one their labels broke inside
-            // words (#223).
+            // In rows, not one row: in a narrow window they do not all fit,
+            // and squeezed into one their labels broke inside words (#223).
             CenteredRows(spacing: 10) {
                 ForEach(model.installedAgents) { agent in
                     LaunchButton(title: agent.name, id: agent.id, large: true) { model.launch(agent) }
-                        .contextMenu { WorktreeLaunchItem(agent: agent) }
                 }
                 LaunchButton(title: "Shell", id: "shell", large: true) { model.launch(nil) }
-                    .contextMenu { WorktreeLaunchItem(agent: nil) }
-                BrowserLaunch(large: true)
-                SSHMenu(large: true)
             }
             if model.agentsLoaded && model.installedAgents.isEmpty {
                 VStack(spacing: 6) {

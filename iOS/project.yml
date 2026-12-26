@@ -31,8 +31,6 @@ targets:
       - package: AgentTerm
         product: AgentTermTerminal
       - package: AgentTerm
-        product: AgentTermEditor
-      - package: AgentTerm
         product: AgentTermTelemetry
       - package: AgentTerm
         product: AgentTermFirebase

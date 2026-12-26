@@ -5,9 +5,8 @@ import XCTest
 
 /// FOLDERS-1 (#264): with `CLAUDE_CONFIG_DIR` and `CODEX_HOME` set, in the
 /// host's environment or only in the user's login shell, every part of the
-/// host uses the folder the agent uses: setup's status line and hooks, a
-/// schedule's trust, the history, a conversation's delete, the model
-/// configured. As Claude Code 2.1.330 and Codex 0.171.0 were seen to.
+/// host uses the folder the agent uses: setup's status line and hooks, the
+/// agents' conversations, the model configured. As Claude Code 2.1.330 and Codex 0.171.0 were seen to.
 final class AgentFoldersTests: XCTestCase {
     private var root: URL!
     private var home: URL!
@@ -45,28 +44,10 @@ final class AgentFoldersTests: XCTestCase {
 
     private func checkEveryPart(folders: AgentFolders?) throws {
         try agentsFiles()
-        // A schedule's trust: in the folder's .claude.json, not the home's.
-        try ScheduleRunner.trustFolder(of: Schedule(name: "n", agent: "claude", folder: "/work", prompt: "p", when: .limitReset), home: home.path, folders: folders)
-        XCTAssertTrue(try String(contentsOf: claude.appendingPathComponent(".claude.json"), encoding: .utf8).contains("/work"), "the trust is not where Claude Code reads it")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".claude.json").path), "the trust went to the home")
-
-        // The history, both agents.
+        // The conversations of both agents.
         let found = AgentHistory.conversations(in: project, home: home.path, folders: folders)
         XCTAssertEqual(Set(found.map(\.sessionID)), ["aaaa-1111", "id-one"])
         XCTAssertEqual(found.first { $0.agent == "codex" }?.title, "add dark mode")
-
-        // A conversation's delete: taken as the agent's.
-        let conversation = try XCTUnwrap(found.first { $0.agent == "claude" })
-        let trash = root.appendingPathComponent("trash")
-        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
-        setenv("AGENTTERM_TRASH_DIR", trash.path, 1)
-        defer { unsetenv("AGENTTERM_TRASH_DIR") }
-        XCTAssertNil(AgentHistory.delete(conversation, home: home.path, folders: folders))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: conversation.source ?? ""), "not deleted")
-        // Still confined: the home's own folder is not the agent's now.
-        var elsewhere = conversation
-        elsewhere.source = home.appendingPathComponent(".claude/projects/x/y.jsonl").path
-        XCTAssertNotNil(AgentHistory.delete(elsewhere, home: home.path, folders: folders))
     }
 
     func testTheHostsOwnVariablesAreFollowedEverywhere() throws {
@@ -88,13 +69,12 @@ final class AgentFoldersTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
         let folders = AgentFolders.of(home: home.path, own: [:], shell: LoginShellPath(shell: { shell.path }))
         XCTAssertEqual(folders.claude, claude.path)
-        XCTAssertEqual(folders.claudeState, claude.path + "/.claude.json")
         XCTAssertEqual(folders.codex, codex.path)
         try checkEveryPart(folders: folders)
 
         // Setup writes the status line and the hooks where the agents read.
         let setup = AgentSetup(
-            directory: root.appendingPathComponent("plugins"), tool: "/usr/bin/true", home: home.path, environment: [:], locate: { [] }, prompt: { _ in nil }, run: { _ in (0, "") }, folders: folders)
+            directory: root.appendingPathComponent("plugins"), tool: "/usr/bin/true", home: home.path, environment: [:], locate: { [] }, run: { _ in (0, "") }, folders: folders)
         try setup.setClaudeStatusLine()
         XCTAssertTrue(FileManager.default.fileExists(atPath: claude.appendingPathComponent("settings.json").path), "the status line is not where Claude Code reads it")
         XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".claude/settings.json").path))
@@ -105,7 +85,6 @@ final class AgentFoldersTests: XCTestCase {
         let folders = AgentFolders(home: "/Users/me", environment: ["CLAUDE_CONFIG_DIR": "", "OTHER": "x"])
         XCTAssertEqual(folders, AgentFolders(home: "/Users/me", environment: [:]))
         XCTAssertEqual(folders.claude, "/Users/me/.claude")
-        XCTAssertEqual(folders.claudeState, "/Users/me/.claude.json")
         XCTAssertEqual(folders.codex, "/Users/me/.codex")
     }
 }

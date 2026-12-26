@@ -1,13 +1,12 @@
 #if os(macOS)
 import Foundation
 
-/// The `PATH` the user's login shell has.
+/// What the user's login shell has that the host does not: its `PATH`, and
+/// the variables that move the agents' folders (`AgentFolders`).
 ///
-/// The host is started by the app or by launchd, so its own `PATH` is the
-/// system's short one: nothing from Homebrew, nvm or whatever the user's
-/// shell adds. Sessions do not mind, since they are started through that
-/// shell. What the host runs itself does: git starts credential helpers,
-/// hooks and `git-lfs` by name.
+/// The host is started by the app or by launchd, so its own environment is
+/// the system's short one. Sessions do not mind, since they are started
+/// through that shell. What the host reads by itself does.
 final class LoginShellPath: @unchecked Sendable {
     static let shared = LoginShellPath()
 
@@ -59,22 +58,6 @@ final class LoginShellPath: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return knownVariables
-    }
-
-    /// Asks again, since a tool may have been installed since. True when the
-    /// answer is another one than before.
-    func refresh() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        let before = asked ? known : nil
-        let (found, variables) = ask()
-        asked = true
-        // A shell that fails to answer once does not take away what is known.
-        if let found {
-            known = found
-            knownVariables = variables
-        }
-        return found != nil && found != before
     }
 
     private func ask() -> (String?, [String: String]) {

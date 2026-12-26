@@ -41,7 +41,7 @@ enum AntigravityStore {
     }
 
     static let table = "conversation_summaries"
-    /// The columns History is made of. A store without one of them is of a
+    /// The columns a session's name is read from. A store without one of them is of a
     /// version not known here, and is said to be, not guessed at.
     static let columns = ["conversation_id", "title", "preview", "last_modified_time", "workspace_uris"]
 

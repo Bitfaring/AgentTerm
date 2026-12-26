@@ -13,16 +13,13 @@ START AND ARRANGE SESSIONS
 • Pin the sessions you keep, group them with a name and a color, and drag them into order. The arrangement is the same on the computer.
 • Sessions keep running when you close the app.
 
-SEE WHAT THE AGENT DID
-• Git: the folder's changes, staged and unstaged, with diffs. Stage, unstage and commit from the phone.
-• Files: browse the project, read and edit text with syntax coloring, preview Markdown and Mermaid diagrams.
-• History: every conversation each agent had in a folder, to resume in a new session.
+KNOW WHEN IT NEEDS YOU
+• What each agent is doing: working, asking, waiting for permission or done.
+• A notification when one is done or needs you, with Allow and Deny on it.
+• Widgets, and a Live Activity on the Lock Screen.
 
 USAGE AT A GLANCE
 • Under each agent's terminal: the model, how full the context is, and what your account has left, with reset times.
-
-HAND OFF
-• When one agent runs out of quota, hand the conversation to another. It gets the conversation so far and the state of the working tree, in the same folder or another one.
 
 PAIRING AND PRIVACY
 • Pair by scanning a QR code shown on the computer, and choose how the two connect.

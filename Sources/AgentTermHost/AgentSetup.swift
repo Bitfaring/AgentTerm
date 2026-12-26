@@ -3,50 +3,40 @@ import AgentTermProtocol
 import Foundation
 
 /// Adds what AgentTerm needs of each agent to the agent's own configuration
-/// (#129), when the user asks: Install in Settings > Hooks & MCP, or the
+/// (#129), when the user asks: Install in Settings > Agent Hooks, or the
 /// commands it shows. AgentTerm starts the agents with nothing of its own;
-/// this is how they get its MCP server, its hooks, what it tells them, and
-/// for Claude Code the status line it reads the usage from.
-///
-/// Each part is added with the agent's own command when the agent has one,
-/// and that command is what the user is shown; AgentTerm's own (`agenttermd
-/// setup <agent>`) is for what an agent has no command for (decided by the
-/// owner on 2026-11-18). As each was found by running it, at the version in
+/// this is how they get its hooks, and for Claude Code the status line it
+/// reads the usage from. As each was found by running it, at the version in
 /// use (2026-11-18; `docs/AGENT-CLIS.md`):
 ///
-/// - **The MCP server**: every agent has a command for it. `claude mcp add
-///   --scope user <name> -- <agenttermd> mcp`, `codex mcp add <name> --
-///   <agenttermd> mcp`, `copilot mcp add <name> -- <agenttermd> mcp`, `agy
-///   mcp add <name> <agenttermd> mcp`; and `mcp remove <name>` takes it out.
 /// - **The hooks**: no agent has a command for them. Claude Code, Copilot
 ///   CLI and Antigravity take them from a plugin, which AgentTerm writes in
 ///   a folder of its own and has the agent install (`plugin install`);
 ///   Codex takes them in `config.toml` only (`plugin_hooks` was removed
 ///   from it), each under a comment that says whose it is, and asks the
 ///   user to review them.
-/// - **What it is told**: Claude Code and Codex are given it by the server,
-///   as its instructions; Antigravity as a rule of the plugin; Copilot CLI
-///   from a folder its sessions' environment names.
 /// - **Claude Code's status line**, in its settings: the one the user had
 ///   is kept, and run after AgentTerm's (`StatusLineRelay`).
-/// - **Codex's own**: the session's variable named for the server
-///   (`env_vars`), which `codex mcp add` has no option for and without
-///   which Codex gives a server nothing of its session; and the server its
-///   sessions share turned off, with `codex features disable` (#140).
+/// - **Codex's shared server** turned off, with `codex features disable`
+///   (#140): with it, a session's hooks are not that session's.
+///
+/// Releases before 0.16.0 gave each agent an MCP server too, whose program
+/// is gone: Install and Remove take it out, and the report says it is there.
 ///
 /// All of it at the user's scope, for every folder, never a project's
 /// (decided by the owner on 2026-11-17): Claude Code's with `--scope user`,
 /// the others' own configuration in the home folder, which is all they
-/// write. Each build has its own names (`AppChannel.mcpServerName`) and
+/// write. Each build has its own names (`AppChannel.agentSetupName`) and
 /// folder, and takes out only its own (principle 7).
 public final class AgentSetup: @unchecked Sendable {
     /// Runs an agent's command line; its status and what it printed, nil
     /// when it could not be run.
     public typealias Run = (_ arguments: [String]) -> (status: Int32, output: String)?
 
-    /// The host's program, which the hooks, the server and the status line run.
+    /// The host's program, which the hooks and the status line run.
     public let tool: String
-    /// The name of the plugins, the marketplaces and the server.
+    /// The name of the plugins and the marketplaces, and of the MCP server
+    /// of the releases before 0.16.0.
     public let name: String
     /// Where the plugins are kept: the build's state folder.
     let directory: URL
@@ -68,7 +58,6 @@ public final class AgentSetup: @unchecked Sendable {
     private let foldersLock = NSLock()
     private let run: Run
     private let locate: () -> [AgentInfo]
-    private let prompt: (String) -> String?
     private let lock = NSLock()
     private var problems: [String: String] = [:]
 
@@ -76,13 +65,12 @@ public final class AgentSetup: @unchecked Sendable {
     ///   - directory: Where the plugins are written.
     ///   - tool: The host's program.
     ///   - locate: Finds the agents; a test stands its own in.
-    ///   - prompt: What AgentTerm tells an agent, for Antigravity's rule.
     ///   - run: Runs an agent's command; through the user's login shell
     ///     unless a test stands in for it.
     public init(
-        directory: URL, tool: String, home: String = HostEnvironment.homeDirectory, name: String = AppChannel.current.mcpServerName,
+        directory: URL, tool: String, home: String = HostEnvironment.homeDirectory, name: String = AppChannel.current.agentSetupName,
         environment: [String: String] = ProcessInfo.processInfo.environment, locate: @escaping () -> [AgentInfo] = AgentDetector.detect,
-        prompt: @escaping (String) -> String? = AgentSetup.savedPrompt, run: Run? = nil, folders: AgentFolders? = nil
+        run: Run? = nil, folders: AgentFolders? = nil
     ) {
         self.directory = directory
         self.tool = tool
@@ -91,7 +79,6 @@ public final class AgentSetup: @unchecked Sendable {
         self.environment = environment
         self.knownFolders = folders
         self.locate = locate
-        self.prompt = prompt
         self.run = run ?? { AgentSetup.throughLoginShell($0, home: home) }
     }
 
@@ -100,36 +87,19 @@ public final class AgentSetup: @unchecked Sendable {
     /// AgentTerm's own command, for what an agent has no command for, or
     /// for every installed agent's, as typed in a terminal.
     public static func command(tool: String, agent: String?, remove: Bool = false) -> String {
-        Handoff.shellQuote(tool) + " setup " + (agent ?? "all") + (remove ? " --remove" : "")
+        shellQuote(tool) + " setup " + (agent ?? "all") + (remove ? " --remove" : "")
     }
 
-    /// The agent's own command that adds AgentTerm's MCP server to its
-    /// configuration, at the user's scope, or takes it out: the words of
-    /// its command line, `program` being the agent's, as typed or by its
-    /// path. Each as the agent's `mcp add --help` says and as it was tried
-    /// (2026-11-18): Antigravity takes its flags before the name, and the
-    /// program and its arguments after it with no `--`.
-    func serverCommand(_ agent: String, program: String, remove: Bool = false) -> [String]? {
-        switch (agent, remove) {
-        case ("claude", false): return [program, "mcp", "add", "--scope", "user", name, "--", tool, "mcp"]
-        case ("claude", true): return [program, "mcp", "remove", "--scope", "user", name]
-        case ("codex", false), ("copilot", false): return [program, "mcp", "add", name, "--", tool, "mcp"]
-        case ("agy", false): return [program, "mcp", "add", name, tool, "mcp"]
-        case ("codex", true), ("copilot", true), ("agy", true): return [program, "mcp", "remove", name]
-        default: return nil
-        }
+    /// The agent's own command that takes out the MCP server a release
+    /// before 0.16.0 added, by its name and at the user's scope.
+    func removeOldServer(_ agent: String, program: String) -> [String] {
+        agent == "claude" ? [program, "mcp", "remove", "--scope", "user", name] : [program, "mcp", "remove", name]
     }
 
-    /// The commands that add what AgentTerm needs of an agent, or take it
-    /// out, as typed in a terminal: the agent's own for the server, by the
-    /// agent's name, which the user's shell finds; then AgentTerm's, for
-    /// what the agent has no command for.
-    func steps(for agent: String, name agentName: String, remove: Bool = false) -> [AgentSetupStep] {
-        guard let server = serverCommand(agent, program: agent, remove: remove) else { return [] }
-        return [
-            AgentSetupStep(title: AgentSetupWords.serverStep(agentName), command: Self.typed(server)),
-            AgentSetupStep(title: AgentSetupWords.ownStep(agent: agent, name: agentName), command: Self.command(tool: tool, agent: agent, remove: remove)),
-        ]
+    /// The command that adds what AgentTerm needs of an agent, or takes it
+    /// out, as typed in a terminal.
+    func steps(for agent: String, remove: Bool = false) -> [AgentSetupStep] {
+        [AgentSetupStep(title: AgentSetupWords.ownStep(agent: agent), command: Self.command(tool: tool, agent: agent, remove: remove))]
     }
 
     /// A command line as it is typed in a terminal: a word is quoted only
@@ -137,7 +107,7 @@ public final class AgentSetup: @unchecked Sendable {
     static func typed(_ words: [String]) -> String {
         let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-")
         return words.map { word in
-            !word.isEmpty && word.unicodeScalars.allSatisfy(plain.contains) ? word : Handoff.shellQuote(word)
+            !word.isEmpty && word.unicodeScalars.allSatisfy(plain.contains) ? word : shellQuote(word)
         }.joined(separator: " ")
     }
 
@@ -153,21 +123,16 @@ public final class AgentSetup: @unchecked Sendable {
 
     func state(of agent: String, name agentName: String, path: String?) -> AgentSetupState {
         var state = AgentSetupState(
-            agent: agent, name: agentName, installed: path != nil, steps: steps(for: agent, name: agentName),
-            removeSteps: steps(for: agent, name: agentName, remove: true), note: Self.note(for: agent), problem: problem(of: agent))
+            agent: agent, name: agentName, installed: path != nil, steps: steps(for: agent),
+            removeSteps: steps(for: agent, remove: true), note: Self.note(for: agent), problem: problem(of: agent))
         guard let path else { return state }
-        state.mcp = hasServer(agent, path: path)
+        state.oldServer = hasOldServer(agent, path: path)
+        if state.oldServer == true { state.problem = state.problem ?? AgentSetupWords.oldServerLeft }
         switch agent {
         case "claude":
             state.hooks = Self.listed(run([path, "plugin", "list"])?.output, id: "\(name)@\(name)")
             state.statusLine = claudeStatusLineIsOurs()
         case "codex":
-            // Added with Codex's own command, the server is given nothing
-            // of its session until AgentTerm named the session's variable.
-            if state.mcp == true, codexServerVariable(path: path) == false {
-                state.mcp = false
-                state.problem = state.problem ?? AgentSetupWords.codexVariableMissing
-            }
             state.hooks = codexHooksAreThere(in: (try? String(contentsOf: codexConfig, encoding: .utf8)) ?? "")
             // The server its sessions share (#140), in a Codex that has one:
             // out of the way once Codex does not start it by itself and it
@@ -181,21 +146,20 @@ public final class AgentSetup: @unchecked Sendable {
                 }
                 state.sharedServerOff = off
                 state.note = [state.note, AgentSetupWords.sharedServerNote].compactMap { $0 }.joined(separator: " ")
-                // Codex's own command for it, between the server's and
-                // AgentTerm's.
+                // Codex's own command for it, before AgentTerm's.
                 state.steps.insert(
-                    AgentSetupStep(title: AgentSetupWords.sharedServerStep(agentName), command: Self.typed([agent, "features", "disable", Self.codexSharedServer])), at: 1)
+                    AgentSetupStep(title: AgentSetupWords.sharedServerStep(agentName), command: Self.typed([agent, "features", "disable", Self.codexSharedServer])), at: 0)
                 // Running, it is stopped too, with Codex's own command: tried
                 // with Codex 0.169.1 (#153), sessions started with it off do
                 // not use it and go on; one started through it may stop,
                 // which the note says.
                 if runs {
                     state.steps.insert(
-                        AgentSetupStep(title: AgentSetupWords.sharedServerStopStep(agentName), command: Self.typed([agent, "app-server", "daemon", "stop"])), at: 2)
+                        AgentSetupStep(title: AgentSetupWords.sharedServerStopStep(agentName), command: Self.typed([agent, "app-server", "daemon", "stop"])), at: 1)
                 }
                 state.removeSteps.insert(
                     AgentSetupStep(title: AgentSetupWords.sharedServerStep(agentName, on: true), command: Self.typed([agent, "features", "enable", Self.codexSharedServer])),
-                    at: 1)
+                    at: 0)
             }
         case "copilot":
             state.hooks = Self.listed(run([path, "plugin", "list"])?.output, id: "\(name)@\(name)")
@@ -207,49 +171,19 @@ public final class AgentSetup: @unchecked Sendable {
         return state
     }
 
-    /// Whether an agent has AgentTerm's MCP server, run by this build's
-    /// program: asked of the agent itself, with its own command, as each
-    /// was seen to answer (2026-11-18). Nil when it could not be asked.
-    ///
-    /// - Claude Code 2.1.327, `claude mcp get <name>`: its lines, "Command:
-    ///   <program>" and "Args: mcp" among them; "No MCP server named …"
-    ///   and status 1 when it has none.
-    /// - Codex 0.169.1, `codex mcp get <name> --json`: `transport.command`
-    ///   and `transport.args`; an error and status 1 when it has none.
-    /// - Copilot CLI 1.0.113, `copilot mcp get <name> --json`: an object
-    ///   under the name, with `command`, `args` and `enabled`.
-    /// - Antigravity 1.5.10 has no `get`: `agy mcp list` prints a row for
-    ///   each, its name, type, status and command line.
-    func hasServer(_ agent: String, path: String) -> Bool? {
-        switch agent {
-        case "claude":
-            guard let asked = run([path, "mcp", "get", name]) else { return nil }
-            let lines = asked.output.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-            return asked.status == 0 && lines.contains("Command: \(tool)") && lines.contains("Args: mcp")
-        case "codex":
-            guard let asked = run([path, "mcp", "get", name, "--json"]) else { return nil }
-            let transport = Self.object(in: asked.output)?["transport"] as? [String: Any]
-            return asked.status == 0 && transport?["command"] as? String == tool && transport?["args"] as? [String] == ["mcp"]
-        case "copilot":
-            guard let asked = run([path, "mcp", "get", name, "--json"]) else { return nil }
-            let server = Self.object(in: asked.output)?[name] as? [String: Any]
-            return asked.status == 0 && server?["command"] as? String == tool && server?["args"] as? [String] == ["mcp"] && server?["enabled"] as? Bool != false
-        case "agy":
-            guard let asked = run([path, "mcp", "list"]) else { return nil }
-            return asked.output.components(separatedBy: "\n").contains { line in
-                let words = line.split(whereSeparator: \.isWhitespace)
-                return words.first.map(String.init) == name && line.contains(tool + " mcp") && words.contains("enabled")
+    /// Whether an agent still has the MCP server of a release before 0.16.0,
+    /// run by this build's program: asked of the agent itself, whose answer
+    /// names the program (2026-11-18). Antigravity has no `get`, only a list.
+    /// Nil when it could not be asked.
+    func hasOldServer(_ agent: String, path: String) -> Bool? {
+        if agent == "agy" {
+            return run([path, "mcp", "list"]).map { asked in
+                asked.output.components(separatedBy: "\n").contains {
+                    $0.split(whereSeparator: \.isWhitespace).first.map(String.init) == name && $0.contains(tool)
+                }
             }
-        default:
-            return nil
         }
-    }
-
-    /// The JSON object in what a command printed, from its first brace to
-    /// its last: a login shell may print lines of its own around it.
-    static func object(in output: String) -> [String: Any]? {
-        guard let start = output.firstIndex(of: "{"), let end = output.lastIndex(of: "}"), start < end else { return nil }
-        return (try? JSONSerialization.jsonObject(with: Data(output[start...end].utf8))) as? [String: Any]
+        return run([path, "mcp", "get", name]).map { $0.status == 0 && $0.output.contains(tool) }
     }
 
     /// What else the user should know of an agent's setup.
@@ -257,8 +191,6 @@ public final class AgentSetup: @unchecked Sendable {
         switch agent {
         case "codex":
             return "Codex keeps hooks only in its config.toml, where each is added under a comment that says it is AgentTerm's, and asks to review them the next time it starts: trust them there."
-        case "agy":
-            return "Antigravity keeps a copy of what it is told: install again after changing the words in Settings > Agents."
         default:
             return nil
         }
@@ -286,27 +218,22 @@ public final class AgentSetup: @unchecked Sendable {
 
     /// What is done for an agent: all of it, as Install and Remove in
     /// Settings do; or only what the agent has no command for, as
-    /// `agenttermd setup <agent>` does, the user having run the agent's own
-    /// command for the server, or being about to.
+    /// `agenttermd setup <agent>` does, which leaves Codex's shared server
+    /// to Codex's own command.
     public enum Part: Sendable {
         case all
         case own
     }
 
-    /// Adds AgentTerm's to an agent's configuration: its MCP server with
-    /// the agent's own command, then what the agent has no command for.
+    /// Adds AgentTerm's to an agent's configuration, and takes out the MCP
+    /// server of a release before 0.16.0.
     /// What did not work is kept for the report, in the agent's own words.
     public func install(_ agent: String, _ part: Part = .all) {
         guard let path = locate().first(where: { $0.id == agent })?.path else {
             return setProblem(agent, "It is not installed on this Mac.")
         }
         do {
-            if part == .all, let add = serverCommand(agent, program: path), let takeOut = serverCommand(agent, program: path, remove: true) {
-                // The one of before goes first: Claude Code and Copilot CLI
-                // refuse a name they have, and the program may have moved.
-                _ = run(takeOut)
-                try step(add)
-            }
+            try takeOutOldServer(agent, path: path)
             switch agent {
             case "claude":
                 let market = try writeClaudeMarketplace()
@@ -316,15 +243,13 @@ public final class AgentSetup: @unchecked Sendable {
                 _ = run([path, "plugin", "update", "\(name)@\(name)", "--scope", "user"])
                 try setClaudeStatusLine()
             case "codex":
-                // The plugin a build before gave it the server in: its
-                // server is Codex's own to hold now.
+                // The plugin a build before gave it.
                 _ = run([path, "plugin", "remove", "\(name)@\(name)"])
                 _ = run([path, "plugin", "marketplace", "remove", name])
-                // Codex's own command, as the server's: Install runs it,
+                // Codex's own command: Install runs it,
                 // AgentTerm's own command leaves it to the user.
                 if part == .all { try turnCodexSharedServerOff(path: path) }
                 try addCodexHooks(path: path)
-                try nameCodexServerVariable(path: path)
             case "copilot":
                 let market = try writeCopilotMarketplace()
                 try step([path, "plugin", "marketplace", "add", market.path], allowing: "already")
@@ -352,18 +277,17 @@ public final class AgentSetup: @unchecked Sendable {
             return setProblem(agent, "It is not installed on this Mac.")
         }
         do {
-            if part == .all, let takeOut = serverCommand(agent, program: path, remove: true) { _ = run(takeOut) }
+            try takeOutOldServer(agent, path: path)
             switch agent {
             case "claude":
                 _ = run([path, "plugin", "uninstall", "\(name)@\(name)", "--scope", "user"])
                 _ = run([path, "plugin", "marketplace", "remove", name])
                 try restoreClaudeStatusLine()
             case "codex":
-                // The plugin a build before gave it the server in.
+                // The plugin a build before gave it.
                 _ = run([path, "plugin", "remove", "\(name)@\(name)"])
                 _ = run([path, "plugin", "marketplace", "remove", name])
                 try removeCodexHooks()
-                try removeCodexServerVariable()
                 if part == .all { turnCodexSharedServerOnAgain(path: path) }
             case "copilot":
                 _ = run([path, "plugin", "uninstall", "\(name)@\(name)"])
@@ -379,6 +303,12 @@ public final class AgentSetup: @unchecked Sendable {
         } catch {
             setProblem(agent, error.localizedDescription)
         }
+    }
+
+    /// Only this build's: one of that name another program runs is left.
+    private func takeOutOldServer(_ agent: String, path: String) throws {
+        guard hasOldServer(agent, path: path) == true else { return }
+        try step(removeOldServer(agent, program: path))
     }
 
     struct Failure: Error {
@@ -409,9 +339,7 @@ public final class AgentSetup: @unchecked Sendable {
 
     // MARK: The plugins
 
-    // A plugin holds an agent's hooks, which no agent has a command for,
-    // and for Antigravity what it is told. The MCP server is not in it: the
-    // agent's own `mcp add` gives it that.
+    // A plugin holds an agent's hooks, which no agent has a command for.
 
     private var version: String { AppVersion.current == "dev" ? "0.0.0-dev" : AppVersion.current }
     private let summary = "Tells AgentTerm what the agent is doing"
@@ -472,15 +400,6 @@ public final class AgentSetup: @unchecked Sendable {
             events[event] = event.hasSuffix("ToolUse") ? [["matcher": "*", "hooks": [hook]]] : [hook]
         }
         try Self.write([name: events], to: plugin.appendingPathComponent("hooks.json"))
-        // It takes no MCP server's instructions: what it is told is a rule,
-        // which it reads everywhere, so it says when it holds: in AgentTerm,
-        // where the server has tools; outside, it has none.
-        if let words = prompt("agy") {
-            let rule = plugin.appendingPathComponent("rules/\(name).md")
-            try FileManager.default.createDirectory(at: rule.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let when = "Only when the \(name) MCP server offers you its tools, which it does inside AgentTerm and nowhere else:\n\n"
-            try Data(("---\ntrigger: always_on\n---\n" + when + words + "\n").utf8).write(to: rule, options: .atomic)
-        }
         return plugin
     }
 
@@ -496,7 +415,7 @@ public final class AgentSetup: @unchecked Sendable {
 
     /// AgentTerm's status line command: it finds the file of its session
     /// in the session's environment (`AppChannel.usageVariable`).
-    public var statusLineCommand: String { Handoff.shellQuote(tool) + " statusline" }
+    public var statusLineCommand: String { shellQuote(tool) + " statusline" }
 
     /// Whether Claude Code's status line is AgentTerm's: nil when it is
     /// another build's, which runs the one it took the place of after its
@@ -664,88 +583,16 @@ public final class AgentSetup: @unchecked Sendable {
         try Data(rest.utf8).writeKeepingLinks(to: file)
     }
 
-    // MARK: Codex's server and the session's variable
-
-    /// Whether Codex gives this build's server the session's variable: its
-    /// `env_vars` names it, as `codex mcp get --json` says. Nil when Codex
-    /// could not be asked or has no such server.
-    func codexServerVariable(path: String) -> Bool? {
-        guard let asked = run([path, "mcp", "get", name, "--json"]), asked.status == 0,
-            let transport = Self.object(in: asked.output)?["transport"] as? [String: Any]
-        else { return nil }
-        return (transport["env_vars"] as? [String] ?? []).contains(HostServer.agentShellsVariable)
-    }
-
-    /// Codex's configuration with the session's variable named for this
-    /// build's server, in the table `codex mcp add` wrote for it
-    /// (`[mcp_servers.<name>]`, its `command` and `args`; Codex 0.169.1).
-    /// Nil when there is no such table.
-    func withCodexServerVariable(_ text: String) -> String? {
-        var lines = text.components(separatedBy: "\n")
-        func trimmed(_ index: Int) -> String { lines[index].trimmingCharacters(in: .whitespaces) }
-        guard let header = lines.indices.first(where: { trimmed($0) == "[mcp_servers.\(name)]" }) else { return nil }
-        // The table, up to the next one.
-        var end = header + 1
-        while end < lines.count, !trimmed(end).hasPrefix("[") { end += 1 }
-        let line = "env_vars = [\(AgentHooks.tomlString(HostServer.agentShellsVariable))]"
-        if let there = (header + 1..<end).first(where: { trimmed($0).hasPrefix("env_vars") }) {
-            lines[there] = line
-        } else {
-            // Under the lines Codex wrote, which follow one another: not
-            // past an empty line or a comment, which may be over the table
-            // that comes next and stays with it.
-            var under = header + 1
-            while under < end, !trimmed(under).isEmpty, !trimmed(under).hasPrefix("#") { under += 1 }
-            lines.insert(line, at: under)
-        }
-        return lines.joined(separator: "\n")
-    }
-
-    /// Takes the session's variable out of this build's server in Codex's
-    /// configuration, when the server is still there: the line AgentTerm
-    /// wrote, and no other.
-    func removeCodexServerVariable() throws {
-        let file = codexConfig
-        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return }
-        var lines = text.components(separatedBy: "\n")
-        guard let header = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "[mcp_servers.\(name)]" }) else { return }
-        let ours = "env_vars = [\(AgentHooks.tomlString(HostServer.agentShellsVariable))]"
-        var index = header + 1
-        while index < lines.count, !lines[index].trimmingCharacters(in: .whitespaces).hasPrefix("[") {
-            if lines[index] == ours {
-                lines.remove(at: index)
-                try Data(lines.joined(separator: "\n").utf8).writeKeepingLinks(to: file)
-                return
-            }
-            index += 1
-        }
-    }
-
-    /// Names the session's variable for this build's server in Codex's
-    /// configuration: Codex gives a server none of its own environment but
-    /// what `env_vars` names, and `codex mcp add` has no option for it
-    /// (0.169.1), so this is AgentTerm's to write. Nothing to do before the
-    /// server was added. Read back by Codex, or put back as it was.
-    func nameCodexServerVariable(path: String) throws {
-        let file = codexConfig
-        guard let before = try? String(contentsOf: file, encoding: .utf8), let text = withCodexServerVariable(before), text != before else { return }
-        try Data(text.utf8).writeKeepingLinks(to: file)
-        guard codexServerVariable(path: path) == true else {
-            try? Data(before.utf8).writeKeepingLinks(to: file)
-            throw Failure(text: "Codex did not take the session's variable for AgentTerm's MCP server, so its configuration was left as it was.")
-        }
-    }
-
     // MARK: Codex's shared server (#140)
 
     /// The feature of Codex that has it start, by itself, the background
     /// server its sessions share (`codex app-server`). Tried with Codex
     /// 0.169.1 on 2026-11-18, in a home of the trial's own
-    /// (`docs/AGENT-CLIS.md`): that server starts each session's hooks and
-    /// MCP server in the environment of the session that started it, so
+    /// (`docs/AGENT-CLIS.md`): that server starts each session's hooks
+    /// in the environment of the session that started it, so
     /// AgentTerm cannot tell which session they are of. With the feature
     /// off and no such server running, each session runs by itself, and its
-    /// hooks and server are its own. A server that runs is used whatever
+    /// hooks are its own. A server that runs is used whatever
     /// the feature says, and stopping it leaves the sessions that use it
     /// waiting ("Reconnecting to server…"): that is left to the user, and
     /// said.
@@ -806,9 +653,10 @@ public final class AgentSetup: @unchecked Sendable {
     /// back.)
     func turnCodexSharedServerOnAgain(path: String) {
         guard FileManager.default.fileExists(atPath: codexSharedServerWasOn.path) else { return }
-        // Set up: its server is in Codex's configuration.
-        let others = [AppChannel.release, .dev].map(\.mcpServerName).filter { $0 != name }
-        guard !others.contains(where: { run([path, "mcp", "get", $0, "--json"])?.status == 0 }) else { return }
+        // Set up: its hooks are in Codex's configuration.
+        let others = [AppChannel.release, .dev].map(\.agentSetupName).filter { $0 != name }
+        let configured = (try? String(contentsOf: codexConfig, encoding: .utf8)) ?? ""
+        guard !others.contains(where: { configured.contains("# AgentTerm's hook (\($0)),") }) else { return }
         if Self.feature(Self.codexSharedServer, in: run([path, "features", "list"])?.output) == false {
             _ = run([path, "features", "enable", Self.codexSharedServer])
         }
@@ -831,11 +679,6 @@ public final class AgentSetup: @unchecked Sendable {
         try (data + Data("\n".utf8)).writeKeepingLinks(to: file)
     }
 
-    /// What AgentTerm tells an agent, as the host wrote it for the servers.
-    public static func savedPrompt(_ agent: String) -> String? {
-        (try? String(contentsOf: HostServer.promptFile(for: agent), encoding: .utf8)).flatMap { $0.isEmpty ? nil : $0 }
-    }
-
     /// Runs a program by itself, for a test's stand-in agents.
     public static func direct(_ arguments: [String], home: String) -> (status: Int32, output: String)? {
         guard let program = arguments.first,
@@ -846,7 +689,7 @@ public final class AgentSetup: @unchecked Sendable {
 
     /// As in a terminal: the agents find their sign-in and their PATH there.
     private static func throughLoginShell(_ arguments: [String], home: String) -> (status: Int32, output: String)? {
-        let line = arguments.map(Handoff.shellQuote).joined(separator: " ")
+        let line = arguments.map(shellQuote).joined(separator: " ")
         guard let result = Subprocess.run(HostEnvironment.shell, ["-l", "-i", "-c", line], cwd: home, timeout: 120, mergeErrors: true) else { return nil }
         return (result.status, String(decoding: result.output, as: UTF8.self))
     }

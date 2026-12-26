@@ -103,17 +103,5 @@ public enum Tailscale {
     static func addressesInRange() -> [(interface: String, address: String)] {
         InterfaceAddress.all().filter { $0.value & 0xFFC0_0000 == 0x6440_0000 }.map { ($0.interface, $0.text) }
     }
-
-    /// The Mac's MagicDNS name, e.g. "macbook.tail1234.ts.net". Needs the
-    /// Tailscale CLI, which ships inside the app.
-    public static func dnsName() -> String? {
-        guard let cli, let result = Subprocess.run(cli, ["status", "--json"], timeout: 4), result.status == 0,
-            let json = try? JSONSerialization.jsonObject(with: result.output) as? [String: Any],
-            let me = json["Self"] as? [String: Any],
-            let name = me["DNSName"] as? String
-        else { return nil }
-        let trimmed = name.hasSuffix(".") ? String(name.dropLast()) : name
-        return trimmed.isEmpty ? nil : trimmed
-    }
 }
 #endif

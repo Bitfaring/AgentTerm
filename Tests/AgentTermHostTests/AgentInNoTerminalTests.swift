@@ -5,9 +5,9 @@ import XCTest
 @testable import AgentTermHost
 
 /// LINK-10 and LINK-11 (#140): an agent that runs in no terminal is no
-/// session's. What `agenttermd hook` and `agenttermd mcp` are told of their
-/// session by their environment is gone by only when the agent that started
-/// them runs in a terminal: Codex 0.169 runs its sessions through one app
+/// session's. What `agenttermd hook` is told of its session
+/// by its environment is gone by only when the agent that started it runs
+/// in a terminal: Codex 0.169 runs its sessions through one app
 /// server they share, in no terminal, in the environment of the session
 /// that started it, and every session after spoke as that one.
 final class AgentInNoTerminalTests: XCTestCase {
@@ -16,7 +16,6 @@ final class AgentInNoTerminalTests: XCTestCase {
     private var client: AgentTermConnection!
     private var sessions: [SessionInfo] = []
     private var started: [pid_t] = []
-    private var stateBefore: String?
     private let token = "test-token-0123456789abcdef0123456789"
     private var tool: URL { Bundle(for: AgentInNoTerminalTests.self).bundleURL.deletingLastPathComponent().appendingPathComponent("agenttermd") }
     private let known: (String) -> String? = { SessionSummaries.agent(forCommand: $0) }
@@ -26,11 +25,6 @@ final class AgentInNoTerminalTests: XCTestCase {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("agentterm-terminal-\(UUID().uuidString)").standardizedFileURL
         try FileManager.default.createDirectory(at: root.appendingPathComponent("agents"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: root.appendingPathComponent("state"), withIntermediateDirectories: true)
-        // The MCP server signs in with the Mac's own token, which it reads
-        // from the state folder: the test's, never the user's.
-        try token.write(to: root.appendingPathComponent("state/token"), atomically: true, encoding: .utf8)
-        stateBefore = ProcessInfo.processInfo.environment["AGENTTERM_STATE_DIR"]
-        setenv("AGENTTERM_STATE_DIR", root.appendingPathComponent("state").path, 1)
     }
 
     override func tearDown() {
@@ -38,7 +32,6 @@ final class AgentInNoTerminalTests: XCTestCase {
         for pid in started { kill(-pid, SIGKILL) }
         client?.close()
         server?.stop()
-        if let stateBefore { setenv("AGENTTERM_STATE_DIR", stateBefore, 1) } else { unsetenv("AGENTTERM_STATE_DIR") }
         try? FileManager.default.removeItem(at: root)
     }
 
@@ -50,7 +43,7 @@ final class AgentInNoTerminalTests: XCTestCase {
         ProcessNames.Lookup(command: { rows[$0]?.command }, parent: { rows[$0]?.parent }, hasTerminal: { rows[$0]?.terminal ?? nil })
     }
 
-    /// LINK-10: the agent that started a hook or a server is looked for
+    /// LINK-10: the agent that started a hook is looked for
     /// past the shells that only ran its command line; in no terminal, it
     /// is no session's. As each real agent was seen to start them on
     /// 2026-11-18 (docs/AGENT-CLIS.md).
@@ -82,7 +75,7 @@ final class AgentInNoTerminalTests: XCTestCase {
         XCTAssertNil(ProcessNames.agentInNoTerminal(startedBy: 99, known: known, lookup: lookup([:])))
     }
 
-    // MARK: The real hook and server
+    // MARK: The real hook
 
     private func start() throws {
         let agents = root.appendingPathComponent("agents").path
@@ -109,30 +102,17 @@ final class AgentInNoTerminalTests: XCTestCase {
         XCTAssertTrue(condition(), "timed out waiting for \(what)")
     }
 
-    /// What a stand-in Codex does once it runs: its hook of a prompt, then
-    /// AgentTerm's MCP server, which is asked for its tools and answers in
-    /// `tools`. Both are started by it, not in its place.
-    private func script(tools: URL) throws -> URL {
-        let pipe = root.appendingPathComponent("in-\(UUID().uuidString)")
-        XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
+    /// What a stand-in Codex does once it runs: its hook of a prompt, which
+    /// it starts and does not become, then a mark that it was.
+    private func script(done: URL) throws -> URL {
         let file = root.appendingPathComponent("does-\(UUID().uuidString).sh")
         try """
         printf '{}' | '\(tool.path)' hook codex UserPromptSubmit
-        exec 3<>'\(pipe.path)'
-        printf '%s\\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' >&3
-        '\(tool.path)' mcp <&3 > '\(tools.path)' 2> '\(tools.path).err' &
-        wait
+        touch '\(done.path)'
+        exec sleep 600
 
         """.write(to: file, atomically: true, encoding: .utf8)
         return file
-    }
-
-    /// How many tools the server offered, once it answered.
-    private func offered(_ tools: URL) -> Int? {
-        guard let text = try? String(contentsOf: tools, encoding: .utf8), let line = text.split(separator: "\n").first,
-            let answer = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
-        else { return nil }
-        return ((answer["result"] as? [String: Any])?["tools"] as? [Any])?.count
     }
 
     /// Starts a program named `codex` in a session of its own, with no
@@ -159,16 +139,15 @@ final class AgentInNoTerminalTests: XCTestCase {
 
     /// LINK-11: a program named as an agent, in no terminal and with a
     /// session's environment, as Codex's shared app server has the one of
-    /// the session that started it. Its hook and its server say nothing as
-    /// that session: the host hears neither, the session's state stays, and
-    /// the server offers no tools.
+    /// the session that started it. Its hook says nothing as that session:
+    /// the host does not hear it, and the session's state stays.
     func testWhatAnAgentInNoTerminalStartsDoesNotSpeakForASession() throws {
         try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: tool.path), "agenttermd is not built next to the tests")
         let variables = root.appendingPathComponent("variables")
         let stand = root.appendingPathComponent("agents/codex")
         try """
         #!/bin/sh
-        printf '%s\\n%s' "$\(HostServer.agentShellsVariable)" "$\(AppChannel.current.eventsVariable)" > '\(variables.path).new'
+        printf '%s' "$\(AppChannel.current.eventsVariable)" > '\(variables.path).new'
         mv '\(variables.path).new' '\(variables.path)'
         exec sleep 600
 
@@ -178,44 +157,38 @@ final class AgentInNoTerminalTests: XCTestCase {
         client.send(.create(CreateRequest(command: "codex", cwd: root.path)))
         wait("the session") { sessions.count == 1 }
         wait("its variables") { FileManager.default.fileExists(atPath: variables.path) }
-        let its = try String(contentsOf: variables, encoding: .utf8).components(separatedBy: "\n")
-        XCTAssertEqual(its.count, 2)
-        XCTAssertFalse(its[1].isEmpty, "the session names no file for its hooks")
+        let events = try String(contentsOf: variables, encoding: .utf8)
+        XCTAssertFalse(events.isEmpty, "the session names no file for its hooks")
 
         // The first session's environment, in no terminal.
-        let tools = root.appendingPathComponent("tools")
+        let done = root.appendingPathComponent("done")
         let shared = try startInNoTerminal(
-            try script(tools: tools),
+            try script(done: done),
             environment: [
                 "PATH": "/usr/bin:/bin", "HOME": root.path, "AGENTTERM_STATE_DIR": root.appendingPathComponent("state").path,
-                HostServer.agentShellsVariable: its[0], AppChannel.current.eventsVariable: its[1],
+                AppChannel.current.eventsVariable: events,
             ])
         wait("it to be named as Codex is") { ProcessNames.command(of: shared) == "codex" }
         XCTAssertEqual(ProcessNames.hasTerminal(shared), false)
-        wait("its server's answer") { offered(tools) != nil }
-        XCTAssertEqual(offered(tools), 0, "the server of an agent in no terminal offers a session's tools")
+        wait("its hook to have run") { FileManager.default.fileExists(atPath: done.path) }
         // Long enough for the host to hear what was said, had it been.
         RunLoop.main.run(until: Date().addingTimeInterval(3))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: its[1]), "its hook wrote into the session's file")
-        XCTAssertEqual(sessions.first?.link, AgentLink(prompt: .disabled), "the session heard an agent that is not its own")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: events), "its hook wrote into the session's file")
+        XCTAssertEqual(sessions.first?.link, AgentLink(), "the session heard an agent that is not its own")
         XCTAssertNil(sessions.first?.state, "the session shows the state of an agent that is not its own")
     }
 
     /// LINK-11, the other way: the same program in a session's terminal is
-    /// that session's agent: its hook and its server are heard, and the
-    /// server offers its tools.
+    /// that session's agent: its hook is heard.
     func testWhatAnAgentInATerminalStartsSpeaksForItsSession() throws {
         try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: tool.path), "agenttermd is not built next to the tests")
         try start()
-        let tools = root.appendingPathComponent("tools")
-        let does = try script(tools: tools)
+        let does = try script(done: root.appendingPathComponent("done"))
         // Named as Codex is, in the session's own terminal.
         client.send(.create(CreateRequest(command: "exec -a codex /bin/sh '\(does.path)'", cwd: root.path)))
         wait("the session") { sessions.count == 1 }
-        wait("its server's answer") { offered(tools) != nil }
-        XCTAssertEqual(offered(tools), AgentShellsMCP.tools.count + AgentShellsMCP.browserTools.count)
         wait("the agent typed in it") { sessions.first?.typedAgent == "codex" }
-        wait("its hooks and its server heard") { sessions.first?.link == AgentLink(hooks: true, mcp: true, prompt: .disabled) }
+        wait("its hooks heard") { sessions.first?.link == AgentLink(hooks: true) }
         XCTAssertEqual(sessions.first?.state?.isWorking, true)
     }
 }

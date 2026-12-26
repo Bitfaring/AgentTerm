@@ -8,8 +8,7 @@ import Foundation
 /// of an agent that waits (a question, a permission) stays until it is
 /// answered, opened or dismissed, since going by itself would hide what the
 /// agent waits for. While the pointer is over one it does not go, and its
-/// time starts again when the pointer leaves. A notice that goes from the
-/// stack is still in the Inbox.
+/// time starts again when the pointer leaves.
 ///
 /// Only which notices are on show and when each is due to go: the clock and
 /// the drawing are the app's.
@@ -87,7 +86,7 @@ public struct FloatingNotices: Equatable, Sendable {
         shown.insert(Shown(id: id, notice: notice, goes: Self.goesByItself(notice) ? now.addingTimeInterval(stays) : nil), at: 0)
     }
 
-    /// Handled or read, here or on another device: gone from the stack.
+    /// Handled, here or on another device: gone from the stack.
     public mutating func remove(ids: [UInt64]) {
         shown.removeAll { ids.contains($0.id) }
     }

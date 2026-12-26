@@ -1,8 +1,8 @@
 # The agents on the command line
 
 AgentTerm works with each agent through its command line program: it starts
-it in a terminal with nothing of its own added, reads what the hooks and the
-MCP server the user added to its own configuration (#129) report, and types
+it in a terminal with nothing of its own added, reads what the hooks the
+user added to its own configuration (#129) report, and types
 into it. This file is what is known
 of each, how a session is started, what each asks about itself, and what was
 found by running the real program, with the version it was found with
@@ -20,20 +20,16 @@ brought up to date when an agent's new version behaves otherwise.
 
 `HostServer` starts the agent's program in a terminal of its own, with
 nothing of AgentTerm's on its command line (#129, decided by the owner on
-2026-11-17); only what the user chose (a resume, a schedule's permissions,
-and for a schedule's run of Antigravity its folder trusted for that run).
-What the agent gets of AgentTerm is in its own configuration, at the user's
-scope, once Install in Settings > Hooks & MCP, or the commands it shows,
-added it. Each part is added with the agent's own command when the agent
-has one, and with AgentTerm's (`agenttermd setup <agent>`) when it has none
-(decided by the owner on 2026-11-18):
+2026-11-17). What the agent gets of AgentTerm is in its own configuration, at the user's
+scope, once Install in Settings > Agent Hooks, or `agenttermd setup <agent>`,
+added it. No agent has a command of its own for hooks:
 
-| Agent | MCP server, with the agent's own command | Hooks, which no agent has a command for | What AgentTerm tells it (`AgentPrompts`) | Besides |
-|---|---|---|---|---|
-| Claude Code | `claude mcp add --scope user <name> -- <agenttermd> mcp` | a plugin with them (`claude plugin marketplace add <folder> --scope user`, `claude plugin install <name>@<name> --scope user`) | the server's instructions, which reach the model | its status line in `~/.claude/settings.json`, the user's kept and run after it |
-| Codex | `codex mcp add <name> -- <agenttermd> mcp` | in `~/.codex/config.toml`, each under a comment that says it is AgentTerm's (#142): it takes hooks nowhere else | the server's instructions | the session's variable named for the server (`env_vars`), which `codex mcp add` has no option for; the server its sessions share turned off, `codex features disable daemon_auto_start` (#140, below) |
-| Copilot CLI | `copilot mcp add <name> -- <agenttermd> mcp` | a plugin of its own layout with them (`copilot plugin marketplace add`, `copilot plugin install`) | a folder of instructions its environment names, in every session: it does not give a server's instructions | |
-| Antigravity | `agy mcp add <name> <agenttermd> mcp` | a plugin of its own layout with them (`agy plugin install <folder>`, a copy) | a rule of the plugin, always on: installed again after the words change | |
+| Agent | Hooks | Besides |
+|---|---|---|
+| Claude Code | a plugin with them (`claude plugin marketplace add <folder> --scope user`, `claude plugin install <name>@<name> --scope user`) | its status line in `~/.claude/settings.json`, the user's kept and run after it |
+| Codex | in `~/.codex/config.toml`, each under a comment that says it is AgentTerm's (#142): it takes hooks nowhere else | the server its sessions share turned off, `codex features disable daemon_auto_start` (#140, below) |
+| Copilot CLI | a plugin of its own layout with them (`copilot plugin marketplace add`, `copilot plugin install`) | |
+| Antigravity | a plugin of its own layout with them (`agy plugin install <folder>`, a copy) | |
 
 - Every hook runs `<agenttermd> hook <agent> <event>`, the host's program of
   the build that set it up (`/Applications/AgentTerm.app/Contents/MacOS/agenttermd`
@@ -51,9 +47,6 @@ has one, and with AgentTerm's (`agenttermd setup <agent>`) when it has none
 - Claude Code's status line runs `<agenttermd> statusline`, which saves what
   Claude Code gives it (its rate limits among it) in the file its session's
   environment names, then runs the status line it took the place of.
-- The MCP server is `<agenttermd> mcp`, of the same build (`AppChannel.mcpServerName`:
-  `agentterm`, or `agentterm-dev` for a development build). It says to the
-  host that it started, and for which agent: the one among its forebears.
 
 ### How each takes hooks and an MCP server by its own commands (#129, 2026-11-17)
 
@@ -71,34 +64,17 @@ they ran and whether `AGENTTERM_MCP` reached them:
 
 ### The agents' own commands for an MCP server (2026-11-18)
 
-Every agent has a command that adds an MCP server to its own configuration,
-and none has one for hooks, nor for what it is told (`--help` of each, and
-of its `mcp`, `plugin` and `config`). Tried with the real agents, each in a
-configuration folder of the trial's own (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
-`COPILOT_HOME`; for Antigravity a home of the trial's), so that nothing of
-the user's was written:
+Until 0.15 AgentTerm gave each agent an MCP server of its own, with these
+commands. Since 0.16.0 they are used only to find and take out what an earlier
+release left (`AgentSetup`). Tried with the real agents, each in a
+configuration folder of the trial's own:
 
-| Agent | Version | To add, and what it says | Asked what it has | To take out |
-|---|---|---|---|---|
-| Claude Code | 2.1.327 | `claude mcp add --scope user <name> -- <program> <args>`: "Added stdio MCP server … to user config", in `.claude.json`. A name it has is refused ("already exists in user config", status 1) | `claude mcp get <name>`: its lines, "Command: …" and "Args: …" among them, and it starts the server to say "Status: ✔ Connected"; "No MCP server named …", status 1 | `claude mcp remove --scope user <name>`; status 1 when it has none |
-| Codex | 0.169.1 | `codex mcp add <name> -- <program> <args>`: "Added global MCP server", a table `[mcp_servers.<name>]` with `command` and `args` in `config.toml`. A name it has is written anew. `--env KEY=VALUE` only: **no option for `env_vars`** | `codex mcp get <name> --json`: `transport.command`, `args`, `env_vars`; an error and status 1 | `codex mcp remove <name>`: the table goes, a comment over the table after it stays; status 0 when it has none |
-| Copilot CLI | 1.0.113 | `copilot mcp add <name> -- <program> <args>`: "Added server", in `mcp-config.json`, `"type": "local"`, `"tools": ["*"]`. A name it has is refused ("already exists. To update it, remove it first", status 1) | `copilot mcp get <name> --json`: an object under the name, `command`, `args`, `enabled` | `copilot mcp remove <name>`; status 1 when it has none |
-| Antigravity | 1.5.10 | `agy mcp add <name> <program> <args>`, its flags before the name and no `--`: "Added MCP server … (stdio)", in `~/.gemini/config/mcp_config.json`. A name it has is written anew | no `get`: `agy mcp list`, a row for each (name, type, status, command line), "No MCP servers configured." | `agy mcp remove <name>`; status 1 when it has none |
-
-- A server added this way is started by the agent with the agent's own
-  environment, the session's variable in it, in its terminal: seen for
-  Claude Code (`claude mcp get`, which starts it) and Copilot CLI (`copilot
-  -p`), with a stand-in server that wrote down a variable of the trial's.
-  **Not tried for Antigravity**, which is not signed in in a home of the
-  trial's; the server of its plugin was given it.
-- Codex gives a server none of its environment but what `env_vars` names,
-  so `agenttermd setup codex` writes `env_vars = ["AGENTTERM_MCP"]` under
-  the lines `codex mcp add` wrote, and says when it is missing (`codex mcp
-  add` run again writes the table anew, without it).
-- `agenttermd setup <agent>` of this build, after the agent's own command,
-  with the real Claude Code, Codex and Copilot CLI in those folders: each
-  says it has both, and taken out the same way, neither; Codex's
-  `config.toml` is then the user's to the letter.
+| Agent | Version | Asked what it has | To take out |
+|---|---|---|---|
+| Claude Code | 2.1.327 | `claude mcp get <name>`: its lines, "Command: …" and "Args: …" among them, and it starts the server to say its status; "No MCP server named …", status 1 | `claude mcp remove --scope user <name>`; status 1 when it has none |
+| Codex | 0.169.1 | `codex mcp get <name> --json`: `transport.command`, `args`; an error and status 1 | `codex mcp remove <name>`: the table goes, a comment over the table after it stays; status 0 when it has none |
+| Copilot CLI | 1.0.113 | `copilot mcp get <name> --json`: an object under the name, `command`, `args`, `enabled` | `copilot mcp remove <name>`; status 1 when it has none |
+| Antigravity | 1.5.10 | no `get`: `agy mcp list`, a row for each (name, type, status, command line), "No MCP servers configured." | `agy mcp remove <name>`; status 1 when it has none |
 
 ### Who starts a hook and a server, and in which terminal (#140, 2026-11-18)
 
@@ -120,8 +96,8 @@ So what an agent in a session starts is started by that agent, which has
 the session's terminal, whether the hook itself has one or not. `agenttermd`
 goes by that (`ProcessNames.agentInNoTerminal`): when the agent that started
 it, looked for past the shells that only ran its command line, has no
-terminal, it is no session's, and the hook, the server and the status line
-do as they do outside AgentTerm.
+terminal, it is no session's, and the hook and the status line do as they do
+outside AgentTerm.
 
 **Codex's shared app server** (0.169.1; 0.169.0 has the feature and the
 option too). Tried in a `CODEX_HOME` of the trial's own, with a key that is
@@ -162,10 +138,7 @@ variable of the trial's that said from which terminal:
 
 `agenttermd setup codex` therefore turns the feature off with Codex's own
 command, and says when a server still runs, with what to do; it stops
-nothing, which would leave the user's sessions waiting. Tried with the real
-Codex and this build's `agenttermd` in that home: set up and run by itself,
-`/mcp` in Codex says "agentterm-dev: connected (30 tools)"; with the feature
-turned on again and the shared server running, "connected (0 tools)".
+nothing, which would leave the user's sessions waiting. 
 
 **Not known.** Whether 0.169.0 used the shared server on the Mac this was
 found on: a session of the day before had a server of its own. Whether
@@ -197,9 +170,8 @@ does not answer it unless the owner says so.
   the other's (#124); since #129 each build's hooks are its own in
   `config.toml`, each its own places.
 - **Antigravity** keeps its trusted folders in
-  `~/.gemini/antigravity-cli/settings.json` (`trustedWorkspaces`). A
-  schedule's run gets its folder trusted for that run through `--settings`,
-  which is not saved. A file outside the workspace is asked
+  `~/.gemini/antigravity-cli/settings.json` (`trustedWorkspaces`).  `--settings`
+  trusts a folder for one run, not saved. A file outside the workspace is asked
   about one at a time ("Allow access to this file? 1. Yes 2. Yes, and always
   allow non-workspace access 3. No"). Seen on 2026-11-17: the saved list holds
   the development build's hooks folder, not the release's. **What it asks each
@@ -280,9 +252,9 @@ call each, then to answer in a sentence (2026-11-17).
 | Copilot CLI 1.0.112 | `userPromptSubmitted` `prompt` | **Not in `agentStop`**; its record (`transcriptPath`, `events.jsonl`): the last `assistant.message` | `postToolUse` `textResultForLlm` "…completed with exit code 3", `resultType` "success" all the same. Its record: `tool.execution_complete` `shellExecution.exitCode` | `session.model_change` and `session.usage_record` `reasoningEffort` (`medium`) |
 | Antigravity 1.5.9 | Every event's `lastUserInput` | **Not in `Stop`**; its record (`transcriptPath`, `transcript_full.jsonl`): the last `PLANNER_RESPONSE` with `content` | `PostToolUse` has no code; its record: the step after a `run_command` call says "Command exited with code 3." | Only as the end of `modelName` (`gemini-4-hydrogen-medium`) |
 
-So the commands of a turn and their codes are taken from each agent's own
-record when the turn ends (`TurnTranscript`), not from the hooks: a hook's
-file holds the last event only, and several quick ones are read as one.
+So the commands of a turn and their codes are in each agent's own record, not
+in the hooks. AgentTerm showed them until 0.15; since 0.16.0 it uses only what
+was last said, and the thinking level.
 
 ## Not known yet
 

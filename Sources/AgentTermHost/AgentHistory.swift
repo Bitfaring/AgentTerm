@@ -15,13 +15,11 @@ public enum AgentHistory {
     /// Conversations that ran in `directory`, newest first. Blocks on file
     /// access, so call it off the main thread. `home` is replaceable for tests.
     ///
-    /// Only the directory itself counts unless `includeSubfolders` is set. A
-    /// project folder shows its own conversations, the way it shows its own
-    /// git changes; a workspace of several projects would otherwise list
-    /// every project's conversations under the workspace.
+    /// Only the directory itself counts, not its subfolders. A workspace of
+    /// several projects would otherwise answer with every project's
+    /// conversations.
     public static func conversations(
         in directory: String,
-        includeSubfolders: Bool = false,
         home: String = NSHomeDirectory(),
         folders: AgentFolders? = nil,
         limit: Int = 200
@@ -29,7 +27,7 @@ public enum AgentHistory {
         let directory = URL(fileURLWithPath: directory).standardizedFileURL.path
         let folders = folders ?? AgentFolders.of(home: home)
         let home = URL(fileURLWithPath: home, isDirectory: true)
-        let scope = Scope(directory: directory, includeSubfolders: includeSubfolders)
+        let scope = Scope(directory: directory)
         let all = claude(scope, folders) + codex(scope, folders) + antigravity(scope, home) + copilot(scope, home)
         return Array(
             all.filter { isSafeIdentifier($0.sessionID) && !$0.title.isEmpty }
@@ -38,34 +36,12 @@ public enum AgentHistory {
         )
     }
 
-    /// Every conversation the agents have on this machine, newest first,
-    /// whatever folder it ran in.
-    public static func allConversations(home: String = NSHomeDirectory(), folders: AgentFolders? = nil, limit: Int = 300) -> [Conversation] {
-        let folders = folders ?? AgentFolders.of(home: home)
-        let home = URL(fileURLWithPath: home, isDirectory: true)
-        let scope = Scope(directory: nil, includeSubfolders: true)
-        let all = claude(scope, folders) + codex(scope, folders) + antigravity(scope, home) + copilot(scope, home)
-        // What an agent was asked on the host's own behalf, a commit
-        // message for one, is not a conversation of the user's.
-        let own = HostEnvironment.commitWriterDirectory.standardizedFileURL.path
-        return Array(
-            all.filter { isSafeIdentifier($0.sessionID) && !$0.title.isEmpty && URL(fileURLWithPath: $0.cwd).standardizedFileURL.path != own }
-                .sorted { $0.updatedAt > $1.updatedAt }
-                .prefix(limit)
-        )
-    }
-
     private struct Scope {
-        /// `nil` means every folder.
-        let directory: String?
-        let includeSubfolders: Bool
+        let directory: String
 
         /// True when a conversation that ran in `path` belongs to this scope.
         func contains(_ path: String) -> Bool {
-            guard let directory else { return true }
-            let path = URL(fileURLWithPath: path).standardizedFileURL.path
-            if path == directory { return true }
-            return includeSubfolders && path.hasPrefix(directory.hasSuffix("/") ? directory : directory + "/")
+            URL(fileURLWithPath: path).standardizedFileURL.path == directory
         }
     }
 
@@ -82,45 +58,21 @@ public enum AgentHistory {
     /// `~/.claude/projects/<directory with every non-alphanumeric as "-">/<session>.jsonl`
     private static func claude(_ scope: Scope, _ folders: AgentFolders) -> [Conversation] {
         let projects = URL(fileURLWithPath: folders.claude, isDirectory: true).appendingPathComponent("projects")
-        let own = scope.directory.map(claudeProjectName)
-        // Subfolders of the directory have their own project folder. The name
-        // alone cannot tell "apps/web" from a sibling "apps-web", and cannot
-        // be turned back into a path at all, so for any folder but the
-        // directory's own the path recorded inside the session is used.
-        let names = ((try? FileManager.default.contentsOfDirectory(atPath: projects.path)) ?? []).filter { name in
-            guard let own else { return true }
-            return name == own || (scope.includeSubfolders && name.hasPrefix(own + "-"))
-        }
-        let files = names.flatMap { name in
-            recentFiles(in: projects.appendingPathComponent(name), suffix: ".jsonl").map { (name: name, file: $0) }
-        }
-        return files.sorted { $0.file.modified > $1.file.modified }.prefix(maxFilesPerAgent).compactMap { entry -> Conversation? in
-            let file = entry.file
+        let own = projects.appendingPathComponent(claudeProjectName(for: scope.directory))
+        return recentFiles(in: own, suffix: ".jsonl").sorted { $0.modified > $1.modified }.prefix(maxFilesPerAgent).compactMap { file -> Conversation? in
             let session = file.url.deletingPathExtension().lastPathComponent
             guard !session.hasPrefix("agent-") else { return nil }
-            var head: Data?
-            let cwd: String
-            if let directory = scope.directory, entry.name == own {
-                cwd = directory
-            } else {
-                let data = read(file.url, head: headBytes)
-                head = data
-                guard let recorded = lines(of: data, containing: "\"cwd\"", limit: 1).first?["cwd"] as? String,
-                    scope.contains(recorded)
-                else { return nil }
-                cwd = recorded
-            }
             // The CLI keeps rewriting an "ai-title" line, so the newest is near the end.
             var title = lines(of: read(file.url, tail: tailBytes), containing: "\"ai-title\"").reversed()
                 .lazy.compactMap { $0["aiTitle"] as? String }.first
             if title == nil {
-                let data = head ?? read(file.url, head: headBytes)
+                let data = read(file.url, head: headBytes)
                 title =
                     lines(of: data, containing: "\"summary\"").lazy.compactMap { $0["summary"] as? String }.first
                     ?? lines(of: data, containing: "\"user\"").lazy.compactMap(claudePrompt).first
             }
             guard let title else { return nil }
-            return Conversation(agent: "claude", sessionID: session, title: clean(title), updatedAt: file.modified, cwd: cwd, source: file.url.path, startedAt: created(file.url))
+            return Conversation(agent: "claude", sessionID: session, title: clean(title), updatedAt: file.modified, cwd: scope.directory, source: file.url.path, startedAt: created(file.url))
         }
     }
 
@@ -208,14 +160,6 @@ public enum AgentHistory {
             return antigravityConversation(row.id, title: title, stamp: stamp, workspaces: workspaces, scope, home)
         }
         return ofStore + antigravityList(scope, home).filter { !inStore.contains($0.sessionID) }
-    }
-
-    /// Why the conversations of Antigravity's store are not listed, when it
-    /// is there and cannot be read, or is of a version not known here
-    /// (#224); nil when it was read, or when there is none.
-    public static func antigravityProblem(home: String = NSHomeDirectory()) -> String? {
-        guard case .unreadable(let reason) = AntigravityStore.read(home: URL(fileURLWithPath: home, isDirectory: true)) else { return nil }
-        return "Antigravity's conversations are not listed: its database of them could not be read. \(reason)"
     }
 
     /// `cache/conversation_metadata.json`, of an Antigravity before 1.0.16.

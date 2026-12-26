@@ -10,16 +10,12 @@ final class ReviewMessageTests: XCTestCase {
     /// #292: a message with a number JSON has no way to write (not a
     /// number, infinite) is not turned into an empty frame.
     func testAMessageThatCannotBeEncodedIsNotAnEmptyFrame() {
-        for cpu in [Double.nan, .infinity] {
-            let frame = MessageCoding.encode(ServerMessage.systemStats(SystemStats(cpuPercent: cpu)))
-            XCTAssertFalse(frame.isEmpty, "systemStats with cpuPercent \(cpu) is encoded as \(frame.count) bytes")
-        }
         let usage = AccountUsage(agent: "claude", groups: [AccountUsageGroup(limits: [AccountLimit(id: "w", title: "Week", shortTitle: "Week", usedPercent: .nan)])])
         XCTAssertFalse(MessageCoding.encode(usage).isEmpty, "an account's usage with a percentage that is not a number is encoded as nothing")
         // And read back as it was.
-        let read = MessageCoding.decode(ServerMessage.self, from: MessageCoding.encode(ServerMessage.systemStats(SystemStats(cpuPercent: .infinity))))
-        guard case .systemStats(let stats)? = read else { return XCTFail("not read back: \(String(describing: read))") }
-        XCTAssertEqual(stats.cpuPercent, .infinity)
+        let read = MessageCoding.decode(ServerMessage.self, from: MessageCoding.encode(ServerMessage.accountUsage([usage])))
+        guard case .accountUsage(let list)? = read else { return XCTFail("not read back: \(String(describing: read))") }
+        XCTAssertTrue(list.first?.groups.first?.limits.first?.usedPercent.isNaN ?? false)
     }
 
     // MARK: #294
@@ -49,29 +45,6 @@ final class ReviewMessageTests: XCTestCase {
         XCTAssertEqual(Int(saturating: 41.9), 41)
         XCTAssertEqual(Int(saturating: -2.5), -2)
         XCTAssertEqual(Int(saturating: Double(Int.max)), .max)
-    }
-
-    /// #296: a length of time out of range is put into words, not a stop.
-    func testADurationOutOfRangeDoesNotStopTheProcess() throws {
-        XCTAssertFalse(ConversationDetails.words(for: 1e300).isEmpty)
-    }
-
-    /// #296: a run's name is made of any date that can be read from a message.
-    func testARunAtADateOutOfRangeDoesNotStopTheProcess() throws {
-        let date = try XCTUnwrap(MessageCoding.decode([Date].self, from: Data("[1e300]".utf8))?.first, "the date is not read from a message")
-        XCTAssertFalse(ScheduleOverview.Run.id(schedule: "s", at: date).isEmpty)
-    }
-
-    /// #296: a temperature out of range is shown, not a stop.
-    func testATemperatureOutOfRangeDoesNotStopTheProcess() throws {
-        let stats = try XCTUnwrap(MessageCoding.decode(SystemStats.self, from: MessageCoding.encode(SystemStats(temperature: 1e300))))
-        XCTAssertFalse(stats.temperatureText.isEmpty)
-    }
-
-    /// #296: a Mac said to have started at a date out of range still has an
-    /// uptime in words.
-    func testABootDateOutOfRangeDoesNotStopTheProcess() throws {
-        XCTAssertFalse(SystemStats.uptime(since: Date(timeIntervalSince1970: -1e300)).isEmpty)
     }
 
     /// #296: a percentage out of range is shown, not a stop.

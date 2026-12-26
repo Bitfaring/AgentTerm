@@ -3,8 +3,8 @@ import Foundation
 import Security
 
 /// Another Mac this app is paired with, and the token it connects to it
-/// with. The app then shows that Mac's sessions, folders, changes and
-/// files, the way the iPhone does.
+/// with. The app then shows that Mac's sessions and folders, the
+/// way the iPhone does.
 struct RemoteMac: Codable, Equatable, Identifiable {
     var id: String
     var name: String

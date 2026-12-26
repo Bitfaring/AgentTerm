@@ -77,25 +77,6 @@ final class MacDriver {
         XCTFail("no window titled \(title) to close", file: file, line: line)
     }
 
-    /// Minimizes the app's main window into the Dock, or brings it back,
-    /// as its yellow button and a click on it in the Dock do.
-    func minimize(_ on: Bool, file: StaticString = #filePath, line: UInt = #line) {
-        var value: CFTypeRef?
-        AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute as CFString, &value)
-        if value == nil {
-            // A minimized window is no longer the main one.
-            AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value)
-            value = (value as? [AXUIElement])?.first
-        }
-        guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
-            XCTFail("no window to minimize", file: file, line: line)
-            return
-        }
-        let window = value as! AXUIElement
-        XCTAssertEqual(AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, on as CFBoolean), .success, file: file, line: line)
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-    }
-
     func quit() {
         guard let process, process.isRunning else { return }
         process.terminate()
@@ -144,7 +125,6 @@ final class MacDriver {
         /// for one that holds a path, which the same folder has more than
         /// one of, and the list, a tab's row and the Files panel each have
         /// one of (#127).
-        case idEnding(String, prefix: String = "")
         /// A button, of whatever kind, that says exactly this.
         case button(String)
         /// Anything whose title, label or value is exactly this.
@@ -156,7 +136,6 @@ final class MacDriver {
         var description: String {
             switch self {
             case .id(let id): return "id \(id)"
-            case .idEnding(let end, let prefix): return "id \(prefix)… ending in \(end)"
             case .button(let name): return "button \"\(name)\""
             case .text(let text): return "\"\(text)\""
             case .containing(let text): return "something with \"\(text)\""
@@ -167,7 +146,6 @@ final class MacDriver {
         func matches(_ node: Node) -> Bool {
             switch self {
             case .id(let id): return node.identifier == id
-            case .idEnding(let end, let prefix): return node.identifier.hasPrefix(prefix) && node.identifier.hasSuffix(end)
             case .button(let name):
                 return [kAXButtonRole, kAXMenuButtonRole, kAXPopUpButtonRole, kAXMenuItemRole, kAXCheckBoxRole, kAXRadioButtonRole].contains(node.role)
                     && (node.title == name || node.label == name)
@@ -269,7 +247,7 @@ final class MacDriver {
             guard let parent = current else { break }
             var next: AXUIElement?
             // The first name is one of the menu bar's own: an item of the
-            // Tab menu named after a tab, "Browser", is not the Browser menu.
+            // Tab menu may have the name of a menu.
             let deepest = index == 0 ? 1 : 4
             func search(_ element: AXUIElement, _ depth: Int) {
                 guard next == nil, depth < deepest, let children = Self.attribute(element, kAXChildrenAttribute) as? [AXUIElement] else { return }
@@ -322,16 +300,10 @@ final class MacDriver {
         return (Self.attribute(node.element, kAXSelectedAttribute) as? Bool) ?? false
     }
 
-    /// Where the element that has the keyboard is.
-    func keyboardFrame() -> CGRect? { keyboardElement().flatMap(Self.frame) }
-
     private func keyboardElement() -> AXUIElement? {
         guard let focused = Self.attribute(app, kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
         return (focused as! AXUIElement)
     }
-
-    /// What the element that has the keyboard holds: a text view's text.
-    func keyboardValue() -> String { keyboardElement().map { Self.string($0, kAXValueAttribute) } ?? "" }
 
     /// What has the keyboard, for a failure's message.
     func keyboardSummary() -> String {
@@ -356,26 +328,11 @@ final class MacDriver {
         return (role, ids)
     }
 
-    /// Waits until the keyboard is in the element with that identifier. A
-    /// page has it when what holds it is in the view the page is drawn in
-    /// (`browser-page`) of that tab's pane: Chromium's own elements are not
-    /// linked to the window's, and its view, which has the keyboard, is told
-    /// by that one.
-    func waitForKeyboard(in id: String, page: Bool = false, _ what: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) {
-        func holds() -> Bool {
-            let path = keyboardPath()
-            guard page else { return path.ids.contains(id) }
-            // Chromium's own: no identifier of the app's, in the view the
-            // page is drawn in, below the tab's bar. Chromium's view is a
-            // group until it builds the page's elements.
-            guard path.ids.contains(id), let element = keyboardElement(), Self.string(element, kAXIdentifierAttribute).isEmpty,
-                let frame = frame(of: .id("browser-page")) ?? frame(of: .id(id)), let keyboard = keyboardFrame()
-            else { return false }
-            return frame.insetBy(dx: -1, dy: -1).contains(keyboard)
-        }
+    /// Waits until the keyboard is in the element with that identifier.
+    func waitForKeyboard(in id: String, _ what: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if holds() { return }
+            if keyboardPath().ids.contains(id) { return }
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         }
         let path = keyboardPath()
@@ -385,27 +342,8 @@ final class MacDriver {
     /// The rows of the list at the left that say they are selected: one
     /// at most.
     func selectedRows() -> [String] {
-        nodes().filter { $0.identifier.hasPrefix("session-") || $0.identifier.hasPrefix("browser-row-") }
+        nodes().filter { $0.identifier.hasPrefix("session-") }
             .filter { (Self.attribute($0.element, kAXSelectedAttribute) as? Bool) ?? false }.map(\.identifier)
-    }
-
-    /// The colour the app's window shows at a point of the screen, from a
-    /// picture of the window: what is drawn there, whatever accessibility
-    /// says is there.
-    func color(at point: CGPoint) -> NSColor? {
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        guard
-            let info = windows.first(where: { ($0[kCGWindowOwnerPID as String] as? Int32) == pid && (($0[kCGWindowLayer as String] as? Int) ?? 1) == 0 }),
-            let bounds = (info[kCGWindowBounds as String] as? [String: Any]).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) })
-        else { return nil }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("agentterm-window-\(UUID().uuidString).png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        capture(to: file)
-        guard let image = NSImage(contentsOf: file), let picture = image.representations.first as? NSBitmapImageRep, bounds.width > 0 else { return nil }
-        let scale = CGFloat(picture.pixelsWide) / bounds.width
-        let x = Int((point.x - bounds.minX) * scale), y = Int((point.y - bounds.minY) * scale)
-        guard x >= 0, y >= 0, x < picture.pixelsWide, y < picture.pixelsHigh else { return nil }
-        return picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)
     }
 
     /// A picture of the app's window, for a failure that words do not explain.

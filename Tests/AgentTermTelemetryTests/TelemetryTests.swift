@@ -159,7 +159,7 @@ final class TelemetryTests: XCTestCase {
         let all: [TelemetryEvent] =
             [
                 .appOpen, .devicePaired, .sessionStart(agent: .agy), .versionMismatch(hostIsOlder: true),
-                .handoff(from: .claude, to: .copilot, otherFolder: true), .macLinkShared, .tailscaleOpened,
+                .macLinkShared, .tailscaleOpened,
                 .pairingShown, .scannerOpened,
             ] + TelemetryEvent.TailscaleReadiness.allCases.map(TelemetryEvent.pairDeviceOpened) + TelemetryEvent.PairingWay.allCases.map(TelemetryEvent.pairingStarted)
             + TelemetryEvent.PairingFailure.allCases.map(TelemetryEvent.pairingFailed)
@@ -173,7 +173,6 @@ final class TelemetryTests: XCTestCase {
             XCTAssertFalse(Self.reservedNames.contains(event.name), "TEL-7: Firebase drops an app's \(event.name)")
             for value in event.parameters.values { XCTAssertTrue(allowed.contains(value), "\(event.name): \(value)") }
         }
-        XCTAssertEqual(TelemetryEvent.handoff(from: .claude, to: .codex, otherFolder: false).parameters, ["from": "claude", "to": "codex", "other_folder": "no"])
     }
 
     /// TEL-6: the steps of pairing a phone are counted, each with only a

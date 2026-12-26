@@ -11,7 +11,7 @@ extension AppModel {
     /// The parts of a Shells tab that show a shell: its own, and the right
     /// and the one below while they are turned on with a shell still there.
     func shownShellParts(of group: String) -> [ShellPart] {
-        guard TabID.holder(of: group)?.kind == .shells, let split = shellSplits[group] else { return [.main] }
+        guard TabID.shellsProject(of: group) != nil, let split = shellSplits[group] else { return [.main] }
         return split.parts(in: members(of: group))
     }
 
@@ -33,7 +33,7 @@ extension AppModel {
     /// a new one when there is none; or off, its shell still running and
     /// still in the row.
     func toggleShellPart(_ part: ShellPart, of group: String) {
-        guard part != .main, let holder = TabID.holder(of: group), holder.kind == .shells else { return }
+        guard part != .main, TabID.shellsProject(of: group) != nil else { return }
         var split = shellSplits[group] ?? ShellSplit()
         if isShellPartOn(part, of: group) {
             split.turnOff(part)
@@ -90,7 +90,7 @@ extension AppModel {
     /// never in two parts (#188). The left's shell, with none free to take
     /// its place, stays, and the user is told why.
     func showShell(_ item: String, in part: ShellPart, of group: String) {
-        guard TabID.holder(of: group)?.kind == .shells, members(of: group).contains(item) else { return }
+        guard TabID.shellsProject(of: group) != nil, members(of: group).contains(item) else { return }
         var split = shellSplits[group] ?? ShellSplit()
         var picked = groupShown[group]
         guard split.show(item, in: part, picked: &picked, members: members(of: group)) else {
@@ -146,7 +146,7 @@ extension AppModel {
     /// shown in has the keyboard, or it is shown in the part that has it.
     /// False when the tab is not split, nor about to be.
     func placeInShellSplit(_ item: String, group: String) -> Bool {
-        guard TabID.holder(of: group)?.kind == .shells else { return false }
+        guard TabID.shellsProject(of: group) != nil else { return false }
         // A new shell asked for by a part turned on: shown there. Only the
         // one launched for it, as the host said (#189).
         if var split = shellSplits[group], let part = split.takeNew(item, picked: groupShown[group], members: members(of: group)) {

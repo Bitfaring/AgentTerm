@@ -2,16 +2,11 @@ import AgentTermProtocol
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The tabs of one pane (#69, #127): each agent, and the user's shells,
-/// pages, diffs and files, one tab of each, to switch between them with one
-/// click, or Command and a number in the pane the keyboard is in. What a
+/// The tabs of one pane (#69, #127): each agent, and one of the user's
+/// shells, to switch between them with one click, or Command and a number in the pane the keyboard is in. What a
 /// tab holds is in the row under the strip (`GroupRow`).
 struct SessionTabs: View {
     @EnvironmentObject private var model: AppModel
-    // The tabs that exist are read through the model, but these say when
-    // they changed: the user's pages and files make tabs of their own.
-    @EnvironmentObject private var files: FilesModel
-    @EnvironmentObject private var browsers: BrowserModel
     let pane: PaneLayout.Pane
 
     /// A tab's 25 points and 6 above and below.
@@ -35,8 +30,8 @@ struct SessionTabs: View {
         // panes, only its strip shows them.
         let number = focused || !model.paneLayout.isSplit ? (visible.firstIndex(of: id) ?? 99) + 1 : 99
         Group {
-            if let holder = TabID.holder(of: id) {
-                HolderTabLabel(id: id, kind: holder.kind, project: holder.project, number: number)
+            if TabID.shellsProject(of: id) != nil {
+                ShellsTabLabel(id: id, number: number)
             } else if let session = model.session(forTab: id) {
                 SessionTab(session: session, number: number)
             }
@@ -72,8 +67,8 @@ struct SessionTabs: View {
                         if let front { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(front) } }
                     }
                 }
-                // No button of its own to start or split: sessions and
-                // pages start from the header, and one more of what a tab
+                // No button of its own to start or split: sessions start
+                // from the header, and one more of what a tab
                 // holds from the row under it.
             }
             .background(Theme.panel)
@@ -87,7 +82,6 @@ struct SessionTabs: View {
 
 private struct SessionTab: View {
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var files: FilesModel
     let session: SessionInfo
     /// Place in the strip, counted from 1. The first nine have a shortcut.
     let number: Int
@@ -99,12 +93,10 @@ private struct SessionTab: View {
     private var selected: Bool { paneFront == TabID.session(session) }
     private var agentID: String { session.agent ?? session.typedAgent ?? "shell" }
 
-    /// What its × does: an agent's shells and pages end with it (#145).
+    /// What its × does: an agent's shells end with it (#145).
     private var endHelp: String {
-        let tab = TabID.session(session)
-        let own = model.companions
-        let more = (own.shells[tab]?.count ?? 0) + (own.browsers[tab]?.count ?? 0)
-        return more == 0 ? "End this session" : "End this session, with its shells and pages"
+        let own = model.companions.shells[TabID.session(session)]
+        return own == nil ? "End this session" : "End this session, with its shells"
     }
 
     var body: some View {
@@ -138,7 +130,7 @@ private struct SessionTab: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         // The agent's tab shows what it showed: the agent, or one of its
-        // pages or shells (#127).
+        // shells (#127).
         .onTapGesture { model.selectStripTab(TabID.session(session)) }
         .help("\(session.summary.map { "\(session.title): \($0)" } ?? session.title)\n\((session.cwd as NSString).abbreviatingWithTildeInPath)")
         .contextMenu {
@@ -158,27 +150,18 @@ private struct SessionTab: View {
         .accessibilityAction(named: "End Session") { model.requestEnd(session.id) }
         .accessibilityAction(named: "Close Other Tabs") { model.closeTabs(.init(keepGroup: TabID.session(session), pane: paneID)) }
         .accessibilityAction(named: "Close All Tabs") { model.closeTabs(.init(pane: paneID)) }
-        .accessibilityAction(named: "Hand Off") { model.requestHandoff(session: session) }
     }
 }
 
-/// The tab of one of a project's groups of the user's own (#127): its
-/// shells, its pages, its diffs or its files, with how many it holds. The
-/// row under the strip has them, each with its own ×. The tab's × closes
-/// all it holds, as Chrome's window closes its tabs (#145): asked first
-/// only when a shell in it runs a command (`AppModel.asksToClose`).
-private struct HolderTabLabel: View {
+/// The tab of a project's shells of the user's (#127), with how many it
+/// holds. The row under the strip has them, each with its own ×. The tab's ×
+/// ends all of them (#145): asked first only when one runs a command
+/// (`AppModel.asksToClose`).
+private struct ShellsTabLabel: View {
     /// What is in front, which it shows (#178).
     @EnvironmentObject private var front: FrontState
     @EnvironmentObject private var model: AppModel
-    // What it holds is read through the model, but these say when it
-    // changed: a page closed from a phone, a file opened, which need not
-    // change what is shown.
-    @EnvironmentObject private var files: FilesModel
-    @EnvironmentObject private var browsers: BrowserModel
     let id: String
-    let kind: HolderKind
-    let project: String
     let number: Int
     @State private var hovering = false
     @Environment(\.paneFront) private var paneFront
@@ -188,25 +171,21 @@ private struct HolderTabLabel: View {
 
     private func close() { model.requestCloseGroup(id) }
 
-    /// What its × and its menu say: "End Shells", "Close Browser…".
-    private func closing(_ count: Int) -> String { CloseWords.groupAction(kind) + (model.asksToClose(id) ? "…" : "") }
+    /// What its × and its menu say: "End Shells…".
+    private var closing: String { CloseWords.shellsAction + (model.asksToClose(id) ? "…" : "") }
 
     var body: some View {
-        let members = model.members(of: id)
-        let count = members.count
-        let dirty = kind == .files && model.userFiles(in: project).contains { $0.isDirty }
-        let title = kind.label(count)
+        let count = model.members(of: id).count
         HStack(spacing: 6) {
-            Image(systemName: kind.symbol)
+            Image(systemName: ShellsTab.symbol)
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(.secondary)
-            Text(title)
+            Text(ShellsTab.label(count))
                 .font(.system(size: 12, weight: selected ? .medium : .regular))
                 .foregroundStyle(selected ? .primary : .secondary)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-            if dirty { Circle().fill(Color.orange).frame(width: 6, height: 6) }
-            TabTrailing(id: id, number: number, hovering: hovering, closeHelp: closing(count), close: close)
+            TabTrailing(id: id, number: number, hovering: hovering, closeHelp: closing, close: close)
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
@@ -218,42 +197,37 @@ private struct HolderTabLabel: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture { model.selectStripTab(id) }
-        .help(model.shownMember(of: id).map(model.tabName) ?? kind.title)
+        .help(model.shownMember(of: id).map(model.tabName) ?? ShellsTab.title)
         .contextMenu {
             TabArrangeMenu(id: id)
             Divider()
-            if kind == .shells { Button("New Shell") { model.launch(nil) } }
-            if kind == .browser { Button("New Page") { model.openBrowserTab() } }
-            Button(closing(model.members(of: id).count), action: close)
+            Button("New Shell") { model.launch(nil) }
+            Button(closing, action: close)
             CloseOthersButton(request: .init(keepGroup: id, pane: paneID))
             TabStripMenu()
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(kind.spoken(count))
-        .accessibilityIdentifier("strip-\(kind.rawValue)")
+        .accessibilityLabel(ShellsTab.spoken(count))
+        .accessibilityIdentifier("strip-shells")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { model.selectStripTab(id) }
-        .accessibilityAction(named: CloseWords.groupAction(kind), close)
+        .accessibilityAction(named: CloseWords.shellsAction, close)
         .accessibilityAction(named: "Close Other Tabs") { model.closeTabs(.init(keepGroup: id, pane: paneID)) }
         .accessibilityAction(named: "Close All Tabs") { model.closeTabs(.init(pane: paneID)) }
     }
 }
 
 /// What the menu of every tab ends with: closing many tabs at once. With
-/// "close this one" and "close the others" before it, that makes four ways
+/// "close this one" and "close the others" before it, that makes three ways
 /// to close, each with a different reach, and no two that do the same.
 struct TabStripMenu: View {
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var files: FilesModel
     @Environment(\.paneID) private var paneID
 
     /// The tabs of the pane the menu is in (#69): what it closes.
     private var count: Int { paneID.flatMap { model.paneLayout.pane($0)?.tabs.count } ?? model.tabCount }
 
     var body: some View {
-        Button("Close All Files") { model.closeFileTabs(pane: paneID) }
-            .disabled(files.documents.isEmpty && model.diffTabFile == nil)
-            .help("Close every file and diff of this pane. The terminals stay.")
         Button(model.asksToClose(.init(pane: paneID)) ? "Close All Tabs…" : "Close All Tabs") { model.closeTabs(.init(pane: paneID)) }
             .disabled(count == 0)
             .help("Close every tab of this pane, ending its sessions. Pinned tabs stay.")

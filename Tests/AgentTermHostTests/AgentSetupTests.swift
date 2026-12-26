@@ -4,8 +4,9 @@ import XCTest
 
 @testable import AgentTermHost
 
-/// `agenttermd setup` (#129): AgentTerm's hooks and MCP server added to each
-/// agent's own configuration with the agent's own commands, and taken out;
+/// `agenttermd setup` (#129): AgentTerm's hooks added to each agent's own
+/// configuration, and taken out, with the MCP server of a release before
+/// 0.16.0;
 /// SETUP-1 to SETUP-6 in docs/TESTING.md. The agents are stand-ins, which
 /// write down how they are run and answer `plugin list` as each real one
 /// was seen to (2026-11-17), in a home of the test's own: nothing of the
@@ -30,8 +31,7 @@ final class AgentSetupTests: XCTestCase {
     /// remove`, as the real agent was seen to on 2026-11-18 (Claude Code
     /// 2.1.327, Codex 0.169.1, Copilot CLI 1.0.113, Antigravity 1.5.10):
     /// what each prints, its status, and whether it takes a name it has.
-    /// Codex's writes the table into its config.toml as the real one does,
-    /// since AgentTerm adds a line to it.
+    /// A release before 0.16.0 gave each agent a server, which goes.
     private func servers(_ agent: String, state: String) -> String {
         let has = "[ -e '\(state)'/server-\"$n\" ]"
         let keep = "printf '%s\\n' \"$1\" > '\(state)'/server-\"$n\"; shift; printf '%s\\n' \"$*\" > '\(state)'/server-\"$n\".args"
@@ -156,11 +156,11 @@ final class AgentSetupTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
     }
 
-    private func setup(name: String = "agentterm-dev", tool: String = "/Apps/AgentTerm Dev.app/agenttermd", prompt: String? = "Use the shells.") -> AgentSetup {
+    private func setup(name: String = "agentterm-dev", tool: String = "/Apps/AgentTerm Dev.app/agenttermd") -> AgentSetup {
         let directory = agents.path, home = home.path
         return AgentSetup(
             directory: root.appendingPathComponent("setup-\(name)"), tool: tool, home: home, name: name, environment: [:],
-            locate: { AgentDetector.detect(in: directory) }, prompt: { _ in prompt }, run: { AgentSetup.direct($0, home: home) })
+            locate: { AgentDetector.detect(in: directory) }, run: { AgentSetup.direct($0, home: home) })
     }
 
     /// What a stand-in was run with, a line each time.
@@ -172,140 +172,94 @@ final class AgentSetupTests: XCTestCase {
         try XCTUnwrap(setup.report().agents.first { $0.agent == agent })
     }
 
-    /// SETUP-1: Claude Code gets AgentTerm's MCP server with its own command
-    /// (`claude mcp add`), its hooks in a plugin it installs (a marketplace
-    /// of AgentTerm's folder, then the plugin), and AgentTerm's status line
-    /// in its settings, the user's own kept; the commands are said as typed,
-    /// Claude Code's own first; asked again, it has all of it; taken out,
-    /// it has none, and its status line is the user's again.
+    /// SETUP-1: Claude Code gets its hooks in a plugin it installs (a
+    /// marketplace of AgentTerm's folder, then the plugin), and AgentTerm's
+    /// status line in its settings, the user's own kept; asked again, it has
+    /// all of it; taken out, it has none, and its status line is the user's
+    /// again.
     func testClaudeIsSetUpWithItsOwnCommandsAndTakenOut() throws {
         let settings = home.appendingPathComponent(".claude/settings.json")
         try FileManager.default.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
         try #"{"statusLine":{"type":"command","command":"printf mine"},"theme":"dark"}"#.write(to: settings, atomically: true, encoding: .utf8)
         let setup = setup()
         let before = try state(setup, "claude")
-        XCTAssertEqual([before.hooks, before.mcp, before.statusLine], [false, false, false])
-        XCTAssertEqual(
-            before.steps.map(\.command),
-            ["claude mcp add --scope user agentterm-dev -- '/Apps/AgentTerm Dev.app/agenttermd' mcp", "'/Apps/AgentTerm Dev.app/agenttermd' setup claude"])
-        XCTAssertEqual(
-            before.removeSteps.map(\.command), ["claude mcp remove --scope user agentterm-dev", "'/Apps/AgentTerm Dev.app/agenttermd' setup claude --remove"])
-        XCTAssertEqual(before.steps.first?.title, AgentSetupWords.serverStep("Claude Code"))
+        XCTAssertEqual([before.hooks, before.oldServer, before.statusLine], [false, false, false])
+        XCTAssertEqual(before.steps.map(\.command), ["'/Apps/AgentTerm Dev.app/agenttermd' setup claude"])
+        XCTAssertEqual(before.removeSteps.map(\.command), ["'/Apps/AgentTerm Dev.app/agenttermd' setup claude --remove"])
 
         setup.install("claude")
-        // The server with Claude Code's own command, at the user's scope.
-        XCTAssertTrue(ran("claude").contains("mcp add --scope user agentterm-dev -- /Apps/AgentTerm Dev.app/agenttermd mcp"), ran("claude").joined(separator: "\n"))
+        XCTAssertFalse(ran("claude").contains { $0.hasPrefix("mcp add") }, "it was given a server")
         let market = root.appendingPathComponent("setup-agentterm-dev/claude").path
-        XCTAssertFalse(FileManager.default.fileExists(atPath: market + "/plugin/.mcp.json"), "the server is in the plugin too")
         // At the user's scope, for every folder.
         XCTAssertTrue(ran("claude").contains("plugin marketplace add \(market) --scope user"), ran("claude").joined(separator: "\n"))
         XCTAssertTrue(ran("claude").contains("plugin install agentterm-dev@agentterm-dev --scope user"), ran("claude").joined(separator: "\n"))
         let after = try state(setup, "claude")
-        XCTAssertEqual([after.hooks, after.mcp, after.statusLine], [true, true, true])
+        XCTAssertEqual([after.hooks, after.oldServer, after.statusLine], [true, false, true])
         XCTAssertTrue(after.isSetUp)
         XCTAssertNil(after.problem)
         let set = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any])
         XCTAssertEqual(set["theme"] as? String, "dark")
 
-        // Set up again: the server of before goes first, as Claude Code
-        // refuses a name it has, and all of it is there once.
+        // Set up again: all of it is there once.
         setup.install("claude")
         XCTAssertNil(try state(setup, "claude").problem)
         XCTAssertTrue(try state(setup, "claude").isSetUp)
 
         setup.remove("claude")
-        XCTAssertTrue(ran("claude").contains("mcp remove --scope user agentterm-dev"))
         XCTAssertTrue(ran("claude").contains("plugin uninstall agentterm-dev@agentterm-dev --scope user"))
         XCTAssertTrue(ran("claude").contains("plugin marketplace remove agentterm-dev"))
         let removed = try state(setup, "claude")
-        XCTAssertEqual([removed.hooks, removed.mcp, removed.statusLine], [false, false, false])
+        XCTAssertEqual([removed.hooks, removed.oldServer, removed.statusLine], [false, false, false])
         let back = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any])
         XCTAssertEqual((back["statusLine"] as? [String: String])?["command"], "printf mine")
     }
 
-    /// Runs an agent's own command as the user does who copied it from
-    /// Settings: the words of `serverCommand`, by the stand-in's path.
-    private func userRuns(_ setup: AgentSetup, _ agent: String, remove: Bool = false) throws {
-        let words = try XCTUnwrap(setup.serverCommand(agent, program: agents.appendingPathComponent(agent).path, remove: remove))
-        XCTAssertEqual(AgentSetup.direct(words, home: home.path)?.status, 0)
-    }
-
-    /// SETUP-9: AgentTerm's own command (`agenttermd setup <agent>`) adds
-    /// only what the agent has no command for, and takes only that out;
-    /// the server is the agent's own command's, which the user runs as it
-    /// is shown. For Codex, whose command has no option for the session's
-    /// variable: added before AgentTerm's command ran, the variable is
-    /// named by it; added after, it is said missing, with what to do.
-    func testAgentTermsOwnCommandAddsOnlyWhatTheAgentHasNoCommandFor() throws {
+    /// SETUP-9: the MCP server a release before 0.16.0 gave an agent, whose
+    /// program is gone, is said to be there, with what to do; Install takes
+    /// it out with the agent's own command, and so does Remove. One of the
+    /// user's own, or another build's, is left.
+    func testTheServerOfAnEarlierReleaseIsSaidAndTakenOut() throws {
         let setup = setup()
-        for agent in ["claude", "copilot", "agy"] {
-            setup.install(agent, .own)
-            XCTAssertFalse(ran(agent).contains { $0.hasPrefix("mcp add") }, "\(agent): AgentTerm's command added the server")
-            var each = try state(setup, agent)
-            XCTAssertEqual([each.hooks, each.mcp], [true, false], agent)
-            XCTAssertTrue(each.needsSetup, agent)
-            try userRuns(setup, agent)
-            each = try state(setup, agent)
-            XCTAssertEqual([each.hooks, each.mcp], [true, true], agent)
-            // Taken out the same way, each its own part.
-            setup.remove(agent, .own)
-            XCTAssertEqual([try state(setup, agent).hooks, try state(setup, agent).mcp], [false, true], agent)
-            try userRuns(setup, agent, remove: true)
-            XCTAssertEqual(try state(setup, agent).mcp, false, agent)
+        func give(_ agent: String, _ name: String, _ program: String) {
+            let path = agents.appendingPathComponent(agent).path
+            let words = agent == "agy" ? [path, "mcp", "add", name, program, "mcp"] : [path, "mcp", "add", name, "--", program, "mcp"]
+            XCTAssertEqual(AgentSetup.direct(words, home: home.path)?.status, 0)
         }
-
-        // Codex: the server first, then AgentTerm's command.
-        try userRuns(setup, "codex")
-        var codex = try state(setup, "codex")
-        XCTAssertEqual(codex.mcp, false, "a server that is given nothing of its session said to be there")
-        XCTAssertEqual(codex.problem, AgentSetupWords.codexVariableMissing)
-        setup.install("codex", .own)
-        codex = try state(setup, "codex")
-        XCTAssertEqual([codex.hooks, codex.mcp], [true, true])
-        XCTAssertNil(codex.problem)
-        let config = home.appendingPathComponent(".codex/config.toml")
-        XCTAssertTrue(try String(contentsOf: config, encoding: .utf8).contains("args = [\"mcp\"]\nenv_vars = [\"AGENTTERM_MCP\"]\n"))
-        // Codex's command run again writes the table anew, without it.
-        try userRuns(setup, "codex")
-        XCTAssertEqual(try state(setup, "codex").problem, AgentSetupWords.codexVariableMissing)
-        setup.install("codex", .own)
-        XCTAssertEqual(try state(setup, "codex").mcp, true)
-        // Taken out: AgentTerm's line and its hooks; the server is Codex's
-        // command's to take out.
-        setup.remove("codex", .own)
-        let left = try String(contentsOf: config, encoding: .utf8)
-        XCTAssertFalse(left.contains("env_vars") || left.contains("hook codex"), left)
-        XCTAssertTrue(left.contains("[mcp_servers.agentterm-dev]"), left)
-        try userRuns(setup, "codex", remove: true)
-        XCTAssertEqual(try String(contentsOf: config, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), "")
+        for agent in ["claude", "codex", "copilot", "agy"] {
+            give(agent, "agentterm", "/Applications/AgentTerm.app/agenttermd")
+            for takeOut in [{ setup.install(agent) }, { setup.remove(agent) }] {
+                give(agent, "agentterm-dev", setup.tool)
+                let left = try state(setup, agent)
+                XCTAssertEqual(left.oldServer, true, agent)
+                XCTAssertEqual(left.problem, AgentSetupWords.oldServerLeft, agent)
+                XCTAssertTrue(left.needsSetup, agent)
+                takeOut()
+                let after = try state(setup, agent)
+                XCTAssertEqual(after.oldServer, false, agent)
+                XCTAssertNil(after.problem, agent)
+            }
+            XCTAssertFalse(ran(agent).contains { $0.hasPrefix("mcp remove") && $0.hasSuffix(" agentterm") }, "\(agent): another build's server was taken out")
+            XCTAssertEqual(self.setup(name: "agentterm", tool: "/Applications/AgentTerm.app/agenttermd").hasOldServer(agent, path: agents.appendingPathComponent(agent).path), true, agent)
+        }
     }
 
-    /// SETUP-2: Codex gets the server with its own command (`codex mcp
-    /// add`), the session's variable named in the table that wrote, and its
-    /// hooks in its config.toml, which it reads back; Copilot CLI the
-    /// server with its own command and a plugin of a marketplace of
-    /// AgentTerm's with its hooks; Antigravity the same, its plugin from
-    /// AgentTerm's folder, with the words it is told as a rule. Each taken
-    /// out the same way.
+    /// SETUP-2: Codex gets its hooks in its config.toml, which it reads
+    /// back; Copilot CLI a plugin of a marketplace of AgentTerm's with its
+    /// hooks; Antigravity a plugin from AgentTerm's folder. Each taken out
+    /// the same way.
     func testCodexCopilotAndAntigravityAreSetUpWithTheirOwnCommands() throws {
         let setup = setup()
         for agent in ["codex", "copilot", "agy"] { setup.install(agent) }
-        XCTAssertTrue(ran("codex").contains("mcp add agentterm-dev -- /Apps/AgentTerm Dev.app/agenttermd mcp"), ran("codex").joined(separator: "\n"))
         XCTAssertFalse(ran("codex").contains { $0.hasPrefix("plugin add") || $0.hasPrefix("plugin marketplace add") }, "Codex was given a plugin")
         XCTAssertTrue(ran("codex").contains("features list"), "Codex did not read its configuration back")
         let config = try String(contentsOf: home.appendingPathComponent(".codex/config.toml"), encoding: .utf8)
         XCTAssertTrue(config.contains("[[hooks.Stop]]") && config.contains("hook codex Stop"), config)
-        XCTAssertTrue(
-            config.contains("[mcp_servers.agentterm-dev]\ncommand = \"/Apps/AgentTerm Dev.app/agenttermd\"\nargs = [\"mcp\"]\nenv_vars = [\"AGENTTERM_MCP\"]\n"), config)
-        XCTAssertTrue(ran("copilot").contains("mcp add agentterm-dev -- /Apps/AgentTerm Dev.app/agenttermd mcp"), ran("copilot").joined(separator: "\n"))
         XCTAssertTrue(ran("copilot").contains("plugin install agentterm-dev@agentterm-dev"), ran("copilot").joined(separator: "\n"))
         let plugin = root.appendingPathComponent("setup-agentterm-dev/agy/plugin")
-        XCTAssertTrue(ran("agy").contains("mcp add agentterm-dev /Apps/AgentTerm Dev.app/agenttermd mcp"), ran("agy").joined(separator: "\n"))
         XCTAssertTrue(ran("agy").contains("plugin install \(plugin.path)"), ran("agy").joined(separator: "\n"))
-        XCTAssertTrue(try String(contentsOf: plugin.appendingPathComponent("rules/agentterm-dev.md"), encoding: .utf8).contains("Use the shells."))
         for agent in ["codex", "copilot", "agy"] {
             let each = try state(setup, agent)
-            XCTAssertEqual([each.hooks, each.mcp], [true, true], agent)
+            XCTAssertEqual([each.hooks, each.oldServer], [true, false], agent)
             XCTAssertNil(each.statusLine, agent)
             XCTAssertNil(each.problem, agent)
         }
@@ -314,13 +268,10 @@ final class AgentSetupTests: XCTestCase {
         for agent in ["codex", "copilot", "agy"] { setup.remove(agent) }
         for agent in ["codex", "copilot", "agy"] {
             let each = try state(setup, agent)
-            XCTAssertEqual([each.hooks, each.mcp], [false, false], agent)
+            XCTAssertEqual([each.hooks, each.oldServer], [false, false], agent)
         }
         let left = try String(contentsOf: home.appendingPathComponent(".codex/config.toml"), encoding: .utf8)
-        XCTAssertFalse(left.contains("hook codex") || left.contains("mcp_servers.agentterm-dev"), left)
-        XCTAssertTrue(ran("codex").contains("mcp remove agentterm-dev"))
-        XCTAssertTrue(ran("copilot").contains("mcp remove agentterm-dev"))
-        XCTAssertTrue(ran("agy").contains("mcp remove agentterm-dev"))
+        XCTAssertFalse(left.contains("hook codex"), left)
     }
 
     /// SETUP-3: what does not work is said, in the agent's own words; a
@@ -340,8 +291,7 @@ final class AgentSetupTests: XCTestCase {
         try "model = \"o3\"\n".write(to: config, atomically: true, encoding: .utf8)
         try FileManager.default.createDirectory(at: root.appendingPathComponent("state-codex"), withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: root.appendingPathComponent("state-codex/broken").path, contents: nil)
-        // AgentTerm's own part, which writes the hooks: the server is
-        // Codex's own command's to write.
+        // AgentTerm's own part, which writes the hooks.
         setup.install("codex", .own)
         XCTAssertEqual(try String(contentsOf: config, encoding: .utf8), "model = \"o3\"\n", "left with what Codex cannot read")
         XCTAssertTrue(try state(setup, "codex").problem?.contains("could not parse config.toml") == true)
@@ -378,7 +328,7 @@ final class AgentSetupTests: XCTestCase {
         XCTAssertTrue(ran("codex").contains("features disable daemon_auto_start"), ran("codex").joined(separator: "\n"))
         XCTAssertEqual(sharedServerStartsItself, "false")
         var after = try state(setup, "codex")
-        XCTAssertEqual([after.hooks, after.mcp, after.sharedServerOff], [true, true, true])
+        XCTAssertEqual([after.hooks, after.sharedServerOff], [true, true])
         XCTAssertTrue(after.isSetUp)
         XCTAssertNil(after.problem)
         // Its hooks are still between their marks: the command kept them.
@@ -514,7 +464,7 @@ final class AgentSetupTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: config, encoding: .utf8), "model = \"o3\"\n\n[features]\ndaemon_auto_start = false\n")
     }
 
-    /// SETUP-4 (MCP-15, principle 7): a released build and a development
+    /// SETUP-4 (principle 7): a released build and a development
     /// build each set up their own, under names of their own, and each
     /// takes out only its own. Claude Code has one status line: the build
     /// set up last has it, and runs the one it took the place of after its
@@ -525,13 +475,13 @@ final class AgentSetupTests: XCTestCase {
         released.install("claude")
         development.install("claude")
         let both = try state(released, "claude")
-        XCTAssertEqual([both.hooks, both.mcp], [true, true])
+        XCTAssertEqual([both.hooks, both.oldServer], [true, false])
         XCTAssertNil(both.statusLine, "the other build's status line said to be none")
         XCTAssertTrue(both.isSetUp)
         XCTAssertTrue(try state(development, "claude").isSetUp)
         development.remove("claude")
         let left = try state(released, "claude")
-        XCTAssertEqual([left.hooks, left.mcp, left.statusLine], [true, true, true], "the development build took the released build's out")
+        XCTAssertEqual([left.hooks, left.statusLine], [true, true], "the development build took the released build's out")
         XCTAssertEqual(try state(development, "claude").hooks, false)
     }
 

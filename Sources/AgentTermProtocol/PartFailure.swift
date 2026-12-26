@@ -25,13 +25,10 @@ public struct PartFailure: Codable, Equatable, Identifiable, Sendable {
         /// What Claude Code tells its status line, which the host reads for
         /// the usage of a session (`name`): it could not be saved.
         public static let statusLine = Part(rawValue: "statusLine")
-        /// A run of a schedule (`name`) that did not start, or was stopped
-        /// (#47): `reason` says which and why.
-        public static let schedule = Part(rawValue: "schedule")
         /// A notice that could not be sent through Apple to a device
         /// (`name`) while it was away (#66): `reason` says why.
         public static let push = Part(rawValue: "push")
-        /// A file of what the host keeps (`name`: its schedules, its paired
+        /// A file of what the host keeps (`name`: its paired
         /// devices, its settings) that it could not read (#273): put aside,
         /// `reason` says where, and the host started without what it held.
         public static let savedState = Part(rawValue: "savedState")
@@ -115,8 +112,6 @@ extension PartFailure {
             return "The Mac\(onMac) could not be kept awake \(when)" + (restarted ? ", and is kept awake again." : ".")
         case .statusLine:
             return "The usage of \(named)\(onMac) could not be saved \(when)."
-        case .schedule:
-            return "A run of the schedule \(named)\(onMac) did not go as planned \(when)."
         case .push:
             return "A notification to \(name.map { "“\($0)”" } ?? "a device") could not be sent through Apple\(onMac) \(when)."
         case .savedState:
@@ -148,7 +143,7 @@ extension PartFailure {
     public var details: String {
         var parts: [String] = []
         switch part {
-        case .keepAwake, .statusLine, .schedule, .push, .savedState:
+        case .keepAwake, .statusLine, .push, .savedState:
             // Nothing ends with these: what they are for stops.
             break
         case .listener:

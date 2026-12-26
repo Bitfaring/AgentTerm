@@ -169,6 +169,16 @@ public struct PushNotice: Codable, Equatable, Sendable {
     /// for the Mac, and the notice's number.
     public static func identifier(mac: String, notice: UInt64) -> String { "\(mac)-\(notice)" }
 
+    /// Whether a notification shown earlier says nothing any more, by what
+    /// the sessions say now: its agent moved on or ended, or it was done and
+    /// the user has seen it since, on another device. What a device that was
+    /// away finds in its Notification Center is asked this once it is back.
+    public static func isOver(session: SessionID, digest: String, sessions: [SessionInfo]) -> Bool {
+        guard let info = sessions.first(where: { $0.id == session }), let state = info.state, self.digest(state) == digest else { return true }
+        if case .done = state { return info.unseen != true }
+        return false
+    }
+
     /// The Mac's name and the notice back from an identifier.
     public static func parse(identifier: String) -> (mac: String, notice: UInt64)? {
         guard let dash = identifier.lastIndex(of: "-"), let notice = UInt64(identifier[identifier.index(after: dash)...]) else { return nil }

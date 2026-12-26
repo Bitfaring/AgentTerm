@@ -5,8 +5,8 @@ import SwiftUI
 /// The onboarding (#129): what AgentTerm needs to be set up, a step at a
 /// time, each of which can be skipped and done later in Settings. Shown
 /// over the window each time the app opens while an agent installed on
-/// this Mac misses its hooks or AgentTerm's MCP server, until the user asks
-/// not to be shown it again; and from Settings > Hooks & MCP.
+/// this Mac misses its hooks, until the user asks not to be shown it again;
+/// and from Settings > Agent Hooks.
 struct OnboardingView: View {
     @EnvironmentObject private var model: AppModel
     @State private var step = 0
@@ -116,7 +116,7 @@ struct OnboardingView: View {
         case .folders:
             VStack(alignment: .leading, spacing: 14) {
                 Text("Your projects").font(.system(size: 17, weight: .semibold))
-                Text("Add the folders of your projects: their agents, changes and history are kept together, and your iPhone lists them too.")
+                Text("Add the folders of your projects: their agents are kept together, and your iPhone lists them too.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if model.folders.isEmpty {
@@ -152,7 +152,7 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Your iPhone").font(.system(size: 17, weight: .semibold))
                 Text(
-                    "AgentTerm on your iPhone shows your sessions, lets you answer your agents and start new ones, and shows the Mac's pages. It reaches this Mac directly on the same network, or from anywhere over Tailscale or Cloudflare Mesh: you choose when you pair the iPhone."
+                    "AgentTerm on your iPhone shows your sessions, and lets you answer your agents and start new ones. It reaches this Mac directly on the same network, or from anywhere over Tailscale or Cloudflare Mesh: you choose when you pair the iPhone."
                 )
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

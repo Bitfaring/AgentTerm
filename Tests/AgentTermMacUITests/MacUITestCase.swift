@@ -6,8 +6,8 @@ import XCTest
 /// A Mac app and a host of their own, in folders of their own, for one test.
 ///
 /// Nothing here is the user's: the host keeps its state in a scratch
-/// folder, listens on a port of its own, reads history and the SSH
-/// configuration from a scratch home, and finds stand-in agents, small
+/// folder, listens on a port of its own, reads the agents' files
+/// from a scratch home, and finds stand-in agents, small
 /// scripts, instead of the installed ones.
 ///
 /// These tests press the app's buttons through accessibility, which macOS
@@ -16,7 +16,6 @@ import XCTest
 class MacUITestCase: XCTestCase {
     private(set) var root: URL!
     private(set) var project: URL!
-    private(set) var remote: URL!
     private(set) var home: URL!
     private(set) var state: URL!
     private(set) var port: UInt16 = 0
@@ -57,7 +56,6 @@ class MacUITestCase: XCTestCase {
         // would not find it under the name with its symbolic links resolved.
         root = FileManager.default.temporaryDirectory.appendingPathComponent("agentterm-mac-ui-\(UUID().uuidString.prefix(8))").standardizedFileURL
         project = root.appendingPathComponent("project")
-        remote = root.appendingPathComponent("remote.git")
         home = root.appendingPathComponent("home")
         state = root.appendingPathComponent("state")
         try makeFixtures()
@@ -238,8 +236,8 @@ class MacUITestCase: XCTestCase {
     // MARK: The app as it is shipped
 
     /// The app bundle `scripts/test-mac.sh` builds, under an identifier of
-    /// its own, for the tests that need the app as it is shipped: Chromium,
-    /// the Info.plist.
+    /// its own, for the tests that need the app as it is shipped, with
+    /// its Info.plist.
     static var testBundle: URL? {
         ProcessInfo.processInfo.environment["AGENTTERM_TEST_BUNDLE"].map { URL(fileURLWithPath: $0) }
     }
@@ -280,44 +278,19 @@ class MacUITestCase: XCTestCase {
 
     // MARK: What the host has to show
 
-    @discardableResult
-    func git(_ arguments: String..., in directory: URL) -> String {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = ["-C", directory.path] + arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        try? process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     func write(_ text: String, to path: String, in directory: URL? = nil) throws {
         let url = (directory ?? project).appendingPathComponent(path)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try text.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    func read(_ path: String, in directory: URL? = nil) -> String {
-        (try? String(contentsOf: (directory ?? project).appendingPathComponent(path), encoding: .utf8)) ?? ""
-    }
-
-    /// A project with a remote, a committed file and changes not yet
-    /// committed; a home with an SSH configuration, a conversation an agent
+    /// A project; a home with a conversation an agent
     /// had in the project and folders to browse; and the stand-in agents.
     func makeFixtures() throws {
         let manager = FileManager.default
         for folder in [project!, home!, state!] { try manager.createDirectory(at: folder, withIntermediateDirectories: true) }
-        try makeRepository(project, remote: remote)
-        try write("first line\nsecond line\n", to: "notes.txt")
-        try write("# Guide\n\nSome words.\n", to: "docs/guide.md")
-        try write("a file that is new\n", to: "new.txt")
+        try write("first line\n", to: "notes.txt")
 
-        try manager.createDirectory(at: home.appendingPathComponent(".ssh"), withIntermediateDirectories: true)
-        try "Host build-server\n  HostName 127.0.0.1\nHost *.internal\n".write(
-            to: home.appendingPathComponent(".ssh/config"), atomically: true, encoding: .utf8)
         try manager.createDirectory(at: home.appendingPathComponent("Projects/demo"), withIntermediateDirectories: true)
         let history = home.appendingPathComponent(".claude/projects/" + project.path.map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined())
         try manager.createDirectory(at: history, withIntermediateDirectories: true)
@@ -328,29 +301,12 @@ class MacUITestCase: XCTestCase {
         try JSONEncoder().encode([project.path]).write(to: state.appendingPathComponent("folders.json"))
     }
 
-    func makeRepository(_ directory: URL, remote: URL?) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        git("init", "-q", "-b", "main", in: directory)
-        git("config", "user.name", "Test", in: directory)
-        git("config", "user.email", "test@example.com", in: directory)
-        git("config", "commit.gpgsign", "false", in: directory)
-        try write("first line\n", to: "notes.txt", in: directory)
-        git("add", ".", in: directory)
-        git("commit", "-q", "-m", "init", in: directory)
-        if let remote {
-            git("init", "-q", "--bare", "-b", "main", remote.path, in: directory)
-            git("remote", "add", "origin", remote.path, in: directory)
-            git("push", "-q", "-u", "origin", "main", in: directory)
-        }
-    }
-
     /// Whether the app is the one in front of every other.
     var appIsInFront: Bool { NSRunningApplication(processIdentifier: app.pid)?.isActive == true }
 
     /// Through accessibility, as the rest is done: macOS does not let a
     /// program that is not in front itself put another one there. For what
-    /// the app does only while it is in front: a banner seen (NOTE-9), the
-    /// remotes asked by itself (GIT-77).
+    /// the app does only while it is in front: a banner seen (NOTE-9).
     func bringAppToFront() {
         if !appIsInFront {
             NSRunningApplication(processIdentifier: app.pid)?.activate(options: [.activateAllWindows])
@@ -374,74 +330,9 @@ class MacUITestCase: XCTestCase {
         return said.split(separator: "\n").filter { $0.hasPrefix("n") }.map { String($0.dropFirst()) }
     }
 
-    /// The file a remote made slow by `makeSlowRepository` writes when it is
-    /// asked for what is new: the second it was asked at.
-    func fetchAsked(of repository: URL) -> URL {
-        repository.deletingLastPathComponent().appendingPathComponent(repository.lastPathComponent + "-fetch-asked")
-    }
-
-    static let slowRemoteSeconds = 5
-    static let commitBeforeTheFetch = "feat: made before the fetch"
-
-    /// A repository apart from the test's own, with a commit its remote
-    /// does not have, and a remote that takes five seconds to answer a
-    /// fetch and says when it was asked. For what happens while the app
-    /// asks the remotes by itself (#116), which it does once for a folder,
-    /// within three seconds of its changes being shown with the app in
-    /// front: this one's are not shown until the test picks it. A push is
-    /// not slowed.
-    func makeSlowRepository(named name: String, under parent: URL) throws -> (folder: URL, remote: URL) {
-        let folder = parent.appendingPathComponent(name), remote = parent.appendingPathComponent(name + ".git")
-        try makeRepository(folder, remote: remote)
-        try write("first line\nsecond line\n", to: "notes.txt", in: folder)
-        git("commit", "-q", "-am", Self.commitBeforeTheFetch, in: folder)
-        let program = parent.appendingPathComponent(name + "-slow-upload-pack")
-        try """
-        #!/bin/sh
-        date +%s > '\(fetchAsked(of: folder).path)'
-        sleep \(Self.slowRemoteSeconds)
-        exec git upload-pack "$@"
-
-        """.write(to: program, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
-        git("config", "remote.origin.uploadpack", program.path, in: folder)
-        return (folder, remote)
-    }
-
-    /// With the folder of `makeSlowRepository` just picked and its changes
-    /// on show: waits for the app's own fetch to be under way, checks that
-    /// no button waits on it, presses Push, and checks that the push is
-    /// made, and only once the fetch is over (GIT-77, REMOTE-21).
-    func pushWhileTheAppFetchesByItself(_ slow: (folder: URL, remote: URL), file: StaticString = #filePath, line: UInt = #line) {
-        let asked = fetchAsked(of: slow.folder)
-        // The app asks the remotes by itself only while it is in front.
-        bringAppToFront()
-        wait("the app's own fetch to be under way", timeout: 20, file: file, line: line) { FileManager.default.fileExists(atPath: asked.path) }
-        let began =
-            (try? String(contentsOf: asked, encoding: .utf8)).flatMap { TimeInterval($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            .map(Date.init(timeIntervalSince1970:)) ?? Date()
-        // No button waits on it. Looked at as they are now, without
-        // waiting: held, Fetch turns and is no button to be found.
-        for name in ["Fetch", "Pull", "Push, 1 commit"] {
-            XCTAssertEqual(app.first(.button(name))?.enabled, true, "\(name) is held while the app fetches by itself", file: file, line: line)
-        }
-        XCTAssertLessThan(
-            Date().timeIntervalSince(began), TimeInterval(Self.slowRemoteSeconds) - 1.5, "the fetch may have been over when the buttons were looked at", file: file,
-            line: line)
-        app.press(.button("Push, 1 commit"), file: file, line: line)
-        wait("the remote to have the commit", timeout: 40, file: file, line: line) {
-            self.git("log", "-1", "--format=%s", "main", in: slow.remote) == Self.commitBeforeTheFetch
-        }
-        // Not beside the fetch: after it.
-        XCTAssertGreaterThanOrEqual(
-            Date().timeIntervalSince(began), TimeInterval(Self.slowRemoteSeconds) - 1, "the push was made while the fetch was under way", file: file, line: line)
-        app.wait(for: .button("Push"), timeout: 15, file: file, line: line)
-    }
-
-    /// Small programs under the agents' names. Asked for one answer (`-p`,
-    /// `exec`), they give a commit message; started in a terminal, they say
-    /// so, write down what they were started with (`agentStarts`), and then
-    /// repeat what they are told, as `cat` does.
+    /// Small programs under the agents' names. Started in a terminal, they
+    /// say so, write down what they were started with (`agentStarts`), and
+    /// then repeat what they are told, as `cat` does.
     func makeAgents(_ directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for name in ["claude", "codex"] {
@@ -453,17 +344,12 @@ class MacUITestCase: XCTestCase {
             // once a test gave it one (`shared-server`: whether it starts
             // it by itself; `server-running`: one runs), and answers as
             // Codex 0.169.1 does.
-            // Asked of AgentTerm's MCP server with its own command, each
-            // answers as the real one was seen to (2026-11-18): Claude Code
-            // keeps it by name and refuses one it has; Codex writes a table
-            // into its config.toml, which AgentTerm adds a line to.
+            // Asked of the MCP server of an earlier AgentTerm (SETUP-9),
+            // each answers as the real one was seen to (2026-11-18): Claude
+            // Code keeps it by name; Codex has a table in its config.toml.
             let servers =
                 name == "claude"
                 ? """
-                      "mcp add")
-                        shift 2; while [ "$1" = "--scope" ]; do shift 2; done; n=$1; shift; [ "$1" = "--" ] && shift
-                        if [ -e '\(plugins)'/server-"$n" ]; then echo "MCP server $n already exists in user config"; exit 1; fi
-                        printf '%s\\n' "$1" > '\(plugins)'/server-"$n"; echo "Added stdio MCP server $n to user config" ;;
                       "mcp get")
                         if [ ! -e '\(plugins)'/server-"$3" ]; then echo "No MCP server named \\"$3\\". Run \\`claude mcp add\\` to add one."; exit 1; fi
                         printf '%s:\\n  Scope: User config (available in all your projects)\\n  Status: ✔ Connected\\n  Type: stdio\\n  Command: %s\\n  Args: mcp\\n' "$3" "$(cat '\(plugins)'/server-"$3")" ;;
@@ -473,11 +359,6 @@ class MacUITestCase: XCTestCase {
                         rm -f '\(plugins)'/server-"$1"; echo "Removed MCP server $1 from user config" ;;
                 """
                 : """
-                      "mcp add")
-                        n=$3; shift 3; [ "$1" = "--" ] && shift
-                        mkdir -p "$HOME/.codex"; rest=$(without "$n")
-                        { [ -z "$rest" ] || printf '%s\\n\\n' "$rest"; printf '[mcp_servers.%s]\\ncommand = "%s"\\nargs = ["mcp"]\\n' "$n" "$1"; } > "$conf.new"; mv "$conf.new" "$conf"
-                        echo "Added global MCP server '$n'." ;;
                       "mcp get")
                         body=$(table "$3")
                         if [ -z "$body" ]; then echo "Error: No MCP server named '$3' found."; exit 1; fi
@@ -508,9 +389,6 @@ class MacUITestCase: XCTestCase {
                     esac
                     exit 0 ;;
                 esac
-                case " $* " in
-                  *" -p "*) cat > /dev/null; echo "feat: written by the stand-in \(name)"; exit 0 ;;
-                esac
                 printf '%s: %s\\n' '\(name)' "$*" >> '\(directory.appendingPathComponent("started").path)'
                 echo "stand-in \(name) started: $*"
                 exec cat
@@ -519,15 +397,6 @@ class MacUITestCase: XCTestCase {
             try script.write(to: file, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
         }
-    }
-
-    /// What each stand-in agent was started with, a line each, as
-    /// `name: arguments`. Read from a file rather than from its terminal,
-    /// where a long line is wrapped at the pane's width, and a device that
-    /// attaches late is sent the screen as wrapped.
-    func agentStarts() -> [String] {
-        let file = root.appendingPathComponent("agents/started")
-        return ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     }
 
     // MARK: The host and the app
@@ -543,13 +412,10 @@ class MacUITestCase: XCTestCase {
             ["--port", String(port), "--local-only", "--no-account-usage", "--home", home.path, "--agents", root.appendingPathComponent("agents").path] + extra
         var environment = Self.ownHome(home)
         environment["AGENTTERM_STATE_DIR"] = state.path
-        // An agent's hooks and MCP server are said missing after 3 seconds,
+        // An agent's hooks are said missing after 3 seconds,
         // not 20 (#129), unless the test asks for longer.
         environment["AGENTTERM_LINK_GRACE"] = linkGrace
         environment.merge(hostEnvironment) { _, own in own }
-        // What it throws away stays in the test's folder, also when its
-        // home is the user's.
-        if home != self.home { environment["AGENTTERM_TRASH_DIR"] = root.appendingPathComponent("trash").path }
         process.environment = environment
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -566,7 +432,7 @@ class MacUITestCase: XCTestCase {
 
     /// This process's environment with none of AgentTerm's variables
     /// (TEST-11, #207): the tests may be run from a session of the
-    /// installed app, whose own (its hooks' file, its MCP server's key) are
+    /// installed app, whose own (its hooks' file, its status line's) are
     /// in it. What a test starts gets the `AGENTTERM_` variables the test
     /// gives it, and no other.
     static var withoutAgentTerms: [String: String] {
@@ -585,9 +451,6 @@ class MacUITestCase: XCTestCase {
         // What the host and the app take for the home folder, and give
         // their sessions as HOME: NSHomeDirectory() follows this, not HOME.
         environment["CFFIXED_USER_HOME"] = home.path
-        // What a test throws away goes here, never into the Trash of the
-        // person running the tests.
-        environment["AGENTTERM_TRASH_DIR"] = home.appendingPathComponent(".Trash-of-the-tests").path
         return environment
     }
 
@@ -596,8 +459,8 @@ class MacUITestCase: XCTestCase {
     /// stand-in agents are not set up, and it would cover the window.
     /// Nothing is posted into the user's Notification Center either, nor
     /// its question asked, which takes the app out of the front (#66).
-    /// How long the host waits for an agent's hooks and MCP server before
-    /// it says them missing, in seconds: set before `setUpWithError`.
+    /// How long the host waits for an agent's hooks before it says them
+    /// missing, in seconds: set before `setUpWithError`.
     var linkGrace = "3"
 
     /// A host the app starts listens on 127.0.0.1 only, as the tests' own do (#179).
@@ -610,8 +473,6 @@ class MacUITestCase: XCTestCase {
         environment.merge(appEnvironment) { _, own in own }
         environment["AGENTTERM_STATE_DIR"] = state.path
         environment["AGENTTERM_PORT"] = String(appPort)
-        // The home the host was given: on its own Mac the app reads
-        // history from the home folder itself, not through the host.
         environment["CFFIXED_USER_HOME"] = home.path
         // Under a name of its own, the app keeps its preferences apart from
         // those of an AgentTerm someone runs from this build folder: macOS
@@ -670,20 +531,10 @@ class MacUITestCase: XCTestCase {
 
         func last<Value>(_ pick: (ServerMessage) -> Value?) -> Value? { messages.compactMap(pick).last }
 
-        /// The Inbox row of the last notice of a session (#66).
-        func inboxRow(_ session: SessionID) -> String {
-            let notice = messages.compactMap { message -> Notice? in
-                if case .notice(let notice) = message, notice.session == session { return notice }
-                return nil
-            }.last
-            return "inbox-notice-\(notice?.id ?? 0)"
-        }
         var sessions: [SessionInfo] { last { if case .sessions(let list) = $0 { return list } else { return nil } } ?? [] }
         var folders: [String] { last { if case .folders(let list) = $0 { return list } else { return nil } } ?? [] }
         var tabLayout: TabLayout? { last { if case .tabLayout(let layout) = $0 { return layout } else { return nil } } }
         var keepAwake: Bool? { last { if case .keepAwake(let on) = $0 { return on } else { return nil } } }
-        var display: DisplaySettings? { last { if case .displaySettings(let settings) = $0 { return settings } else { return nil } } ?? nil }
-        var commitWriter: CommitWriterSettings? { last { if case .commitWriter(let settings) = $0 { return settings } else { return nil } } }
         var failures: [PartFailure]? { last { if case .failures(let list) = $0 { return list } else { return nil } } }
         /// The size a session has now, as told to a device that is attached to it.
         func size(of session: SessionID) -> TermSize? {
@@ -699,6 +550,14 @@ class MacUITestCase: XCTestCase {
         clients.append(device.connection)
         wait("the device to be welcomed") { device.messages.contains { if case .welcome = $0 { return true } else { return false } } }
         return device
+    }
+
+    /// A shell that belongs to an agent's session, shown under it, as the
+    /// apps open one.
+    func openShell(of agent: SessionInfo, title: String? = nil, on device: Device) throws -> SessionInfo {
+        device.send(.create(CreateRequest(cwd: agent.cwd, title: title, openedBy: agent.id)))
+        wait("the agent's shell") { device.sessions.contains { $0.openedBy == agent.id } }
+        return try XCTUnwrap(device.sessions.first { $0.openedBy == agent.id })
     }
 
     /// Waits for something to hold, with the run loop turning: answers

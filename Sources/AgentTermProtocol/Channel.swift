@@ -35,7 +35,7 @@ public enum AppChannel: String, Sendable {
     /// The name this build's MCP server has in the agents' configuration
     /// (#57). Each build has its own, so that both can be installed and
     /// neither replaces the other's.
-    public var mcpServerName: String { self == .release ? "agentterm" : "agentterm-dev" }
+    public var agentSetupName: String { self == .release ? "agentterm" : "agentterm-dev" }
 
     /// The variable that names the file a session's hooks write in (#129):
     /// each build's own, so that the other build's hooks, which an agent

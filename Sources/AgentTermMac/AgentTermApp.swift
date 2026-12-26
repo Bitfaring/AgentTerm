@@ -26,9 +26,6 @@ struct AgentTermApp: App {
                 .modifier(MainWindowOpener())
                 .environmentObject(model)
                 .environmentObject(model.front)
-                .environmentObject(model.files)
-                .environmentObject(model.browsers)
-                .environmentObject(model.profiles)
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 940, minHeight: 540)
         }
@@ -42,36 +39,18 @@ struct AgentTermApp: App {
                     Button("New \(agent.name)") { model.launch(agent) }
                         .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command, .shift])
                 }
-                if !model.sshHosts.isEmpty {
-                    Menu("New SSH Session") {
-                        ForEach(model.sshHosts, id: \.self) { host in
-                            Button(host) { model.connectSSH(host) }
-                        }
-                    }
-                }
                 Divider()
                 Button("Add Folder…") { model.addFolder() }
                     .keyboardShortcut("o")
-                Divider()
-                Button("Go to File…") { model.showSearch(.names) }
-                    .keyboardShortcut("p")
-                    .disabled(model.panelFolder == nil)
-                Button("Find in Files…") { model.showSearch(.text) }
-                    .keyboardShortcut("f", modifiers: [.command, .shift])
-                    .disabled(model.panelFolder == nil)
             }
             // Settings is a place in the window, not a window of its own.
             CommandGroup(replacing: .appSettings) {
                 SettingsCommand(model: model)
             }
-            CommandGroup(replacing: .saveItem) {
-                SaveCommand(files: model.files)
-            }
+            // There is nothing to save.
+            CommandGroup(replacing: .saveItem) {}
             CommandMenu("Tab") {
-                TabCommands(model: model, front: model.front, files: model.files)
-            }
-            CommandMenu("Browser") {
-                BrowserCommands(model: model, front: model.front)
+                TabCommands(model: model, front: model.front)
             }
             CommandGroup(after: .toolbar) {
                 GroupItemCommands(model: model, front: model.front)
@@ -89,8 +68,6 @@ struct AgentTermApp: App {
                 Divider()
                 Button(model.showSidebar ? "Hide Folders" : "Show Folders") { model.showSidebar.toggle() }
                     .keyboardShortcut("s", modifiers: [.command, .control])
-                Button(model.showDiff ? "Hide Side Panel" : "Show Side Panel") { model.showDiff.toggle() }
-                    .keyboardShortcut("d", modifiers: [.command, .shift])
             }
         }
 
@@ -140,16 +117,6 @@ private struct MenuBarMenu: View {
         Button("New Shell") {
             showWindow()
             model.launch(nil)
-        }
-        if !model.sshHosts.isEmpty {
-            Menu("New SSH Session") {
-                ForEach(model.sshHosts, id: \.self) { host in
-                    Button(host) {
-                        showWindow()
-                        model.connectSSH(host)
-                    }
-                }
-            }
         }
         if let keepAwake = model.keepAwake {
             Divider()
@@ -224,7 +191,6 @@ struct ReportingChoices: View {
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage(MenuBarMode.key) private var staysInMenuBar = MenuBarMode.defaultValue
-    @AppStorage(SystemStats.temperatureUnitKey) private var temperatureUnit = SystemStats.celsius
 
     var body: some View {
         ScrollView {
@@ -266,18 +232,6 @@ struct SettingsView: View {
                     }
                 }
                 SettingsCard {
-                    HStack {
-                        Text("Temperature").font(.system(size: 13, weight: .medium))
-                            .help("The unit of the Mac's temperature in the line under the launch buttons. The iPhone app follows.")
-                        Spacer(minLength: 12)
-                        Picker("Temperature", selection: Binding(get: { temperatureUnit }, set: { unit in model.setDisplay { $0.temperatureUnit = unit } })) {
-                            Text("Celsius (°C)").tag(SystemStats.celsius)
-                            Text("Fahrenheit (°F)").tag(SystemStats.fahrenheit)
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                    }
-                    Divider().padding(.vertical, 8)
                     HStack(spacing: 14) {
                         // The iPhone app has to be of a version that speaks the same protocol.
                         Text("\(AppVersion.current) · protocol \(agenttermProtocolVersion)")
@@ -382,208 +336,6 @@ private struct KeepAwakeOptionsView: View {
     }
 }
 
-/// Which agent writes commit messages in the Git tab, and how it is asked.
-/// The host keeps these, so the iPhone's Write button does the same.
-struct GitSettingsView: View {
-    @EnvironmentObject private var model: AppModel
-    @State private var modelName = ""
-    @State private var prompt = ""
-    /// The same choice the button in a diff's header makes.
-    @AppStorage("diffLayout") private var diffLayout = "unified"
-    /// The same choice the button above the list of changes makes.
-    @AppStorage(DisplaySettings.changesViewKey) private var changesView = "list"
-
-    private var agent: Binding<String> {
-        Binding(
-            get: { model.commitWriter.agent ?? "" },
-            set: {
-                var settings = model.commitWriter
-                settings.agent = $0.isEmpty ? nil : $0
-                // A model belongs to an agent: another agent starts on its own.
-                settings.model = nil
-                modelName = ""
-                model.setCommitWriter(settings)
-            })
-    }
-
-    /// The agent that writes when none is chosen.
-    private var firstInstalled: AgentInfo? { model.installedAgents.first }
-    private var writerID: String? { model.commitWriter.writer(among: model.agents)?.id }
-    private var isChanged: Bool {
-        modelName.trimmingCharacters(in: .whitespaces) != (model.commitWriter.model ?? "") || prompt != model.commitWriter.effectivePrompt
-    }
-
-    private func load() {
-        modelName = model.commitWriter.model ?? ""
-        prompt = model.commitWriter.effectivePrompt
-    }
-
-    private func save() {
-        var settings = model.commitWriter
-        let name = modelName.trimmingCharacters(in: .whitespaces)
-        settings.model = name.isEmpty ? nil : name
-        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        settings.prompt = text.isEmpty || text == CommitWriterSettings.defaultPrompt ? nil : text
-        model.setCommitWriter(settings)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SettingsHeader(
-                symbol: "sparkles", tint: .purple, title: "Commit Messages",
-                subtitle: "The Write button of the Git tab asks an agent for the message of what is staged. It never commits by itself.")
-            SettingsCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("Agent").font(.system(size: 13, weight: .medium))
-                        Spacer()
-                        Picker("Agent", selection: agent) {
-                            Text(firstInstalled.map { "First installed (\($0.name))" } ?? "First installed").tag("")
-                            ForEach(model.installedAgents) { agent in
-                                Text(agent.name).tag(agent.id)
-                            }
-                            // One that was chosen and is gone since still has
-                            // to be among the choices, or the picker shows none.
-                            if let chosen = model.commitWriter.agent, !model.installedAgents.contains(where: { $0.id == chosen }) {
-                                Text("\(model.agents.first { $0.id == chosen }?.name ?? chosen) (not installed)").tag(chosen)
-                            }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                    }
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Model").font(.system(size: 13, weight: .medium))
-                            Text("As the agent's --model option takes it. Empty uses a cheap model where one is known, else the agent's own.")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 12)
-                        TextField(writerID.flatMap(CommitWriterSettings.defaultModel) ?? "Agent's default", text: $modelName)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 190)
-                            .onSubmit(save)
-                            .accessibilityLabel("Model")
-                    }
-                }
-            }
-            SettingsCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Prompt").font(.system(size: 13, weight: .medium))
-                    Text("What the agent is told. The staged changes follow it. Say here which style and language you want.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                    TextEditor(text: $prompt)
-                        .font(.system(size: 12))
-                        .scrollContentBackground(.hidden)
-                        .padding(6)
-                        .frame(height: 150)
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
-                        .accessibilityLabel("Prompt")
-                    HStack {
-                        Button("Reset to Default") {
-                            prompt = CommitWriterSettings.defaultPrompt
-                            save()
-                        }
-                        .disabled(prompt == CommitWriterSettings.defaultPrompt && model.commitWriter.prompt == nil)
-                        Spacer()
-                        Button("Save", action: save)
-                            .keyboardShortcut("s")
-                            .disabled(!isChanged)
-                    }
-                    .controlSize(.small)
-                }
-            }
-            SettingsCard {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Show diffs as").font(.system(size: 13, weight: .medium))
-                        Text("How a diff opens. The button in a diff's header switches for that moment and is remembered too.")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 12)
-                    Picker("Show diffs as", selection: Binding(get: { diffLayout }, set: { layout in model.setDisplay { $0.diffLayout = layout } })) {
-                        Text("One panel").tag("unified")
-                        Text("Two panels, side by side").tag("split")
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                }
-                Divider().padding(.vertical, 10)
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Show changes as").font(.system(size: 13, weight: .medium))
-                        Text("The changed files of the Git tab: one flat list, or grouped by folder. The button above the list switches too.")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 12)
-                    Picker("Show changes as", selection: Binding(get: { changesView }, set: { view in model.setDisplay { $0.changesView = view } })) {
-                        Text("Flat list").tag("list")
-                        Text("By folder").tag("tree")
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                }
-                Divider()
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Fetch automatically").font(.system(size: 13, weight: .medium))
-                        Text(
-                            "Every five minutes, while the side panel shows a folder and the app is in front, its remotes are asked for what is new, so that what is ahead and behind stays true. Nothing in the folder changes. Off, the remotes are asked only by Fetch, Pull and Push."
-                        )
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 12)
-                    Toggle("Fetch automatically", isOn: Binding(get: { model.display.fetchAutomatically }, set: { on in model.setDisplay { $0.fetchAutomatically = on } }))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .accessibilityIdentifier("fetch-automatically")
-                }
-                Divider()
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(TurnResult.setting).font(.system(size: 13, weight: .medium))
-                        Text(TurnResult.settingDetail)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 12)
-                    Toggle(TurnResult.setting, isOn: Binding(get: { model.display.turnResults }, set: { on in model.setDisplay { $0.turnResults = on } }))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .accessibilityIdentifier("turn-results")
-                }
-            }
-            Label(
-                "The agent runs once, without a terminal and with no way to change your files, in a folder of AgentTerm's own, so it leaves no conversation in your project. Large changes are cut down before they are sent.",
-                systemImage: "info.circle"
-            )
-            .font(.system(size: 11.5))
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(24)
-        .frame(maxWidth: 680, alignment: .top)
-        .frame(maxWidth: .infinity)
-        .onAppear(perform: load)
-        .onChange(of: model.commitWriter) { old, new in
-            // The settings changed, here through the agent's picker or on
-            // the iPhone. What is being edited and not saved yet stays as
-            // it was typed; only a field that still showed the old value follows.
-            if modelName.trimmingCharacters(in: .whitespaces) == (old.model ?? "") { modelName = new.model ?? "" }
-            if prompt == old.effectivePrompt { prompt = new.effectivePrompt }
-        }
-    }
-}
-
 /// What AgentTerm reports to its developer, and the switches for it.
 struct PrivacySettingsView: View {
     @StateObject private var preferences = TelemetryPreferences()
@@ -592,7 +344,7 @@ struct PrivacySettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             SettingsHeader(
                 symbol: "hand.raised.fill", tint: .blue, title: "Privacy",
-                subtitle: "What \(AppChannel.current.appName) reports to its developer. Your terminals, prompts and files are never part of it.")
+                subtitle: "What \(AppChannel.current.appName) reports to its developer. Your terminals and prompts are never part of it.")
             SettingsCard {
                 // Off in a build with no reporting service, whatever it
                 // keeps (#212).
@@ -679,29 +431,6 @@ struct SettingsCard<Content: View>: View {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// The window's model, for what quitting has to ask.
-    @MainActor weak static var model: AppModel?
-
-    /// Quitting, by ⌘Q or by closing the window, with unsaved changes in
-    /// the open files asks first (#298): they would be lost. Closing a file,
-    /// switching Mac and forgetting one ask the same way.
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        MainActor.assumeIsolated {
-            let unsaved = Self.model?.files.documents.filter(\.isDirty).map { ($0.path as NSString).lastPathComponent } ?? []
-            guard !unsaved.isEmpty else { return .terminateNow }
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = unsaved.count == 1 ? "Quit without saving \(unsaved[0])?" : "Quit without saving \(unsaved.count) files?"
-            alert.informativeText =
-                (unsaved.count == 1 ? "Its changes are lost." : "Their changes are lost: \(unsaved.joined(separator: ", ")).")
-                + " Cancel, then save them from the Files tab."
-            alert.addButton(withTitle: "Cancel")
-            alert.addButton(withTitle: "Quit Without Saving")
-            alert.buttons[1].hasDestructiveAction = true
-            return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
-        }
-    }
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Needed when started with `swift run` instead of from an app bundle.
         NSApp.setActivationPolicy(.regular)
@@ -719,11 +448,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Closing the window quits, unless the app is set to stay in the menu bar.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !MenuBarMode.isOn }
-
-    /// Chromium closes its pages and its processes with the app (#76).
-    func applicationWillTerminate(_ notification: Notification) {
-        MainActor.assumeIsolated { Chromium.shared.shutDown() }
-    }
 
     /// Opened again from the Dock, Launchpad or the Finder: back to a
     /// normal app, with its window. SwiftUI does not open a `Window` scene
@@ -754,24 +478,11 @@ private struct MainWindowOpener: ViewModifier {
     }
 }
 
-/// File > Save, for the file in front. Its own view so the menu item
-/// follows the file's unsaved state.
-private struct SaveCommand: View {
-    @ObservedObject var files: FilesModel
-
-    var body: some View {
-        Button("Save") { files.save() }
-            .keyboardShortcut("s")
-            .disabled(files.activeDocument?.isDirty != true)
-    }
-}
-
-/// The tabs of the middle pane as menu items: sessions first, then files.
+/// The tabs of the middle pane as menu items.
 private struct TabCommands: View {
     @ObservedObject var model: AppModel
     /// What is in front, which its items follow (#178).
     @ObservedObject var front: FrontState
-    @ObservedObject var files: FilesModel
 
     private var names: [String] { model.visibleTabs.map(model.tabName) }
 
@@ -801,18 +512,12 @@ private struct TabCommands: View {
             .keyboardShortcut("]", modifiers: [.command, .control, .shift])
             .disabled(model.tabCount < 2)
         Divider()
-        Button(model.browserInFront != nil ? "Close Tab" : model.diffInFront ? "Close Diff" : (files.active != nil ? "Close File" : "End Session")) { model.closeFrontTab() }
+        Button("End Session") { model.closeFrontTab() }
             .keyboardShortcut("w")
-            .disabled(model.browserInFront == nil && !model.diffInFront && files.active == nil && model.selectedSession == nil)
+            .disabled(model.selectedSession == nil)
         // What closes many tabs closes those of the pane the keyboard is
         // in (#69): the ones the user sees there.
         let pane = model.paneLayout.focused
-        Button("Close Other Files") { model.closeFileTabs(except: files.active, keepDiff: model.diffInFront, pane: pane) }
-            .keyboardShortcut("w", modifiers: [.command, .option])
-            .disabled(files.documents.isEmpty && model.diffTabFile == nil)
-        Button("Close All Files") { model.closeFileTabs(pane: pane) }
-            .keyboardShortcut("w", modifiers: [.command, .shift])
-            .disabled(files.documents.isEmpty && model.diffTabFile == nil)
         Button(model.asksToClose(.init(keepGroup: model.frontStripTab, pane: pane)) ? "Close Other Tabs…" : "Close Other Tabs") { model.closeTabs(.init(keepGroup: model.frontStripTab, pane: pane)) }
             .disabled(model.tabCount < 2)
         Button(model.asksToClose(.init(pane: pane)) ? "Close All Tabs…" : "Close All Tabs") { model.closeTabs(.init(pane: pane)) }
@@ -821,10 +526,9 @@ private struct TabCommands: View {
 }
 
 /// Moving about the group in front with the keyboard alone. In an agent's
-/// tab, about its area (#69): the agent, its page, its shells, each where
-/// it is, and one of them shown alone for a while. In one of the user's
-/// groups, which shows one item (#127): the one before it, the one after.
-/// The same keys for both: Option and Command with an arrow.
+/// tab, about its area (#69): the agent, its shells, and one of them shown
+/// alone for a while. In the user's shells (#127): the one before, the one
+/// after. The same keys for both: Option and Command with an arrow.
 private struct GroupItemCommands: View {
     @ObservedObject var model: AppModel
     /// What is in front, which its items follow (#178).
@@ -835,17 +539,14 @@ private struct GroupItemCommands: View {
 
     var body: some View {
         Divider()
-        // The agent on the left, its page on the right, its shells under both.
         Button(area ? "Keyboard to the Agent" : "Previous Item in Group") {
             if area { model.moveKeyboard(to: .agent) } else { model.showNextMember(-1) }
         }
         .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
         .disabled(area ? !model.canMoveKeyboard(to: .agent) : !several)
-        Button(area ? "Keyboard to Its Page" : "Next Item in Group") {
-            if area { model.moveKeyboard(to: .browser) } else { model.showNextMember(1) }
-        }
-        .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
-        .disabled(area ? !model.canMoveKeyboard(to: .browser) : !several)
+        Button("Next Item in Group") { model.showNextMember(1) }
+            .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+            .disabled(area || !several)
         Button("Keyboard to Its Shells") { model.moveKeyboard(to: .shells) }
             .keyboardShortcut(.downArrow, modifiers: [.command, .option])
             .disabled(!model.canMoveKeyboard(to: .shells))
@@ -862,47 +563,6 @@ private struct GroupItemCommands: View {
         .keyboardShortcut(.return, modifiers: [.command, .shift])
         .disabled(!area)
         Divider()
-    }
-}
-
-/// The browser's commands (#76), for the tab in front.
-private struct BrowserCommands: View {
-    @ObservedObject var model: AppModel
-    /// What is in front, which its items follow (#178).
-    @ObservedObject var front: FrontState
-
-    private var tab: BrowserTab? { model.browserInFront.flatMap { model.browsers.tab(forTab: $0) } }
-
-    var body: some View {
-        // On another Mac too, opened there (#147).
-        Button("New Browser Tab") { model.openBrowserTab() }
-            .keyboardShortcut("t", modifiers: [.command, .option])
-            .disabled(model.status != .connected)
-        Button("New Private Tab") { model.openBrowserTab(isPrivate: true) }
-            .keyboardShortcut("t", modifiers: [.command, .option, .shift])
-            .disabled(model.status != .connected)
-        Divider()
-        Button("Open Location") { model.browserAddressRequest += 1 }
-            .keyboardShortcut("l")
-            .disabled(tab == nil)
-        Button("Reload Page") { tab?.reload() }
-            .keyboardShortcut("r")
-            .disabled(tab == nil)
-        Button("Back") { tab?.back() }
-            .keyboardShortcut("[")
-            .disabled(tab?.canGoBack != true)
-        Button("Forward") { tab?.forward() }
-            .keyboardShortcut("]")
-            .disabled(tab?.canGoForward != true)
-        Button("Find in Page…") { model.browserFindRequest += 1 }
-            .keyboardShortcut("f", modifiers: [.command, .option])
-            .disabled(tab == nil)
-        Divider()
-        Button("Developer Tools") { tab?.showDevTools() }
-            .keyboardShortcut("i", modifiers: [.command, .option])
-            .disabled(tab == nil)
-        Button(tab?.picking == true ? "Stop Picking" : "Pick an Element for an Agent") { if let tab { model.setPicking(tab, !tab.picking) } }
-            .disabled(tab == nil)
     }
 }
 

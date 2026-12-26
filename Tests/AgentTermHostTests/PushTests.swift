@@ -60,9 +60,14 @@ final class PushTests: XCTestCase {
         var devices: [DeviceInfo]? { messages.compactMap { if case .devices(let list) = $0 { return list } else { return nil } }.last }
         var failures: [PartFailure] { messages.compactMap { if case .failures(let list) = $0 { return list } else { return nil } }.last ?? [] }
         var notices: [Notice] { messages.compactMap { if case .notice(let notice) = $0 { return notice } else { return nil } } }
-        var log: [Notice]? { messages.compactMap { if case .noticeLog(let list) = $0 { return list } else { return nil } }.last }
-        var alerts: [UInt64] { messages.compactMap { if case .noticeAlert(let id) = $0 { return id } else { return nil } } }
-        var read: [UInt64] { messages.flatMap { if case .noticesRead(let ids) = $0 { return ids } else { return [] } } }
+        var isWelcome: Bool { messages.contains { if case .welcome = $0 { return true } else { return false } } }
+        var alerts: [UInt64] { messages.compactMap { if case .noticeAlert(let id, _) = $0 { return id } else { return nil } } }
+        /// The notices that came with their notification: to a device that
+        /// was not told them when they were made.
+        var alerted: [Notice] { messages.compactMap { if case .noticeAlert(_, let notice?) = $0 { return notice } else { return nil } } }
+        var handled: [UInt64: Notice.Handled.How] {
+            Dictionary(messages.compactMap { if case .noticeHandled(let id, let handled) = $0 { return (id, handled.how) } else { return nil } }) { first, _ in first }
+        }
     }
 
     private var root: URL!
@@ -91,8 +96,7 @@ final class PushTests: XCTestCase {
     private func start(relay url: URL?) throws {
         var configuration = HostServer.Configuration(
             port: 0, token: token, listenOnTailscale: false, detectAgents: { [] }, devicesFile: root.appendingPathComponent("devices.json"),
-            statusLineTool: tool.path, usageDirectory: root.appendingPathComponent("usage"))
-        configuration.hooksDirectory = root.appendingPathComponent("hooks")
+            usageDirectory: root.appendingPathComponent("usage"))
         configuration.home = root.path
         configuration.holdAwake = { _, _ in true }
         configuration.isOnPower = { true }
@@ -131,7 +135,7 @@ final class PushTests: XCTestCase {
 
     private func standIn() throws -> URL {
         let script = root.appendingPathComponent("claude")
-        let hook = Handoff.shellQuote(tool.path) + " hook claude"
+        let hook = shellQuote(tool.path) + " hook claude"
         try """
         #!/bin/sh
         read line; printf '%s' '{"hook_event_name":"UserPromptSubmit","prompt":"go"}' | \(hook) UserPromptSubmit
@@ -184,8 +188,8 @@ final class PushTests: XCTestCase {
 
     /// PUSH-2: a phone that is away is told through the relay of each
     /// notice, encrypted with its key; one handled while it is away is
-    /// taken back the same way; when it comes back it is sent the log and
-    /// nothing it was told already.
+    /// taken back the same way; when it comes back it is sent nothing it was
+    /// told already.
     func testAPhoneThatIsAwayIsToldThroughTheRelay() throws {
         let (mac, phoneToken, agent) = try phoneAway()
         mac.connection.sendInput(Data("\n".utf8), to: agent)
@@ -227,14 +231,14 @@ final class PushTests: XCTestCase {
         waitUntil("pushed again") { relay.sent.count == 3 }
         XCTAssertEqual(try opened(relay.sent[2]).state, .done(said: "All tests pass."))
 
-        // Back: the log, and no notice again.
+        // Back: no notice again.
         let phone = Client(port: port, credential: .token(phoneToken), name: "iPhone")
-        waitUntil("the log") { phone.log != nil }
+        waitUntil("the phone back") { phone.isWelcome }
         waitUntil("the Mac told of both") { mac.notices.count == 2 }
-        XCTAssertEqual(phone.log?.map(\.id), mac.notices.map(\.id))
-        XCTAssertEqual(phone.log?.first?.handled?.how, .movedOn)
+        XCTAssertEqual(mac.handled[question.id], .movedOn)
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         XCTAssertEqual(phone.notices, [], "it was told through Apple")
+        XCTAssertEqual(phone.alerts, [], "it was told through Apple")
         XCTAssertEqual(phone.pushState, .on)
     }
 
@@ -244,7 +248,7 @@ final class PushTests: XCTestCase {
     func testANotificationWaitsAndIsNotShownWhenTheUserActedMeanwhile() throws {
         let (mac, _, agent) = try phoneAway()
         func payloads() -> Int { relay.sent.filter { $0["payload"] != nil }.count }
-        // It asks for a permission: in the Inbox at once, not yet a notification.
+        // It asks for a permission: told at once, not yet a notification.
         mac.connection.sendInput(Data("\n".utf8), to: agent)
         waitUntil("the Mac's app told") { mac.notices.count == 1 }
         XCTAssertEqual(mac.alerts, [], "a notification before its wait")
@@ -281,7 +285,7 @@ final class PushTests: XCTestCase {
         waitUntil("pushed after its wait", timeout: 3) { relay.sent.count == 1 }
 
         let phone = Client(port: port, credential: .token(phoneToken), name: "iPhone")
-        waitUntil("the phone back") { phone.log != nil }
+        waitUntil("the phone back") { phone.isWelcome }
         mac.connection.sendInput(Data("\n".utf8), to: agent)
         mac.connection.sendInput(Data("\n".utf8), to: agent)
         waitUntil("done, told to the phone") { phone.notices.contains { $0.state == .done(said: "All tests pass.") } }
@@ -570,14 +574,14 @@ final class PushTests: XCTestCase {
         func pushed() -> [UInt64] { relay.sent.filter { $0["payload"] != nil }.compactMap { try? opened($0).id } }
 
         mac.connection.sendInput(Data("\n".utf8), to: agent)
-        waitUntil("the question in the Mac's Inbox") { mac.notices.count == 1 }
+        waitUntil("the question told to the Mac") { mac.notices.count == 1 }
         let question = try XCTUnwrap(mac.notices.first).id
         waitUntil("the question on both after its wait", timeout: Self.alertDelay + 0.6) { pushed() == [question] && mac.alerts == [question] }
 
         // Answered in the terminal, then done: done is told the same way.
         mac.connection.sendInput(Data("\n".utf8), to: agent)
         mac.connection.sendInput(Data("\n".utf8), to: agent)
-        waitUntil("done in the Mac's Inbox") { mac.notices.count == 2 }
+        waitUntil("done told to the Mac") { mac.notices.count == 2 }
         let done = try XCTUnwrap(mac.notices.last)
         XCTAssertEqual(done.state, .done(said: "All tests pass."))
         waitUntil("done on both after its wait", timeout: Self.alertDelay + 0.6) { pushed() == [question, done.id] && mac.alerts == [question, done.id] }
@@ -585,9 +589,9 @@ final class PushTests: XCTestCase {
     }
 
     /// PUSH-9 (#234, #322): a done agent's notice is not held back to be
-    /// read first: it is a notification on both once its wait is over, and
-    /// read on the Mac right after, it is taken back from the phone.
-    func testADoneAgentReadOnTheMacIsTakenBackFromThePhone() throws {
+    /// seen first: it is a notification on both once its wait is over, and
+    /// seen on the Mac right after, it is taken back from the phone.
+    func testADoneAgentSeenOnTheMacIsTakenBackFromThePhone() throws {
         let (mac, _, agent) = try phoneAway()
         mac.connection.sendInput(Data("\n".utf8), to: agent)
         mac.connection.sendInput(Data("\n".utf8), to: agent)
@@ -596,8 +600,8 @@ final class PushTests: XCTestCase {
         let done = try XCTUnwrap(mac.notices.last).id
         func pushed() -> [UInt64] { relay.sent.filter { $0["payload"] != nil }.compactMap { try? opened($0).id } }
         waitUntil("done on both after its wait", timeout: Self.alertDelay + 0.6) { pushed().contains(done) && mac.alerts.contains(done) }
-        mac.connection.send(.readNotices(ids: [done]))
-        waitUntil("read, said back") { mac.read == [done] }
+        mac.connection.send(.noticeSeen(session: agent, state: .done(said: "All tests pass.")))
+        waitUntil("seen, said back") { mac.handled[done] == .opened }
         waitUntil("taken back from the phone") { relay.sent.contains { $0["gone"] as? String == self.identifier(done) } }
     }
 
@@ -622,7 +626,7 @@ final class PushTests: XCTestCase {
         let id = try XCTUnwrap(mac.alerts.first)
         waitUntil("pushed") { relay.sent.contains { $0["payload"] != nil } }
         XCTAssertEqual(try opened(try XCTUnwrap(relay.sent.first { $0["payload"] != nil })).id, id)
-        XCTAssertTrue(phone.notices.contains { $0.id == id }, "in its Inbox all the same")
+        XCTAssertTrue(phone.notices.contains { $0.id == id }, "told all the same")
         XCTAssertEqual(phone.alerts, [], "shown twice: over the connection too")
         XCTAssertEqual(mac.devices?.first?.isConnected, true, "the connection is still open")
 
@@ -716,37 +720,62 @@ final class PushTests: XCTestCase {
         server.stop()
         try start(relay: URL(string: "https://relay.test"))
         let again = Client(port: port, credential: .token(token), name: "mac", kind: .mac)
-        waitUntil("the log") { again.log?.contains { $0.id == id } == true }
+        waitUntil("connected") { again.isWelcome }
         RunLoop.main.run(until: Date().addingTimeInterval(1))
         XCTAssertEqual(again.alerts, [], "shown again after the host started again")
         XCTAssertEqual(pushed(), [id], "pushed again after the host started again")
     }
 
-    /// READ-1 (#180): read on one device is read on every device: the
-    /// others are told, a phone that comes back finds it read in the log,
-    /// and one that had it through Apple has it taken back.
-    func testReadOnOneDeviceIsReadOnEvery() throws {
+    /// READ-1 (#180): seen on one device is over on every device: the
+    /// others are told, one that had it through Apple has it taken back,
+    /// and a phone that comes back is not shown it.
+    func testSeenOnOneDeviceIsOverOnEvery() throws {
         let (mac, phoneToken, agent) = try phoneAway()
+        let other = Client(port: port, credential: .token(token), name: "mac 2", kind: .mac)
+        waitUntil("the other connected") { other.isWelcome }
         mac.connection.sendInput(Data("\n".utf8), to: agent)
         waitUntil("pushed") { relay.sent.count == 1 }
         waitUntil("the Mac told") { mac.notices.count == 1 }
-        let id = try XCTUnwrap(mac.notices.first).id
-        let other = Client(port: port, credential: .token(token), name: "mac 2", kind: .mac)
-        waitUntil("the other's log") { other.log != nil }
-        mac.connection.send(.readNotices(ids: [id]))
-        waitUntil("the other told") { other.read == [id] }
-        waitUntil("taken back from the phone") { relay.sent.contains { $0["gone"] as? String == self.identifier(id) } }
+        let notice = try XCTUnwrap(mac.notices.first)
+        mac.connection.send(.noticeSeen(session: agent, state: try XCTUnwrap(notice.state)))
+        waitUntil("the other told") { other.handled[notice.id] == .opened }
+        waitUntil("taken back from the phone") { relay.sent.contains { $0["gone"] as? String == self.identifier(notice.id) } }
         let phone = Client(port: port, credential: .token(phoneToken), name: "iPhone")
-        waitUntil("the log") { phone.log != nil }
-        XCTAssertEqual(phone.log?.first { $0.id == id }?.read, true)
-        XCTAssertEqual(phone.alerts, [], "read: not shown again")
+        waitUntil("the phone back") { phone.isWelcome }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(phone.alerts, [], "seen: not shown again")
+    }
+
+    /// NOTICE-8: a device that was not connected when an agent asked, and
+    /// could not be told through Apple, is shown it when it connects: with
+    /// the notice itself, which it was never sent. Once.
+    func testADeviceThatConnectsLaterIsGivenTheNoticeWithItsNotification() throws {
+        let mac = Client(port: port, credential: .token(token), name: "mac", kind: .mac)
+        let phoneToken = try pair(mac)
+        mac.connection.send(.create(CreateRequest(command: try standIn().path, cwd: root.path, title: "agent")))
+        waitUntil("the session") { mac.sessions.count == 1 }
+        let agent = try XCTUnwrap(mac.sessions.first).id
+        mac.connection.send(.attach(session: agent, size: TermSize(cols: 80, rows: 24)))
+        mac.connection.sendInput(Data("\n\n".utf8), to: agent)
+        waitUntil("shown on the Mac") { mac.alerts.count == 1 }
+        let asked = try XCTUnwrap(mac.notices.first)
+
+        let phone = Client(port: port, credential: .token(phoneToken), name: "iPhone")
+        waitUntil("shown on the phone") { phone.alerts == [asked.id] }
+        XCTAssertEqual(phone.alerted.map(\.state), [asked.state], "what it is about was not sent")
+        phone.connection.close()
+        waitUntil("the phone gone") { mac.devices?.first?.isConnected == false }
+        let again = Client(port: port, credential: .token(phoneToken), name: "iPhone")
+        waitUntil("the phone back") { again.isWelcome }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(again.alerts, [], "shown twice")
     }
 
     /// A stand-in whose agent asks, is answered, asks twice more, the second
     /// question in place of the first, and is done: one step for each line.
     private func askingStandIn() throws -> URL {
         let script = root.appendingPathComponent("claude")
-        let hook = Handoff.shellQuote(tool.path) + " hook claude"
+        let hook = shellQuote(tool.path) + " hook claude"
         func permission(_ command: String) -> String {
             "printf '%s' '{\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"\(command)\"}}' | \(hook) PermissionRequest"
         }
@@ -764,33 +793,16 @@ final class PushTests: XCTestCase {
         return script
     }
 
-    /// A device's Inbox as its app keeps it, from what the host told it, in
-    /// the order it was told.
-    private func inbox(of client: Client) -> InboxBook {
-        var book = InboxBook()
-        for message in client.messages {
-            switch message {
-            case .noticeLog(let list): book.take(list, log: true)
-            case .notice(let notice): book.take([notice])
-            case .noticeHandled(let id, let handled): book.handled(id, handled)
-            case .noticesRead(let ids): book.markRead(ids: ids)
-            default: break
-            }
-        }
-        return book
-    }
-
     /// NOTICE-7b (#321): through the host, with the Mac and the iPhone
     /// connected. A question answered by what is typed into its session from
     /// the iPhone, a question asked in place of another, and a task whose
-    /// session ends: each notice is handled as moved on and is read in both
-    /// Inboxes, which have nothing unread left. Nobody read, opened or
-    /// answered any of them through a notice.
-    func testANoticeWhoseAgentMovedOnIsReadOnEveryDevice() throws {
+    /// session ends: each notice is handled as moved on, on both. Nobody
+    /// opened or answered any of them through a notice.
+    func testANoticeWhoseAgentMovedOnIsOverOnEveryDevice() throws {
         let mac = Client(port: port, credential: .token(token), name: "mac", kind: .mac)
         let phoneToken = try pair(mac)
         let phone = Client(port: port, credential: .token(phoneToken), name: "iPhone")
-        waitUntil("the phone's log") { phone.log != nil }
+        waitUntil("the phone connected") { phone.isWelcome }
         mac.connection.send(.create(CreateRequest(command: try askingStandIn().path, cwd: root.path, title: "agent")))
         waitUntil("the session") { mac.sessions.count == 1 }
         let agent = try XCTUnwrap(mac.sessions.first).id
@@ -828,14 +840,11 @@ final class PushTests: XCTestCase {
                 waitUntil("\(name) told \(id) was handled") { handled(client, id) != nil }
                 XCTAssertEqual(handled(client, id)?.how, .movedOn, "\(name), notice \(id)")
             }
-            let book = inbox(of: client)
-            XCTAssertEqual(Set(book.entries.map(\.id)), Set(ids), name)
-            XCTAssertEqual(book.unread, 0, "\(name): nothing unread, \(book.entries.filter { !$0.read }.map(\.notice.state))")
         }
-        // A device that comes later finds them read in the host's log.
+        // A device that comes later is shown none of them.
         let later = Client(port: port, credential: .token(phoneToken), name: "iPhone again")
-        waitUntil("the log") { later.log != nil }
-        XCTAssertEqual(later.log?.filter { ids.contains($0.id) && $0.read != true }.map(\.id), [], "read in the host's log")
-        XCTAssertEqual(inbox(of: later).unread, 0)
+        waitUntil("connected") { later.isWelcome }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(later.alerts, [])
     }
 }

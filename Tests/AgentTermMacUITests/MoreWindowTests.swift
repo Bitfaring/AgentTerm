@@ -3,7 +3,7 @@ import AgentTermProtocol
 import XCTest
 
 /// The rest of the Mac window: sessions outside the listed folders, closing
-/// many tabs, handing off a running session, the Settings panes and pairing.
+/// many tabs, the Settings panes and pairing.
 final class MoreWindowTests: MacUITestCase {
     func testASessionOutsideTheListedFoldersIsUnderOther() throws {
         let phone = try device()
@@ -36,33 +36,6 @@ final class MoreWindowTests: MacUITestCase {
         // The one kept and the pinned one stay; the third is ended.
         wait("the other session to end") { !phone.sessions.contains { $0.id == codex.id } }
         XCTAssertEqual(Set(phone.sessions.map(\.id)), [shell.id, claude.id], "a pinned tab was closed with the others")
-    }
-
-    func testARunningSessionIsHandedOffToAnotherFolder() throws {
-        let phone = try device()
-        let demo = home.appendingPathComponent("Projects/demo").path
-        phone.send(.addFolder(path: demo))
-        app.wait(for: .text("demo, folder"), timeout: 15)
-        app.press(.id("folder-" + project.path))
-        app.press(.button("Claude Code"))
-        wait("the agent's session") { phone.sessions.count == 1 }
-        let session = phone.sessions[0]
-        // The agent saves its conversation once it has been told something:
-        // a conversation that began after the session did is the session's.
-        let history = home.appendingPathComponent(".claude/projects/" + project.path.map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined())
-        try #"{"type":"user","cwd":"\#(project.path)","message":{"role":"user","content":"carry this on elsewhere"}}"#.appending("\n").write(
-            to: history.appendingPathComponent("c-2.jsonl"), atomically: true, encoding: .utf8)
-        // HAND-6: handed off from the session itself.
-        app.perform("Hand Off", on: .id("tab-\(session.id)"))
-        app.wait(for: .text("Hand Off"), timeout: 15)
-        wait("the prompt in the sheet") { self.app.all(.role(kAXTextAreaRole as String)).contains { $0.value.contains(".agentterm/handoffs/") } }
-        // HAND-5: to continue in another folder of the list.
-        app.press(.button("Folder"))
-        app.press(.containing("Projects/demo"), menus: true)
-        app.press(.button("Hand Off"))
-        wait("the receiving agent's session, in the other folder", timeout: 15) { phone.sessions.contains { $0.id != session.id && $0.cwd == demo } }
-        let handoffs = (try? FileManager.default.contentsOfDirectory(atPath: demo + "/.agentterm/handoffs")) ?? []
-        XCTAssertEqual(handoffs.count, 1, "the handoff file was not written in the folder the work moved to")
     }
 
     func testSettingsListThePermissionsAgentsNeed() throws {
@@ -144,20 +117,5 @@ final class PairingWaysTests: MacUITestCase {
         app.press(.button(RemoteWay.local.name))
         app.press(.id("pairing-way-off"), timeout: 10)
         app.wait(for: .text("Local Network is off"), timeout: 10)
-    }
-}
-
-/// With no SSH configuration there is nothing for an SSH menu to hold.
-final class NoSSHConfigurationTests: MacUITestCase {
-    override func makeFixtures() throws {
-        try super.makeFixtures()
-        try FileManager.default.removeItem(at: home.appendingPathComponent(".ssh/config"))
-    }
-
-    func testThereIsNoSSHMenu() throws {
-        // LAUNCH-4.
-        app.wait(for: .button("Shell"))
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
-        XCTAssertFalse(app.exists(.button("SSH")), "an SSH menu with no host to offer")
     }
 }

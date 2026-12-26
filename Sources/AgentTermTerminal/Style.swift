@@ -49,8 +49,6 @@ public enum AgentStyle {
         case "codex": return "chevron.left.forwardslash.chevron.right"
         case "agy": return "arrow.up.forward.circle"
         case "copilot": return "airplane"
-        case "ssh": return "network"
-        case "browser": return "globe"
         default: return "terminal"
         }
     }

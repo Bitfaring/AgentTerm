@@ -47,19 +47,17 @@ final class EarlierHostTests: XCTestCase {
 
     func testWhatAnEarlierHostDoesNotHaveIsNotSentToIt() throws {
         try start(protocolVersion: 32)
-        let answers = answers(to: [.readNotices(ids: [1]), .deviceInBackground(false)])
+        let answers = answers(to: [.deviceInBackground(false)])
         XCTAssertFalse(answers.contains(.error("malformed message")), "the host of an earlier release was sent what it does not have")
     }
 
     /// The same messages reach a host of this release.
     func testAHostOfThisReleaseIsSentAll() throws {
         try start(protocolVersion: agenttermProtocolVersion)
-        XCTAssertTrue(ClientMessage.readNotices(ids: [1]).isKnown(toHostAt: agenttermProtocolVersion))
         XCTAssertTrue(ClientMessage.deviceInBackground(false).isKnown(toHostAt: agenttermProtocolVersion))
-        XCTAssertFalse(ClientMessage.readNotices(ids: [1]).isKnown(toHostAt: 32))
         XCTAssertFalse(ClientMessage.deviceInBackground(false).isKnown(toHostAt: 35))
         XCTAssertTrue(ClientMessage.agents(refresh: false).isKnown(toHostAt: 1))
-        let answers = answers(to: [.readNotices(ids: [1]), .deviceInBackground(false)])
+        let answers = answers(to: [.deviceInBackground(false)])
         XCTAssertFalse(answers.contains(.error("malformed message")))
     }
 }

@@ -25,8 +25,8 @@ extension EnvironmentValues {
 }
 
 /// The middle of the window in Sessions: the project on show's one pane.
-/// The user does not split it; an agent's page and shell are shown beside
-/// it, in its area.
+/// The user does not split it; an agent's shell is shown under it, in
+/// its area.
 struct WorkspaceView: View {
     @EnvironmentObject private var model: AppModel
 
@@ -40,10 +40,6 @@ struct WorkspaceView: View {
 struct SplitContainer<First: View, Second: View>: View {
     let axis: PaneLayout.Axis
     let fraction: Double
-    /// How long the second side is, when it is to be just that: a page
-    /// shown as a device, as wide as its screen. The first gets the rest,
-    /// a quarter at least.
-    var secondLength: CGFloat?
     /// For an agent's area, which keeps its own shares: called as it is dragged.
     var setFraction: ((Double) -> Void)?
     @ViewBuilder let first: () -> First
@@ -57,8 +53,7 @@ struct SplitContainer<First: View, Second: View>: View {
         GeometryReader { proxy in
             let total = axis == .sideBySide ? proxy.size.width : proxy.size.height
             let share = CGFloat(dragging ?? fraction)
-            let fixed = dragging == nil ? self.secondLength.map { max(total * 0.25, total - Self.divider - $0) } : nil
-            let firstLength = fixed ?? max(0, (total - Self.divider) * share)
+            let firstLength = max(0, (total - Self.divider) * share)
             let secondLength = max(0, total - Self.divider - firstLength)
             let layout = axis == .sideBySide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
@@ -126,10 +121,6 @@ struct PaneView: View {
     /// What is in front, which it shows (#178).
     @EnvironmentObject private var front: FrontState
     @EnvironmentObject private var model: AppModel
-    // Which of a tab's items is shown is read through the model, but these
-    // say when it changed: a file opened, a new page.
-    @EnvironmentObject private var files: FilesModel
-    @EnvironmentObject private var browsers: BrowserModel
     let pane: PaneLayout.Pane
 
     private var focused: Bool { model.paneLayout.focused == pane.id }
@@ -152,7 +143,7 @@ struct PaneView: View {
         if let front = pane.front, let item = model.shownMember(of: front) {
             VStack(spacing: 0) {
                 GroupRow(group: front)
-                if TabID.holder(of: front) == nil, model.hasArea(front), let agent = model.session(forTab: front) {
+                if TabID.shellsProject(of: front) == nil, model.hasArea(front), let agent = model.session(forTab: front) {
                     AgentAreaView(agent: agent, paneFocused: focused)
                 } else if model.isShellsSplit(front) {
                     ShellsSplitView(group: front, paneFocused: focused)
@@ -172,7 +163,7 @@ struct PaneFrameReader: View {
     @EnvironmentObject private var model: AppModel
     let place: PanePlace
     /// Which reader wrote the place's frame. When a part is made again, as
-    /// when a page or a shell comes beside the agent, the new reader
+    /// when a shell comes beside the agent, the new reader
     /// appears before the old one goes: the old one then took the new
     /// one's frame away, and a click in the agent found no part and left
     /// the keyboard where it was (the owner's report, 2026-11-21).
@@ -268,10 +259,10 @@ struct SessionUsageBar: View {
                     .frame(width: 380)
                     .frame(maxHeight: 520)
                 }
-                // Whether its hooks and AgentTerm's MCP server talk to the host.
+                // Whether its hooks talk to the host.
                 if let link = session.link {
                     Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1, height: 24)
-                    AgentLinkMark(link: link, agent: agent, typed: session.agent == nil ? name : nil)
+                    AgentLinkMark(link: link, typed: session.agent == nil ? name : nil)
                 }
             }
             .frame(height: 46)
@@ -297,12 +288,6 @@ private struct EmptyPaneView: View {
 /// shown so too.
 struct MemberContent: View {
     @EnvironmentObject private var model: AppModel
-    // What is shown is read through the model, but these say when it
-    // changed: a file of another Mac whose words come later, a page. Its
-    // pane's watching them is not enough: with the same group, item and
-    // focus, SwiftUI does not make this view's body again.
-    @EnvironmentObject private var files: FilesModel
-    @EnvironmentObject private var browsers: BrowserModel
     let group: String
     let item: String
     let focused: Bool
@@ -316,57 +301,44 @@ struct MemberContent: View {
     private var content: some View {
         if let session = model.session(forTab: item) {
             SessionContent(session: session, focused: focused, showsUsage: session.agent != nil || session.typedAgent != nil).id(session.id)
-        } else if let tab = model.browsers.tab(forTab: item) {
-            BrowserPaneView(tab: tab, focused: focused).id(tab.id)
-        } else if let diff = model.diffTabs.first(where: { $0.tabID == item }) {
-            DiffDocumentView(file: diff.file)
-        } else if let document = model.document(forTab: item) {
-            DocumentView(document: document)
         } else {
             Theme.canvas
         }
     }
 }
 
-/// An agent with its own page and shell beside it (#69): the agent on the
-/// left, its page on the right, its shell under both, the full width. Which
-/// page and which shell, and whether each part is shown, is picked in the
-/// row under the strip (#127), where the parts' own strips were.
+/// An agent with its own shell under it (#69). Which shell, and whether it
+/// is shown, is picked in the row under the strip (#127), where the part's
+/// own strip was.
 struct AgentAreaView: View {
     @EnvironmentObject private var model: AppModel
-    // What it shows is read through the model, but this says when its
-    // pages changed.
-    @EnvironmentObject private var browsers: BrowserModel
     let agent: SessionInfo
     let paneFocused: Bool
 
     private var agentTab: String { TabID.session(agent) }
     private var area: AgentArea { model.agentAreas[agentTab] ?? AgentArea() }
     private var shells: [String] { model.companions.shells[agentTab] ?? [] }
-    private var browserTabs: [String] { model.companions.browsers[agentTab] ?? [] }
     private var focus: AgentAreaPart { model.agentAreaFocus[agentTab] ?? .agent }
 
     var body: some View {
         let showShells = !shells.isEmpty && !area.shellsHidden
-        let showBrowser = !browserTabs.isEmpty && !area.browserHidden
         let alone = model.agentAreaAlone[agentTab].flatMap { part in model.shownParts(of: agentTab).contains(part) ? part : nil }
         VStack(spacing: 0) {
             if let alone {
                 // One part for a while, filling the area (#69).
                 switch alone {
                 case .agent: agentPart
-                case .browser: browserPart
                 case .shells: shellsPart
                 }
                 AloneBar(agentTab: agentTab, part: alone)
             } else if showShells {
                 SplitContainer(axis: .stacked, fraction: area.down, setFraction: { model.setAgentArea(agentTab, down: $0) }) {
-                    top(showBrowser: showBrowser)
+                    agentPart
                 } second: {
                     shellsPart
                 }
             } else {
-                top(showBrowser: showBrowser)
+                agentPart
             }
             // What the agent has used, at the very bottom, under its shell.
             SessionUsageBar(session: agent)
@@ -377,32 +349,6 @@ struct AgentAreaView: View {
         ShellsPart(agentTab: agentTab, shown: area.shownShell(among: shells), focused: paneFocused && focus == .shells, ringed: severalShown)
     }
 
-    private var browserPart: some View {
-        BrowserPart(agentTab: agentTab, shown: area.shownBrowser(among: browserTabs), focused: paneFocused && focus == .browser, ringed: severalShown)
-    }
-
-    /// The page beside the agent, shown as a device: as wide as its screen,
-    /// and the agent gets the rest; never narrower than its bar needs for
-    /// its buttons, the page then in the middle of its part.
-    private var emulatedWidth: CGFloat? {
-        area.shownBrowser(among: browserTabs).flatMap { model.browserEmulation[$0] }.map { max(CGFloat($0), BrowserPaneView.barWidth) }
-    }
-
-    @ViewBuilder
-    private func top(showBrowser: Bool) -> some View {
-        if showBrowser {
-            SplitContainer(
-                axis: .sideBySide, fraction: area.across, secondLength: emulatedWidth, setFraction: { model.setAgentArea(agentTab, across: $0) }
-            ) {
-                agentPart
-            } second: {
-                browserPart
-            }
-        } else {
-            agentPart
-        }
-    }
-
     private var agentPart: some View {
         SessionContent(session: agent, focused: paneFocused && focus == .agent, showsUsage: false)
             .id(agent.id)
@@ -410,10 +356,9 @@ struct AgentAreaView: View {
             .background(PaneFrameReader(place: .part(agent: agentTab, .agent)))
     }
 
-    /// More than the agent on show, side by side or one above the other:
-    /// the part the keyboard is in is then framed.
+    /// More than the agent on show: the part the keyboard is in is then framed.
     private var severalShown: Bool {
-        model.agentAreaAlone[agentTab] == nil && ((!shells.isEmpty && !area.shellsHidden) || (!browserTabs.isEmpty && !area.browserHidden))
+        model.agentAreaAlone[agentTab] == nil && !shells.isEmpty && !area.shellsHidden
     }
 }
 
@@ -458,34 +403,12 @@ private struct ShellsPart: View {
     }
 }
 
-/// The agent's page picked, on the right of it.
-private struct BrowserPart: View {
-    @EnvironmentObject private var model: AppModel
-    let agentTab: String
-    let shown: String?
-    let focused: Bool
-    /// Framed when it has the keyboard: not when it is shown alone.
-    let ringed: Bool
-
-    var body: some View {
-        ZStack {
-            Theme.canvas
-            if let shown, let tab = model.browsers.tab(forTab: shown) {
-                BrowserPaneView(tab: tab, focused: focused).id(tab.id)
-            }
-        }
-        .modifier(PartRing(on: focused && ringed))
-        .background(PaneFrameReader(place: .part(agent: agentTab, .browser)))
-        .background(PartName(label: "Its page", identifier: "agent-browser"))
-    }
-}
-
-/// The name of a part of an agent's area for assistive tools, "Its page"
-/// or "Its shells", as an element of its own behind the part, the part's
+/// The name of a part of an agent's area for assistive tools, "Its
+/// shells", as an element of its own behind the part, the part's
 /// size. A container about the part cannot have it: with the part's strip
 /// gone (#127) it holds one container only, what the part shows, and
 /// SwiftUI makes one element of the two, with the outer one's name; the
-/// terminal's or the page's own was lost (seen in the accessibility tree).
+/// terminal's own was lost (seen in the accessibility tree).
 private struct PartName: View {
     let label: String
     let identifier: String
@@ -509,7 +432,6 @@ private struct AloneBar: View {
     private var words: String {
         switch part {
         case .agent: return "Only the agent is shown."
-        case .browser: return "Only its page is shown."
         case .shells: return "Only its shells are shown."
         }
     }
@@ -518,7 +440,7 @@ private struct AloneBar: View {
         HStack(spacing: 8) {
             Text(words).foregroundStyle(.secondary)
             Button("Show All") { model.toggleAlone() }
-                .help("Shows the agent, its page and its shells again (⇧⌘Return)")
+                .help("Shows the agent and its shells again (⇧⌘Return)")
             Spacer()
         }
         .controlSize(.small)

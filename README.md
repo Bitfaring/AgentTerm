@@ -2,7 +2,7 @@
 
 # AgentTerm
 
-**A native Mac terminal for coding agents, with a built-in browser and MCP tools, and an iPhone remote.**
+**A native Mac terminal for coding agents, and an iPhone remote for it.**
 
 [![CI](https://github.com/Bitfaring/AgentTerm/actions/workflows/ci.yml/badge.svg)](https://github.com/Bitfaring/AgentTerm/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Bitfaring/AgentTerm?include_prereleases&label=release)](https://github.com/Bitfaring/AgentTerm/releases)
@@ -10,34 +10,30 @@
 ![Platforms](https://img.shields.io/badge/platforms-macOS%2014%2B%20%7C%20iOS%2017%2B-lightgrey)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/Ksagmsd6j)
 
-<img src="docs/screenshots/mac.png" alt="AgentTerm on macOS: an agent beside the page it opened in AgentTerm's browser and the shell it runs commands in" width="900">
+<img src="docs/screenshots/mac.png" alt="AgentTerm on macOS: an agent with a shell beside it, and the sessions of each project folder" width="900">
 
 </div>
 
 Run Claude Code, Codex, Antigravity and GitHub Copilot CLI on your Mac, each in a real terminal that keeps running
-when the window is closed. The shells and browser pages the agents use are tabs you can watch and take over, and
-your iPhone reaches the same sessions on your own network, or from anywhere over
+when the window is closed. Your iPhone reaches the same sessions on your own network, or from anywhere over
 [Tailscale](https://tailscale.com) or [Cloudflare Mesh](https://developers.cloudflare.com/mesh/).
 
 ## Features
 
-- **Every agent, one click**, in a project folder or a new Git worktree, with what each one is doing at a glance:
-  working, asking, waiting for permission or done, and what its account has left.
-- **Sessions that keep running** with the app closed, plus **schedules** and **handoff** to another agent when
-  one runs out of quota.
-- **Built-in MCP server and Chromium browser**: agents open shells and pages you can see, type in and take over.
-- **Git, files and history** beside the terminal: stage, commit, push, edit files, preview Markdown, resume a past
-  conversation.
-- **Inbox, notifications and a Live Activity** on the Mac and the iPhone at once, end-to-end encrypted.
-- **SSH hosts and a second Mac**, one click each.
-- **iPhone remote**: pair with a QR code for the same sessions, folders, Git, files and browser, with a key bar
-  made for prompts.
+- **Every agent, one click**, in a project folder, with what each one is doing at a glance: working, asking, waiting
+  for permission or done, and what its account has left.
+- **Sessions that keep running** with the app closed, in tabs and split panes on the Mac.
+- **iPhone remote**: pair with a QR code for the same sessions and folders, with a key bar made for prompts.
+- **Three ways to connect, yours to choose**: directly over your own network, over Tailscale, or over Cloudflare
+  Mesh. No account with us, and encrypted from one device to the other.
+- **Told when an agent is done or needs you**, on the Mac and the iPhone at once, with Allow and Deny in the
+  notification, widgets and a Live Activity.
+- **A second Mac**, one click away.
 
 <p>
 <img src="fastlane/screenshots/en-US/01-sessions.png" alt="Sessions on iPhone" width="190">
 <img src="fastlane/screenshots/en-US/02-terminal.png" alt="Terminal on iPhone" width="190">
-<img src="fastlane/screenshots/en-US/04-git.png" alt="Git changes on iPhone" width="190">
-<img src="fastlane/screenshots/en-US/07-browser.png" alt="The Mac's browser on iPhone" width="190">
+<img src="fastlane/screenshots/en-US/03-usage.png" alt="What each account has left, on iPhone" width="190">
 </p>
 
 ## Install
@@ -61,8 +57,8 @@ network, also Tailscale or the Cloudflare One Client on both devices.
 
 ## Getting started
 
-1. Open AgentTerm on the Mac and add a project folder. An onboarding sets up the agents' hooks and MCP server,
-   macOS permissions and pairing; every step can be skipped and done later in Settings.
+1. Open AgentTerm on the Mac and add a project folder. An onboarding sets up the agents' hooks, macOS
+   permissions and pairing; every step can be skipped and done later in Settings.
 2. Start an agent with its button in the toolbar.
 3. Click **Pair Device** and scan the code with the iPhone app.
 
@@ -92,8 +88,8 @@ Use the Mac app and the iPhone app from the same row, and restart the host when 
 - The host listens on `127.0.0.1` and on the ways you turn on: Tailscale from the start, the local network and
   Cloudflare Mesh only once you choose them. Each iPhone pairs with a one-time code and
   gets its own token, which the Mac can revoke.
-- Terminals, files and pages go straight between your devices, encrypted from one to the other by AgentTerm. Push notifications go through a small
-  relay, encrypted for your iPhone alone; the relay keeps nothing.
+- What your terminals show goes straight between your devices, encrypted from one to the other by AgentTerm. Push
+  notifications go through a small relay, encrypted for your iPhone alone; the relay keeps nothing.
 - Account usage is read from each agent's sign-in and sent only to the service that issued it
   (`agenttermd --no-account-usage` turns it off).
 - Released apps can send crash reports and feature counts through Firebase, each behind a switch asked at first

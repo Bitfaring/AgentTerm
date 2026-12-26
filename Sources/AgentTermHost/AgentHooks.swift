@@ -13,73 +13,19 @@ import Foundation
 /// (`AppChannel.eventsVariable`), and does nothing outside a session of
 /// this build of AgentTerm.
 public enum AgentHooks {
-    /// The variable that names the file a session's hooks write to.
-    public static var eventsVariable: String { AppChannel.current.eventsVariable }
-
     static let claudeEvents = ["UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Notification", "Stop"]
     static let codexEvents = ["UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "Interrupt"]
     static let copilotEvents = ["userPromptSubmitted", "preToolUse", "permissionRequest", "postToolUse", "postToolUseFailure", "agentStop"]
     static let antigravityEvents = ["PreInvocation", "PreToolUse", "PostToolUse", "Stop"]
 
-    /// AgentTerm's MCP server, as a session's agent is given it: its name,
-    /// the build's (`AppChannel.mcpServerName`), and the host's program,
-    /// which it runs as `<tool> mcp`.
-    public struct Server: Equatable, Sendable {
-        public var name: String
-        public var tool: String
-
-        public init(name: String, tool: String) {
-            self.name = name
-            self.tool = tool
-        }
-    }
-
     /// What a hook runs.
     static func command(tool: String, agent: String, event: String) -> String {
-        Handoff.shellQuote(tool) + " hook " + agent + " " + event
+        shellQuote(tool) + " hook " + agent + " " + event
     }
 
     /// A TOML basic string.
     static func tomlString(_ text: String) -> String {
         "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
-    }
-
-    /// What a schedule's run of Antigravity is started with (#11): the
-    /// schedule's folders trusted for that run, next to those the user
-    /// trusts already, read from their settings and not changed:
-    /// `--settings` is for this session only.
-    public static func antigravityTrust(_ folders: [String], home: String) -> String? {
-        let file = URL(fileURLWithPath: home).appendingPathComponent(".gemini/antigravity-cli/settings.json")
-        let own = FileManager.default.contents(atPath: file.path).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-        var trusted = own?["trustedWorkspaces"] as? [String] ?? []
-        for path in folders where !trusted.contains(path) { trusted.append(path) }
-        guard let settings = try? JSONSerialization.data(withJSONObject: ["trustedWorkspaces": trusted], options: [.sortedKeys]) else { return nil }
-        return " --settings " + Handoff.shellQuote(String(decoding: settings, as: UTF8.self))
-    }
-
-    static func copilotInstructionsFolder(in directory: URL) -> URL {
-        directory.appendingPathComponent("copilot-instructions", isDirectory: true)
-    }
-
-    static let copilotInstructionsVariable = "COPILOT_CUSTOM_INSTRUCTIONS_DIRS"
-
-    /// What an agent's environment is given besides: for Copilot CLI, the
-    /// folder of instructions it is told to run its commands in shells the
-    /// user sees, next to any its own environment names (MCP-13).
-    public static func instructionsEnvironment(agent: String, directory: URL?, prompt: String?, current: [String: String]) throws -> [String: String] {
-        guard agent == "copilot", let prompt, let directory else { return [:] }
-        let folder = copilotInstructionsFolder(in: directory)
-        let file = folder.appendingPathComponent("instructions/agentterm.instructions.md")
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try writeText("---\napplyTo: \"**\"\n---\n" + prompt + "\n", to: file)
-        let name = copilotInstructionsVariable
-        let theirs = current[name].flatMap { $0.isEmpty ? nil : $0 }
-        return [name: [theirs, folder.path].compactMap { $0 }.joined(separator: ",")]
-    }
-
-    private static func writeText(_ text: String, to file: URL) throws {
-        if FileManager.default.contents(atPath: file.path) == Data(text.utf8) { return }
-        try Data(text.utf8).writeKeepingLinks(to: file)
     }
 
     // MARK: What a hook does
@@ -201,24 +147,6 @@ public enum AgentHooks {
         }
     }
 
-    /// The tool of AgentTerm's own MCP server that Antigravity says it is
-    /// about to call, as Antigravity names it in its question
-    /// (`<server>/<tool>`); nil for any other event or tool.
-    ///
-    /// Antigravity 1.5.10 has no hook for the leave it asks ("Allow calling
-    /// this tool?"), and says nothing while it waits (tried 2026-11-18): its
-    /// `PreToolUse` comes, with `toolCall` `call_mcp_tool` and the server's
-    /// and the tool's names in `args`, then nothing until it is answered.
-    /// But a call of AgentTerm's own tool, once made, reaches AgentTerm's
-    /// server: one that was announced and does not come is held, which
-    /// Antigravity does for nothing but that question (#141).
-    public static func ownToolCall(agent: String, event: String, input: [String: Any], server: String) -> String? {
-        guard agent == "agy", event == "PreToolUse", let call = input["toolCall"] as? [String: Any], call["name"] as? String == "call_mcp_tool",
-            let args = call["args"] as? [String: Any], args["ServerName"] as? String == server, let tool = args["ToolName"] as? String, !tool.isEmpty
-        else { return nil }
-        return server + "/" + tool
-    }
-
     /// What Claude Code or Codex asks leave for. Only a shell command can be
     /// allowed away from the session: of anything else (an edit, another
     /// server's tool) the hook's line does not say all it would do.
@@ -251,7 +179,7 @@ public enum AgentHooks {
     public static func note(agent: String?, beforeAnyEvent: Bool) -> String? {
         switch agent {
         case "agy":
-            return "Antigravity does not say when it waits for permission. For AgentTerm's own tools it is known; while it runs any other tool, its state is not shown."
+            return "Antigravity does not say when it waits for permission. While it runs a tool, its state is not shown."
         case "codex" where beforeAnyEvent:
             return "Codex shows its state once AgentTerm's hooks run. If it asks to review hooks, choose “Trust all and continue”; without them its state is not known."
         default:

@@ -79,7 +79,4 @@ enum NoticeContent {
         content.userInfo = info
         return content
     }
-
-    /// The notice a notification is of, from its identifier.
-    static func notice(of request: UNNotificationRequest) -> (mac: String, notice: UInt64)? { PushNotice.parse(identifier: request.identifier) }
 }

@@ -3,8 +3,7 @@ import Foundation
 /// How the tabs of a window are arranged: their order, and which are
 /// pinned. Tabs are named by opaque ids; what a tab shows is not this
 /// type's business. Pinned tabs always come first. Tab groups were taken
-/// away (#127): the shells, the files and the pages are each held in one
-/// tab instead.
+/// away (#127): the shells are held in one tab instead.
 public struct TabLayout: Codable, Equatable, Sendable {
     public private(set) var order: [String] = []
     public private(set) var pinned: Set<String> = []

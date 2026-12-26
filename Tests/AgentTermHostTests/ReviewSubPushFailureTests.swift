@@ -6,7 +6,7 @@ import XCTest
 
 /// #272 (review of 2026-11-22): while the relay cannot be reached, each
 /// notification that could not be sent takes the place of the one before
-/// in the banner, but adds one more item to every Inbox. The relay is a
+/// in the banner, but adds one more notice to every device. The relay is a
 /// stand-in: nothing reaches the network.
 final class ReviewSubPushFailureTests: XCTestCase {
     private final class Relay {
@@ -55,7 +55,7 @@ final class ReviewSubPushFailureTests: XCTestCase {
         var code: String? { messages.compactMap { if case .pairingCode(let code, _) = $0 { return code } else { return nil } }.last }
         var devices: [DeviceInfo]? { messages.compactMap { if case .devices(let list) = $0 { return list } else { return nil } }.last }
         var failures: [PartFailure] { messages.compactMap { if case .failures(let list) = $0 { return list } else { return nil } }.last ?? [] }
-        /// The Inbox items that say a notification could not be sent.
+        /// The notices that say a notification could not be sent.
         var pushFailureNotices: [Notice] {
             messages.compactMap { message -> Notice? in
                 guard case .notice(let notice) = message, case .failure(let failure) = notice.kind, failure.part == .push else { return nil }
@@ -84,8 +84,7 @@ final class ReviewSubPushFailureTests: XCTestCase {
         stateSet = true
         var configuration = HostServer.Configuration(
             port: 0, token: token, listenOnTailscale: false, detectAgents: { [] }, devicesFile: root.appendingPathComponent("devices.json"),
-            statusLineTool: tool.path, usageDirectory: root.appendingPathComponent("usage"))
-        configuration.hooksDirectory = root.appendingPathComponent("hooks")
+            usageDirectory: root.appendingPathComponent("usage"))
         configuration.home = root.path
         configuration.holdAwake = { _, _ in true }
         configuration.isOnPower = { true }
@@ -116,7 +115,7 @@ final class ReviewSubPushFailureTests: XCTestCase {
     /// again, three times over.
     private func standIn() throws -> URL {
         let script = root.appendingPathComponent("claude")
-        let hook = Handoff.shellQuote(tool.path) + " hook claude"
+        let hook = shellQuote(tool.path) + " hook claude"
         let ask = """
             read line; printf '%s' '{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"make test"}}' | \(hook) PermissionRequest
             read line; printf '%s' '{"hook_event_name":"PostToolUse","tool_name":"Bash"}' | \(hook) PostToolUse
@@ -134,8 +133,8 @@ final class ReviewSubPushFailureTests: XCTestCase {
     }
 
     /// #272: three notifications that the relay could not take are one
-    /// item in the Inbox, the newest, as they are one in the banner.
-    func testNotificationsTheRelayCouldNotTakeAreOneItemInTheInbox() throws {
+    /// notice, the newest, as they are one in the banner.
+    func testNotificationsTheRelayCouldNotTakeAreOneNotice() throws {
         let mac = Client(port: port, credential: .token(token), name: "mac", kind: .mac)
         mac.connection.send(.createPairingCode)
         waitUntil("a code") { mac.code != nil }
@@ -170,6 +169,6 @@ final class ReviewSubPushFailureTests: XCTestCase {
         XCTAssertEqual(mac.failures.filter { $0.part == .push }.count, 1, "the banner: one for the device, the newest")
         XCTAssertEqual(
             mac.pushFailureNotices.count, 1,
-            "the Inbox got \(mac.pushFailureNotices.count) items for \(relay.sent) notifications the relay did not take")
+            "the Mac got \(mac.pushFailureNotices.count) notices for \(relay.sent) notifications the relay did not take")
     }
 }
