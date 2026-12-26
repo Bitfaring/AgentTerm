@@ -125,6 +125,22 @@ With the writing session on show the app's share was anything from 0.8% to
 13% from run to run, for the same build: it follows how much of the window is
 seen, which this does not control. No figure of that case is to be compared.
 
+The host's figures above are with SwiftTerm as its emulator. With
+libghostty-vt, which packs the lines above the screen:
+
+| Case (2026-12-27, the same machine) | The host with SwiftTerm | With libghostty-vt |
+|---|---|---|
+| No session | 4 MB, 0.02% | 4 MB, 0.02% |
+| Ten sessions of 20,000 lines, one on show | 104 MB, 0.09% | **27 MB**, 0.07% |
+| A while after each of the ten was looked at | 114 MB | 33 MB, 0.14% |
+| One out of sight writing 500 lines a second, after those | 116 MB, 1.5% | 33 MB, 1.2% |
+
+Of ten sessions of 10,000 lines of about 155 bytes each, release build: the
+screens alone take 25 MB instead of 118, and one is written out for a client
+that attaches in 3 ms, 6 when its lines are packed, instead of 69. Behind a
+full screen program it takes 8 ms instead of 67. Packing 10,000 lines takes
+up to 7 ms on the session's own queue, and nothing when they already are.
+
 The main thread was never held up over 16 ms, at rest or while a session on
 show wrote 12,000 lines at once (release build, the same day).
 

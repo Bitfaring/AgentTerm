@@ -336,8 +336,8 @@ is not attached to the session is dropped.
 ## Attaching to a running session
 
 The host keeps each session's screen: a terminal emulator of its own that
-nobody looks at (`ScreenMirror`, SwiftTerm without a view) is fed all the
-session writes and follows its size. A client that attaches is sent that
+nobody looks at (`ScreenMirror`, libghostty-vt behind `ScreenEmulator`) is fed
+all the session writes and follows its size. A client that attaches is sent that
 screen written out again as terminal output: the lines above the screen
 (10,000 of them at most), the screen, the other screen when a full screen
 program is on it, then the margins, the cursor and the modes the program
@@ -366,12 +366,39 @@ Three things about it are deliberate:
   get the end of something whose beginning it never saw. So the host also
   follows the output byte by byte (`OutputTracker`) and ends what it sends
   with the beginning of whatever is unfinished. The same tracker remembers
-  the few settings SwiftTerm keeps to itself: how the mouse is reported,
-  whether lines wrap, the cursor's shape and the colors text was being
-  written in.
+  the cursor's shape and the colors text was being written in.
 
-Not carried over: images, links, tab stops, character sets, origin mode
-and the palette a program changed.
+Not carried over: images, tab stops, character sets, origin mode and the
+palette a program changed.
+
+The emulator is libghostty-vt, the part of Ghostty that turns output into a
+screen, since 0.16.0; before it was SwiftTerm, which the apps still draw
+with. It packs the lines above the screen, which are nearly all a session
+weighs, to a fifth of their size, and writes a long session out in a few
+milliseconds instead of seventy. The host packs them three seconds after a
+session wrote (`packLinesLater`), so nothing runs for a quiet one. What it
+asks for in return:
+
+- **Two emulators have to agree.** `testWhatAClientDrawsIsTheHostsScreen`
+  holds what a client draws against the host's screen over random output.
+  They are known to differ in what SwiftTerm does unlike xterm: inserting
+  and deleting lines leaves its cursor in its column, and a line that wraps
+  under the margins scrolls what is inside them. They also fold long lines
+  each in its own way when the size changes. A client that attaches gets the
+  host's version.
+- **Lines that wrapped are written out as one**, so a client can fold them
+  again. Where a program went back and changed one of its rows they are not
+  one line any more, and the library, asked for one, leaves a row out: there
+  the host ends the line itself (`brokenWraps`).
+- **It only reads the screen in front.** The lines behind a full screen
+  program are read from a copy that is taken out of that program's screen
+  (`primaryScreen`), which takes a few milliseconds more.
+- **It drops old lines a page of memory at a time**, so it is told to keep a
+  page more than the host promises.
+- **Its memory is kept out of `fork()`.** A session's program is started with
+  a fork, and macOS does not take back memory that was shared with a child
+  once: each session started kept the ones before it at their full size.
+  `agentterm_spawn_pty` leaves the library's pages out of the fork.
 
 A phone that lost its connection attaches again within seconds, with its
 terminal still holding all it was sent. Sending the screen again costs

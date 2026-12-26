@@ -225,6 +225,8 @@ public final class HostServer {
         /// every session's output goes through must not wait for (#21).
         let mirror: ScreenMirror
         let mirrorQueue: DispatchQueue
+        /// Whether its lines are to be packed soon. Only used on `mirrorQueue`.
+        private var isPackingAsked = false
         /// Bytes of output handed to the mirror and not yet fed to it.
         var mirrorBacklog = 0
         /// The last of the raw output, for a client that was here before.
@@ -263,6 +265,20 @@ public final class HostServer {
             self.mirror = ScreenMirror(size: info.size, scrollback: screenLines)
             self.mirrorQueue = DispatchQueue(label: "agentterm.screen.\(info.id)")
             self.arbiter = SizeArbiter(fallback: info.size)
+        }
+
+        /// Packs the lines above the screen in a while, once for all that is
+        /// written until then, so nothing runs for a session that is quiet.
+        /// Called on `mirrorQueue`, after what leaves lines unpacked: output,
+        /// another size, or the screen being written out.
+        func packLinesLater() {
+            guard !isPackingAsked else { return }
+            isPackingAsked = true
+            mirrorQueue.asyncAfter(deadline: .now() + HostServer.packingDelay) { [weak self] in
+                guard let self else { return }
+                self.isPackingAsked = false
+                self.mirror.compress()
+            }
         }
     }
 
@@ -1107,14 +1123,18 @@ public final class HostServer {
         transmit(frame.encoded(), opcode: .binary, to: client)
     }
 
+    /// Past this much output waiting for a session's mirror, the program's
+    /// output is no longer read until the mirror took half of it.
+    static let mirrorMostBehind = 4 * 1024 * 1024
+
+    /// How long after a session wrote its lines are packed.
+    static let packingDelay = 3.0
+
     /// A client is no longer sent a session's output once this much is
     /// waiting to go to it, and is caught up once less than `caughtUpBelow`
     /// is (#270): a client that does not read, an iPhone suspended with its
     /// connection open, made the host keep all of it, 460 MB in 10 seconds
     /// of a program that prints, until the host was stopped.
-    /// Past this much output waiting for a session's mirror, the program's
-    /// output is no longer read until the mirror took half of it.
-    static let mirrorMostBehind = 4 * 1024 * 1024
     static let mostUnsent = 8 * 1024 * 1024
     static let caughtUpBelow = 1024 * 1024
     /// The most ever waiting to go to one client, for the tests.
@@ -2296,7 +2316,10 @@ public final class HostServer {
             session.info.size = session.arbiter.currentSize
             session.process.resize(session.info.size)
             let size = session.info.size, mirror = session.mirror
-            session.mirrorQueue.async { mirror.resize(size) }
+            session.mirrorQueue.async {
+                mirror.resize(size)
+                session.packLinesLater()
+            }
         }
         send(.attached(session.info, request: request), to: client)
         let id = session.info.id
@@ -2328,6 +2351,7 @@ public final class HostServer {
         session.mirrorQueue.async { [weak self] in
             let replay = mirror.snapshot(linesAbove: history)
             let above = mirror.linesAbove
+            session.packLinesLater()
             self?.queue.async {
                 guard let self, let session = self.sessions[id], let waiting = client.awaitingScreen[id], waiting.attach == attachment,
                     client.attached.contains(id)
@@ -2390,6 +2414,7 @@ public final class HostServer {
         if session.mirrorBacklog > Self.mirrorMostBehind { session.process.pauseReading() }
         session.mirrorQueue.async { [weak self, weak session] in
             mirror.feed(data)
+            session?.packLinesLater()
             self?.queue.async {
                 guard let session else { return }
                 session.mirrorBacklog -= count
@@ -2429,7 +2454,10 @@ public final class HostServer {
         session.info.size = session.arbiter.currentSize
         session.process.resize(session.info.size)
         let size = session.info.size, mirror = session.mirror
-        session.mirrorQueue.async { mirror.resize(size) }
+        session.mirrorQueue.async {
+            mirror.resize(size)
+            session.packLinesLater()
+        }
         announceSize(of: session)
     }
 

@@ -87,7 +87,7 @@ paired there has to pair again.
 | Path | What it is |
 |---|---|
 | `Sources/AgentTermProtocol` | Wire protocol shared by the host and every client |
-| `Sources/AgentTermHost` | macOS only: PTYs, sessions, WebSocket server, agent detection, usage |
+| `Sources/AgentTermHost` | macOS only: PTYs, sessions and their screens ([libghostty-vt](https://github.com/ghostty-org/ghostty)), WebSocket server, agent detection, usage |
 | `Sources/agenttermd` | The host daemon |
 | `Sources/AgentTermClient` | WebSocket client for macOS and iOS |
 | `Sources/AgentTermTerminal` | Terminal view bound to a session, shared by both apps ([SwiftTerm](https://github.com/migueldeicaza/SwiftTerm)) |

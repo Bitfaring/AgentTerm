@@ -49,7 +49,15 @@ let package = Package(
         // macOS only: PTY ownership, session management, WebSocket server.
         .target(
             name: "AgentTermHost",
-            dependencies: ["AgentTermProtocol", "CAgentTermPTY", .product(name: "SwiftTerm", package: "SwiftTerm")]
+            dependencies: ["AgentTermProtocol", "CAgentTermPTY", "GhosttyVt"]
+        ),
+        // The terminal emulator that keeps each session's screen on the host:
+        // Ghostty's own build. The checksum is the one in the SHA256SUMS
+        // beside it; it changes together with the version.
+        .binaryTarget(
+            name: "GhosttyVt",
+            url: "https://release.files.ghostty.org/libghostty-vt/1.1.0/ghostty-vt-1.1.0.xcframework.zip",
+            checksum: "b5f38b438b152a9814ecb17b97b8303e61a56533613034f4486af4395def236a"
         ),
         .executableTarget(name: "agenttermd", dependencies: ["AgentTermHost", "AgentTermClient"]),
         .executableTarget(
@@ -68,7 +76,7 @@ let package = Package(
         .testTarget(name: "AgentTermTelemetryTests", dependencies: ["AgentTermTelemetry"]),
         .testTarget(
             name: "AgentTermHostTests",
-            dependencies: ["AgentTermHost", "AgentTermClient", .product(name: "SwiftTerm", package: "SwiftTerm")]
+            dependencies: ["AgentTermHost", "AgentTermClient", "CAgentTermPTY", .product(name: "SwiftTerm", package: "SwiftTerm")]
         ),
         .testTarget(name: "AgentTermTerminalTests", dependencies: ["AgentTermTerminal"]),
         // The Mac app driven through accessibility against a host of its own.

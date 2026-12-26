@@ -96,12 +96,6 @@ final class PerformanceMeasurements: XCTestCase {
             written = mirror.snapshot()
         }
         report("attaching to a session with 10,000 lines: its screen written out in", "\(ms(writing)), \(written.count / 1024) KB sent")
-        // Of which only taking the rows is done on the queue the sessions use.
-        mirror.feed(Data())
-        var capture: ScreenMirror.Capture?
-        let taking = time { capture = mirror.capture() }
-        report("  of which taken on the sessions' queue", ms(taking))
-        report("  and written out on a queue of its own", ms(time { _ = capture?.written() }))
     }
 
     // MARK: Conversations
