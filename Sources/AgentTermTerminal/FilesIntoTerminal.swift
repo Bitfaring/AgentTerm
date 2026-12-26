@@ -1,7 +1,6 @@
 #if os(macOS)
 import AgentTermProtocol
 import AppKit
-import SwiftTerm
 
 /// The Mac's terminal, which takes files as Terminal.app does (#160): a
 /// file dropped on it, or copied in the Finder and pasted, has its path
@@ -9,26 +8,21 @@ import SwiftTerm
 /// submitted. A picture on the clipboard, a screenshot say, is not a file:
 /// ⌘V sends Control V, with which an agent such as Claude Code takes the
 /// clipboard's picture itself. Nothing is saved.
-public final class FileTakingTerminalView: AnsweringTerminalView {
+public final class FileTakingTerminalView: MacTerminalView {
     /// Says why nothing was typed, where nothing else would.
     public var refused: ((String) -> Void)?
     /// Whether this Mac's files and clipboard mean anything to the session:
     /// not to another Mac's, whose agent would read that Mac's.
     public var takesFiles = true
 
-    public override init(frame: CGRect) {
-        super.init(frame: frame)
-        registerForDraggedTypes([.fileURL])
-    }
-
-    public required init?(coder: NSCoder) {
-        super.init(coder: coder)
+    public override init(font: NSFont, scrollback: Int) {
+        super.init(font: font, scrollback: scrollback)
         registerForDraggedTypes([.fileURL])
     }
 
     // MARK: Pasting
 
-    public override func paste(_ sender: Any) {
+    public override func paste(_ sender: Any?) {
         let board = NSPasteboard.general
         // Files copied in the Finder: their paths, rather than their names.
         let files = Self.fileURLs(on: board)
@@ -36,7 +30,7 @@ public final class FileTakingTerminalView: AnsweringTerminalView {
         // A picture and no text: the agent takes it from the clipboard.
         if board.string(forType: .string) == nil, board.availableType(from: [.png, .tiff]) != nil {
             guard takesFiles else { return refused?(Self.notHere) ?? () }
-            return terminalDelegate?.send(source: self, data: [0x16][...]) ?? ()
+            return sendTyped(Data([0x16]))
         }
         super.paste(sender)
     }
@@ -68,9 +62,7 @@ public final class FileTakingTerminalView: AnsweringTerminalView {
     /// asked for (bracketed) is kept.
     private func type(paths: [String]) {
         let text = paths.map(Self.quoted).joined(separator: " ") + " "
-        let bracketed = terminalInputStateSnapshot()?.bracketedPasteMode ?? false
-        let bytes = Array(SentText.text(text, bracketedPaste: bracketed).utf8)
-        terminalDelegate?.send(source: self, data: bytes[...])
+        sendTyped(Data(SentText.text(text, bracketedPaste: pastesInBrackets).utf8))
     }
 
     /// Why nothing is given to another Mac's session.

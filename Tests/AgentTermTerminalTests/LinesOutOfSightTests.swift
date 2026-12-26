@@ -15,38 +15,40 @@ final class LinesOutOfSightTests: XCTestCase {
 
     private func write(_ lines: Int, to controller: TerminalController) {
         controller.feed(Data((1...lines).map { "line \($0)\r\n" }.joined().utf8))
-        // The emulator takes in what it is fed on its own time.
-        var before: Int?
-        for _ in 0..<50 where controller.linesAbove != before {
-            before = controller.linesAbove
-            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        }
+    }
+
+    /// The emulator lets go of whole pages of lines: no fewer than asked
+    /// for are kept, and at most a page's or two more.
+    private func assertKeeps(_ lines: Int, _ controller: TerminalController, _ message: String = "", line: UInt = #line) {
+        let kept = controller.linesAbove ?? 0
+        XCTAssertGreaterThanOrEqual(kept, lines, message, line: line)
+        XCTAssertLessThan(kept, lines + 1_700, message, line: line)
     }
 
     func testOnlyTheLastLinesAreKeptUntilItIsLookedAt() {
         let controller = controller(lines: 3_000)
         XCTAssertGreaterThan(controller.linesAbove ?? 0, 2_900)
-        XCTAssertGreaterThanOrEqual(controller.linesEver, controller.linesAbove ?? 0)
         controller.keepFewLines()
-        XCTAssertEqual(controller.linesAbove, TerminalController.linesOutOfSight)
+        assertKeeps(TerminalController.linesOutOfSight, controller)
         // What is written out of sight pushes the older lines out.
-        write(2_000, to: controller)
-        XCTAssertEqual(controller.linesAbove, TerminalController.linesOutOfSight)
+        write(20_000, to: controller)
+        assertKeeps(TerminalController.linesOutOfSight, controller)
 
         XCTAssertTrue(controller.keepAllLines(), "the host is not asked for the lines that went")
-        write(2_000, to: controller)
-        XCTAssertGreaterThan(controller.linesAbove ?? 0, 2_400, "a terminal that is looked at keeps only a few lines")
+        write(5_000, to: controller)
+        XCTAssertGreaterThan(controller.linesAbove ?? 0, 5_400, "a terminal that is looked at keeps only a few lines")
         XCTAssertFalse(controller.keepAllLines(), "asked for again though it has them")
     }
 
-    /// Lines pushed out are counted still: such a terminal may have some
-    /// that the host has not, and is left with them.
-    func testLinesPushedOutAreCounted() {
-        let controller = controller(lines: 100)
-        controller.setLooks(cursor: .block, blinks: true, scrollback: 1_000)
-        write(3_000, to: controller)
-        XCTAssertEqual(controller.linesAbove, 1_000)
-        XCTAssertGreaterThan(controller.linesEver, 2_900)
+    /// A terminal with more lines than the host keeps is left with them,
+    /// also while a program has the other screen, on which it has none.
+    func testItsOwnLinesAreCountedUnderTheOtherScreen() {
+        let controller = controller(lines: 12_000)
+        XCTAssertGreaterThan(controller.linesAbove ?? 0, 11_900)
+        controller.feed(Data("one more\r\n\u{1b}[?1049h\u{1b}[2Jan agent".utf8))
+        XCTAssertGreaterThan(controller.linesAbove ?? 0, 11_900)
+        controller.feed(Data("\u{1b}[?1049l".utf8))
+        XCTAssertGreaterThan(controller.linesAbove ?? 0, 11_900)
     }
 
     func testAShortSessionIsNotAskedForAgain() {
@@ -59,10 +61,10 @@ final class LinesOutOfSightTests: XCTestCase {
         let controller = controller(lines: 100)
         controller.keepFewLines()
         controller.setLooks(cursor: .block, blinks: true, scrollback: 1_000)
-        write(3_000, to: controller)
-        XCTAssertEqual(controller.linesAbove, TerminalController.linesOutOfSight, "a setting gave it room out of sight")
+        write(20_000, to: controller)
+        assertKeeps(TerminalController.linesOutOfSight, controller, "a setting gave it room out of sight")
         _ = controller.keepAllLines()
-        write(3_000, to: controller)
-        XCTAssertEqual(controller.linesAbove, 1_000)
+        write(20_000, to: controller)
+        assertKeeps(1_000, controller)
     }
 }

@@ -17,7 +17,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # None of the installed app's variables reaches the tests (#207).
 source scripts/lib-own-environment.sh
-own_environment AGENTTERM_REAL_AGENTS AGENTTERM_MAC_UI_PORT
+own_environment AGENTTERM_REAL_AGENTS AGENTTERM_MAC_UI_PORT AGENTTERM_FLOOD_FILE
 swift build --build-tests
 export AGENTTERM_MAC_UI=1
 # Some tests need the app bundle (HostReleaseTests): built here, never into
@@ -34,7 +34,7 @@ if [ -n "${ALL_SHOTS:-}" ]; then export AGENTTERM_SHOT_ALWAYS=1; fi
 if [ -n "${MEASURE:-}" ]; then export AGENTTERM_MEASURE_UI=1; fi
 # RELEASE_APP=1 runs the tests on a release build of the app (#178), for
 # figures of the build users run; the host and the tests stay debug.
-if [ -n "${RELEASE_APP:-}" ]; then swift build -c release --product AgentTermMac > /dev/null; export AGENTTERM_RELEASE_APP=1; fi
+if [ -n "${RELEASE_APP:-}" ]; then swift build -c release --product AgentTermMac > /dev/null; swift build -c release --product agenttermd > /dev/null; export AGENTTERM_RELEASE_APP=1; fi
 FILTER="AgentTermMacUITests"
 if [ -n "${1:-}" ]; then FILTER="AgentTermMacUITests\..*$1"; fi
 # The half of the test with the iPhone app is run by test-both.sh.

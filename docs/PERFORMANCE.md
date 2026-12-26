@@ -148,6 +148,36 @@ The host, release build, the same day: 10 MB resident with no session; 12,000
 lines taken in within 6 ms; a session of 10,000 lines attached to in 57 ms,
 19 ms of it on the queue the sessions share, another client answered after 6.
 
+## The Mac app drawing its own terminals (PERF-16, PERF-17)
+
+Taken on 2026-12-27 with release builds of the app and the host, a window of
+1440 by 860 points on a display of two pixels a point, nothing else running.
+"PR #348" is the app in Rust that was tried and left: one process and a
+window of 80 by 24, measured by its own script on the same Mac. Its figures
+are what these are held against.
+
+| Case | With SwiftTerm | Now | PR #348 |
+|---|---|---|---|
+| `cat` of 100,000 lines | 0.32 s | **0.11 to 0.13 s** | 0.12 to 0.14 s |
+| One empty session on show | 74 MB, the host 4 | **51 MB**, the host 4 | 29 MB, in a smaller window |
+| Each further empty session, out of sight | 0 MB, the host +0.1 | +0.7 MB, the host +0.1 | +4.6 MB |
+| 10,000 lines on show, at rest | +33 MB, the host +7 | **-2 MB**, the host +5 | +2.4 to 3.1 MB |
+| 100,000 lines, all kept | not taken | +8.6 MB, the host +8.1 | +22 MB |
+| 200 tabs opened and closed | not taken | **+0.7 MB** (1%), the host 0 | +6.8% |
+| Wake-ups a second, 6 s after a session came | 2.7, the host 1.8 | 0.8 to 1.4, the host 0.8 to 1.0 | 0.4 to 0.8, after 5 s |
+| The same, 16 s after | not taken | **0.3 to 0.4**, the host 0.4 to 0.5 | not taken |
+| A key to its echo drawn: median, 99th percentile | not taken | **1.4 ms, 1.8 to 4.4** | 2.2 ms, 4 to 12 |
+| The app's share of it, 99th percentile | not taken | 0.6 ms | 0.2 ms |
+| Start to the first screen: median | not taken | 217 ms | 125 to 135 ms |
+
+- An echo is "drawn" when the picture with it was handed to macOS, not when
+  the display lit up; PR #348 took the time the display was given it.
+- **The start is not as fast as PR #348's**, and cannot be while the window
+  is SwiftUI's: an app with an empty window of the same kind takes 133 ms to
+  show it here, one with AppKit alone 81.
+- "At rest" 10,000 lines take less than nothing because the second picture,
+  kept while something is written, is let go of.
+
 ## Not measured yet
 
 These need what a test on this Mac does not have, and are still to do for

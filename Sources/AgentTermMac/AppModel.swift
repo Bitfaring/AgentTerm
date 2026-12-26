@@ -1165,6 +1165,7 @@ final class AppModel: ObservableObject {
                 tabLayout = layout
                 applyingHostLayout = false
             }
+            if first { showFirstSession() }
             // Outside the guard: what this window adds or drops is sent on.
             syncTabs()
         case .folders(let list):
@@ -1250,6 +1251,16 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Puts the session that was asked for in full on show before its lines
+    /// come, so that the window is built once, with its terminal in it. Not
+    /// before the folders and the tabs are known: they say which project it
+    /// is in.
+    private func showFirstSession() {
+        guard selectedSession == nil, !folders.isEmpty, let info = sessions.first(where: { attachedInFull.contains($0.id) }) else { return }
+        if controllers[info.id] == nil { controllers[info.id] = makeController(for: info.id) }
+        selectedSession = info.id
+    }
+
     /// Keys typed in a terminal go only into a connection that is up: one
     /// still connecting would keep them and send them later, out of turn.
     /// They are dropped, and that is said once until it is up again (#280).
@@ -1285,10 +1296,8 @@ final class AppModel: ObservableObject {
         }
         // Files dropped or pasted on it, a picture's ⌘V sent as Control V
         // (#160); this Mac's sessions only.
-        if let view = controller.view as? FileTakingTerminalView {
-            view.takesFiles = !isRemote
-            view.refused = { [weak self] why in self?.notice = why }
-        }
+        controller.view.takesFiles = !isRemote
+        controller.view.refused = { [weak self] why in self?.notice = why }
         return controller
     }
 
@@ -1331,7 +1340,7 @@ final class AppModel: ObservableObject {
             }
             // One left scrolled up is left where it was being read; and one
             // that may have lines the host no longer keeps has them still.
-            if controller.isScrolledUp || replaying.contains(id) || controller.linesEver > HostServer.Configuration.screenLinesKept { continue }
+            if controller.isScrolledUp || replaying.contains(id) || (controller.linesAbove ?? 0) > HostServer.Configuration.screenLinesKept { continue }
             let since = lastSeen[id] ?? now
             lastSeen[id] = since
             if now.timeIntervalSince(since) >= Self.keptOutOfSight / 2 {

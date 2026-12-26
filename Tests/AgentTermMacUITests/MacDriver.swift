@@ -44,14 +44,14 @@ final class MacDriver {
     /// Whether this process may use accessibility at all.
     static var isAllowed: Bool { AXIsProcessTrusted() }
 
-    init(executable: URL, environment: [String: String]) throws {
+    init(executable: URL, arguments: [String] = [], environment: [String: String]) throws {
         let process = Process()
         process.executableURL = executable
         process.environment = environment
         // Its windows as when first opened, not as macOS saved them when an
         // earlier test's copy quit: a window minimized then would come
         // back minimized, and its sheets wait for it (#110).
-        process.arguments = ["-ApplePersistenceIgnoreState", "YES"]
+        process.arguments = ["-ApplePersistenceIgnoreState", "YES"] + arguments
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()

@@ -103,9 +103,12 @@ public final class AgentTermConnection: @unchecked Sendable {
     /// How often the connection is looked at, how long a quiet host is left
     /// alone, and how long it has to answer.
     /// Set before `connect`, and only by tests, which cannot wait this long.
+    /// The host of the Mac the app runs on is asked far less often (`init`).
     var heartbeatInterval: TimeInterval = 2
     var quietBeforePing: TimeInterval = 4
     var pongTimeout: TimeInterval = 6
+
+    private static let thisMac = "127.0.0.1"
 
     public convenience init(host: String, port: UInt16, token: String, clientName: String, kind: DeviceKind? = nil) {
         self.init(host: host, port: port, credential: .token(token), clientName: clientName, kind: kind)
@@ -116,6 +119,10 @@ public final class AgentTermConnection: @unchecked Sendable {
         self.credential = credential
         self.clientName = clientName
         self.kind = kind
+        // On this Mac there is no network to drop: a host that ends closes
+        // the connection at once. Only one that hangs is still asked after,
+        // seldom, so that an app nobody touches is left asleep.
+        if host == Self.thisMac { (heartbeatInterval, quietBeforePing) = (10, 9) }
 
         let tcp = NWProtocolTCP.Options()
         tcp.connectionTimeout = 8
@@ -269,7 +276,7 @@ public final class AgentTermConnection: @unchecked Sendable {
         lastHeard = .now()
         lastTick = .now()
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + heartbeatInterval, repeating: heartbeatInterval)
+        timer.schedule(deadline: .now() + heartbeatInterval, repeating: heartbeatInterval, leeway: .milliseconds(Int(heartbeatInterval * 100)))
         timer.setEventHandler { [weak self] in self?.beat() }
         heartbeat = timer
         timer.resume()

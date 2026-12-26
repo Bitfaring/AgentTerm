@@ -23,7 +23,7 @@ final class ReviewTerminalTests: XCTestCase {
         controller.feed(Data("what was on the screen\r\n".utf8))
         spin(0.1)
         // A key, as the terminal view hands it over when the user types.
-        controller.send(source: controller.view, data: ArraySlice(Array("ls\r".utf8)))
+        controller.view.sendTyped(Data("ls\r".utf8))
         controller.endReplay()
         spin(0.3)
         XCTAssertEqual(String(decoding: sent, as: UTF8.self), "ls\r", "what was typed during the replay did not reach the program")

@@ -8,10 +8,13 @@ ones `Package.resolved` pins, and `Package.swift` for libghostty-vt.
 
 | Package | Used for | License |
 |---|---|---|
-| [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) | The terminal emulator of the apps | MIT |
-| [libghostty-vt](https://github.com/ghostty-org/ghostty) | The terminal emulator of the host, a part of Ghostty | MIT |
+| [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) | The terminal of the iPhone app | MIT |
+| [libghostty-vt](https://github.com/ghostty-org/ghostty) | The terminal emulator of the host and the Mac app, a part of Ghostty | MIT |
 | [swift-argument-parser](https://github.com/apple/swift-argument-parser) | A dependency of SwiftTerm's tools | Apache 2.0 |
 | [swift-png](https://github.com/tayloraswift/swift-png) and [h](https://github.com/rarestype/h) | Dependencies of SwiftTerm | Apache 2.0 |
+
+The Mac's key codes (`MacKeys.swift`) and the rules by which the lines of a box
+join (`GlyphAtlas.swift`) follow Ghostty's `keycodes.zig` and `box.zig`, MIT.
 
 The released apps also link [Firebase](https://github.com/firebase/firebase-ios-sdk)
 (Analytics and Crashlytics, Apache 2.0) and the libraries it brings with it,

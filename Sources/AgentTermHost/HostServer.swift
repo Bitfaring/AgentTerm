@@ -94,8 +94,8 @@ public final class HostServer {
         /// Where the notices of the last 30 days are kept (#66). Nil keeps
         /// them in memory only.
         public var noticesFile: URL?
-        /// How often the program in front of each shell is looked at, for an
-        /// agent typed by hand (#129). Tests shorten it.
+        /// How long after a session's output the program in front of its shell
+        /// is looked at, for an agent typed by hand (#129). Tests shorten it.
         public var foregroundInterval: TimeInterval = 2
         /// Adds AgentTerm's hooks to the agents' own
         /// configuration when a client asks (#129). Nil does nothing: a
@@ -113,7 +113,7 @@ public final class HostServer {
             port: UInt16 = agenttermDefaultPort,
             token: String,
             listenOnTailscale: Bool = true,
-            scrollbackLimit: Int = 1024 * 1024,
+            scrollbackLimit: Int = 256 * 1024,
             loginItem: LoginItem? = nil,
             detectAgents: @escaping () -> [AgentInfo] = AgentDetector.detect,
             foldersFile: URL? = nil,
@@ -230,7 +230,7 @@ public final class HostServer {
         /// Bytes of output handed to the mirror and not yet fed to it.
         var mirrorBacklog = 0
         /// The last of the raw output, for a client that was here before.
-        var scrollback = Data()
+        var scrollback: RecentOutput
         /// Where the end of `scrollback` is in all the session ever wrote.
         /// It starts at a number of its own rather than at nothing: session
         /// numbers start over when the host does, and a client that comes
@@ -259,7 +259,8 @@ public final class HostServer {
         /// It was started as a shell, not with a command of its own.
         var isShell = true
 
-        init(info: SessionInfo, process: PTYProcess, screenLines: Int) {
+        init(info: SessionInfo, process: PTYProcess, screenLines: Int, recentOutput: Int) {
+            self.scrollback = RecentOutput(limit: recentOutput)
             self.info = info
             self.process = process
             self.mirror = ScreenMirror(size: info.size, scrollback: screenLines)
@@ -297,8 +298,6 @@ public final class HostServer {
     private var ways = waysAtFirst
     private var tailscaleTimer: DispatchSourceTimer?
     private var summaryTimer: DispatchSourceTimer?
-    /// Looks at the program in front of each shell, for an agent typed in it.
-    private var linkTimer: DispatchSourceTimer?
     /// Files of the host's that could not be read and were set aside, told
     /// of once it runs (#273).
     private var setAsideAtStart: [(what: String, at: URL)] = []
@@ -530,7 +529,7 @@ public final class HostServer {
 
         // Names sessions after the conversations their agents are having.
         let summaries = DispatchSource.makeTimerSource(queue: queue)
-        summaries.schedule(deadline: .now() + min(3, configuration.refreshInterval), repeating: configuration.refreshInterval)
+        summaries.schedule(deadline: .now() + min(3, configuration.refreshInterval), repeating: configuration.refreshInterval, leeway: Self.leeway(of: configuration.refreshInterval))
         summaries.setEventHandler { [weak self] in
             guard let self else { return }
             // Still alive: what the next host takes for the time this one
@@ -544,6 +543,7 @@ public final class HostServer {
             // In case the folder's watch missed one.
             self.readEvents()
             self.refreshSummaries()
+            self.lookAtAgentLinks()
         }
         queue.sync {
             summaryTimer = summaries
@@ -557,18 +557,13 @@ public final class HostServer {
             }
             setAsideAtStart = []
             startAtLoginByDefault()
-            let links = DispatchSource.makeTimerSource(queue: queue)
-            links.schedule(deadline: .now() + configuration.foregroundInterval, repeating: configuration.foregroundInterval)
-            links.setEventHandler { [weak self] in self?.lookAtAgentLinks() }
-            links.resume()
-            linkTimer = links
             scheduleKeepAwakeEnd()
         }
         summaries.resume()
         guard configuration.listenOnTailscale else { return port }
 
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now(), repeating: configuration.tailscaleInterval)
+        timer.schedule(deadline: .now(), repeating: configuration.tailscaleInterval, leeway: Self.leeway(of: configuration.tailscaleInterval))
         // Tailscale is asked which address is its own off the queue, as its
         // command takes a moment (#268).
         timer.setEventHandler { [weak self] in
@@ -594,8 +589,6 @@ public final class HostServer {
             tailscaleTimer?.cancel()
             tailscaleTimer = nil
             summaryTimer?.cancel()
-            linkTimer?.cancel()
-            linkTimer = nil
             eventsWatch?.cancel()
             eventsWatch = nil
             summaryTimer = nil
@@ -2132,7 +2125,7 @@ public final class HostServer {
             conversationID: conversationID ?? SessionSummaries.resumedConversation(inCommand: request.command),
             stateNote: agent.flatMap { AgentHooks.note(agent: $0, beforeAnyEvent: true) }
         )
-        let session = Session(info: info, process: process, screenLines: configuration.screenLines)
+        let session = Session(info: info, process: process, screenLines: configuration.screenLines, recentOutput: configuration.scrollbackLimit)
         if info.agent != nil {
             session.info.link = AgentLink()
             session.agentSince = configuration.now()
@@ -2208,6 +2201,24 @@ public final class HostServer {
         session.agentSince = configuration.now()
         session.info.link = AgentLink(hooks: heardEarly.remove(session.info.id) != nil ? true : nil)
     }
+
+    /// How late what is done now and then may be, so that the system wakes for
+    /// it together with something else.
+    private static func leeway(of interval: TimeInterval) -> DispatchTimeInterval { .milliseconds(Int(interval * 200)) }
+
+    /// A program that starts or ends in a terminal writes to it, if only its
+    /// command or the next prompt: looked at a moment after output, and not
+    /// at all while every session is quiet.
+    private func lookAtAgentLinksSoon() {
+        guard !isLookingSoon else { return }
+        isLookingSoon = true
+        queue.asyncAfter(deadline: .now() + configuration.foregroundInterval) { [weak self] in
+            guard let self else { return }
+            self.isLookingSoon = false
+            self.lookAtAgentLinks()
+        }
+    }
+    private var isLookingSoon = false
 
     /// Looks at each session's agent: one typed in a shell is found from
     /// the program in front of its terminal, and goes when the shell is in
@@ -2423,13 +2434,7 @@ public final class HostServer {
         }
         session.scrollback.append(data)
         session.written += data.count
-        // Cut back to the limit only once it is well past it: cutting
-        // copies what is kept, and doing that for every piece of output of
-        // a busy program would copy megabytes many times a second.
-        let limit = configuration.scrollbackLimit
-        if session.scrollback.count > limit + max(limit / 4, 64 * 1024) {
-            session.scrollback = Data(session.scrollback.suffix(limit))
-        }
+        lookAtAgentLinksSoon()
         let frame = DataFrame(kind: .output, session: session.info.id, payload: data)
         for id in session.arbiter.clients {
             guard let client = clients[id] else { continue }

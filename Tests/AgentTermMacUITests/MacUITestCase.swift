@@ -213,7 +213,13 @@ class MacUITestCase: XCTestCase {
 
     /// The host's program. A test of what the app makes of a host that is
     /// not its own gives another.
-    var hostExecutable: URL { products.appendingPathComponent("agenttermd") }
+    var hostExecutable: URL {
+        // Figures of the build users run are of both.
+        if ProcessInfo.processInfo.environment["AGENTTERM_RELEASE_APP"] != nil {
+            return products.deletingLastPathComponent().appendingPathComponent("release/agenttermd")
+        }
+        return products.appendingPathComponent("agenttermd")
+    }
 
     /// The port the app is told to connect to. A test that puts something
     /// between the app and the host gives that thing's port.
@@ -260,7 +266,7 @@ class MacUITestCase: XCTestCase {
 
     /// Starts an app, kept to be quit when the test ends however it ends.
     func startDriver(executable: URL, environment: [String: String]) throws -> MacDriver {
-        let driver = try MacDriver(executable: executable, environment: environment)
+        let driver = try MacDriver(executable: executable, arguments: appArguments, environment: environment)
         launched.append(driver)
         return driver
     }
@@ -465,6 +471,9 @@ class MacUITestCase: XCTestCase {
 
     /// A host the app starts listens on 127.0.0.1 only, as the tests' own do (#179).
     var appEnvironment: [String: String] = ["AGENTTERM_NO_ONBOARDING": "1", "AGENTTERM_NO_SYSTEM_NOTIFICATIONS": "1", "AGENTTERM_LOCAL_ONLY": "1"]
+
+    /// What a test has the app started with, as `-key value` of its preferences.
+    var appArguments: [String] = []
 
     /// Starts the app on the test's host. Its preferences are its own too:
     /// with a home of its own it reads and writes none of the real app's.

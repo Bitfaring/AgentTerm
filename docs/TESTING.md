@@ -433,6 +433,9 @@ stays. What makes each kind of bug show:
 | PERF-10 | The Mac app, told to note when its main thread is held up; a session writing 12,000 lines | At rest, then while it writes, the app left alone meanwhile (`MEASURE=1 scripts/test-mac.sh MainThreadMeasurements`) | The figures: how often its main thread took longer than 16 ms to answer, and the longest; in PERFORMANCE.md. Skipped unless asked for | M |
 | PERF-14 | The Mac app and its host, with no session; ten sessions of 20,000 lines, one on show; each looked at in turn; one writing 500 lines a second, out of sight and on show | Left alone meanwhile (`MEASURE=1 RELEASE_APP=1 scripts/test-mac.sh testWhatTheAppWeighs`) | The figures: the memory and the share of a processor core of each; in PERFORMANCE.md. Skipped unless asked for | M |
 | PERF-15 | A session of 2,000 lines that was never looked at; a terminal given 3,000; a short one | It is looked at; it goes out of sight and writes on; a setting changes how far terminals scroll | Out of sight only the last 500 lines are kept, whatever the setting; looked at, or on show when the app opens, all of them are there, asked of the host only when some may be missing, and not again when going back and forth | U, M |
+| PERF-16 | The Mac app and its host, release builds; a file of 100,000 lines | One empty session on show, then more out of sight; 10,000 lines on show; `cat` of the file; 200 tabs opened and closed; the file with all its lines kept (`AGENTTERM_FLOOD_FILE=<file> MEASURE=1 RELEASE_APP=1 scripts/test-mac.sh testTheFiguresToMeet`, `testWhatLongSessionsAndClosedTabsLeave`) | The figures: memory, wake-ups a second at rest, and how long `cat` takes; in PERFORMANCE.md. Skipped unless asked for | M |
+| PERF-17 | The Mac app, told to note when it draws, on a host with a session | Opened seven times; then the app presses 300 keys of its own in the terminal, nothing going through the Mac's keyboard (`MEASURE=1 RELEASE_APP=1 scripts/test-mac.sh testHowSoonAKey`) | The figures: from the start of the process to the terminal drawn in a window on screen; from a key to the picture with its echo handed to macOS, and the app's share. In PERFORMANCE.md. Skipped unless asked for | M |
+| PERF-18 | The last output of a session, given in pieces of many sizes | Its end asked for, short of the limit and past it | It is the end of what was written, byte for byte, and no fewer than the limit are kept. `RecentOutputTests` | U |
 
 ### Keeping the Mac awake, starting at login
 
@@ -714,6 +717,20 @@ A second host stands in for the other Mac, with a project of its own.
 | SHELLS-1 (#145) | Two agents, each with a shell opened beside it, and a shell of the user's | One agent's session is ended | Its shell ends with it; the other agent's and the user's own go on. `AgentShellsTests` | H |
 | SHELLPATH-1 | A login shell that prints its `PATH` among other things; one that says nothing | Asked for its `PATH` | Read from what it prints, asked once; none guessed for the one that says nothing. `LoginShellPathTests` | H |
 | SHELLPATH-2 | The host's tests | Run | The login shell of the person running them is never started | H |
+
+### The terminal the Mac draws
+
+`MacTerminalViewTests`: the view in a window that is never shown, its pictures
+read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
+
+| Id | Given | Steps | Expected | By |
+|---|---|---|---|---|
+| TERM-1 | A terminal; one whose program asked for other cursor keys, for Kitty's keyboard protocol, for the mouse | Keys typed with every modifier; a drag, a double click; Command and a click on an address; the mouse used | What xterm would send, or what the program asked for; the text dragged over or the word is selected; the address is opened and nothing else is | U |
+| TERM-2 | A word being composed, as Telex does with marked text | It changes, then is done | Drawn at the cursor meanwhile, sent once, when done | U |
+| TERM-3 | Lines above the screen | Scrolled up while output comes, then a key; found by a word | It stays where it was; the key goes back to the end; the newest place first, then earlier ones | U |
+| TERM-4 | Colors, blocks, box lines, Vietnamese capitals with two marks, Japanese, Korean, emoji | Drawn; some rows changed and drawn again | Each in its place and with ink, box lines meeting between cells; the rows drawn again make the same picture as all of them drawn at once | U |
+| TERM-5 | A program that marks a frame as one (mode 2026) | Half of it written | The picture before it stays until it is whole, half a second at most | U |
+| TERM-6 | The cursor as a block | With the keyboard in the terminal, without it, and hidden by the program | In the cell it is in, filled; hollow; not shown | U |
 
 ### Vietnamese input
 

@@ -25,7 +25,7 @@ iPhone can do too, and the protocol is exercised every time the Mac app is used.
 | `AgentTermHost` | macOS | `PTYProcess`, `SizeArbiter`, `HostServer`, agent detection, the ways a device reaches the Mac, daemon launcher. |
 | `agenttermd` | macOS | Command line entry point around `HostServer`. |
 | `AgentTermClient` | macOS, iOS | `AgentTermConnection`, a WebSocket client built on Network.framework. |
-| `AgentTermTerminal` | macOS, iOS | `TerminalController`: a SwiftTerm view bound to one session, plus shared colors. |
+| `AgentTermTerminal` | macOS, iOS | `TerminalController`: a terminal view bound to one session, plus shared colors. The view is the app's own on the Mac (`MacTerminalView`) and SwiftTerm's on the iPhone (`PhoneTerminalView`), behind the same calls. |
 | `AgentTermMac` | macOS | SwiftUI app. |
 | `iOS/AgentTerm` | iOS | SwiftUI app. Not part of the package. |
 
@@ -121,7 +121,7 @@ asks for it.
 
 While a session has a foreign size, every client's emulator takes that grid,
 so all of them draw exactly what the driver sees. The terminal view is then
-made exactly as large as the grid (SwiftTerm's `getOptimalFrameSize()`), and
+made exactly as large as the grid, and
 the container decides how to show it:
 
 - **Mac**, where the foreign grid is usually a phone's and small: centered,
@@ -129,11 +129,11 @@ the container decides how to show it:
 - **iPhone**, where it is usually a Mac's and large: scaled down with a view
   transform until the whole grid fits, against the top.
 
-Because the view no longer has the container's size, what SwiftTerm reports
+Because the view no longer has the container's size, what the view reports
 as its size is the foreign grid. The grid that would fit the container, which
 is what the client asks for when the user comes back to it, is worked out by
 `TerminalController.containerResized` from the cell size. Once the client
-drives again the view fills the container and SwiftTerm's own figure is used.
+drives again the view fills the container and its own figure is used.
 
 Keeping the Mac's own, larger grid and letting the narrower output flow into
 it was tried and dropped: it reads well for programs that draw relative to
@@ -184,10 +184,36 @@ missing is asked once the emulator worked through the replay (`onReplayed`),
 not when the last of it was fed: asked earlier, a session on show was left
 with 500 lines. The session the app opens with is asked for in full at once.
 
-Drawing on the GPU with SwiftTerm, as the iPhone does, was tried on the Mac
-and left out: 17 to 60 MB more for one terminal, output taken in no faster,
-and scrolling at 120 frames a second either way, with a quarter less of the
-processor. A key's echo was drawn sooner, after 2 ms and not 4 to 8.
+### Drawing the terminal on the Mac
+
+Since 0.16.0 the Mac draws its terminals itself (`Sources/AgentTermTerminal/Mac`),
+from libghostty-vt, the emulator the host has too. `TerminalEngine` is the
+emulator, `TerminalRenderer` the picture, `GlyphAtlas` the letters, made once
+each with CoreText, and `MacTerminalView` the keys, the mouse, the selection,
+the find bar and the layers.
+
+- **On the processor, not the GPU.** Drawn with Metal first, one terminal
+  took 40 MB more for the driver and its pictures, and a blinking cursor woke
+  the processor 33 times a second. What changes in a terminal is a row or two,
+  so only the rows that changed are drawn again, into pictures of the app's
+  own (`IOSurface`) that the layer is given as they are. Two of them take
+  turns while something is written; at rest one is left, and a terminal out
+  of sight has none.
+- **The cursor is a small layer of its own**, and its blinking an animation
+  macOS runs: nothing runs in the app for it. It stops blinking after five
+  minutes with no key and no output, and is then steady.
+- **Nothing runs at rest.** The display's clock (`CADisplayLink`) is paused
+  as soon as there is nothing to draw. The first output after a pause is drawn
+  at once, not at the display's next turn: that is a key's echo.
+- **A frame a program marks as one** (mode 2026) is not seen halfway: the
+  picture stays as it was when the frame began, for half a second at most.
+- **Lines and corners are drawn by the app**, not taken from the font, so
+  that they meet between cells. A letter that reaches out of its row, as
+  Vietnamese capitals with two marks do, has its neighbours' rows drawn again
+  with it.
+
+The app has the session it opens with on show before the session's lines are
+there (`showFirstSession`), so the window is built once.
 
 ### The size a session starts with
 
@@ -358,7 +384,7 @@ Three things about it are deliberate:
   the cursor), so a client has nothing to answer a second time. Clients
   still treat it as a replay and send none of the emulator's answers on
   until `replayed`. What the user types meanwhile is sent: the terminal
-  view (`AnsweringTerminalView`) hands the emulator's answers over apart
+  view hands the emulator's answers over apart
   from the user's keys, and only those are held back (#293).
 - The emulator's own colors are left out. A client has its own.
 - A program's output arrives in pieces cut anywhere, also inside an escape
@@ -372,7 +398,7 @@ Not carried over: images, tab stops, character sets, origin mode and the
 palette a program changed.
 
 The emulator is libghostty-vt, the part of Ghostty that turns output into a
-screen, since 0.16.0; before it was SwiftTerm, which the apps still draw
+screen, since 0.16.0; before it was SwiftTerm, which the iPhone still draws
 with. It packs the lines above the screen, which are nearly all a session
 weighs, to a fifth of their size, and writes a long session out in a few
 milliseconds instead of seventy. The host packs them three seconds after a
@@ -404,7 +430,7 @@ A phone that lost its connection attaches again within seconds, with its
 terminal still holding all it was sent. Sending the screen again costs
 time and cellular data at each change of network, and would throw away
 what the terminal had scrolled back to. So the host also keeps the last
-1 MB of each session's raw output and says where in the session's output
+256 KB of each session's raw output (`RecentOutput`) and says where in the session's output
 what it sends ends up (`replaying(session, from)`, the place of the first
 byte, counted so that the end of a screen is where the session is now).
 The terminal counts on from there (`TerminalController.position`), and
@@ -1239,8 +1265,9 @@ only its stand-in agents, in its own home, and never the user's.
 
 - **Host**: bytes pass through untouched and the locale is UTF-8. Covered by
   tests at the PTY level and end to end.
-- **macOS**: SwiftTerm's view implements `NSTextInputClient`, so input methods
-  that use marked text compose at the cursor. Tools that retype with
+- **macOS**: `MacTerminalView` implements `NSTextInputClient`, so input methods
+  that use marked text compose at the cursor, drawn over the cells there and
+  sent once done. Tools that retype with
   backspaces send DEL bytes followed by the new text, which the shell and the
   agents handle themselves. Both paths are checked by hand, against the
   matrix in the spec.
@@ -1279,7 +1306,7 @@ only its stand-in agents, in its own home, and never the user's.
 
 - `AppModel` holds all state: connection, folders, sessions, agents
   and one `TerminalController` per session.
-- `TerminalController` wraps a SwiftTerm `TerminalView` and is its delegate.
+- `TerminalController` wraps a session's `MacTerminalView`.
   Terminal views are kept alive while their session runs, so switching
   sessions keeps scrollback.
 - If the app cannot connect, it starts the `agenttermd` that sits next to its
@@ -1611,7 +1638,9 @@ does nothing on an iPhone, nor on an iPad narrowed to the compact width.
   the app connect again. Coming back to the front asks at once. Bytes that
   keep arriving count as an answer: a large message over a slow link, a
   replay for one, holds the pong back behind it, and that link is slow,
-  not gone.
+  not gone. The host of the Mac the app runs on is asked every ten seconds
+  only: no network can drop there, and a host that ends closes the
+  connection at once.
 
 ## Testing
 
@@ -1655,8 +1684,8 @@ statistics are on.
 
 - The lines above the screen that a client is sent are the 10,000 newest.
   Images a program drew are not among them.
-- SwiftTerm resets some terminal modes when its grid is resized from code,
-  which happens when another device takes over the size.
+- On the iPhone, SwiftTerm resets some terminal modes when its grid is
+  resized from code, which happens when another device takes over the size.
 - A terminal wider than the Mac window (a phone in landscape next to a narrow
   window) is clipped rather than scaled.
 - The host does not apply backpressure to a slow client.

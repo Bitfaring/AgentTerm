@@ -28,7 +28,12 @@ let package = Package(
         // Terminal emulator view bound to a session, shared by the macOS and iOS apps.
         .target(
             name: "AgentTermTerminal",
-            dependencies: ["AgentTermProtocol", .product(name: "SwiftTerm", package: "SwiftTerm")]
+            dependencies: [
+                "AgentTermProtocol",
+                // The iPhone's emulator and view; the Mac has its own, in Mac/.
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
+                .target(name: "GhosttyVt", condition: .when(platforms: [.macOS])),
+            ]
         ),
         // What the apps may report about their use, and the user's choices
         // about it. No service is linked here; the apps plug one in.
