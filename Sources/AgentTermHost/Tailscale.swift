@@ -1,6 +1,5 @@
 #if os(macOS)
 import CoreServices
-import Darwin
 import Foundation
 
 /// Whether a phone could reach this Mac over Tailscale right now.
@@ -102,22 +101,7 @@ public enum Tailscale {
 
     /// The interfaces that are up with an IPv4 address in 100.64.0.0/10.
     static func addressesInRange() -> [(interface: String, address: String)] {
-        var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0 else { return [] }
-        defer { freeifaddrs(list) }
-        var found: [(interface: String, address: String)] = []
-        var cursor = list
-        while let entry = cursor {
-            defer { cursor = entry.pointee.ifa_next }
-            guard let address = entry.pointee.ifa_addr, address.pointee.sa_family == sa_family_t(AF_INET),
-                entry.pointee.ifa_flags & UInt32(IFF_UP) != 0
-            else { continue }
-            let raw = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
-            if raw & 0xFFC0_0000 == 0x6440_0000 {
-                found.append((String(cString: entry.pointee.ifa_name), "\(raw >> 24).\((raw >> 16) & 0xff).\((raw >> 8) & 0xff).\(raw & 0xff)"))
-            }
-        }
-        return found
+        InterfaceAddress.all().filter { $0.value & 0xFFC0_0000 == 0x6440_0000 }.map { ($0.interface, $0.text) }
     }
 
     /// The Mac's MagicDNS name, e.g. "macbook.tail1234.ts.net". Needs the

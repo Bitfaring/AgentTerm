@@ -1580,6 +1580,8 @@ final class PhoneModel: ObservableObject {
     /// Whether the pairing under way was already counted as failed, so that
     /// the connection closing after the Mac's refusal is not counted again.
     private var pairingFailureCounted = false
+    /// The Mac last said not to know this device, until another answers.
+    private var saidUnknown: String?
 
     private func pair(with info: PairingInfo, via way: TelemetryEvent.PairingWay) {
         Telemetry.shared.record(.pairingStarted(via: way))
@@ -1591,7 +1593,7 @@ final class PhoneModel: ObservableObject {
         pendingPairing = info
         isPairing = true
         // The code is only good for getting a token of our own, once.
-        open(host: info.host, port: info.port, credential: .pairingCode(info.code))
+        open(host: info.host, port: info.port, credential: .pairingCode(info.code), way: info.way)
     }
 
     func pair(withText text: String) {
@@ -1672,7 +1674,7 @@ final class PhoneModel: ObservableObject {
     private func tellToStopPushes(_ host: SavedHost) {
         let connection = AgentTermConnection(
             host: host.host, port: host.port, credential: .token(host.token), clientName: UIDevice.current.name,
-            kind: UIDevice.current.userInterfaceIdiom == .pad ? .ipad : .iphone)
+            kind: UIDevice.current.userInterfaceIdiom == .pad ? .ipad : .iphone, security: .init(way: host.way))
         farewells[host.id] = connection
         connection.onMessage = { [weak self, weak connection] message in
             MainActor.assumeIsolated {
@@ -1801,14 +1803,14 @@ final class PhoneModel: ObservableObject {
 
     private func connect() {
         guard let pairing else { return }
-        open(host: pairing.host, port: pairing.port, credential: .token(pairing.token))
+        open(host: pairing.host, port: pairing.port, credential: .token(pairing.token), way: pairing.way)
     }
 
-    private func open(host: String, port: UInt16, credential: AgentTermConnection.Credential) {
+    private func open(host: String, port: UInt16, credential: AgentTermConnection.Credential, way: RemoteWay?) {
         status = .connecting
         let connection = AgentTermConnection(
             host: host, port: port, credential: credential, clientName: UIDevice.current.name,
-            kind: UIDevice.current.userInterfaceIdiom == .pad ? .ipad : .iphone)
+            kind: UIDevice.current.userInterfaceIdiom == .pad ? .ipad : .iphone, security: .init(way: way))
         self.connection = connection
         connection.onState = { [weak self, weak connection] state in
             MainActor.assumeIsolated {
@@ -1874,11 +1876,12 @@ final class PhoneModel: ObservableObject {
                 // Pairing did not work out: the Mac refused the code, or
                 // could not be reached at all.
                 isPairing = false
+                let way = pendingPairing?.way ?? .tailscale
                 pendingPairing = nil
                 if !pairingFailureCounted { Telemetry.shared.record(.pairingFailed(reason: .unreachable)) }
                 pairingFailureCounted = false
                 if message == nil {
-                    message = "Could not reach the Mac. Check that Tailscale is connected on this \(ThisDevice.name) and on the Mac, then try again."
+                    message = "Could not reach the Mac. \(way.advice(device: "this \(ThisDevice.name)", mac: "the Mac"))"
                 }
                 // Back to the Mac that was on screen before, if there was one.
                 if pairing != nil { connect() }
@@ -1922,6 +1925,7 @@ final class PhoneModel: ObservableObject {
         switch message {
         case .welcome(let version, _, _, _):
             hostMatch = ProtocolMatch(host: version)
+            saidUnknown = nil
             if hostMatch != .same { Telemetry.shared.record(.versionMismatch(hostIsOlder: hostMatch == .hostOlder)) }
             status = .connected
             // In front or in the background, from the start (#190).
@@ -2179,7 +2183,7 @@ final class PhoneModel: ObservableObject {
         case .paired(_, let token):
             Telemetry.shared.record(.devicePaired)
             guard let info = pendingPairing else { return }
-            let saved = SavedHost(id: UUID().uuidString, host: info.host, port: info.port, name: info.name, token: token)
+            let saved = SavedHost(id: UUID().uuidString, host: info.host, port: info.port, name: info.name, token: token, way: info.way)
             // Pairing again with a Mac replaces what was saved for it, and
             // what was kept under its former id goes (#283).
             for old in hosts where old.host == saved.host && old.port == saved.port {
@@ -2220,6 +2224,9 @@ final class PhoneModel: ObservableObject {
                 let name = pairing?.name ?? "The Mac"
                 forgetMac()
                 self.message = "\(name) removed this \(ThisDevice.name) from its paired devices. Pair it again to reconnect."
+            } else if text == HostErrorWords.unknownDevice, saidUnknown == pairing?.id {
+                // Said once, not at every try to connect again.
+                break
             } else if text == "invalid pairing code" {
                 self.message = "That pairing code has expired or was already used. Show a new one on the Mac and try again."
             } else if text == "malformed message" {
@@ -2236,6 +2243,7 @@ final class PhoneModel: ObservableObject {
                 // this error may be another request's.
                 // A save: the edits stay in the editor.
                 savingFile = nil
+                if text == HostErrorWords.unknownDevice { saidUnknown = pairing?.id }
                 self.message = HostErrorWords.words(for: text)
             }
         case .gitBranches(let folder, let list):
@@ -2359,7 +2367,7 @@ final class PhoneModel: ObservableObject {
             // What stopped is counted in the Live Activity (#168).
             updateLiveActivity()
             updateWidgets()
-        case .pairingCode, .devices:
+        case .pairingCode, .devices, .remoteWays:
             break
         }
     }

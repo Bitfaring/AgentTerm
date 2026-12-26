@@ -152,7 +152,7 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Your iPhone").font(.system(size: 17, weight: .semibold))
                 Text(
-                    "AgentTerm on your iPhone shows your sessions, lets you answer your agents and start new ones, and shows the Mac's pages. It reaches this Mac over Tailscale, wherever you are: install Tailscale on both, signed in to the same account, then pair the iPhone."
+                    "AgentTerm on your iPhone shows your sessions, lets you answer your agents and start new ones, and shows the Mac's pages. It reaches this Mac directly on the same network, or from anywhere over Tailscale or Cloudflare Mesh: you choose when you pair the iPhone."
                 )
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

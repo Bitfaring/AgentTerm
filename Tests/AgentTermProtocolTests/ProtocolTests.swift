@@ -300,6 +300,14 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual([AppChannel.release.defaultPort, AppChannel.dev.defaultPort], [7717, 7718])
         XCTAssertEqual([AppChannel.release.appName, AppChannel.dev.appName], ["AgentTerm", "AgentTerm Dev"])
         XCTAssertEqual(PairingInfo(url: info.url), info)
+        // The way: said but for Tailscale, whose link stays as it was, and
+        // one this release does not know is not taken for another.
+        XCTAssertFalse(info.url.absoluteString.contains("way="))
+        for way in RemoteWay.allCases {
+            let chosen = PairingInfo(host: "mac.local", port: 7717, code: "c0de", name: "Mac", way: way)
+            XCTAssertEqual(PairingInfo(url: chosen.url), chosen)
+        }
+        XCTAssertNil(PairingInfo(url: URL(string: "agentterm://pair?host=mac&port=7717&code=c0de&way=pigeon")!))
     }
 
     func testPairingURLRejectsIncompleteLinks() {

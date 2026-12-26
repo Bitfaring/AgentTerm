@@ -1,7 +1,7 @@
 import Foundation
 
 /// Version of the wire protocol. Bumped on incompatible changes.
-public let agenttermProtocolVersion = 45
+public let agenttermProtocolVersion = 46
 
 /// How the version a host speaks compares with this build's. The two apps
 /// of one release speak the same; anything else is not supported together.
@@ -215,6 +215,10 @@ public enum ClientMessage: Codable, Equatable, Sendable {
     case listDevices
     /// Takes a device's token away and disconnects it.
     case revokeDevice(id: String)
+    /// Has the Mac listen a way, or stop. From the Mac's own app only.
+    case setRemoteWay(RemoteWay, on: Bool)
+    /// Asks what each way is like now, answered with `remoteWays`.
+    case checkRemoteWays
     case list
     /// Asks which agent CLIs are installed on the host.
     case agents(refresh: Bool)
@@ -573,6 +577,7 @@ extension ClientMessage {
         switch self {
         case .readNotices: return 33
         case .deviceInBackground: return 36
+        case .setRemoteWay, .checkRemoteWays: return 46
         default: return 0
         }
     }
@@ -619,6 +624,8 @@ public enum ServerMessage: Codable, Equatable, Sendable {
     case paired(device: String, token: String)
     /// Answer to `createPairingCode`.
     case pairingCode(code: String, expiresAt: Date)
+    /// The ways a device may reach this Mac, to the Mac's own app.
+    case remoteWays([RemoteWayState])
     /// The paired devices. Sent to the host's own machine when they change.
     case devices([DeviceInfo])
     case diff(path: String, snapshot: DiffSnapshot)

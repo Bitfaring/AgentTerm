@@ -852,7 +852,7 @@ struct CenterView: View {
                         .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .frame(maxWidth: 520)
                     if let remote = model.remote {
-                        Text(StateWords.reachAdvice(remote.name)).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
+                        Text(StateWords.reachAdvice(remote.name, way: remote.way)).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
                     }
                     Button(StateWords.tryAgain) { model.reconnect() }
                     if model.isRemote { Button("Use This Mac") { model.switchTo(nil) } }

@@ -16,14 +16,18 @@ public enum PairingWords {
 }
 
 public struct PairingInfo: Equatable, Sendable {
-    /// Tailscale MagicDNS name or IP address of the Mac.
+    /// The name or address the Mac is reached by, on the way chosen.
     public var host: String
     public var port: UInt16
     public var code: String
     /// Human readable name of the Mac.
     public var name: String
+    /// The way the user chose. The address does not tell: Tailscale's range
+    /// holds Cloudflare Mesh's.
+    public var way: RemoteWay
 
-    public init(host: String, port: UInt16, code: String, name: String) {
+    public init(host: String, port: UInt16, code: String, name: String, way: RemoteWay = .tailscale) {
+        self.way = way
         self.host = host
         self.port = port
         self.code = code
@@ -40,6 +44,8 @@ public struct PairingInfo: Equatable, Sendable {
             URLQueryItem(name: "code", value: code),
             URLQueryItem(name: "name", value: name),
         ]
+        // Left out for Tailscale: a link of an earlier release says none.
+        if way != .tailscale { c.queryItems?.append(URLQueryItem(name: "way", value: way.rawValue)) }
         return c.url!
     }
 
@@ -54,6 +60,8 @@ public struct PairingInfo: Equatable, Sendable {
             let port = value("port").flatMap(UInt16.init),
             let code = value("code"), !code.isEmpty
         else { return nil }
-        self.init(host: host, port: port, code: code, name: value("name") ?? host)
+        // A way this release does not know is not taken for another.
+        guard let way = value("way").map(RemoteWay.init(rawValue:)) ?? .tailscale else { return nil }
+        self.init(host: host, port: port, code: code, name: value("name") ?? host, way: way)
     }
 }

@@ -7,7 +7,7 @@ How AgentTerm is built and why. For what it should do, see [SPEC.md](SPEC.md).
 ```
  iPhone app ──┐                      ┌── PTY ── claude
               │  WebSocket           │
-              ├──(Tailscale)──┐      ├── PTY ── codex
+              ├──(a way)──────┐      ├── PTY ── codex
               │               ▼      │
  macOS app ───┴─(loopback)─ agenttermd ┴── PTY ── zsh
 ```
@@ -22,7 +22,7 @@ iPhone can do too, and the protocol is exercised every time the Mac app is used.
 | Module | Platforms | Role |
 |---|---|---|
 | `AgentTermProtocol` | macOS, iOS | Message types, binary frame, pairing URL. No dependencies. |
-| `AgentTermHost` | macOS | `PTYProcess`, `SizeArbiter`, `HostServer`, agent detection, Tailscale lookup, git diff, daemon launcher. |
+| `AgentTermHost` | macOS | `PTYProcess`, `SizeArbiter`, `HostServer`, agent detection, the ways a device reaches the Mac, git diff, daemon launcher. |
 | `agenttermd` | macOS | Command line entry point around `HostServer`. |
 | `AgentTermClient` | macOS, iOS | `AgentTermConnection`, a WebSocket client built on Network.framework. |
 | `AgentTermTerminal` | macOS, iOS | `TerminalController`: a SwiftTerm view bound to one session, plus shared colors. |
@@ -2120,13 +2120,14 @@ the same folder can therefore be mixed up; the History tab is exact.
   as that device. Afterwards the device connects with `hello(token)`.
 - The host stores only the SHA-256 of device tokens (`devices.json`), so that
   file cannot be used to connect.
-- The local token is refused on the Tailscale listener. If it leaks it is
+- The local token is refused on every listener but loopback's. If it leaks it is
   useless to anyone who is not already on the Mac.
 - `createPairingCode`, `cancelPairingCode`, `listDevices` and `revokeDevice`
   are accepted only from a connection that authenticated with the local
   token. Revoking closes the device's live connections.
 - The pairing link is
-  `agentterm://pair?host=<tailscale name>&port=<port>&code=<code>&name=<mac>`.
+  `agentterm://pair?host=<name or address>&port=<port>&code=<code>&name=<mac>&way=<local|mesh>`;
+  without `way` it is Tailscale's, as every link was before protocol 46.
 - `agenttermd pairing-link` asks the running daemon for a code and prints the
   link. The iOS Simulator has no camera, so `scripts/pair-ios.sh` uses it.
 - `Tailscale.status()` decides what the pairing screen shows. Tailscale counts
@@ -2140,10 +2141,11 @@ the same folder can therefore be mixed up; the History tab is exact.
   interfaces with an address in 100.64.0.0/10 (`getifaddrs`), the one
   Tailscale says is its own (`tailscale status --json`, `TailscaleIPs`, asked
   off the host's queue), or when it cannot be asked the first tunnel. Another
-  VPN's tunnel in the same range (Cloudflare WARP) and a carrier's address are
-  never taken (#268). It checks every 15 seconds so it follows Tailscale going
-  up, down or changing address. It never listens on other interfaces.
-  When it cannot listen on the Tailscale address (the port is taken there,
+  VPN's tunnel in the same range (Cloudflare's) and a carrier's address are
+  never taken for it (#268). It checks every 15 seconds so it follows Tailscale going
+  up, down or changing address. What it listens on besides is said
+  below, under the ways.
+  When it cannot listen on an address (the port is taken there,
   the address went), or that listener fails, every client is told once,
   a `PartFailure` of part `listener` naming the address and why, shown in
   the top banner of both apps and on the Mac's pairing sheet; it is taken
@@ -2152,9 +2154,38 @@ the same folder can therefore be mixed up; the History tab is exact.
   after the start, the host writes why into its marker (`stopReason`) and
   stops, so that whoever started it starts it again, and the next host
   reports the stop with that reason (#274, protocol 42).
-- The WebSocket itself is not encrypted. Loopback traffic stays on the Mac and
-  Tailscale traffic is encrypted by WireGuard.
-- A token is still required on Tailscale, because other devices and shared
+- **The ways** (`RemoteWay`, protocol 46). Which are on is kept in
+  `remote-ways.json` (Tailscale alone when there is none). Every 15 seconds,
+  and when the Mac's app asks (`checkRemoteWays`, `setRemoteWay`, both for the
+  local token only), the host looks at each way's addresses off its queue and
+  keeps one listener on each address of the ways that are on. The local
+  network's are the private addresses (RFC 1918) on `en*`, never a public one;
+  devices are given the Mac's `.local` name, which outlives a change of
+  address. Mesh's is the address in 100.96.0.0/12 on a tunnel, on a Mac with
+  Cloudflare's client; that range lies inside Tailscale's, so with Tailscale
+  installed and not answering whose address it is, none is taken. A network
+  given another range in Cloudflare's dashboard is not recognized.
+- **The channel** (`SecureChannel`, over `NoiseChannel`). Beyond loopback the
+  WebSocket carries a Noise channel, `NNpsk0_25519_ChaChaPoly_SHA256`, made
+  with CryptoKit and checked against the published test vector. Its key comes
+  from a secret both sides have already (`ChannelKey`): the pairing code while
+  pairing, then the device's token, of which the Mac keeps only the hash.
+  Nothing more is put in the code or kept, and devices paired before have
+  their key too. The device's first message is binary: `ATS1`, the key's
+  16-byte id, and Noise's first message; the host answers with the second, or
+  with one zero byte when it has no such key. Everything after is sealed, in
+  pieces of at most 65,535 bytes with a byte each saying text or binary and
+  whether more follows; a message is at most 4 MB, as without the channel.
+  Who the device is, `hello` or `pair`, is said inside it.
+- On the local network and Mesh the host closes a connection that says
+  anything in the open, and the device listens to nothing in the open. Over
+  Tailscale either side may be of an earlier release: the host takes a `hello`
+  in the open, and a device whose greeting is not answered in 3 seconds says
+  its `hello` as before. The zero byte is not authenticated, so on the local
+  network and Mesh a device does not forget the Mac for it.
+- The one thing loopback says in the open is between the app and its host, on
+  the Mac.
+- A token is required every way: on Tailscale too, because other devices and shared
   nodes in a tailnet can reach the port, and the port is shell access.
 - Token and code comparison is constant time. Unauthenticated connections are
   closed after 10 seconds.

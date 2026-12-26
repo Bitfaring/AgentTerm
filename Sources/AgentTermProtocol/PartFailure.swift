@@ -122,7 +122,7 @@ extension PartFailure {
         case .savedState:
             return "The host\(onMac) could not read its \(name ?? "saved state") \(when), and started without them."
         case .listener:
-            return "The iPhone cannot reach the host\(onMac): it could not listen on its Tailscale address\(name.map { " \($0)" } ?? "") \(when)."
+            return "The iPhone cannot reach the host\(onMac): it could not listen on its \(Self.listenerAddress(name)) \(when)."
         default:
             // A part this build does not know yet.
             what = "A part of AgentTerm (\(part.rawValue)\(name.map { ", \($0)" } ?? ""))\(mac.map { " on \($0)" } ?? "")"
@@ -134,6 +134,16 @@ extension PartFailure {
         return "\(what) stopped unexpectedly \(when) \(outcome)"
     }
 
+    /// "Local Network address 192.168.1.3": the host names the way before the
+    /// address, but for Tailscale, as before there was another.
+    private static func listenerAddress(_ name: String?) -> String {
+        guard let name else { return "Tailscale address" }
+        for way in RemoteWay.allCases where name.hasPrefix(way.name + " ") {
+            return "\(way.name) address \(name.dropFirst(way.name.count + 1))"
+        }
+        return "Tailscale address \(name)"
+    }
+
     /// What ended with it, and why it stopped when that is known.
     public var details: String {
         var parts: [String] = []
@@ -142,7 +152,7 @@ extension PartFailure {
             // Nothing ends with these: what they are for stops.
             break
         case .listener:
-            parts.append("It is tried again every 15 seconds, and this goes once it listens. Quit what else uses the port there, or restart Tailscale.")
+            parts.append("It is tried again every 15 seconds, and this goes once it listens. Quit what else uses the port there, or connect that network again.")
         case .session:
             parts.append("Its session ended.")
         default:

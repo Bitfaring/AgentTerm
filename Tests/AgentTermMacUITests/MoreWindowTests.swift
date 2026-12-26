@@ -111,6 +111,42 @@ final class MoreWindowTests: MacUITestCase {
     }
 }
 
+/// PAIR-14: the three ways on the pairing sheet. ::1 stands in for this Mac's
+/// address on the local network, so that nothing listens on the real one.
+final class PairingWaysTests: MacUITestCase {
+    override func setUpWithError() throws {
+        hostEnvironment["AGENTTERM_LOCAL_ADDRESS"] = "::1"
+        try super.setUpWithError()
+    }
+
+    func testTheUserChoosesTheWayAndTheLocalNetworkIsOffUntilThen() throws {
+        app.press(.button("Pair Device"))
+        app.wait(for: .text("Pair a Device"))
+        app.wait(for: .id("pairing-way"), timeout: 20)
+        for way in RemoteWay.allCases { XCTAssertTrue(app.exists(.button(way.name)), "\(way.name) is not offered") }
+
+        app.press(.button(RemoteWay.local.name))
+        app.wait(for: .text("Local Network is off"), timeout: 5)
+        XCTAssertFalse(app.exists(.containing("This code works once")), "a code for a way that is off")
+        shot("pairing-local-off")
+        app.press(.id("pairing-way-on"))
+        app.wait(for: .containing("This code works once"), timeout: 10)
+        XCTAssertTrue(app.exists(.containing("to the same network as this Mac")))
+        shot("pairing-local-on")
+
+        app.press(.button(RemoteWay.mesh.name))
+        app.wait(for: .containing(RemoteWay.mesh.summary), timeout: 5)
+        shot("pairing-mesh")
+        app.press(.button(RemoteWay.tailscale.name))
+        app.wait(for: .containing(RemoteWay.tailscale.summary), timeout: 5)
+        shot("pairing-tailscale")
+
+        app.press(.button(RemoteWay.local.name))
+        app.press(.id("pairing-way-off"), timeout: 10)
+        app.wait(for: .text("Local Network is off"), timeout: 10)
+    }
+}
+
 /// With no SSH configuration there is nothing for an SSH menu to hold.
 final class NoSSHConfigurationTests: MacUITestCase {
     override func makeFixtures() throws {

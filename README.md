@@ -16,7 +16,8 @@
 
 Run Claude Code, Codex, Antigravity and GitHub Copilot CLI on your Mac, each in a real terminal that keeps running
 when the window is closed. The shells and browser pages the agents use are tabs you can watch and take over, and
-your iPhone reaches the same sessions over [Tailscale](https://tailscale.com).
+your iPhone reaches the same sessions on your own network, or from anywhere over
+[Tailscale](https://tailscale.com) or [Cloudflare Mesh](https://developers.cloudflare.com/mesh/).
 
 ## Features
 
@@ -55,8 +56,8 @@ notarized and built for Apple silicon.
 
 **iPhone**: [AgentTerm on the App Store](https://apps.apple.com/us/app/agentterm-ai-coding-anywhere/id6833452372).
 
-You need macOS 14 or later, iOS 17 or later, at least one agent CLI on the Mac, and
-[Tailscale](https://tailscale.com) on both devices, signed in to the same account.
+You need macOS 14 or later, iOS 17 or later and at least one agent CLI on the Mac. To reach the Mac from outside its
+network, also Tailscale or the Cloudflare One Client on both devices.
 
 ## Getting started
 
@@ -88,9 +89,10 @@ Use the Mac app and the iPhone app from the same row, and restart the host when 
 
 ## Security and privacy
 
-- The host listens only on `127.0.0.1` and the Mac's Tailscale address. Each iPhone pairs with a one-time code and
+- The host listens on `127.0.0.1` and on the ways you turn on: Tailscale from the start, the local network and
+  Cloudflare Mesh only once you choose them. Each iPhone pairs with a one-time code and
   gets its own token, which the Mac can revoke.
-- Terminals, files and pages travel between your devices over Tailscale only. Push notifications go through a small
+- Terminals, files and pages go straight between your devices, encrypted from one to the other by AgentTerm. Push notifications go through a small
   relay, encrypted for your iPhone alone; the relay keeps nothing.
 - Account usage is read from each agent's sign-in and sent only to the service that issued it
   (`agenttermd --no-account-usage` turns it off).

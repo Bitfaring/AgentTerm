@@ -419,10 +419,11 @@ final class FlowTests: XCTestCase {
         let enterLink = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Enter a pairing link'")).firstMatch
         XCTAssertTrue(enterLink.waitForExistence(timeout: 10))
         // PAIR-13: the first screen says what is needed, and helps get it:
-        // the Mac app's link to send or copy, and Tailscale.
-        XCTAssertTrue(app.descendants(matching: .any)["pair-needs"].firstMatch.exists, "the pair screen does not say a Mac and Tailscale are needed")
+        // the Mac app's link to send or copy, Tailscale and Cloudflare's client.
+        XCTAssertTrue(app.descendants(matching: .any)["pair-needs"].firstMatch.exists, "the pair screen does not say what is needed")
         XCTAssertTrue(app.descendants(matching: .any)["send-mac-link"].firstMatch.exists, "no way to send the Mac app's link")
         XCTAssertTrue(app.buttons["get-tailscale"].exists, "no way to get Tailscale")
+        XCTAssertTrue(app.buttons["get-cloudflare"].exists, "no way to get Cloudflare's client")
         let copy = app.buttons["copy-mac-link"]
         XCTAssertTrue(copy.exists, "no way to copy the Mac app's link")
         capture("1-pair")

@@ -82,6 +82,10 @@ public final class HostServer {
         public var tailscaleInterval: TimeInterval = 15
         /// The Tailscale address, for a test: nil asks Tailscale.
         public var tailscaleAddress: (() -> String?)?
+        /// The local network's addresses, for a test: nil asks the Mac.
+        public var localAddresses: (() -> [String])?
+        /// Which ways the user has this Mac listen. Nil keeps none.
+        public var remoteWaysFile: URL?
         /// How the host stops itself when it can no longer be reached
         /// (#274): it ends, and whoever started it starts it again.
         public var stopItself: () -> Void = { exit(EXIT_FAILURE) }
@@ -177,8 +181,13 @@ public final class HostServer {
     private final class Client {
         let id: ClientID
         let connection: NWConnection
-        /// Whether the connection arrived on the loopback interface.
-        let isLocal: Bool
+        /// The way it came; nil on the loopback interface.
+        let way: RemoteWay?
+        var isLocal: Bool { way == nil }
+        /// Opens what it says and seals what it is told, once it has a
+        /// channel (`SecureChannel`).
+        var receiver: SecureReceiver?
+        var sender: SecureSender?
         /// What it called itself when it said hello: "Mac" for the Mac's own
         /// app, a device's name for a device.
         var name = ""
@@ -232,10 +241,10 @@ public final class HostServer {
         /// A paired device: the user's, from afar.
         var isDevice: Bool { if case .device = identity { return true } else { return false } }
 
-        init(id: ClientID, connection: NWConnection, isLocal: Bool) {
+        init(id: ClientID, connection: NWConnection, way: RemoteWay?) {
             self.id = id
             self.connection = connection
-            self.isLocal = isLocal
+            self.way = way
         }
     }
 
@@ -374,6 +383,12 @@ public final class HostServer {
     /// prompt in a plan names a file, and the handoff has to write that file.
     private var handoffPlans: [String: (plan: Handoff.Plan, at: Date)] = [:]
     private var listeners: [String: NWListener] = [:]
+    /// The way each address but loopback's is listened on for.
+    private var listenerWays: [String: RemoteWay] = [:]
+    /// The failures told of listeners, by address, until they listen.
+    private var listenerFailures: [String: String] = [:]
+    /// The ways the user has this Mac listen.
+    private var ways = waysAtFirst
     private var tailscaleTimer: DispatchSourceTimer?
     private var summaryTimer: DispatchSourceTimer?
     private var summarizing = false
@@ -644,6 +659,7 @@ public final class HostServer {
     @discardableResult
     public func start() throws -> UInt16 {
         let port = try listen(on: "127.0.0.1", port: configuration.port)
+        queue.sync { loadRemoteWays() }
         // The login shell is asked once, here off every queue, so that what
         // needs its PATH or the agents' folders (#264) does not wait for it.
         DispatchQueue.global(qos: .utility).async { _ = LoginShellPath.shared.value() }
@@ -718,8 +734,9 @@ public final class HostServer {
         // command takes a moment (#268).
         timer.setEventHandler { [weak self] in
             DispatchQueue.global().async {
-                let own = Tailscale.ownAddresses()
-                self?.queue.async { self?.syncTailscaleListener(own: own) }
+                guard let self else { return }
+                let addresses = self.remoteAddresses()
+                self.queue.async { self.syncRemoteListeners(addresses) }
             }
         }
         queue.sync { tailscaleTimer = timer }
@@ -749,6 +766,7 @@ public final class HostServer {
             systemTimer = nil
             listeners.values.forEach { $0.cancel() }
             listeners.removeAll()
+            listenerWays.removeAll()
             clients.values.forEach { $0.connection.cancel() }
             clients.removeAll()
             sessions.values.forEach {
@@ -1832,7 +1850,7 @@ public final class HostServer {
 
     /// Blocks until the listener is ready. Must not be called on `queue`.
     private func listen(on host: String, port: UInt16) throws -> UInt16 {
-        let listener = try makeListener(host: host, port: port)
+        let listener = try makeListener(host: host, port: port, way: nil)
         let ready = DispatchSemaphore(value: 0)
         var failure: String?
         listener.stateUpdateHandler = { state in
@@ -1860,43 +1878,139 @@ public final class HostServer {
         return listener.port?.rawValue ?? port
     }
 
-    private func makeListener(host: String, port: UInt16) throws -> NWListener {
+    private func makeListener(host: String, port: UInt16, way: RemoteWay?) throws -> NWListener {
         let listener = try NWListener(using: Self.parameters(host: host, port: port))
-        // Which listener took the connection tells whether it came from this Mac.
-        let isLocal = host == "127.0.0.1"
-        listener.newConnectionHandler = { [weak self] connection in self?.accept(connection, isLocal: isLocal) }
+        // Which listener took the connection tells the way it came.
+        listener.newConnectionHandler = { [weak self] connection in self?.accept(connection, way: way) }
         return listener
     }
 
-    /// Keeps a listener on the current Tailscale address, following the
-    /// interface as it comes up, goes away or changes address.
-    private func syncTailscaleListener(own: Set<String>?) {
-        let address = configuration.tailscaleAddress.map { $0() } ?? Tailscale.ipv4Address(own: own)
-        for (host, listener) in listeners where host != "127.0.0.1" && host != address {
-            listener.cancel()
-            listeners[host] = nil
+    // MARK: The ways a device reaches this Mac
+
+    /// Tailscale until the user chose, as before there was a choice: the
+    /// local network and Mesh are not listened on unasked.
+    private static let waysAtFirst: Set<RemoteWay> = [.tailscale]
+
+    private func loadRemoteWays() {
+        guard let file = configuration.remoteWaysFile, let data = try? Data(contentsOf: file) else { return }
+        if let read = try? JSONDecoder().decode(Set<RemoteWay>.self, from: data) {
+            ways = read
+        } else if let aside = StateFile.setAside(file) {
+            setAsideAtStart.append(("the ways to reach this Mac", aside))
         }
-        // No Tailscale address: nothing to listen on, which is not a fault
-        // of the host's (Tailscale's state is said where it is shown).
-        guard let address else { return listenerListens() }
-        guard listeners[address] == nil else { return }
+    }
+
+    private func setRemoteWay(_ way: RemoteWay, on: Bool) {
+        if on { ways.insert(way) } else { ways.remove(way) }
+        if let file = configuration.remoteWaysFile {
+            do {
+                try JSONEncoder().encode(ways).write(to: file, options: .atomic)
+            } catch {
+                NSLog("agenttermd: which ways to listen could not be saved: \(error.localizedDescription)")
+            }
+        }
+        if !on {
+            // At once, not at the next look: who came that way goes too.
+            for (address, own) in listenerWays where own == way { stopListening(on: address) }
+            for client in clients.values where client.way == way { close(client) }
+        }
+        tellRemoteWays()
+    }
+
+    /// Looks at each way off the queue, as Tailscale's command takes a
+    /// moment, listens where it should, and tells the Mac's own apps.
+    private func tellRemoteWays() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let addresses = self.remoteAddresses()
+            let states = self.remoteWayStates(addresses)
+            self.queue.async {
+                self.syncRemoteListeners(addresses)
+                let told = states.map { state in
+                    var state = state
+                    state.on = self.ways.contains(state.way)
+                    return state
+                }
+                for client in self.clients.values where client.isAdmin { self.send(.remoteWays(told), to: client) }
+            }
+        }
+    }
+
+    /// This Mac's addresses, by way, whether listened on or not. Off the queue.
+    private func remoteAddresses() -> [RemoteWay: [String]] {
+        guard configuration.listenOnTailscale else { return [:] }
+        let own = Tailscale.ownAddresses()
+        let tailscale = configuration.tailscaleAddress.map { $0() } ?? Tailscale.ipv4Address(own: own)
+        return [
+            .local: configuration.localAddresses.map { $0() } ?? LocalNetwork.addresses(),
+            .tailscale: tailscale.map { [$0] } ?? [],
+            .mesh: CloudflareMesh.address(tailscaleOwn: own).map { [$0] } ?? [],
+        ]
+    }
+
+    private func remoteWayStates(_ addresses: [RemoteWay: [String]]) -> [RemoteWayState] {
+        RemoteWay.allCases.map { way in
+            let address = addresses[way]?.first
+            switch way {
+            case .local:
+                // By its name, which stays when the address changes.
+                let host = address.map { configuration.localAddresses == nil ? LocalNetwork.hostName() ?? $0 : $0 }
+                return RemoteWayState(way: way, on: false, readiness: host == nil ? .notConnected : .ready, host: host)
+            case .tailscale:
+                if configuration.tailscaleAddress != nil, let address { return RemoteWayState(way: way, on: false, readiness: .ready, host: address) }
+                switch Tailscale.status() {
+                case .ready(let host): return RemoteWayState(way: way, on: false, readiness: .ready, host: host)
+                case .notInstalled: return RemoteWayState(way: way, on: false, readiness: .notInstalled)
+                case .needsLogin: return RemoteWayState(way: way, on: false, readiness: .needsLogin)
+                case .notConnected: return RemoteWayState(way: way, on: false, readiness: .notConnected)
+                }
+            case .mesh:
+                if let address { return RemoteWayState(way: way, on: false, readiness: .ready, host: address) }
+                return RemoteWayState(way: way, on: false, readiness: CloudflareMesh.isInstalled ? .notConnected : .notInstalled)
+            }
+        }
+    }
+
+    private func stopListening(on address: String) {
+        listeners.removeValue(forKey: address)?.cancel()
+        listenerWays[address] = nil
+        listenerListens(on: address)
+    }
+
+    /// Keeps a listener on each address of the ways that are on, following
+    /// the interfaces as they come up, go away or change address.
+    private func syncRemoteListeners(_ addresses: [RemoteWay: [String]]) {
+        var wanted: [String: RemoteWay] = [:]
+        for way in ways { for address in addresses[way] ?? [] { wanted[address] = way } }
+        for (address, way) in listenerWays where wanted[address] != way { stopListening(on: address) }
+        // An address that is gone is no fault of the host's (a way's own
+        // state is said where it is shown).
+        for address in listenerFailures.keys where wanted[address] == nil { listenerListens(on: address) }
+        for (address, way) in wanted where listeners[address] == nil { listen(on: address, way: way) }
+    }
+
+    private func listen(on address: String, way: RemoteWay) {
         let listener: NWListener
         do {
-            listener = try makeListener(host: address, port: boundPort)
+            listener = try makeListener(host: address, port: boundPort, way: way)
         } catch {
-            return listenerFailed(on: address, String(describing: error))
+            return listenerFailed(on: address, way: way, String(describing: error))
         }
         listeners[address] = listener
+        listenerWays[address] = way
         listener.stateUpdateHandler = { [weak self, weak listener] state in
             guard let self, let listener else { return }
             switch state {
             case .ready:
-                self.listenerListens()
+                self.listenerListens(on: address)
             case .failed(let error), .waiting(let error):
                 // Tried again at the next look; said once meanwhile (#274).
                 listener.cancel()
-                if self.listeners[address] === listener { self.listeners[address] = nil }
-                self.listenerFailed(on: address, error.localizedDescription)
+                if self.listeners[address] === listener {
+                    self.listeners[address] = nil
+                    self.listenerWays[address] = nil
+                }
+                self.listenerFailed(on: address, way: way, error.localizedDescription)
             default:
                 break
             }
@@ -1915,21 +2029,17 @@ public final class HostServer {
         configuration.stopItself()
     }
 
-    /// The failure told of the Tailscale listener, until it listens.
-    private var listenerFailure: String?
-
     /// Said to every client once, not at every try (#274).
-    private func listenerFailed(on address: String, _ reason: String) {
-        guard listenerFailure == nil else { return }
-        let failure = PartFailure(part: .listener, name: address, at: configuration.now(), restarted: false, reason: "\(reason).")
-        listenerFailure = failure.id
+    private func listenerFailed(on address: String, way: RemoteWay, _ reason: String) {
+        guard listenerFailures[address] == nil else { return }
+        let failure = PartFailure(part: .listener, name: way == .tailscale ? address : "\(way.name) \(address)", at: configuration.now(), restarted: false, reason: "\(reason).")
+        listenerFailures[address] = failure.id
         report(failure)
     }
 
     /// It listens, or has nothing to listen on: what was told is taken back.
-    private func listenerListens() {
-        guard let id = listenerFailure else { return }
-        listenerFailure = nil
+    private func listenerListens(on address: String) {
+        guard let id = listenerFailures.removeValue(forKey: address) else { return }
         guard let index = failures.firstIndex(where: { $0.id == id }) else { return }
         failures.remove(at: index)
         saveFailures()
@@ -1939,8 +2049,8 @@ public final class HostServer {
 
     // MARK: Connections
 
-    private func accept(_ connection: NWConnection, isLocal: Bool) {
-        let client = Client(id: nextClientID, connection: connection, isLocal: isLocal)
+    private func accept(_ connection: NWConnection, way: RemoteWay?) {
+        let client = Client(id: nextClientID, connection: connection, way: way)
         nextClientID += 1
         clients[client.id] = client
         connection.stateUpdateHandler = { [weak self, weak client] state in
@@ -1981,21 +2091,30 @@ public final class HostServer {
             let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
             switch metadata?.opcode {
             case .text:
-                // A host told to be of an earlier protocol (`--protocol-version`,
-                // for tests) does not have what came after it, as the real
-                // one of that release would not (#214).
-                if let data, let message = MessageCoding.decode(ClientMessage.self, from: data), message.isKnown(toHostAt: self.configuration.protocolVersion) {
-                    self.handle(message, from: client)
-                } else if !client.authenticated {
-                    // A peer that has not signed in is let go at once, and
-                    // nothing of it is written in the log (#266).
-                    self.refuse(client, "malformed message")
-                } else {
-                    Self.logUnread(data, from: client.name)
-                    self.send(.error("malformed message"), to: client)
+                // Once there is a channel nothing in the open is listened
+                // to, nor where one is needed: let go without a word.
+                if client.receiver != nil || client.way?.needsChannel == true {
+                    self.close(client)
+                    return
                 }
+                self.received(data, isText: true, from: client)
             case .binary:
-                if let data, let frame = DataFrame(decoding: data) { self.handle(frame, from: client) }
+                if client.receiver != nil {
+                    do {
+                        if let message = try client.receiver!.open(data ?? Data()) { self.received(message.data, isText: message.isText, from: client) }
+                    } catch {
+                        // Changed, repeated or out of its place.
+                        self.close(client)
+                        return
+                    }
+                } else if !client.authenticated, let data, let id = SecureGreeting.keyID(of: data) {
+                    self.greeted(with: data, key: id, by: client)
+                } else if client.way?.needsChannel == true {
+                    self.close(client)
+                    return
+                } else {
+                    self.received(data, isText: false, from: client)
+                }
             case .close:
                 self.drop(client)
                 return
@@ -2003,6 +2122,43 @@ public final class HostServer {
                 break
             }
             if self.clients[client.id] != nil { self.receive(from: client) }
+        }
+    }
+
+    /// A device asks for a channel, naming its key.
+    private func greeted(with greeting: Data, key id: Data, by client: Client) {
+        guard !client.refused else { return }
+        guard let key = registry.channelKey(id: id) else {
+            client.refused = true
+            transmitAsIs(SecureGreeting.unknownKey, opcode: .binary, to: client)
+            queue.asyncAfter(deadline: .now() + 0.2) { [weak self, weak client] in
+                if let self, let client { self.close(client) }
+            }
+            return
+        }
+        guard let answer = try? SecureGreeting.answer(greeting, key: key) else { return close(client) }
+        transmitAsIs(answer.message, opcode: .binary, to: client)
+        client.receiver = SecureReceiver(answer.channel)
+        client.sender = SecureSender(answer.channel)
+    }
+
+    private func received(_ data: Data?, isText: Bool, from client: Client) {
+        guard isText else {
+            if let data, let frame = DataFrame(decoding: data) { handle(frame, from: client) }
+            return
+        }
+        // A host told to be of an earlier protocol (`--protocol-version`,
+        // for tests) does not have what came after it, as the real
+        // one of that release would not (#214).
+        if let data, let message = MessageCoding.decode(ClientMessage.self, from: data), message.isKnown(toHostAt: configuration.protocolVersion) {
+            handle(message, from: client)
+        } else if !client.authenticated {
+            // A peer that has not signed in is let go at once, and
+            // nothing of it is written in the log (#266).
+            refuse(client, "malformed message")
+        } else {
+            Self.logUnread(data, from: client.name)
+            send(.error("malformed message"), to: client)
         }
     }
 
@@ -2063,6 +2219,12 @@ public final class HostServer {
     private(set) var largestMirrorBacklog = 0
 
     private func transmit(_ data: Data, opcode: NWProtocolWebSocket.Opcode, to client: Client) {
+        guard client.sender != nil else { return transmitAsIs(data, opcode: opcode, to: client) }
+        guard let pieces = try? client.sender!.seal(data, isText: opcode == .text) else { return close(client) }
+        for piece in pieces { transmitAsIs(piece, opcode: .binary, to: client) }
+    }
+
+    private func transmitAsIs(_ data: Data, opcode: NWProtocolWebSocket.Opcode, to client: Client) {
         let metadata = NWProtocolWebSocket.Metadata(opcode: opcode)
         let context = NWConnection.ContentContext(identifier: opcode == .text ? "text" : "binary", metadata: [metadata])
         let count = data.count
@@ -2364,6 +2526,12 @@ public final class HostServer {
             // the user.
             guard client.isAdmin || client.isDevice else { return send(.error("Only the user's devices set this Mac's agents up."), to: client) }
             runAgentSetup(agent: agent, remove: remove)
+        case .setRemoteWay(let way, let on):
+            guard client.isAdmin else { return send(.error("not allowed"), to: client) }
+            setRemoteWay(way, on: on)
+        case .checkRemoteWays:
+            guard client.isAdmin else { return send(.error("not allowed"), to: client) }
+            tellRemoteWays()
         case .createPairingCode:
             guard client.isAdmin else { return send(.error("not allowed"), to: client) }
             let created = registry.createCode()

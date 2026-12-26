@@ -81,7 +81,7 @@ paired there has to pair again.
 ```
  Mac app ─────┐
               ├── WebSocket (JSON + binary frames) ── agenttermd ── PTYs ── claude, codex, agy, copilot
- iPhone app ──┘         127.0.0.1 / Tailscale
+ iPhone app ──┘         127.0.0.1 / the ways turned on
 ```
 
 | Path | What it is |

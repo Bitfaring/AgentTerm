@@ -186,8 +186,12 @@ if arguments.first == "pairing-link" {
     arguments.removeFirst()
     var host: String?
     var name: String?
+    var way = RemoteWay.tailscale
     while let argument = arguments.popFirst() {
         switch argument {
+        case "--way":
+            guard let value = arguments.popFirst().flatMap(RemoteWay.init(rawValue:)) else { fail("--way needs local, tailscale or mesh", status: 2) }
+            way = value
         case "--name":
             guard let value = arguments.popFirst() else { fail("--name needs a name", status: 2) }
             name = value
@@ -201,7 +205,7 @@ if arguments.first == "pairing-link" {
             fail("unknown option \(argument)", status: 2)
         }
     }
-    printPairingLink(port: port, host: host, name: name)
+    printPairingLink(port: port, host: host, name: name, way: way)
 }
 
 // `agenttermd take-control` plays a Mac that starts using a session: it
@@ -290,7 +294,8 @@ while let argument = arguments.popFirst() {
             pairing-link prints a link that pairs one device with the running
             daemon. It works once and for five minutes. --host sets the name the
             device should connect to (default: this Mac's Tailscale name, or
-            127.0.0.1 when Tailscale is not connected). --name sets what the device
+            127.0.0.1 when Tailscale is not connected). --way says how that is
+            reached: local, tailscale (default) or mesh. --name sets what the device
             calls this Mac (default: the Mac's name).
             """)
         exit(0)
@@ -307,7 +312,8 @@ if ProcessInfo.processInfo.environment["AGENTTERM_LOCAL_ONLY"] == "1" { listenOn
 // as it would be. One this Mac does not have (127.0.0.2) cannot be listened
 // on, for the banner that says so to be seen (#274). Not in the help.
 let tailscaleStandIn = ProcessInfo.processInfo.environment["AGENTTERM_TAILSCALE_ADDRESS"].flatMap { $0.isEmpty ? nil : $0 }
-if tailscaleStandIn != nil { listenOnTailscale = true }
+let localStandIn = ProcessInfo.processInfo.environment["AGENTTERM_LOCAL_ADDRESS"].flatMap { $0.isEmpty ? nil : $0 }
+if tailscaleStandIn != nil || localStandIn != nil { listenOnTailscale = true }
 
 let server: HostServer
 do {
@@ -317,6 +323,12 @@ do {
         statusLineTool: Bundle.main.executablePath, usageDirectory: HostEnvironment.usageDirectory, fetchAccountUsage: askServices ? { AccountUsageFetcher.fetch(agent: $0) } : nil)
     configuration.protocolVersion = protocolVersion
     if let tailscaleStandIn { configuration.tailscaleAddress = { tailscaleStandIn } }
+    // The same for the local network's. Not in the help.
+    if let localStandIn {
+        configuration.localAddresses = { [localStandIn] }
+        configuration.tailscaleAddress = { tailscaleStandIn }
+    }
+    configuration.remoteWaysFile = HostEnvironment.remoteWaysFile
     configuration.release = release
     configuration.revision = revision
     configuration.hooksDirectory = HostEnvironment.supportDirectory.appendingPathComponent("hooks", isDirectory: true)
@@ -420,17 +432,22 @@ func takeControl(port: UInt16, size: TermSize, after wait: TimeInterval, typing 
     dispatchMain()
 }
 
-func printPairingLink(port: UInt16, host: String?, name: String?) -> Never {
+func printPairingLink(port: UInt16, host: String?, name: String?, way: RemoteWay) -> Never {
     guard let token = try? HostEnvironment.loadOrCreateToken() else { fail("could not read this Mac's token") }
     var target = host
-    if target == nil, case .ready(let name) = Tailscale.status() { target = name }
+    switch way {
+    case .local: target = target ?? LocalNetwork.hostName()
+    case .tailscale: if target == nil, case .ready(let name) = Tailscale.status() { target = name }
+    case .mesh: target = target ?? CloudflareMesh.address(tailscaleOwn: Tailscale.ownAddresses())
+    }
+    if target == nil, way != .tailscale { fail("\(way.name) is not ready on this Mac") }
     let connection = AgentTermConnection(host: "127.0.0.1", port: port, token: token, clientName: "agenttermd")
     connection.onMessage = { message in
         switch message {
         case .welcome:
             connection.send(.createPairingCode)
         case .pairingCode(let code, _):
-            let info = PairingInfo(host: target ?? "127.0.0.1", port: port, code: code, name: name ?? Host.current().localizedName ?? "Mac")
+            let info = PairingInfo(host: target ?? "127.0.0.1", port: port, code: code, name: name ?? Host.current().localizedName ?? "Mac", way: way)
             print(info.url.absoluteString)
             exit(0)
         case .error(let text, _):

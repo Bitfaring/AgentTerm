@@ -418,7 +418,7 @@ private struct StatusCard: View {
                     .font(.subheadline.weight(.semibold))
                 if case .offline(let reason) = model.status {
                     // Why, as the Mac says it, and what to do.
-                    Text([reason, StateWords.reachAdvice(mac)].compactMap { $0 }.joined(separator: " "))
+                    Text([reason, StateWords.reachAdvice(mac, way: model.pairing?.way)].compactMap { $0 }.joined(separator: " "))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

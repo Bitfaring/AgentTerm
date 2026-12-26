@@ -600,7 +600,7 @@ nothing (decided by the owner on 2026-11-17).
 - **The onboarding** (Mac) shows over the window each time the app opens
   while an agent installed on the Mac misses its hooks or the MCP server:
   Welcome, Folders (add the projects' folders), Permissions, Hooks & MCP
-  (the same rows, with Install for All), iPhone (pairing over Tailscale).
+  (the same rows, with Install for All), iPhone (pairing).
   Each step can be skipped; Don't Show This Again stops it; Settings >
   Hooks & MCP shows it again.
 - **Each agent's session** has a mark at the end of its usage band, on the
@@ -1735,8 +1735,8 @@ edits here is not merged; saving overwrites it.
 
 ### Pairing and remote access
 
-- The Mac shows a QR code containing its Tailscale name, the port and a
-  pairing code. The iPhone scans it and is paired. The same information can
+- The Mac shows a QR code containing the name or address it is reached by,
+  the way (below), the port and a pairing code. The iPhone scans it and is paired. The same information can
   be copied from the Mac as a link and pasted into the iPhone app, or opened
   on the iPhone, for when scanning is not possible.
 - A pairing code works once and for five minutes, and stops working when the
@@ -1747,24 +1747,44 @@ edits here is not merged; saving overwrites it.
   lists the paired devices, with when each last connected, and can remove
   one, asked first; the iPhone removes none. A removed device is
   disconnected at once and has to pair again.
-- All remote traffic between the devices goes through Tailscale, and
-  AgentTerm does not open a port on the local network. The one relay is that
-  of the iPhone's notifications through Apple, which passes on what it
-  cannot read (When an agent is done or needs you).
-- The pairing screen checks Tailscale on the Mac first. The code is shown only
-  when Tailscale is installed, signed in and connected. Otherwise the screen
-  shows what is missing (not installed, not signed in, or not connected) and
-  the steps to fix it, with a button to get or open Tailscale, and switches to
-  the code by itself once Tailscale is ready.
-- Next to the code, the screen says that the iPhone needs Tailscale too, signed
-  in to the same account.
+- The user chooses how the devices reach each other, on the Mac's pairing
+  screen, and may use more than one way:
+
+  | Way | Reaches | Needs |
+  |---|---|---|
+  | **Local Network** | On the same Wi-Fi or wired network | Nothing else |
+  | **Tailscale** | From anywhere | Tailscale on both, signed in to the same account |
+  | **Cloudflare Mesh** | From anywhere | The Cloudflare One Client on both, signed in to the same organization |
+
+- A way is listened on only while it is on. Tailscale is on from the start,
+  as it was before there was a choice; the local network and Mesh are off
+  until the user turns them on there. Turning a way off disconnects the
+  devices that came by it at once.
+- A device keeps the way it was paired by. To use another, it is paired again
+  with a code for that way.
+- What goes between a device and the Mac is encrypted from one to the other
+  by AgentTerm itself, whatever the way. On the local network and on Mesh
+  nothing is said without it; over Tailscale, which encrypts by itself, a
+  device and a Mac of an earlier release still work together. There is no
+  server of AgentTerm's between them: the one relay is that of the iPhone's
+  notifications through Apple, which passes on what it cannot read (When an
+  agent is done or needs you).
+- The code is shown only when the way chosen is on and ready. Otherwise the
+  screen shows what is missing (not installed, not signed in, not connected,
+  no network) and the steps to fix it, and switches to the code by itself
+  once it is ready. Next to the code it says what the other device needs.
+- When a Mac does not answer, both apps say what to look at for the way it
+  was paired by.
+- A Mac reached over the local network or Mesh that does not know the device
+  is said to, and is not forgotten by itself: on a network with others,
+  another device could have answered in its place.
 - The iPhone's pairing screen, the one it opens on while no Mac is paired,
-  says first what is needed: a Mac with macOS 14 or later, and Tailscale on
-  both devices. Then three steps, each with what helps do it: install
+  says first what is needed: a Mac with macOS 14 or later, and nothing else
+  on the same network. Then three steps, each with what helps do it: install
   AgentTerm on the Mac (the project page's link, sent through the share sheet
-  or copied, so it can be opened on the Mac); install Tailscale on both and
-  sign in to the same account (Tailscale in the App Store, which offers to
-  open it when installed); choose Pair Device on the Mac and scan the code.
+  or copied, so it can be opened on the Mac); choose Pair Device on the Mac
+  and the way (Tailscale's and Cloudflare's apps in the App Store); scan the
+  code.
 
 ### iPhone app
 
@@ -1876,7 +1896,7 @@ button at the top right of Sessions goes back to the list of Macs.
 ## Out of scope
 
 - Running agents on the iPhone or on a server AgentTerm hosts.
-- Remote access without Tailscale.
+- A server of AgentTerm's own between the devices.
 - A code editor. The changes pane is read-only.
 - Windows and Linux hosts.
 

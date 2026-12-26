@@ -198,8 +198,14 @@ public enum HostErrorWords {
     public static let tooLargeMessage = "message too large"
     public static let tooLarge = "What was sent to the Mac was larger than 64 MB, so it was not done. Send less at once: a smaller file or picture."
 
+    /// What a client says when the host does not know its key: the device was
+    /// removed there, or something else answered in the Mac's place.
+    public static let unknownDevice = "unknown device"
+    public static let notPaired = "The Mac did not recognize this device. If it was removed on the Mac, forget the Mac here and pair again."
+
     public static func words(for text: String) -> String {
         switch text {
+        case unknownDevice: return notPaired
         case "malformed message": return olderHost
         case "not allowed": return "Only the Mac's own app can do this."
         case unreadableMessage: return unreadable
@@ -215,8 +221,9 @@ public enum HostErrorWords {
 public enum StateWords {
     public static func connecting(to mac: String) -> String { "Connecting to \(mac)…" }
     public static func cantReach(_ mac: String) -> String { "Can't reach \(mac)" }
-    public static func reachAdvice(_ mac: String) -> String {
-        "Check that Tailscale is connected on this device and on \(mac), and that AgentTerm is open there."
+    /// `way`: how the Mac was paired; nil from before there was a choice.
+    public static func reachAdvice(_ mac: String, way: RemoteWay?) -> String {
+        (way ?? .tailscale).advice(device: "this device", mac: mac) + " AgentTerm has to be open there."
     }
     public static let tryAgain = "Try Again"
     /// A shell, an agent or anything else that starts a session asked for

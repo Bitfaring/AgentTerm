@@ -27,6 +27,8 @@ public enum HostEnvironment {
     public static var tokenFile: URL { supportDirectory.appendingPathComponent("token") }
 
     public static var devicesFile: URL { supportDirectory.appendingPathComponent("devices.json") }
+    /// Which ways a device may reach this Mac (`RemoteWay`).
+    public static var remoteWaysFile: URL { supportDirectory.appendingPathComponent("remote-ways.json") }
 
     /// The devices told through Apple while they are away, with their keys (#66).
     public static var pushesFile: URL { supportDirectory.appendingPathComponent("pushes.json") }

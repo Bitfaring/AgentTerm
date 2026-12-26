@@ -107,4 +107,6 @@ public enum ProjectLinks {
     /// Tailscale in the App Store, which offers to open it when it is
     /// installed already.
     public static let tailscaleAppStore = URL(string: "https://apps.apple.com/app/tailscale/id1470499037")!
+    /// Cloudflare's client, which puts a device on the user's Mesh.
+    public static let cloudflareAppStore = URL(string: "https://apps.apple.com/app/cloudflare-one-agent/id6443476492")!
 }

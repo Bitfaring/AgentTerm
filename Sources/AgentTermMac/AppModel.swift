@@ -887,7 +887,7 @@ final class AppModel: ObservableObject {
     }
 
     /// The protocol version the running host speaks. Zero until it has said.
-    private var hostVersion = 0
+    private(set) var hostVersion = 0
 
     /// Opens `ssh <host>` in a new session.
     func connectSSH(_ host: String) {
@@ -1172,6 +1172,8 @@ final class AppModel: ObservableObject {
 
     /// Devices that were paired with this Mac.
     @Published private(set) var devices: [DeviceInfo] = []
+    /// The ways a device may reach this Mac, as its host last said.
+    @Published private(set) var remoteWays: [RemoteWayState] = []
     /// The pairing code on show, while the pairing sheet is open.
     @Published private(set) var pairingCode: PairingCode?
     /// The device that used the code on show, to confirm it in the sheet.
@@ -1491,7 +1493,7 @@ final class AppModel: ObservableObject {
     private func connect() {
         let connection: AgentTermConnection
         if let remote {
-            connection = AgentTermConnection(host: remote.host, port: remote.port, token: remote.token, clientName: Self.ownName, kind: .mac)
+            connection = AgentTermConnection(host: remote.host, port: remote.port, credential: .token(remote.token), clientName: Self.ownName, kind: .mac, security: .init(way: remote.way))
         } else {
             guard let token = try? HostEnvironment.loadOrCreateToken() else {
                 status = .failed("Could not read the pairing token.")
@@ -1597,6 +1599,7 @@ final class AppModel: ObservableObject {
         agentsLoaded = false
         accountUsage = [:]
         devices = []
+        remoteWays = []
         otherHost = nil
         otherHostPID = nil
         lastError = nil
@@ -1624,7 +1627,7 @@ final class AppModel: ObservableObject {
         }
         pairMacError = nil
         isPairingMac = true
-        let connection = AgentTermConnection(host: info.host, port: info.port, credential: .pairingCode(info.code), clientName: Self.ownName, kind: .mac)
+        let connection = AgentTermConnection(host: info.host, port: info.port, credential: .pairingCode(info.code), clientName: Self.ownName, kind: .mac, security: .init(way: info.way))
         pairingConnection = connection
         connection.onMessage = { [weak self, weak connection] message in
             MainActor.assumeIsolated {
@@ -1634,7 +1637,7 @@ final class AppModel: ObservableObject {
                     self.pairingConnection = nil
                     connection.close()
                     self.isPairingMac = false
-                    let mac = RemoteMac(id: UUID().uuidString, name: info.name, host: info.host, port: info.port, token: token)
+                    let mac = RemoteMac(id: UUID().uuidString, name: info.name, host: info.host, port: info.port, token: token, way: info.way)
                     // Pairing again with a Mac replaces what was kept for it.
                     self.remoteMacs.removeAll { $0.host == mac.host && $0.port == mac.port }
                     self.remoteMacs.append(mac)
@@ -1655,7 +1658,7 @@ final class AppModel: ObservableObject {
                 self.pairingConnection = nil
                 self.isPairingMac = false
                 if self.pairMacError == nil {
-                    self.pairMacError = "Could not reach \(info.name). Check that Tailscale is connected on both Macs, then try again."
+                    self.pairMacError = "Could not reach \(info.name). \(info.way.advice(device: "this Mac", mac: info.name))"
                 }
             }
         }
@@ -1772,7 +1775,7 @@ final class AppModel: ObservableObject {
             connectAttempts += 1
             guard connectAttempts <= 5 else {
                 status = .failed(
-                    "\(remote.name) cannot be reached\(reason.map { ": \($0)" } ?? ".") Check that Tailscale is connected on both Macs and that AgentTerm is open there.")
+                    "\(remote.name) cannot be reached\(reason.map { ": \($0)" } ?? ".") \((remote.way ?? .tailscale).advice(device: "this Mac", mac: remote.name)) AgentTerm has to be open there.")
                 return
             }
             status = .connecting
@@ -2065,6 +2068,8 @@ final class AppModel: ObservableObject {
             notice = HostErrorWords.words(for: text)
         case .pairingCode(let code, let expiresAt):
             pairingCode = PairingCode(code: code, expiresAt: expiresAt)
+        case .remoteWays(let ways):
+            remoteWays = ways
         case .devices(let list):
             // A device that appears while a code is on show used that code.
             if pairingCode != nil, let new = list.first(where: { device in !devices.contains { $0.id == device.id } }) {
@@ -3497,6 +3502,15 @@ final class AppModel: ObservableObject {
         justPaired = nil
         pairingCode = nil
         connection?.send(.createPairingCode)
+    }
+
+    /// Asks the host what each way is like now.
+    func checkRemoteWays() {
+        connection?.send(.checkRemoteWays)
+    }
+
+    func setRemoteWay(_ way: RemoteWay, on: Bool) {
+        connection?.send(.setRemoteWay(way, on: on))
     }
 
     /// Called when the pairing sheet closes: a code nobody is looking at
