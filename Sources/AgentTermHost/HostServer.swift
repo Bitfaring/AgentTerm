@@ -25,7 +25,9 @@ public final class HostServer {
         public var scrollbackLimit: Int
         /// Lines above the screen kept per session and sent, with the
         /// screen, to a client that attaches.
-        public var screenLines = 10_000
+        public var screenLines = Self.screenLinesKept
+        /// The same as every host has it, for an app that counts on them.
+        public static let screenLinesKept = 10_000
         /// A folder to take the agents' programs from, for tests: a
         /// session's command that starts with an agent's name then runs the
         /// program of that name in here, not the installed one the shell

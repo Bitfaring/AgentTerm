@@ -166,6 +166,29 @@ number, again after the emulator's next frames, which follow its output to
 the bottom, until it stays (HIST-6). A reconnect asks with `have` and the
 same `history`, and gets only what came since.
 
+### Terminals out of sight on the Mac
+
+The Mac app attaches to every session, so that each is there at once and its
+program's questions are answered, but asks for 500 lines above the screen
+(`TerminalController.linesOutOfSight`) and its terminal keeps no more
+(`keepFewLines`). Put where it is seen (`onShown`), it gets its room back,
+and when it is full, so may miss some, the app attaches again for all of
+them: the replay is drawn over the same screen. A terminal out of the window
+for five minutes keeps few again, but for one left scrolled up, and one
+through which more lines went than the host keeps
+(`HostServer.Configuration.screenLinesKept`): what it has is nowhere else.
+Nothing runs on a clock for this: a look is due only while a terminal out of
+sight still has all of its lines. Ten sessions of 20,000 lines took the app
+254 MB before and take 111 MB (PERF-14). Whether some are
+missing is asked once the emulator worked through the replay (`onReplayed`),
+not when the last of it was fed: asked earlier, a session on show was left
+with 500 lines. The session the app opens with is asked for in full at once.
+
+Drawing on the GPU with SwiftTerm, as the iPhone does, was tried on the Mac
+and left out: 17 to 60 MB more for one terminal, output taken in no faster,
+and scrolling at 120 frames a second either way, with a quarter less of the
+processor. A key's echo was drawn sooner, after 2 ms and not 4 to 8.
+
 ### The size a session starts with
 
 A session is created with the grid that fits the place its terminal will be

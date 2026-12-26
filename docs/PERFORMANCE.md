@@ -104,8 +104,33 @@ than 16 ms.
 | At rest, the window open | once, 24 ms | never; in one run of five twice, the longest 49 ms | now and then |
 | A session on show writing 12,000 lines at once | once, 20 ms | once or twice, the longest 20 to 28 ms | **yes**, by 12 ms at most |
 
-The figures are of a debug build; a release build was not measured, and
-neither was the iPhone app's main thread.
+The figures are of a debug build; those of a release build are below. The
+iPhone app's main thread was not measured.
+
+## What the Mac app and its host weigh
+
+Taken on 2026-12-26, a release build of the app and a debug build of the
+host, with nothing else running (`MEASURE=1 RELEASE_APP=1 scripts/test-mac.sh
+testWhatTheAppWeighs`, PERF-14). Memory is what Activity Monitor shows; the
+processor is the share of one core. "Before" is 0.16.0 without PERF-15.
+
+| Case | The app before | The app after | The host |
+|---|---|---|---|
+| No session | 34 MB, 0.05% | 35 MB, 0.05% | 4 MB, 0.02% |
+| Ten sessions of 20,000 lines, one on show | **254 MB**, 0.03% | **111 MB**, 0.04% | 104 MB, 0.09% |
+| Each of the ten looked at, then a while after | not taken | 209 MB, then 144 MB | 114 MB |
+| One out of sight writing 500 lines a second, after those | 257 MB, 0.9% | 141 MB, 0.8% | 116 MB, 1.5% |
+
+With the writing session on show the app's share was anything from 0.8% to
+13% from run to run, for the same build: it follows how much of the window is
+seen, which this does not control. No figure of that case is to be compared.
+
+The main thread was never held up over 16 ms, at rest or while a session on
+show wrote 12,000 lines at once (release build, the same day).
+
+The host, release build, the same day: 10 MB resident with no session; 12,000
+lines taken in within 6 ms; a session of 10,000 lines attached to in 57 ms,
+19 ms of it on the queue the sessions share, another client answered after 6.
 
 ## Not measured yet
 

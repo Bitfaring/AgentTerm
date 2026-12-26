@@ -70,10 +70,10 @@ final class MainThreadMeasurements: MacUITestCase {
 
     /// The memory the app answers for, as Activity Monitor counts it, and
     /// the processor time it has used, in seconds.
-    private func weight() throws -> (megabytes: Double, seconds: Double) {
+    private func weight(of pid: pid_t? = nil) throws -> (megabytes: Double, seconds: Double) {
         var info = rusage_info_current()
         let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(app.pid, RUSAGE_INFO_CURRENT, $0) }
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid ?? app.pid, RUSAGE_INFO_CURRENT, $0) }
         }
         XCTAssertEqual(result, 0, "the app's use could not be read")
         var timebase = mach_timebase_info_data_t()
@@ -82,23 +82,32 @@ final class MainThreadMeasurements: MacUITestCase {
         return (Double(info.ri_phys_footprint) / 1_048_576, ticks * Double(timebase.numer) / Double(timebase.denom) / 1e9)
     }
 
-    /// The share of one processor core the app uses while left alone.
-    private func share(over seconds: TimeInterval) throws -> Double {
-        let before = try weight().seconds, start = Date()
+    /// Leaves both alone for a while, then says what the app and its host
+    /// hold, and the share of one processor core each used meanwhile.
+    private func weigh(_ what: String, over seconds: TimeInterval = 8) throws {
+        let host = try XCTUnwrap(listeners(on: port).first)
+        let app = try weight().seconds, its = try weight(of: host).seconds, start = Date()
         Thread.sleep(forTimeInterval: seconds)
-        return (try weight().seconds - before) / Date().timeIntervalSince(start) * 100
+        let passed = Date().timeIntervalSince(start)
+        let after = try weight(), hostAfter = try weight(of: host)
+        print(
+            String(
+                format: "MEASURE %@: the app %.0f MB, %.2f%% of a core; the host %.0f MB, %.2f%%", what, after.megabytes,
+                (after.seconds - app) / passed * 100, hostAfter.megabytes, (hostAfter.seconds - its) / passed * 100))
     }
-
-    private func say(_ what: String, _ figure: String) { print("MEASURE the app, \(what): \(figure)") }
 
     /// PERF-14: the app's memory and processor use with no session, with ten
     /// long ones of which one is on show, while one out of sight writes
     /// without pause, and while the one on show does.
     func testWhatTheAppWeighs() throws {
+        appEnvironment["AGENTTERM_KEPT_OUT_OF_SIGHT"] = "6"
+        try relaunchApp()
         let phone = try device()
         app.wait(for: .text("project, folder"), timeout: 20)
         Thread.sleep(forTimeInterval: 3)
-        say("no session", String(format: "%.0f MB, %.2f%% of a core at rest", try weight().megabytes, try share(over: 8)))
+        // Which app it is: a copy of a build folder once ran another's.
+        print("MEASURE weighing \(Self.argumentsAndEnvironment(of: app.pid)?.0.first ?? "?")")
+        try weigh("no session")
 
         // Each fills what a terminal keeps, then waits.
         let fill = "seq -f '%.0f the quick brown fox jumps over the lazy dog, again and again' 1 20000"
@@ -114,14 +123,23 @@ final class MainThreadMeasurements: MacUITestCase {
         let row = try XCTUnwrap(app.wait(for: .id("session-\(long[0])"), timeout: 20))
         AXUIElementPerformAction(row.element, kAXPressAction as CFString)
         Thread.sleep(forTimeInterval: 8)
-        say("ten sessions of 20,000 lines, one on show", String(format: "%.0f MB, %.2f%% of a core at rest", try weight().megabytes, try share(over: 8)))
+        try weigh("ten sessions of 20,000 lines, one on show")
+
+        for session in long {
+            let row = try XCTUnwrap(app.wait(for: .id("session-\(session)"), timeout: 20))
+            AXUIElementPerformAction(row.element, kAXPressAction as CFString)
+            Thread.sleep(forTimeInterval: 0.4)
+        }
+        try weigh("each of the ten just looked at", over: 1)
+        Thread.sleep(forTimeInterval: 8)
+        try weigh("the same a while after", over: 1)
 
         let writer = try start("busy", busy)
         Thread.sleep(forTimeInterval: 2)
-        say("one out of sight writing 500 lines a second", String(format: "%.1f%% of a core", try share(over: 8)))
+        try weigh("one out of sight writing 500 lines a second")
         let its = try XCTUnwrap(app.wait(for: .id("session-\(writer)"), timeout: 20))
         AXUIElementPerformAction(its.element, kAXPressAction as CFString)
         Thread.sleep(forTimeInterval: 2)
-        say("the one on show writing 500 lines a second", String(format: "%.1f%% of a core, %.0f MB", try share(over: 8), try weight().megabytes))
+        try weigh("the one on show writing 500 lines a second")
     }
 }

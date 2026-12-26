@@ -17,6 +17,8 @@ struct Node {
 
     /// Everything a person, or VoiceOver, would know it by.
     var text: String { [title, label, value].filter { !$0.isEmpty }.joined(separator: " | ") }
+    /// Asked for only when a test wants it, not with every look at the window.
+    var placeholder: String { MacDriver.string(element, kAXPlaceholderValueAttribute) }
     /// What cannot be pressed says so: a button that did nothing may have
     /// been held just then (#116).
     var summary: String { "\(role) id=\(identifier) title=\(title) label=\(label) value=\(value.prefix(60))" + (enabled ? "" : " (disabled)") }
@@ -91,7 +93,7 @@ final class MacDriver {
         return value
     }
 
-    private static func string(_ element: AXUIElement, _ name: String) -> String {
+    static func string(_ element: AXUIElement, _ name: String) -> String {
         guard let value = attribute(element, name) else { return "" }
         if let text = value as? String { return text }
         if let number = value as? NSNumber { return number.stringValue }

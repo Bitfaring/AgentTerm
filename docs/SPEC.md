@@ -57,7 +57,11 @@ says names the device it runs on.
   also that of a full screen program, which does not have to draw again
   for it, and the 10,000 lines above it to scroll back through. All of it
   is laid out for the size the session has now. A terminal scrolls back
-  20,000 lines, on the Mac and on the iPhone.
+  20,000 lines, on the Mac and on the iPhone. A session of the Mac's window
+  that was not looked at yet, or not for five minutes, takes little memory:
+  only its last 500 lines are kept there, and its others come from the host
+  when it is looked at. One with more lines than the host keeps, once
+  looked at, keeps them all.
 - The iPhone opens a session with its screen and the 500 lines above it.
   Scrolled to the top of those, a strip at the top says "Loading earlier
   lines…", the next 1,000 come, and the line that was in view stays in

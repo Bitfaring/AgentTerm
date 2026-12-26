@@ -13,11 +13,15 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
     /// Called when the grid that fits this view changes. The host follows
     /// only if this client is the one driving the session.
     public var onResize: ((TermSize) -> Void)?
+    /// Called when its view is put where it is seen.
+    public var onShown: (() -> Void)?
     /// Called when the user is using the session here, to become its driver.
     public var onClaim: ((TermSize) -> Void)?
 
     /// The grid that fits this view, regardless of who drives the PTY.
     public private(set) var naturalSize: TermSize = .default
+    /// The same once it is known: before the first layout it is a guess.
+    public var sizeThatFits: TermSize? { hasLaidOut ? naturalSize : nil }
     /// Set while another device's size is in effect.
     public private(set) var foreignSize: TermSize?
 
@@ -120,7 +124,10 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
 
     /// True while the emulator may still be answering what the host
     /// replayed: the session's output from before this client attached.
-    private var isReplaying = false
+    public private(set) var isReplaying = false
+    /// The replay was worked through: what the terminal says of its lines
+    /// is so only now, not when the last of it was fed.
+    public var onReplayed: (() -> Void)?
     /// True once all of the replay was fed and the emulator was asked to
     /// mark its end. What is fed after that is the session's live output.
     private var replayIsFed = false
@@ -167,6 +174,7 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
         let timeout = DispatchWorkItem { [weak self] in
             self?.isReplaying = false
             self?.replayDrawn()
+            self?.onReplayed?()
         }
         replayTimeout = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: timeout)
@@ -180,7 +188,10 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
             replayTimeout?.cancel()
             replayTimeout = nil
             isReplaying = false
-            DispatchQueue.main.async { [weak self] in self?.replayDrawn() }
+            DispatchQueue.main.async { [weak self] in
+                self?.replayDrawn()
+                self?.onReplayed?()
+            }
         }
         return true
     }
@@ -266,6 +277,53 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
         loadingHistory = false
     }
 
+    // MARK: Out of sight (PERF-15)
+
+    /// How many lines above its screen a terminal nobody looks at keeps.
+    /// The host keeps them all: ten sessions of 20,000 lines took the Mac
+    /// app 220 MB, for terminals of which one was looked at.
+    public static let linesOutOfSight = 500
+    /// Whether it keeps only those, until it is looked at.
+    public private(set) var keepsFewLines = false
+    /// How far back it scrolls once looked at.
+    private var scrollback = TerminalController.scrollbackLines
+
+    /// How many lines it has above its screen, worked out from the scroll
+    /// bar, as the emulator says it nowhere else; it stops counting at a
+    /// hundred screens. Nil while a program has the other screen (`top`).
+    public var linesAbove: Int? {
+        let thumb = view.scrollThumbsize
+        guard thumb > 0, let rows = view.terminalInputStateSnapshot()?.dimensions.rows else { return nil }
+        return Int((Double(rows) / Double(thumb)).rounded()) - rows
+    }
+
+    /// How many lines went above its screen since it last kept only a few,
+    /// those pushed out at the top included: never fewer than it has.
+    /// Copies the screen: not for every piece of output.
+    public var linesEver: Int {
+        view.terminalContentSnapshot(region: .history(maximumScrollbackRows: 0), buffer: .normal)?.liveTopRow ?? 0
+    }
+
+    /// Keeps the last lines only, and gives back the memory of the others.
+    public func keepFewLines() {
+        guard !keepsFewLines else { return }
+        keepsFewLines = true
+        view.changeScrollback(Self.linesOutOfSight)
+    }
+
+    /// Room for all of the session's lines again. Returns whether the host
+    /// may have some that this terminal has not: it is as full as it may be.
+    public func keepAllLines() -> Bool {
+        guard keepsFewLines else { return false }
+        let isFull = linesAbove.map { $0 >= Self.linesOutOfSight } ?? true
+        keepsFewLines = false
+        view.changeScrollback(scrollback)
+        return isFull
+    }
+
+    /// Whether the user has scrolled up to read earlier lines.
+    public var isScrolledUp: Bool { view.canScroll && view.scrollPosition < 0.999 }
+
     /// Sends bytes as if they were typed in the terminal.
     public func type(_ bytes: [UInt8]) {
         onInput?(Data(bytes))
@@ -286,7 +344,8 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
         case .bar: style = blinks ? .blinkBar : .steadyBar
         }
         view.setCursorStyle(style)
-        view.changeScrollback(scrollback)
+        self.scrollback = scrollback
+        if !keepsFewLines { view.changeScrollback(scrollback) }
     }
 
     public func setFontSize(_ size: CGFloat) {

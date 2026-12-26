@@ -398,6 +398,42 @@ final class SessionTests: MacUITestCase {
         wait("what was typed, replayed") { later.text(shell.id).contains("not-sent-yet") }
     }
 
+    /// PERF-15: a session that is not looked at has only its last lines in
+    /// the app; looked at, it has them all, asked of the host.
+    func testASessionHasAllItsLinesOnceItIsLookedAt() throws {
+        let phone = try device()
+        func start(_ title: String, _ command: String) throws -> SessionID {
+            phone.send(.create(CreateRequest(command: command, cwd: project.path, title: title)))
+            wait(title) { phone.sessions.contains { $0.title == title } }
+            return try XCTUnwrap(phone.sessions.first { $0.title == title }).id
+        }
+        let short = try start("short", "cat")
+        let long = try start("long", "sh -c 'seq 1 2000; exec cat'")
+        func linesAbove() -> Int { app.first(.id("terminal-view")).flatMap { $0.placeholder.split(separator: " ").first.flatMap { Int($0) } } ?? -1 }
+        app.press(.id("session-\(short)"))
+        app.wait("the short one shown") { linesAbove() == 0 }
+        // What came while it was out of sight.
+        wait("all of it written") { phone.text(long).contains("2000") }
+        app.press(.id("session-\(long)"))
+        app.wait("all of its lines") { linesAbove() > 1_900 }
+        // Back and forth keeps them: nothing is asked for twice.
+        app.press(.id("session-\(short)"))
+        app.wait("the short one again") { linesAbove() == 0 }
+        app.press(.id("session-\(long)"))
+        app.wait("all of its lines at once", timeout: 1) { linesAbove() > 1_900 }
+    }
+
+    /// PERF-15: nobody presses the session the app opens with.
+    func testTheSessionTheAppOpensWithHasAllItsLines() throws {
+        let phone = try device()
+        phone.send(.create(CreateRequest(command: "sh -c 'seq 1 2000; exec cat'", cwd: project.path, title: "long")))
+        wait("all of it written") { phone.sessions.first.map { phone.text($0.id).contains("2000") } ?? false }
+        try relaunchApp()
+        app.wait("all of its lines", timeout: 20) {
+            self.app.first(.id("terminal-view")).flatMap { $0.placeholder.split(separator: " ").first.flatMap { Int($0) } } ?? -1 > 1_900
+        }
+    }
+
     func testASessionAnotherDeviceIsUsingIsShownAtThatDevicesSize() throws {
         let phone = try device()
         app.press(.button("Shell"))
