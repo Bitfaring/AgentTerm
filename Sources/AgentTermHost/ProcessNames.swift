@@ -65,26 +65,6 @@ public enum ProcessNames {
         public static let live = Lookup(command: ProcessNames.command(of:), parent: ProcessNames.parent(of:), hasTerminal: ProcessNames.hasTerminal)
     }
 
-    /// The agent's own process among a process and its forebears, the
-    /// nearest first, a few at most: the one an MCP server or a hook was
-    /// started by.
-    public static func agentProcess(above pid: pid_t, known: (String) -> String?, lookup: Lookup = .live) -> (pid: pid_t, agent: String)? {
-        var current: pid_t? = pid
-        for _ in 0..<6 {
-            guard let process = current else { return nil }
-            if let name = lookup.command(process), let agent = known(name) { return (process, agent) }
-            current = lookup.parent(process)
-        }
-        return nil
-    }
-
-    /// The agent among a process's own and its forebears' commands, the
-    /// nearest first, a few at most: the agent an MCP server or a hook was
-    /// started by.
-    public static func agent(above pid: pid_t, known: (String) -> String?) -> String? {
-        agentProcess(above: pid, known: known)?.agent
-    }
-
     /// The shells, which only pass a command line on: what one of them runs
     /// was started by whatever started the shell.
     static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "fish", "env"]

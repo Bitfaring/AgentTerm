@@ -2,9 +2,8 @@ import Foundation
 
 /// Notes each time the app's main thread was held up for longer than a
 /// frame (#21), when it is asked to with `AGENTTERM_MEASURE_MAIN=<file>`:
-/// for measuring, by `scripts/test-mac.sh` and `MARKDOWN=only
-/// scripts/test-ios.sh` (#126), in both apps. Without the
-/// variable nothing runs.
+/// for measuring, by `scripts/test-mac.sh`. Without the variable nothing
+/// runs.
 ///
 /// A thread of its own asks the main thread to answer, again and again,
 /// and times each answer: one that takes longer than 16 ms, a frame at 60

@@ -1,25 +1,14 @@
 import AgentTermProtocol
 import SwiftUI
 
-/// One more item for a group, from its row: a page or a shell.
-struct GroupPlus: Identifiable {
-    let label: String
-    let symbol: String
-    let id: String
-    let action: () -> Void
-}
-
 /// The row under the strip (#127): the items of the group in front, those
 /// on show marked; a + where one more can be made. An agent's row has the
-/// agent first, then its pages and its shells, a page and a shell more for
-/// it, and at its end what shows and hides the page and the shell beside
-/// the agent: its area's parts are managed here, not in the area.
+/// agent first, then its shells, one shell more for it, and at its end what
+/// shows and hides them: its area is managed here, not in the area.
 struct GroupRow: View {
     /// What is in front, which it shows (#178).
     @EnvironmentObject private var front: FrontState
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var files: FilesModel
-    @EnvironmentObject private var browsers: BrowserModel
     let group: String
 
     /// Its height, which a terminal does not have.
@@ -28,27 +17,14 @@ struct GroupRow: View {
     /// The keys that pick the item of that number in the row in front.
     static func shortcut(_ number: Int) -> String { "⌥⌘\(number)" }
 
-    private var pluses: [GroupPlus] {
-        if let holder = TabID.holder(of: group) {
-            switch holder.kind {
-            case .shells: return [GroupPlus(label: "New Shell", symbol: "plus", id: "shells-new") { model.launch(nil) }]
-            case .browser: return [GroupPlus(label: "New Page", symbol: "plus", id: "browser-new-page") { model.openBrowserTab() }]
-            case .diffs, .files: return []
-            }
-        }
-        return [
-            GroupPlus(label: "Page", symbol: "plus", id: "agent-new-page") { model.openBrowserTab(besideAgent: group) },
-            GroupPlus(label: "Shell", symbol: "plus", id: "agent-new-shell") { model.newShell(besideAgent: group) },
-        ]
-    }
-
     var body: some View {
         let items = model.members(of: group)
         // The item the keyboard is in; an agent's area shows more than it.
         let keyboard = model.shownMember(of: group)
         let split = model.isShellsSplit(group)
+        let isShells = TabID.shellsProject(of: group) != nil
         // An agent's area, or a split Shells tab: several on show, one with the keyboard.
-        let area = (TabID.holder(of: group) == nil && model.hasArea(group)) || split
+        let area = (!isShells && model.hasArea(group)) || split
         let onShow =
             split ? model.shellsOnShow(of: group) : area ? model.itemsOnShow(of: group) : Set([keyboard].compactMap { $0 })
         HStack(spacing: 4) {
@@ -64,23 +40,23 @@ struct GroupRow: View {
                     }
                 }
             }
-            ForEach(pluses) { plus in
-                Button(action: plus.action) {
-                    Label(plus.label, systemImage: plus.symbol)
-                        .labelStyle(.titleAndIcon)
-                        .font(.system(size: 11))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help(plus.id == "agent-new-shell" ? "New shell for this agent, which it can read and type into" : plus.label)
-                .accessibilityLabel(plus.id.hasPrefix("agent-") ? "New \(plus.label) for the Agent" : plus.label)
-                .accessibilityIdentifier(plus.id)
+            Button {
+                if isShells { model.launch(nil) } else { model.newShell(besideAgent: group) }
+            } label: {
+                Label(isShells ? "New Shell" : "Shell", systemImage: "plus")
+                    .labelStyle(.titleAndIcon)
+                    .font(.system(size: 11))
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help(isShells ? "New Shell" : "New shell beside this agent, in its folder")
+            .accessibilityLabel(isShells ? "New Shell" : "New Shell for the Agent")
+            .accessibilityIdentifier(isShells ? "shells-new" : "agent-new-shell")
             Spacer(minLength: 0)
-            if TabID.holder(of: group)?.kind == .shells {
+            if isShells {
                 ShellSplitToggles(group: group)
             } else if area {
-                AgentPartToggles(agent: group)
+                AgentShellsToggle(agent: group)
             }
         }
         .padding(.horizontal, 8)
@@ -92,42 +68,28 @@ struct GroupRow: View {
     }
 }
 
-/// Shows and hides the page and the shell beside an agent, at the end of
-/// its row (#127), where each part had a button to close it (#69). Hidden,
-/// a part's pages stay open and its shells keep running.
-private struct AgentPartToggles: View {
+/// Shows and hides the shell under an agent, at the end of its row (#127).
+/// Hidden, its shells keep running.
+private struct AgentShellsToggle: View {
     @EnvironmentObject private var model: AppModel
     let agent: String
 
     var body: some View {
-        let all = model.companions
-        let area = model.agentAreas[agent] ?? AgentArea()
-        HStack(spacing: 2) {
-            if !(all.browsers[agent] ?? []).isEmpty {
-                toggle(.browser, hidden: area.browserHidden, symbol: "rectangle.righthalf.inset.filled", name: "Its Page")
-                    .help(area.browserHidden ? "Show its page beside the agent" : "Hide its page. Its tabs stay open.")
-            }
-            if !(all.shells[agent] ?? []).isEmpty {
-                toggle(.shells, hidden: area.shellsHidden, symbol: "rectangle.bottomhalf.inset.filled", name: "Its Shells")
-                    .help(area.shellsHidden ? "Show its shell under the agent" : "Hide its shells. They keep running, and stay in the list of sessions.")
-            }
-        }
-    }
-
-    private func toggle(_ part: AgentAreaPart, hidden: Bool, symbol: String, name: String) -> some View {
+        let hidden = (model.agentAreas[agent] ?? AgentArea()).shellsHidden
         Button {
-            model.toggleAgentPart(part, of: agent)
+            model.toggleAgentShells(of: agent)
         } label: {
-            Image(systemName: symbol)
+            Image(systemName: "rectangle.bottomhalf.inset.filled")
                 .font(.system(size: 11.5))
                 .frame(width: 22, height: 20)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(hidden ? .tertiary : .primary)
-        .accessibilityLabel(hidden ? "Show \(name)" : "Hide \(name)")
+        .help(hidden ? "Show its shell under the agent" : "Hide its shells. They keep running, and stay in the list of sessions.")
+        .accessibilityLabel(hidden ? "Show Its Shells" : "Hide Its Shells")
         .accessibilityValue(hidden ? "hidden" : "shown")
-        .accessibilityIdentifier("agent-part-\(part.rawValue)")
+        .accessibilityIdentifier("agent-part-shells")
     }
 }
 
@@ -136,22 +98,19 @@ private struct ItemLook {
     var symbol: String
     var tint: Color = .secondary
     var title: String
-    var dirty = false
     var session: SessionInfo?
-    /// What closing it is called, in its menu: "Close Tab" for a page.
+    /// What closing it is called, in its menu.
     var closing = "Close"
-    /// Its name for assistive tools: "item-" and its session's number, or
-    /// "item-b" and its page's; not the strip's name for an agent's tab, as
+    /// Its name for assistive tools: "item-" and its session's number;
+    /// not the strip's name for an agent's tab, as
     /// the agent is in both.
     var identifier: String
     var close: (() -> Void)?
 }
 
-/// One item of a group's row: a page follows its tab, whose title and
-/// loading change without the rest of the app hearing of it.
+/// One item of a group's row.
 private struct GroupItemChip: View {
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var files: FilesModel
     let group: String
     let item: String
     /// On show: the one item of a group of the user's, or one of those an
@@ -163,26 +122,21 @@ private struct GroupItemChip: View {
     var shortcut: String?
 
     var body: some View {
-        if let tab = model.browsers.tab(forTab: item) {
-            PageItemChip(tab: tab, selected: selected, keyboard: keyboard, shortcut: shortcut)
-        } else {
-            ItemChip(look: look, selected: selected, keyboard: keyboard, shortcut: shortcut, places: places) { model.selectTab(id: item) }
-                // A shell of the user's: dragged to a part of the split tab.
-                .modifier(ShellDrag(item: item, enabled: TabID.holder(of: group)?.kind == .shells))
-        }
+        ItemChip(look: look, selected: selected, keyboard: keyboard, shortcut: shortcut, places: places) { model.selectTab(id: item) }
+            // A shell of the user's: dragged to a part of the split tab.
+            .modifier(ShellDrag(item: item, enabled: TabID.shellsProject(of: group) != nil))
     }
 
     /// Where a shell of the user's may be shown in its tab split in three
     /// (the owner's request, 2026-11-21): its menu says each.
     private var places: [ItemPlace] {
-        guard TabID.holder(of: group)?.kind == .shells else { return [] }
+        guard TabID.shellsProject(of: group) != nil else { return [] }
         return [(ShellPart.main, ShellSplitWords.left), (.right, ShellSplitWords.right), (.below, ShellSplitWords.below)].map { part, title in
             ItemPlace(title: title) { model.showShell(item, in: part, of: group) }
         }
     }
 
     private var look: ItemLook {
-        let id = item
         if let session = model.session(forTab: item) {
             if let agent = session.agent {
                 // "Agent", not its name, which its tab above says: the two
@@ -195,32 +149,7 @@ private struct GroupItemChip: View {
                 model.requestEnd(session.id)
             }
         }
-        if let diff = model.diffTabs.first(where: { $0.tabID == item }) {
-            return ItemLook(symbol: "plus.forwardslash.minus", title: (diff.file.path as NSString).lastPathComponent, closing: "Close Diff", identifier: "item-\(id)") {
-                model.closeDiffTab(id)
-            }
-        }
-        if let document = model.document(forTab: item) {
-            return ItemLook(symbol: document.isMarkdown ? "doc.text" : "doc", title: document.name, dirty: document.isDirty, closing: "Close File", identifier: "item-\(id)") {
-                files.requestClose(document.path)
-            }
-        }
-        return ItemLook(symbol: "questionmark", title: item, identifier: "item-\(id)")
-    }
-}
-
-private struct PageItemChip: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject var tab: BrowserTab
-    let selected: Bool
-    var keyboard = false
-    var shortcut: String?
-
-    var body: some View {
-        let look = ItemLook(
-            symbol: tab.loading ? "arrow.triangle.2.circlepath" : "globe", title: tab.displayTitle, closing: "Close Tab", identifier: "item-b\(tab.id)"
-        ) { model.closeBrowserTab(tab) }
-        ItemChip(look: look, selected: selected, keyboard: keyboard, shortcut: shortcut) { model.selectTab(id: tab.tabID) }
+        return ItemLook(symbol: "questionmark", title: item, identifier: "item-\(item)")
     }
 }
 
@@ -242,7 +171,7 @@ private struct ItemChip: View {
         chip
             .overlay(alignment: .bottom) { if keyboard { Color.accentColor.opacity(0.7).frame(height: 1.5).padding(.horizontal, 6) } }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(spoken)
+            .accessibilityLabel(look.title)
             .accessibilityValue(keyboard ? "has the keyboard" : "")
             .accessibilityIdentifier(look.identifier)
             .accessibilityAddTraits(traits)
@@ -271,7 +200,6 @@ private struct ItemChip: View {
             .fixedSize()
     }
 
-    private var spoken: String { look.dirty ? "\(look.title), unsaved changes" : look.title }
     /// "row-shortcut-1" for ⌥⌘1, for the tests.
     private var shortcutIdentifier: String { "row-shortcut-" + String(shortcut?.last.map(String.init) ?? "") }
     private var traits: AccessibilityTraits { selected ? [.isButton, .isSelected] : .isButton }
@@ -290,7 +218,6 @@ private struct ItemChip: View {
                 .frame(maxWidth: 170, alignment: .leading)
                 .fixedSize(horizontal: true, vertical: false)
             if let session = look.session { AgentStateMark(session: session) }
-            if look.dirty { Circle().fill(Color.orange).frame(width: 6, height: 6) }
             if shortcut != nil || look.close != nil {
                 ZStack {
                     // Its place: the shortcut is drawn over it (`body`).

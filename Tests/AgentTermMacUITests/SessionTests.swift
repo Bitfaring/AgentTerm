@@ -15,16 +15,6 @@ final class SessionTests: MacUITestCase {
         XCTAssertTrue(app.exists(.button("Antigravity, not installed")), "an agent that is not installed has no button in the header")
         XCTAssertTrue(app.exists(.button("Copilot CLI, not installed")))
         XCTAssertFalse(app.exists(.button("Antigravity")))
-        // SYS-2: how the Mac is doing.
-        for figure in ["system-cpu", "system-memory", "system-down", "system-up", "system-temperature", "system-battery", "system-uptime", "system-memory-used"] {
-            app.wait(for: .id(figure), timeout: 15)
-        }
-        XCTAssertTrue(app.first(.id("system-cpu"))?.label.hasPrefix("CPU ") ?? false)
-        // #154: the memory in gigabytes too, as the iPhone has it ("12.4/32 GB"),
-        // once measured: until then the line says it is not known (SYS-4).
-        wait("the memory in gigabytes", timeout: 15) {
-            (self.app.first(.id("system-memory-used"))?.label ?? "").range(of: #"^Memory \d+\.\d/\d+ GB$"#, options: .regularExpression) != nil
-        }
     }
 
     /// LAUNCH-6 (#50): an agent that is not installed, pressed in the
@@ -92,39 +82,6 @@ final class SessionTests: MacUITestCase {
     }
 
     /// NOTE-4: an agent of a session that is not in front that comes to
-    /// INBOX-14 (#320): what an agent asks is answered from the Inbox: one
-    /// of its choices, or words of one's own, which reach the agent as the
-    /// host types an answer. Before the fix the Inbox listed the choices as
-    /// text, with no way to answer.
-    func testAnAgentsQuestionIsAnsweredFromTheInbox() throws {
-        let phone = try device()
-        let folder = root.appendingPathComponent("asker")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let received = folder.appendingPathComponent("received")
-        let script = folder.appendingPathComponent("claude")
-        let event =
-            #"{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which parser first?","header":"Parser","options":[{"label":"CSV"},{"label":"JSON"}],"multiSelect":false}]}}"#
-        try "#!/bin/sh\nsleep 1\nprintf '%s' '\(event)' | '\(hostExecutable.path)' hook claude PreToolUse\nexec cat > '\(received.path)'\n"
-            .write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        phone.send(.create(CreateRequest(command: script.path, cwd: project.path, title: "asker")))
-        wait("the agent asking", timeout: 20) {
-            if case .waitingForAnswer? = phone.sessions.first(where: { $0.title == "asker" })?.state { return true }
-            return false
-        }
-        app.press(.id("place-inbox"))
-        app.wait(for: .containing("Which parser first?"), timeout: 15)
-        if let row = app.first(.containing("asker")), !app.exists(.id("inbox-answer")) { AXUIElementPerformAction(row.element, kAXPressAction as CFString) }
-        app.wait(for: .id("inbox-answer"), timeout: 10)
-        XCTAssertTrue(app.exists(.id("inbox-choice-1")), "the choices are not offered")
-        app.write("a parser of my own", into: .id("inbox-answer"))
-        shot("inbox-answer")
-        app.press(.id("inbox-answer-send"))
-        wait("the words to reach the agent", timeout: 15) {
-            ((try? String(contentsOf: received, encoding: .utf8)) ?? "").contains("a parser of my own")
-        }
-    }
-
     /// wait is told in a banner, which opens it.
     func testAnAgentThatWaitsInAnotherSessionIsToldInABanner() throws {
         let phone = try device()
@@ -142,11 +99,11 @@ final class SessionTests: MacUITestCase {
         phone.send(.create(CreateRequest(command: script.path, cwd: project.path, title: "deploy")))
         wait("the agent's session") { phone.sessions.count == 2 }
         let agent = try XCTUnwrap(phone.sessions.first { $0.id != shell }?.id)
-        // The shell is the one in front, and the window on History: the
+        // The shell is the one in front, and the window on Settings: the
         // banner shows over every place, and Open goes to Sessions.
         app.press(.id("session-\(shell)"))
-        app.press(.id("place-history"))
-        app.wait(for: .text("HISTORY"))
+        app.press(.id("place-settings"))
+        app.wait(for: .text("SETTINGS"))
 
         // Named after the conversation the stand-in folder's history gives it.
         app.wait(for: .containing("needs permission"), timeout: 15)
@@ -197,236 +154,6 @@ final class SessionTests: MacUITestCase {
             .write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         return script
-    }
-
-    /// INBOX-13 (#218): a long answer is its end in the list, three lines
-    /// at most with "…" in front, and all of it in the item's detail, where
-    /// a button shows it with its Markdown rendered and as written again.
-    func testALongAnswerIsCutInTheListAndWholeInItsDetail() throws {
-        let phone = try device()
-        app.press(.button("Shell"))
-        wait("the shell") { phone.sessions.count == 1 }
-        let shell = try XCTUnwrap(phone.sessions.first?.id)
-        let words = (1...200).map { "word\($0)" }.joined(separator: " ")
-        let said = "# Result\\n\\n\(words)\\n\\n- the last point"
-        let agent = try standInAgent("long", hook: "Stop", event: #"{"hook_event_name":"Stop","last_assistant_message":"\#(said)"}"#)
-        phone.send(.create(CreateRequest(command: agent.path, cwd: project.path, title: "long")))
-        wait("the agent done", timeout: 20) { phone.sessions.contains { $0.title == "long" && $0.state?.isWorking == false } }
-        let long = try XCTUnwrap(phone.sessions.first { $0.title == "long" }?.id)
-        bringAppToFront()
-        app.press(.id("session-\(shell)"))
-
-        app.press(.id("place-inbox"))
-        app.wait(for: .id(phone.inboxRow(long)))
-        let row = try XCTUnwrap(app.first(.id(phone.inboxRow(long)))?.label)
-        XCTAssertTrue(row.contains(Inbox.cutMark), "a row that leaves out the beginning does not mark it: \(row)")
-        XCTAssertTrue(row.hasSuffix("- the last point"), "a row does not show the end: \(row)")
-        XCTAssertFalse(row.contains("word1 "), "a row shows the beginning of a long answer: \(row)")
-        shot("inbox-long-row")
-
-        // Picked: all of it, as it was written.
-        app.press(.id(phone.inboxRow(long)))
-        app.wait(for: .id("inbox-detail-text"))
-        let whole = try XCTUnwrap(app.first(.id("inbox-detail-text"))?.text)
-        XCTAssertTrue(whole.contains("# Result") && whole.contains("word1 ") && whole.contains("- the last point"), "the detail leaves something out")
-
-        // Rendered, then as written again, in History's words.
-        app.press(.id("inbox-markdown"))
-        app.wait(for: .id("inbox-detail-markdown"))
-        XCTAssertNil(app.first(.id("inbox-detail-text")))
-        app.wait(for: .button(ConversationDetails.showAsText))
-        shot("inbox-markdown")
-        app.press(.id("inbox-markdown"))
-        app.wait(for: .id("inbox-detail-text"))
-        app.wait(for: .button(ConversationDetails.previewMarkdown))
-    }
-
-    /// INBOX-13 (#240): an answer whose end, cut at two lengths and begun at
-    /// a word, comes to the same text is listed and picked, rendered and as
-    /// written, and the app is still there: the row gave that text twice
-    /// to SwiftUI, which stopped the app.
-    func testARowWhoseCutsComeToTheSameTextDoesNotCrash() throws {
-        let phone = try device()
-        let said = String(repeating: "x", count: 200) + " " + String(repeating: "y", count: 70)
-        let agent = try standInAgent("same", hook: "Stop", event: #"{"hook_event_name":"Stop","last_assistant_message":"\#(said)"}"#)
-        phone.send(.create(CreateRequest(command: agent.path, cwd: project.path, title: "same")))
-        wait("the agent done", timeout: 20) { phone.sessions.contains { $0.title == "same" && $0.state?.isWorking == false } }
-        let same = try XCTUnwrap(phone.sessions.first { $0.title == "same" }?.id)
-        bringAppToFront()
-
-        app.press(.id("place-inbox"))
-        app.wait(for: .id(phone.inboxRow(same)))
-        app.press(.id(phone.inboxRow(same)))
-        app.wait(for: .id("inbox-detail-text"))
-        app.press(.id("inbox-markdown"))
-        app.wait(for: .id("inbox-detail-markdown"))
-        app.press(.id("inbox-markdown"))
-        app.wait(for: .id("inbox-detail-text"))
-        let row = try XCTUnwrap(app.first(.id(phone.inboxRow(same)))?.label)
-        XCTAssertTrue(row.hasSuffix(String(repeating: "y", count: 70)), "a row does not show the end: \(row)")
-    }
-
-    /// INBOX-3 (#67, #66): the Inbox is this Mac's history of what it was
-    /// told, with how many are unread on its place in the rail; the item
-    /// picked is shown in the middle, the terminals hidden as in History,
-    /// and read, without being seen; Open shows its session in Sessions,
-    /// which sees it on every device, and it stays, as opened; Delete takes
-    /// one out here only; what waits cannot be deleted.
-    func testTheInboxListsWhatNeedsTheUser() throws {
-        let phone = try device()
-        app.press(.button("Shell"))
-        wait("the shell") { phone.sessions.count == 1 }
-        let shell = try XCTUnwrap(phone.sessions.first?.id)
-        let asks = try standInAgent(
-            "asks", hook: "PermissionRequest", event: #"{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"make deploy"}}"#)
-        func done(_ name: String, _ said: String, agent: String = "claude") throws -> URL {
-            try standInAgent(name, agent: agent, hook: "Stop", event: #"{"hook_event_name":"Stop","last_assistant_message":"\#(said)"}"#)
-        }
-        phone.send(.create(CreateRequest(command: asks.path, cwd: project.path, title: "deploy")))
-        phone.send(.create(CreateRequest(command: try done("tests", "All tests pass.").path, cwd: project.path, title: "tests")))
-        // Codex, with the events Codex 0.169.0 told its hooks for a turn
-        // that ran a command (2026-11-17).
-        let codex = try standInAgent(
-            "docs", agent: "codex",
-            events: [
-                ("UserPromptSubmit", #"{"hook_event_name":"UserPromptSubmit","prompt":"Write the docs.","turn_id":"t-1"}"#),
-                ("PreToolUse", #"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"make docs"},"tool_use_id":"exec-1","turn_id":"t-1"}"#),
-                (
-                    "PostToolUse",
-                    #"{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"make docs"},"tool_response":"ok","tool_use_id":"exec-1","turn_id":"t-1"}"#
-                ),
-                ("Stop", #"{"hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"The docs are written.","turn_id":"t-1"}"#),
-            ])
-        phone.send(.create(CreateRequest(command: codex.path, cwd: project.path, title: "docs")))
-        phone.send(.create(CreateRequest(command: try done("notes", "The notes are tidied.").path, cwd: project.path, title: "notes")))
-        wait("the four agents' states", timeout: 20) { phone.sessions.filter { $0.state?.isWorking == false }.count == 4 }
-        func id(_ title: String) throws -> SessionID { try XCTUnwrap(phone.sessions.first { $0.title == title }?.id) }
-        let deploy = try id("deploy"), tests = try id("tests"), docs = try id("docs"), notes = try id("notes")
-        // The shell is in front: none of them is seen.
-        bringAppToFront()
-        app.press(.id("session-\(shell)"))
-        app.wait(for: .containing("Inbox, 4 items"), timeout: 15)
-
-        app.press(.id("place-inbox"))
-        app.wait(for: .id(phone.inboxRow(deploy)))
-        XCTAssertTrue(app.first(.id(phone.inboxRow(deploy)))?.label.contains("needs permission") == true)
-        XCTAssertTrue(app.first(.id(phone.inboxRow(tests)))?.label.contains("All tests pass.") == true)
-        XCTAssertNil(app.first(.id("terminal-\(shell)")), "a terminal shows in the Inbox")
-        // What waits cannot be deleted: it stays until it is answered.
-        app.press(.id(phone.inboxRow(deploy)))
-        app.wait(for: .id("inbox-detail-text"))
-        XCTAssertTrue(app.first(.id("inbox-detail-text"))?.text.contains("make deploy") == true)
-        XCTAssertNil(app.first(.id("inbox-dismiss")))
-        shot("inbox")
-
-        // Picked: shown in the middle, read here, and not seen for that.
-        app.press(.id(phone.inboxRow(tests)))
-        app.wait(for: .containing("All tests pass."))
-        XCTAssertTrue(app.first(.id("inbox-detail-text"))?.text.contains("All tests pass.") == true)
-        shot("inbox-done")
-        Thread.sleep(forTimeInterval: 1.5)
-        XCTAssertEqual(phone.sessions.first { $0.id == tests }?.unseen, true, "picking an item saw its session")
-        app.wait(for: .containing("Inbox, 2 items"))
-        // Opened: in Sessions, and seen on every device.
-        app.press(.id("inbox-open"))
-        app.wait(for: .id("terminal-\(tests)"))
-        wait("seen, as the phone is told") { phone.sessions.first { $0.id == tests }?.unseen != true }
-
-        // Kept after it is read, with how it was handled.
-        app.press(.id("place-inbox"))
-        app.wait(for: .id(phone.inboxRow(tests)))
-        wait("handled, as opened") { app.first(.id(phone.inboxRow(tests)))?.label.contains("Opened") == true }
-        // Deleted: from this Mac's Inbox only; the phone still has it unseen.
-        app.press(.id(phone.inboxRow(docs)))
-        app.wait(for: .containing("The docs are written."))
-        app.press(.id("inbox-dismiss"))
-        app.waitGone(.id(phone.inboxRow(docs)), timeout: 15)
-        XCTAssertEqual(phone.sessions.first { $0.id == docs }?.unseen, true, "deleted here, as seen everywhere")
-        // Seen on another device: handled here too, and kept.
-        phone.send(.noticeSeen(session: notes, state: .done(said: "The notes are tidied.")))
-        wait("handled, as seen elsewhere") { app.first(.id(phone.inboxRow(notes)))?.label.contains("Opened") == true }
-        // Delete All takes everything but what still waits.
-        app.press(.id("inbox-menu"))
-        app.press(.button(InboxWords.deleteAll))
-        app.wait(for: .id("inbox-delete-all"))
-        app.press(.id("inbox-delete-all"))
-        app.waitGone(.id(phone.inboxRow(notes)), timeout: 15)
-        XCTAssertNotNil(app.first(.id(phone.inboxRow(deploy))), "what waits for an answer was deleted")
-    }
-
-    /// INBOX-6 (#71): a done agent's item shows what its turn came to: what
-    /// it was asked, what it said, the commands of its record with their
-    /// exit codes, the files that changed while it worked, and that another
-    /// agent worked in the same repository meanwhile; Open Diff shows the
-    /// session with the folder's changes beside it; Continue types the next
-    /// instruction into the other's session, which then leaves the Inbox.
-    func testADoneItemShowsWhatTheTurnCameTo() throws {
-        let phone = try device()
-        app.press(.button("Shell"))
-        wait("the shell") { phone.sessions.count == 1 }
-        let shell = try XCTUnwrap(phone.sessions.first?.id)
-        let transcript = root.appendingPathComponent("transcript.jsonl")
-        try [
-            #"{"type":"user","message":{"role":"user","content":"Tidy the notes"}}"#,
-            #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"swift test"}}]}}"#,
-            #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":false,"content":"ok"}]}}"#,
-            #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"make lint"}}]}}"#,
-            #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":"Exit code 2\nlint failed"}]}}"#,
-        ].joined(separator: "\n").write(to: transcript, atomically: true, encoding: .utf8)
-        let folder = root.appendingPathComponent("stand-in-turn")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let script = folder.appendingPathComponent("claude")
-        let hook = "'\(hostExecutable.path)' hook claude"
-        let stop = #"{"hook_event_name":"Stop","last_assistant_message":"The notes are tidied; lint fails.","transcript_path":"\#(transcript.path)"}"#
-        try """
-        #!/bin/sh
-        sleep 1
-        printf '%s' '{"hook_event_name":"UserPromptSubmit","prompt":"Tidy the notes"}' | \(hook) UserPromptSubmit
-        sleep 2
-        printf 'tidied\\n' >> notes.txt; printf 'new\\n' > turn.txt
-        printf '%s' '\(stop)' | \(hook) Stop
-        exec cat
-        """.write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        // Two of them in the same repository, at the same time.
-        phone.send(.create(CreateRequest(command: script.path, cwd: project.path, title: "notes")))
-        phone.send(.create(CreateRequest(command: script.path, cwd: project.path, title: "again")))
-        wait("the agents' sessions") { phone.sessions.count == 3 }
-        let notes = try XCTUnwrap(phone.sessions.first { $0.title == "notes" }?.id)
-        let again = try XCTUnwrap(phone.sessions.first { $0.title == "again" }?.id)
-        bringAppToFront()
-        app.press(.id("session-\(shell)"))
-        func told(_ id: SessionID) -> Bool { phone.messages.contains { if case .turnResult(id, _) = $0 { return true } else { return false } } }
-        wait("what the turns came to", timeout: 20) { told(notes) && told(again) }
-
-        app.press(.id("place-inbox"))
-        app.press(.id(phone.inboxRow(notes)))
-        app.wait(for: .id("inbox-request"))
-        XCTAssertTrue(app.first(.id("inbox-request"))?.text.contains("Tidy the notes") == true)
-        XCTAssertTrue(app.first(.id("inbox-detail-text"))?.text.contains("lint fails") == true)
-        let commands = app.nodes().filter { $0.identifier == "inbox-command" }.map(\.text)
-        XCTAssertEqual(commands.count, 2, "\(commands)")
-        XCTAssertTrue(commands.first?.contains("swift test") == true && commands.first?.contains("exit 0") == true, "\(commands)")
-        XCTAssertTrue(commands.last?.contains("make lint") == true && commands.last?.contains("exit 2") == true, "\(commands)")
-        let files = app.nodes().filter { $0.identifier == "inbox-file" }.map(\.text)
-        XCTAssertTrue(files.contains { $0.contains("notes.txt") && $0.contains("already changed before") }, "\(files)")
-        XCTAssertTrue(files.contains { $0.contains("turn.txt") && $0.contains("??") }, "\(files)")
-        XCTAssertNotNil(app.first(.id("inbox-shared")), "another agent in the same repository is not said")
-        shot("result")
-
-        // Open Diff: the session in Sessions, its folder's changes beside it.
-        app.press(.id("inbox-open-diff"))
-        app.wait(for: .id("terminal-\(notes)"))
-        app.wait(for: .id("panel-git"))
-        shot("open-diff")
-
-        // Continue: the next instruction, typed into the other's session.
-        phone.send(.attach(session: again, size: TermSize(cols: 80, rows: 24)))
-        app.press(.id("place-inbox"))
-        app.press(.id(phone.inboxRow(again)))
-        app.write("Now fix lint", into: .id("inbox-continue"))
-        app.press(.id("inbox-send"))
-        wait("the instruction typed into the session") { phone.text(again).contains("Now fix lint") }
     }
 
     /// NOTE-13 (#62): a banner tells the end of what an agent said, and
@@ -599,8 +326,8 @@ final class SessionTests: MacUITestCase {
     }
 
     /// NOTE-20 (#225): a notice of an agent that is done goes by itself
-    /// after its time (10 seconds; 4 here, `AGENTTERM_NOTICE_SECONDS`) and
-    /// is still in the Inbox; one of an agent that waits is still there
+    /// after its time (10 seconds; 4 here, `AGENTTERM_NOTICE_SECONDS`), its
+    /// session still unseen; one of an agent that waits is still there
     /// after that time.
     func testADoneNoticeGoesAfterItsTimeAndOneThatWaitsStays() throws {
         let phone = try device()
@@ -630,14 +357,10 @@ final class SessionTests: MacUITestCase {
         app.waitGone(.id("floating-notice-\(tests)"), timeout: 15)
         XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(shown), 2, "the notice went before its time")
         XCTAssertEqual(phone.sessions.first { $0.id == tests }?.unseen, true, "a notice that went by itself was seen")
-        app.wait(for: .containing("Inbox, 2 items"))
         // The one that waits: still there after that time again.
         Thread.sleep(forTimeInterval: 6)
         XCTAssertNotNil(app.first(.id("floating-notice-\(deploy)")), "a notice of an agent that waits went by itself")
         XCTAssertTrue(app.exists(.containing("needs permission")))
-        // And the done one is in the Inbox.
-        app.press(.id("place-inbox"))
-        app.wait(for: .id(phone.inboxRow(tests)))
     }
 
     func testStartingSessionsAndFindingThemAgainAfterReopeningTheApp() throws {
@@ -673,6 +396,42 @@ final class SessionTests: MacUITestCase {
         let later = try device("later")
         later.send(.attach(session: shell.id, size: .default))
         wait("what was typed, replayed") { later.text(shell.id).contains("not-sent-yet") }
+    }
+
+    /// PERF-15: a session that is not looked at has only its last lines in
+    /// the app; looked at, it has them all, asked of the host.
+    func testASessionHasAllItsLinesOnceItIsLookedAt() throws {
+        let phone = try device()
+        func start(_ title: String, _ command: String) throws -> SessionID {
+            phone.send(.create(CreateRequest(command: command, cwd: project.path, title: title)))
+            wait(title) { phone.sessions.contains { $0.title == title } }
+            return try XCTUnwrap(phone.sessions.first { $0.title == title }).id
+        }
+        let short = try start("short", "cat")
+        let long = try start("long", "sh -c 'seq 1 2000; exec cat'")
+        func linesAbove() -> Int { app.first(.id("terminal-view")).flatMap { $0.placeholder.split(separator: " ").first.flatMap { Int($0) } } ?? -1 }
+        app.press(.id("session-\(short)"))
+        app.wait("the short one shown") { linesAbove() == 0 }
+        // What came while it was out of sight.
+        wait("all of it written") { phone.text(long).contains("2000") }
+        app.press(.id("session-\(long)"))
+        app.wait("all of its lines") { linesAbove() > 1_900 }
+        // Back and forth keeps them: nothing is asked for twice.
+        app.press(.id("session-\(short)"))
+        app.wait("the short one again") { linesAbove() == 0 }
+        app.press(.id("session-\(long)"))
+        app.wait("all of its lines at once", timeout: 1) { linesAbove() > 1_900 }
+    }
+
+    /// PERF-15: nobody presses the session the app opens with.
+    func testTheSessionTheAppOpensWithHasAllItsLines() throws {
+        let phone = try device()
+        phone.send(.create(CreateRequest(command: "sh -c 'seq 1 2000; exec cat'", cwd: project.path, title: "long")))
+        wait("all of it written") { phone.sessions.first.map { phone.text($0.id).contains("2000") } ?? false }
+        try relaunchApp()
+        app.wait("all of its lines", timeout: 20) {
+            self.app.first(.id("terminal-view")).flatMap { $0.placeholder.split(separator: " ").first.flatMap { Int($0) } } ?? -1 > 1_900
+        }
     }
 
     func testASessionAnotherDeviceIsUsingIsShownAtThatDevicesSize() throws {
@@ -761,18 +520,11 @@ final class SessionTests: MacUITestCase {
         shot("grown-device")
         XCTAssertEqual(app.first(.id("terminal-view"))?.help, "whole grid in sight")
     }
-
-    func testTheSSHMenuListsTheHostsOfTheConfiguration() throws {
-        // LAUNCH-2: the hosts, without the patterns.
-        app.press(.button("SSH"))
-        app.wait(for: .button("build-server"), menus: true)
-        XCTAssertFalse(app.nodes(menus: true).contains { $0.title.contains("internal") }, "a pattern is offered as a host")
-    }
 }
 
 /// LAUNCH-9 (#223): with the four agents installed, the buttons in the
-/// middle of an empty folder are seven, and do not fit in one row beside
-/// the side panel.
+/// middle of an empty folder are five, and keep their labels in the smallest
+/// window.
 final class LaunchButtonsTests: MacUITestCase {
     /// Stand-ins for the two agents the other tests leave not installed.
     /// They are only listed here, never started.
@@ -784,7 +536,7 @@ final class LaunchButtonsTests: MacUITestCase {
         }
     }
 
-    private static let titles = ["Claude Code", "Codex", "Antigravity", "Copilot CLI", "Shell", "Browser", "SSH"]
+    private static let titles = ["Claude Code", "Codex", "Antigravity", "Copilot CLI", "Shell"]
 
     /// Where each button of the middle is: the one under the sentence, not
     /// the header's of the same name.
@@ -810,8 +562,8 @@ final class LaunchButtonsTests: MacUITestCase {
         return try XCTUnwrap(MacDriver.frame(window))
     }
 
-    /// LAUNCH-9 (#223): each of the seven keeps its label whole on one
-    /// line, with the side panel open and the window at its smallest: as
+    /// LAUNCH-9 (#223): each of the five keeps its label whole on one
+    /// line, with the window at its smallest: as
     /// wide as in a wide window, as tall as the shortest, inside the
     /// window and over no other. Before the fix they were squeezed into
     /// one row and their labels broke inside words ("Antigra/vity").
@@ -819,16 +571,13 @@ final class LaunchButtonsTests: MacUITestCase {
         app.wait(for: .text("project, folder"), timeout: 15)
         app.press(.id("folder-\(project.path)"))
         app.wait(for: .containing("Start an agent in this folder."), timeout: 15)
-        app.wait("the seven buttons in the middle", timeout: 20) { self.middleButtons().count == Self.titles.count }
+        app.wait("the five buttons in the middle", timeout: 20) { self.middleButtons().count == Self.titles.count }
         // As the window opens, each as wide as its label asks.
         let wide = middleButtons()
 
-        app.press(.button("Git"))
-        app.wait(for: .id("worktree-picker"), timeout: 15)
         let window = try shrinkTheWindow()
         XCTAssertEqual(window.width, 940, accuracy: 1, "the window is not at its smallest width")
-        XCTAssertTrue(app.exists(.id("worktree-picker")), "the side panel is no longer open")
-        app.wait("the seven buttons still in the middle", timeout: 15) { self.middleButtons().count == Self.titles.count }
+        app.wait("the five buttons still in the middle", timeout: 15) { self.middleButtons().count == Self.titles.count }
         let narrow = middleButtons()
         shot("launch-buttons")
 
@@ -844,7 +593,5 @@ final class LaunchButtonsTests: MacUITestCase {
                 XCTAssertFalse(frame.intersects(narrow[other] ?? .null), "\(title) is over \(other)")
             }
         }
-        // They do not fit in one row there: on more than one, then.
-        XCTAssertGreaterThan(Set(narrow.values.map { $0.minY.rounded() }).count, 1, "seven buttons in one row of a window \(window.width) wide")
     }
 }

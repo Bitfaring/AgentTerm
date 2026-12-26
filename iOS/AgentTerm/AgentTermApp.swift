@@ -3,6 +3,7 @@ import AgentTermFirebase
 import AgentTermProtocol
 import AgentTermTelemetry
 import AgentTermTerminal
+import StoreKit
 import SwiftUI
 
 /// The device token APNs gives the app (#66), for the Mac it is handed to.
@@ -53,12 +54,10 @@ struct AgentTermApp: App {
         // depends on whether this build can report at all.
         #if DEBUG
         TouchLog.startIfAsked()
-        // How long the main thread is held up, for `MARKDOWN=only
-        // scripts/test-ios.sh` (#126).
-        MainThreadWatch.startIfAsked()
         #endif
         FingerWatch.start()
         FirebaseSink.start()
+        InstallCheck.start()
         Telemetry.shared.record(.appOpen)
         _privacy = StateObject(wrappedValue: TelemetryPreferences())
     }
@@ -106,6 +105,22 @@ struct AgentTermApp: App {
                 if phase == .active { model.resume() }
                 if phase == .background { model.enteredBackground() }
             }
+        }
+    }
+}
+
+/// Tells the usage statistics whether this copy came from the App Store or is
+/// TestFlight's or App Review's, whose purchases are in Apple's sandbox.
+private enum InstallCheck {
+    static func start() {
+        // Only a build that can report asks StoreKit, which may want an App
+        // Store sign-in in a build made on a developer's machine.
+        guard Telemetry.shared.isAvailable else { return }
+        Task {
+            // Unverified says the same here: it only sorts statistics. When
+            // StoreKit cannot tell, nothing is said rather than a guess.
+            guard let result = try? await AppTransaction.shared else { return }
+            Telemetry.shared.setInstallSource(result.unsafePayloadValue.environment == .production ? .store : .testing)
         }
     }
 }

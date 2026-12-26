@@ -60,7 +60,15 @@ struct OutputTracker {
         var start: Int? = nil
 
         data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
-            for index in 0..<bytes.count {
+            var next = 0
+            while next < bytes.count {
+                if state == .ground {
+                    start = nil
+                    next = Self.endOfPlainText(bytes, from: next)
+                    if next == bytes.count { break }
+                }
+                let index = next
+                next += 1
                 let byte = bytes[index]
                 let was = state
                 step(byte)
@@ -87,6 +95,23 @@ struct OutputTracker {
             pendingDropped = true
             if case .string = state { pending = Self.droppedString } else { pending.removeAll() }
         }
+    }
+
+    /// Where text without escapes and of one byte a character ends: most of
+    /// what programs write, passed over eight bytes at a time.
+    @inline(__always)
+    private static func endOfPlainText(_ bytes: UnsafeRawBufferPointer, from start: Int) -> Int {
+        let high: UInt64 = 0x8080_8080_8080_8080, ones: UInt64 = 0x0101_0101_0101_0101, escapes: UInt64 = 0x1B1B_1B1B_1B1B_1B1B
+        guard let base = bytes.baseAddress else { return start }
+        var index = start
+        while index &+ 8 <= bytes.count {
+            let word = (base + index).loadUnaligned(as: UInt64.self), other = word ^ escapes
+            // A byte above 0x7F, or one that is Escape: zero in `other`.
+            if (word | ((other &- ones) & ~other)) & high != 0 { break }
+            index &+= 8
+        }
+        while index < bytes.count, bytes[index] < 0x80, bytes[index] != 0x1B { index &+= 1 }
+        return index
     }
 
     /// True when `byte` ended what `was` was reading by starting something new.

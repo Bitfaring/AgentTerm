@@ -21,21 +21,6 @@ final class PaneLayoutTests: XCTestCase {
         XCTAssertEqual(layout.panes.first?.tabs, ["a", "b", "c"])
     }
 
-    /// BROWSER-47 (#170): the one Browser comes into a new folder's strip
-    /// behind: nothing is in front until the folder has a tab of its own,
-    /// which then is.
-    func testTheBrowserComesIntoANewFolderBehind() {
-        var layout = PaneLayout()
-        layout.sync(with: ["browser"], behind: ["browser"])
-        XCTAssertEqual(layout.focusedPane.tabs, ["browser"])
-        XCTAssertNil(layout.focusedPane.front, "the Browser stood in front of a new folder")
-        layout.sync(with: ["browser", "shell-1"], behind: ["browser"])
-        XCTAssertEqual(layout.focusedPane.front, "shell-1")
-        layout.show("browser")
-        layout.sync(with: ["browser", "shell-1", "shell-2"], behind: ["browser"])
-        XCTAssertEqual(layout.focusedPane.front, "browser", "shown by the user, it stays in front")
-    }
-
     /// PANE-1: a tab is in one pane at most.
     func testATabIsInOnePaneOnly() {
         var layout = three()
@@ -175,8 +160,8 @@ final class PaneLayoutTests: XCTestCase {
         XCTAssertEqual(tabs.strip(among: ["d"]), ["d"])
     }
 
-    /// PANE-21 (#69, #127): an agent's area shows the shell and the page
-    /// picked while they are there, the last of them otherwise.
+    /// PANE-21 (#69, #127): an agent's area shows the shell
+    /// picked while it is there, the last one otherwise.
     func testAnAgentAreaShowsAShellThatRuns() {
         var area = AgentArea()
         XCTAssertEqual(area.shownShell(among: ["s1", "s2"]), "s2")
@@ -184,8 +169,5 @@ final class PaneLayoutTests: XCTestCase {
         XCTAssertEqual(area.shownShell(among: ["s1", "s2"]), "s1")
         XCTAssertEqual(area.shownShell(among: ["s2"]), "s2")
         XCTAssertNil(area.shownShell(among: []))
-        area.browserFront = "b:1"
-        XCTAssertEqual(area.shownBrowser(among: ["b:1", "b:2"]), "b:1")
-        XCTAssertEqual(area.shownBrowser(among: ["b:2", "b:3"]), "b:3")
     }
 }

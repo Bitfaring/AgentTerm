@@ -3,12 +3,11 @@ import AgentTermTerminal
 import SwiftUI
 
 /// Settings > Shell: which shell a new session starts and what is run in it
-/// first, the shells agents open, and how the terminals look. The first two
-/// the host keeps, for every device; the looks are this Mac's.
+/// first, and how the terminals look. The first two the host keeps, for every
+/// device; the looks are this Mac's.
 struct ShellSettingsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var startup = ""
-    @State private var agentStartup = ""
     @State private var otherProgram = ""
     @State private var choosingOther = false
 
@@ -30,7 +29,6 @@ struct ShellSettingsView: View {
     private func load() {
         guard let settings = model.shellSettings else { return }
         startup = settings.startup
-        agentStartup = settings.agentStartup
     }
 
     private func save(_ change: (inout ShellSettings) -> Void) {
@@ -93,11 +91,6 @@ struct ShellSettingsView: View {
                 "In your shells", "Typed at the prompt with Return, as you would: a line a command. Shells that run a command are left alone.", text: $startup,
                 id: "shell-startup", saved: settings.startup
             ) { value in save { $0.startup = value } }
-            Divider()
-            command(
-                "In the shells agents open", "Run before the shell's first prompt, so that it is not taken for one of the agent's commands.",
-                text: $agentStartup, id: "agent-shell-startup", saved: settings.agentStartup
-            ) { value in save { $0.agentStartup = value } }
         }
     }
 

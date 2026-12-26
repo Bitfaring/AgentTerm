@@ -8,12 +8,11 @@ real ones do. Nothing is asked of any service and no account is used.
 
 With AGENTTERM_DEMO_TOOL, AgentTerm's program, in its environment, it
 stands in for an agent `agenttermd setup` set up (#129), and runs that
-program as such an agent runs it: it tells its hooks it started, runs
-AgentTerm's MCP server beside it for as long as it runs, and as `claude`
-reports usage through AgentTerm's status line, so the usage band has
+program as such an agent runs it: it tells its hooks it started, and as
+`claude` reports usage through AgentTerm's status line, so the usage band has
 figures. With AGENTTERM_DEMO_DONE_AFTER=<seconds> as well, it tells its
 hooks that a turn began, half that time after it starts, and that it is
-done, that many seconds after (the iPhone's test of the Inbox, #67, #71).
+done, that many seconds after (the iPhone's tests of notices, #67, #71).
 With AGENTTERM_DEMO_ASK_AFTER=<seconds>, `claude` asks a question with
 choices that many seconds after it starts, and is done once it is
 answered; what it is sent is written down (`ask_later`, #232).
@@ -63,9 +62,6 @@ CLOSING = (
     "positions matter, every later column shifts. Decide what you want there before writing tests "
     "that lock it in."
 )
-# What it says at the end in place of CLOSING, when given: a test's own
-# answer, such as one an Inbox row once crashed on (#240).
-CLOSING = os.environ.get("AGENTTERM_DEMO_CLOSING") or CLOSING
 NEXT = "add tests for those edge cases"
 
 
@@ -82,13 +78,11 @@ def run_tool(arguments, given):
 
 
 def set_up():
-    """Its start told to its hooks, and AgentTerm's MCP server started
-    beside it, which says to the host that it did; kept while this runs."""
+    """Its start told to its hooks."""
     if not TOOL or NAME not in START_EVENTS:
-        return None
+        return
     event = START_EVENTS[NAME]
     run_tool(["hook", NAME, event], {"hook_event_name": event})
-    return subprocess.Popen([TOOL, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def report_usage():
@@ -236,31 +230,16 @@ def draw(cols, rows):
 
 
 def main():
-    # Asked of its own configuration, as Settings > Hooks & MCP asks an
+    # Asked of its own configuration, as Settings > Agent Hooks asks an
     # agent (#155): a stand-in has none, and says so at once rather than
     # start a session that waits.
     if sys.argv[1:2] and sys.argv[1] in ("mcp", "plugin", "features", "app-server"):
         print(f"{NAME}: this stand-in has no {sys.argv[1]} command")
         sys.exit(1)
-    # Asked for one answer, as when the app has an agent write a commit message.
-    if "-p" in sys.argv or "exec" in sys.argv[1:2]:
-        sys.stdin.read()
-        print("feat: trim the spaces around each field")
-        return
-    # Held while this runs: its input closed, the server ends.
-    server = set_up()  # noqa: F841
+    set_up()
     if NAME == "claude":
         report_usage()
         tell_done_later()
-    # The screenshots drive the agent's MCP server as the agent would, to
-    # open a shell and a page beside it: they find its session's variable
-    # here, a line for each session of this agent, the first first.
-    variable = os.environ.get("AGENTTERM_MCP")
-    if variable:
-        folder = os.path.expanduser("~/.demo-agent")
-        os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, NAME), "a") as told:
-            told.write(variable + "\n")
     os.system("stty -echo 2>/dev/null")
     if NAME == "claude":
         ask_later()

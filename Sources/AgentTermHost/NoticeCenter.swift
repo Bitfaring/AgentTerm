@@ -59,8 +59,6 @@ final class NoticeCenter {
             guard let session = log[index].session, let state = log[index].state else { continue }
             if byID[session]?.state != state {
                 log[index].handled = Notice.Handled(at: now, how: .movedOn)
-                // Read on every device too (#321).
-                if Notice.reads(.movedOn) { log[index].read = true }
                 handled.append(log[index])
             }
         }
@@ -76,7 +74,7 @@ final class NoticeCenter {
         return (new, handled)
     }
 
-    /// A failure: in every Inbox; a notification too when it stopped work
+    /// A failure: told to every device; a notification too when it stopped work
     /// (`Notice.alerts`).
     func report(_ failure: PartFailure, now: Date) -> Notice? {
         let notice = Notice(id: nextID, at: failure.at, session: nil, name: failure.name ?? "", folder: "", kind: .failure(failure))
@@ -93,7 +91,6 @@ final class NoticeCenter {
     func handle(_ id: UInt64, how: Notice.Handled.How, now: Date) -> Notice? {
         guard let index = log.firstIndex(where: { $0.id == id }), log[index].handled == nil else { return nil }
         log[index].handled = Notice.Handled(at: now, how: how)
-        if Notice.reads(how) { log[index].read = true }
         save()
         return log[index]
     }
@@ -113,25 +110,11 @@ final class NoticeCenter {
         return ids.compactMap { handle($0, how: .dismissed, now: now) }
     }
 
-    // MARK: Reading them
-
-    /// Read on a device: the ones that were not read yet.
-    func read(_ ids: [UInt64]) -> [UInt64] {
-        let ids = Set(ids)
-        var newly: [UInt64] = []
-        for index in log.indices where ids.contains(log[index].id) && log[index].read != true {
-            log[index].read = true
-            newly.append(log[index].id)
-        }
-        if !newly.isEmpty { save() }
-        return newly
-    }
-
     // MARK: Who was told
 
-    /// Still to be shown as a notification: not handled, not read.
+    /// Still to be shown as a notification: not handled.
     func pending(_ id: UInt64) -> Notice? {
-        log.first { $0.id == id && $0.handled == nil && $0.read != true }
+        log.first { $0.id == id && $0.handled == nil }
     }
 
     /// It is a notification now, on every device it reaches.
@@ -140,11 +123,11 @@ final class NoticeCenter {
         save()
     }
 
-    /// The notices due, not handled nor read, that this device was not
+    /// The notices due, not handled, that this device was not
     /// shown yet.
     func untold(to device: String) -> [Notice] {
         let known = told[device] ?? []
-        return log.filter { due.contains($0.id) && $0.handled == nil && $0.read != true && !known.contains($0.id) }
+        return log.filter { due.contains($0.id) && $0.handled == nil && !known.contains($0.id) }
     }
 
     func told(_ id: UInt64, to device: String, throughApple: Bool) {

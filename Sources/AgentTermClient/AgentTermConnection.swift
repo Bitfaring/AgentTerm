@@ -5,8 +5,8 @@ import Network
 /// A WebSocket connection to an AgentTerm host. Works on macOS and iOS.
 ///
 /// Built on Network.framework rather than URLSession: the host speaks plain
-/// `ws://` inside loopback or a Tailscale tunnel, which App Transport Security
-/// would refuse for URLSession on iOS.
+/// `ws://`, which App Transport Security would refuse for URLSession on iOS.
+/// Beyond loopback, what it carries is sealed (`Security`, `SecureChannel`).
 ///
 /// Callbacks are delivered on the main queue.
 public final class AgentTermConnection: @unchecked Sendable {
@@ -24,6 +24,21 @@ public final class AgentTermConnection: @unchecked Sendable {
         case pairingCode(String)
     }
 
+    /// Whether what is said is sealed by a channel of AgentTerm's own.
+    public enum Security: Equatable, Sendable {
+        /// Never: the Mac's own app, over loopback.
+        case none
+        /// When the host can: one of an earlier release is talked to as
+        /// before. Only where nobody else can be on the way (Tailscale).
+        case whenKnown
+        /// Always, or not at all.
+        case required
+
+        public init(way: RemoteWay?) {
+            self = (way ?? .tailscale).needsChannel ? .required : .whenKnown
+        }
+    }
+
     public var onState: ((State) -> Void)?
     public var onMessage: ((ServerMessage) -> Void)?
     public var onOutput: ((SessionID, Data) -> Void)?
@@ -32,7 +47,18 @@ public final class AgentTermConnection: @unchecked Sendable {
     private let clientName: String
     /// What this device is, said to the host (#157).
     private let kind: DeviceKind?
+    private let security: Security
     private let connection: NWConnection
+    /// The greeting sent and not answered yet. On `queue`.
+    private var handshake: NoiseHandshake?
+    /// Opens what the host sends, once there is a channel. On `queue`.
+    private var receiver: SecureReceiver?
+    /// Seals what is sent, once there is a channel. Under `waitingLock`, so
+    /// that messages go in the order they were sealed.
+    private var sender: SecureSender?
+    /// How long a host has to answer the greeting before it is taken for one
+    /// of an earlier release (`whenKnown`), which does not. Tests shorten it.
+    var answerTimeout: TimeInterval = 3
     private let queue = DispatchQueue(label: "agentterm.client")
     /// Touched on the main queue only.
     private var closed = false
@@ -77,18 +103,26 @@ public final class AgentTermConnection: @unchecked Sendable {
     /// How often the connection is looked at, how long a quiet host is left
     /// alone, and how long it has to answer.
     /// Set before `connect`, and only by tests, which cannot wait this long.
+    /// The host of the Mac the app runs on is asked far less often (`init`).
     var heartbeatInterval: TimeInterval = 2
     var quietBeforePing: TimeInterval = 4
     var pongTimeout: TimeInterval = 6
+
+    private static let thisMac = "127.0.0.1"
 
     public convenience init(host: String, port: UInt16, token: String, clientName: String, kind: DeviceKind? = nil) {
         self.init(host: host, port: port, credential: .token(token), clientName: clientName, kind: kind)
     }
 
-    public init(host: String, port: UInt16, credential: Credential, clientName: String, kind: DeviceKind? = nil) {
+    public init(host: String, port: UInt16, credential: Credential, clientName: String, kind: DeviceKind? = nil, security: Security = .none) {
+        self.security = security
         self.credential = credential
         self.clientName = clientName
         self.kind = kind
+        // On this Mac there is no network to drop: a host that ends closes
+        // the connection at once. Only one that hangs is still asked after,
+        // seldom, so that an app nobody touches is left asleep.
+        if host == Self.thisMac { (heartbeatInterval, quietBeforePing) = (10, 9) }
 
         let tcp = NWProtocolTCP.Options()
         tcp.connectionTimeout = 8
@@ -116,18 +150,7 @@ public final class AgentTermConnection: @unchecked Sendable {
             guard let self else { return }
             switch state {
             case .ready:
-                let greeting: ClientMessage
-                switch self.credential {
-                case .token(let token): greeting = .hello(token: token, client: self.clientName, kind: self.kind)
-                case .pairingCode(let code): greeting = .pair(code: code, device: self.clientName, kind: self.kind)
-                }
-                // Under the lock, so nothing sent meanwhile gets in between.
-                self.waitingLock.lock()
-                self.transmit(MessageCoding.encode(greeting), opcode: .text)
-                for message in self.waiting ?? [] { self.transmit(message.data, opcode: message.opcode) }
-                self.waiting = nil
-                self.waitingLock.unlock()
-                self.deliver { if !self.closed { self.onState?(.connected) } }
+                if self.security == .none { self.introduce() } else { self.greet() }
                 self.receive()
                 self.startHeartbeat()
             case .waiting(let error), .failed(let error):
@@ -141,6 +164,70 @@ public final class AgentTermConnection: @unchecked Sendable {
             }
         }
         connection.start(queue: queue)
+    }
+
+    /// Asks the host for a channel. What says who this is, the token or the
+    /// code, waits until there is one.
+    private func greet() {
+        let key: ChannelKey
+        switch credential {
+        case .token(let token): key = ChannelKey(token: token)
+        case .pairingCode(let code): key = ChannelKey(pairingCode: code)
+        }
+        guard let started = try? SecureGreeting.start(key) else { return finish(reason: Self.notSecured) }
+        handshake = started.handshake
+        waitingLock.lock()
+        transmit(started.message, opcode: .binary)
+        waitingLock.unlock()
+        queue.asyncAfter(deadline: .now() + answerTimeout) { [weak self] in
+            guard let self, self.handshake != nil else { return }
+            self.handshake = nil
+            if self.security == .whenKnown { self.introduce() } else { self.finish(reason: Self.notSecured) }
+        }
+    }
+
+    private static let notSecured = "A secure connection to the Mac could not be made. Check that AgentTerm on the Mac is up to date, then try again."
+
+    /// The host's answer to the greeting.
+    private func answered(_ answer: Data, to handshake: NoiseHandshake) {
+        self.handshake = nil
+        do {
+            let channel = try SecureGreeting.finish(handshake, answer: answer)
+            receiver = SecureReceiver(channel)
+            waitingLock.lock()
+            sender = SecureSender(channel)
+            waitingLock.unlock()
+            introduce()
+        } catch SecureGreeting.Failure.unknownKey {
+            // Said in the open, so on a network with others anyone could
+            // have said it: it is told, and nothing is forgotten for it.
+            let text: String
+            switch (credential, security) {
+            case (.pairingCode, _): text = "invalid pairing code"
+            case (.token, .whenKnown): text = "invalid token"
+            case (.token, _): text = HostErrorWords.unknownDevice
+            }
+            deliver { if !self.closed { self.onMessage?(.error(text)) } }
+            finish(reason: nil)
+        } catch {
+            finish(reason: Self.notSecured)
+        }
+    }
+
+    /// Says who this is, then what was sent meanwhile.
+    private func introduce() {
+        let greeting: ClientMessage
+        switch credential {
+        case .token(let token): greeting = .hello(token: token, client: clientName, kind: kind)
+        case .pairingCode(let code): greeting = .pair(code: code, device: clientName, kind: kind)
+        }
+        // Under the lock, so nothing sent meanwhile gets in between.
+        waitingLock.lock()
+        transmit(MessageCoding.encode(greeting), opcode: .text)
+        for message in waiting ?? [] { transmit(message.data, opcode: message.opcode) }
+        waiting = nil
+        waitingLock.unlock()
+        deliver { if !self.closed { self.onState?(.connected) } }
     }
 
     /// A host of an earlier release is sent nothing it does not have (#214):
@@ -189,7 +276,7 @@ public final class AgentTermConnection: @unchecked Sendable {
         lastHeard = .now()
         lastTick = .now()
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + heartbeatInterval, repeating: heartbeatInterval)
+        timer.schedule(deadline: .now() + heartbeatInterval, repeating: heartbeatInterval, leeway: .milliseconds(Int(heartbeatInterval * 100)))
         timer.setEventHandler { [weak self] in self?.beat() }
         heartbeat = timer
         timer.resume()
@@ -264,7 +351,17 @@ public final class AgentTermConnection: @unchecked Sendable {
         }
     }
 
+    /// Under `waitingLock`: sealed messages open only in their order.
     private func transmit(_ data: Data, opcode: NWProtocolWebSocket.Opcode) {
+        guard sender != nil else { return transmitAsIs(data, opcode: opcode) }
+        do {
+            for piece in try sender!.seal(data, isText: opcode == .text) { transmitAsIs(piece, opcode: .binary) }
+        } catch {
+            finish(reason: Self.notSecured)
+        }
+    }
+
+    private func transmitAsIs(_ data: Data, opcode: NWProtocolWebSocket.Opcode) {
         let metadata = NWProtocolWebSocket.Metadata(opcode: opcode)
         let context = NWConnection.ContentContext(identifier: "message", metadata: [metadata])
         connection.send(content: data, contentContext: context, completion: .idempotent)
@@ -281,23 +378,21 @@ public final class AgentTermConnection: @unchecked Sendable {
             self.heard()
             switch metadata?.opcode {
             case .text:
-                if let data, let message = MessageCoding.decode(ServerMessage.self, from: data) {
-                    self.noteProtocol(of: message)
-                    self.deliver { if !self.closed { self.onMessage?(message) } }
-                } else {
-                    self.couldNotRead()
-                }
+                // Nothing in the open is listened to where a channel is
+                // needed: whoever is on the way could have put it there.
+                guard self.receiver == nil, self.handshake == nil, self.security != .required else { break }
+                self.received(data, isText: true)
             case .binary:
-                guard let data, let frame = DataFrame(decoding: data) else { break }
-                if frame.kind == .output {
-                    self.deliver { if !self.closed { self.onOutput?(frame.session, frame.payload) } }
-                } else if let whole = self.joiner.add(frame) {
-                    // A large message, sent in pieces.
-                    if let message = MessageCoding.decode(ServerMessage.self, from: whole) {
-                        self.deliver { if !self.closed { self.onMessage?(message) } }
-                    } else {
-                        self.couldNotRead()
+                if let handshake = self.handshake {
+                    self.answered(data ?? Data(), to: handshake)
+                } else if self.receiver != nil {
+                    do {
+                        if let message = try self.receiver!.open(data ?? Data()) { self.received(message.data, isText: message.isText) }
+                    } catch {
+                        return self.finish(reason: Self.notSecured)
                     }
+                } else if self.security != .required {
+                    self.received(data, isText: false)
                 }
             case .close:
                 self.finish(reason: nil)
@@ -310,6 +405,29 @@ public final class AgentTermConnection: @unchecked Sendable {
                 }
             }
             self.receive()
+        }
+    }
+
+    private func received(_ data: Data?, isText: Bool) {
+        if isText {
+            if let data, let message = MessageCoding.decode(ServerMessage.self, from: data) {
+                noteProtocol(of: message)
+                deliver { if !self.closed { self.onMessage?(message) } }
+            } else {
+                couldNotRead()
+            }
+            return
+        }
+        guard let data, let frame = DataFrame(decoding: data) else { return }
+        if frame.kind == .output {
+            deliver { if !self.closed { self.onOutput?(frame.session, frame.payload) } }
+        } else if let whole = joiner.add(frame) {
+            // A large message, sent in pieces.
+            if let message = MessageCoding.decode(ServerMessage.self, from: whole) {
+                deliver { if !self.closed { self.onMessage?(message) } }
+            } else {
+                couldNotRead()
+            }
         }
     }
 

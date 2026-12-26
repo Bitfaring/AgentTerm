@@ -81,17 +81,16 @@ paired there has to pair again.
 ```
  Mac app ─────┐
               ├── WebSocket (JSON + binary frames) ── agenttermd ── PTYs ── claude, codex, agy, copilot
- iPhone app ──┘         127.0.0.1 / Tailscale
+ iPhone app ──┘         127.0.0.1 / the ways turned on
 ```
 
 | Path | What it is |
 |---|---|
 | `Sources/AgentTermProtocol` | Wire protocol shared by the host and every client |
-| `Sources/AgentTermHost` | macOS only: PTYs, sessions, WebSocket server, agent detection, git, usage |
+| `Sources/AgentTermHost` | macOS only: PTYs, sessions and their screens ([libghostty-vt](https://github.com/ghostty-org/ghostty)), WebSocket server, agent detection, usage |
 | `Sources/agenttermd` | The host daemon |
 | `Sources/AgentTermClient` | WebSocket client for macOS and iOS |
-| `Sources/AgentTermTerminal` | Terminal view bound to a session, shared by both apps ([SwiftTerm](https://github.com/migueldeicaza/SwiftTerm)) |
-| `Sources/AgentTermEditor` | Text editor and Markdown / Mermaid preview, shared by both apps |
+| `Sources/AgentTermTerminal` | Terminal view bound to a session: the app's own on the Mac ([libghostty-vt](https://github.com/ghostty-org/ghostty)), [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) on the iPhone |
 | `Sources/AgentTermTelemetry` | The closed list of events the apps may report, and the user's choices about it; links no service |
 | `Sources/AgentTermFirebase` | Firebase behind it, used only by a released build that was given a config file |
 | `Sources/AgentTermMac` | The macOS app (SwiftUI) |

@@ -44,16 +44,3 @@ struct HideKeyboardButton: View {
         .accessibilityIdentifier("hide-keyboard")
     }
 }
-
-extension View {
-    /// A bar above the keyboard with a button that hides it, for the text
-    /// fields of this screen.
-    func keyboardDismissButton() -> some View {
-        toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                HideKeyboardButton()
-            }
-        }
-    }
-}

@@ -24,8 +24,8 @@ final class AgentHistoryTests: XCTestCase {
         if let modified { try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path) }
     }
 
-    private func history(_ directory: String? = nil, includeSubfolders: Bool = false) -> [Conversation] {
-        AgentHistory.conversations(in: directory ?? project, includeSubfolders: includeSubfolders, home: home.path)
+    private func history(_ directory: String? = nil) -> [Conversation] {
+        AgentHistory.conversations(in: directory ?? project, home: home.path)
     }
 
     func testClaudeProjectFolderName() {
@@ -57,11 +57,10 @@ final class AgentHistoryTests: XCTestCase {
         XCTAssertEqual(found.map(\.sessionID), ["bbbb-2222", "aaaa-1111"], "newest first, empty and sub-agent files left out")
         XCTAssertEqual(found[0].title, "viết test cho API")
         XCTAssertEqual(found[1].title, "Fix the login bug")
-        XCTAssertEqual(found[1].resumeCommand, "claude --resume aaaa-1111")
         XCTAssertEqual(found[1].cwd, project)
     }
 
-    func testClaudeIncludesSubfoldersButNotLookalikeSiblings() throws {
+    func testClaudeTellsAFolderFromItsSubfoldersAndSiblings() throws {
         // "/Users/me/Dev/my.app/web" and "/Users/me/Dev/my.app-web" share a project folder prefix.
         try write(
             ".claude/projects/-Users-me-Dev-my-app-web/sub-1.jsonl",
@@ -74,9 +73,7 @@ final class AgentHistoryTests: XCTestCase {
                 #"{"type":"user","cwd":"/Users/me/Dev/my.app-tools","message":{"role":"user","content":"unrelated project"}}"#
             ])
         XCTAssertTrue(history().isEmpty, "a folder lists only its own conversations")
-        let found = history(includeSubfolders: true)
-        XCTAssertEqual(found.map(\.sessionID), ["sub-1"])
-        XCTAssertEqual(found[0].cwd, "/Users/me/Dev/my.app/web")
+        XCTAssertEqual(history("/Users/me/Dev/my.app/web").map(\.sessionID), ["sub-1"])
     }
 
     func testCodexMatchesByDirectoryAndTakesThePromptFromHistory() throws {
@@ -97,14 +94,12 @@ final class AgentHistoryTests: XCTestCase {
                 #"{"session_id":"id-three","ts":3,"text":"not this project"}"#,
             ])
         XCTAssertEqual(history().map(\.sessionID), ["id-one"], "the subfolder's conversation is not the project's")
-        XCTAssertEqual(history(project + "/packages/web").map(\.sessionID), ["id-two"])
-        let found = history(includeSubfolders: true).filter { $0.agent == "codex" }
-        XCTAssertEqual(Set(found.map(\.sessionID)), ["id-one", "id-two"])
-        XCTAssertEqual(found.first { $0.sessionID == "id-one" }?.title, "refactor the parser")
-        let nested = try XCTUnwrap(found.first { $0.sessionID == "id-two" })
+        XCTAssertEqual(history().first?.title, "refactor the parser")
+        let below = history(project + "/packages/web")
+        XCTAssertEqual(below.map(\.sessionID), ["id-two"])
+        let nested = try XCTUnwrap(below.first)
         XCTAssertEqual(nested.title, "add dark mode")
         XCTAssertEqual(nested.cwd, project + "/packages/web")
-        XCTAssertEqual(nested.resumeCommand, "codex resume id-two")
     }
 
     func testAntigravityReadsTheMetadataCache() throws {
@@ -123,7 +118,6 @@ final class AgentHistoryTests: XCTestCase {
         let found = history()
         XCTAssertEqual(found.map(\.id), ["agy:conv-1"])
         XCTAssertEqual(found[0].title, "Plan the release")
-        XCTAssertEqual(found[0].resumeCommand, "agy --conversation conv-1")
         XCTAssertEqual(found[0].updatedAt.timeIntervalSince1970, 1_794_304_822.474, accuracy: 0.01)
         XCTAssertNil(found[0].source, "no transcript file was written for it")
 
@@ -151,7 +145,6 @@ final class AgentHistoryTests: XCTestCase {
         XCTAssertEqual(found.map(\.sessionID), ["sess-2", "sess-1"])
         XCTAssertEqual(found[0].title, "explain this repo")
         XCTAssertEqual(found[1].title, "Hello Session")
-        XCTAssertEqual(found[1].resumeCommand, "copilot --resume=sess-1")
     }
 
     func testIdentifiersThatCouldBreakOutOfTheCommandAreDropped() throws {
@@ -179,42 +172,9 @@ final class AgentHistoryTests: XCTestCase {
         try write(".copilot/session-state/c-below/workspace.yaml", ["id: c-below", "cwd: \(sub)", "name: below", "updated_at: 2026-11-11T05:00:00.000Z"])
         XCTAssertEqual(Set(history().map(\.sessionID)), ["here", "c-here"])
         XCTAssertEqual(Set(history(sub).map(\.sessionID)), ["below", "c-below"])
-        XCTAssertEqual(history(includeSubfolders: true).count, 4)
-    }
-
-    func testAllConversationsCoversEveryFolder() throws {
-        try write(
-            ".claude/projects/-Users-me-Dev-my-app/c-1.jsonl",
-            [
-                #"{"type":"user","cwd":"/Users/me/Dev/my.app","message":{"role":"user","content":"in the project"}}"#
-            ], modified: Date(timeIntervalSince1970: 5_000))
-        try write(
-            ".claude/projects/-Users-me-other/c-2.jsonl",
-            [
-                #"{"type":"user","cwd":"/Users/me/other","message":{"role":"user","content":"somewhere else"}}"#
-            ], modified: Date(timeIntervalSince1970: 6_000))
-        try write(
-            ".claude/projects/-Users-me-nocwd/c-3.jsonl",
-            [
-                #"{"type":"user","message":{"role":"user","content":"folder unknown"}}"#
-            ])
-        try write(
-            ".codex/sessions/2026/11/11/rollout-2026-11-11T01-00-00-x-1.jsonl",
-            [
-                #"{"type":"session_meta","payload":{"id":"x-1","cwd":"/tmp/scratch"}}"#
-            ], modified: Date(timeIntervalSince1970: 7_000))
-        try write(".codex/history.jsonl", [#"{"session_id":"x-1","ts":1,"text":"quick experiment"}"#])
-        try write(".copilot/session-state/p-1/workspace.yaml", ["id: p-1", "cwd: /Users/me/third", "name: third", "updated_at: 1970-01-01T00:16:40.000Z"])
-
-        let all = AgentHistory.allConversations(home: home.path)
-        XCTAssertEqual(all.map(\.sessionID), ["x-1", "c-2", "c-1", "p-1"], "newest first; a session with no recorded folder is left out")
-        XCTAssertEqual(all.map(\.cwd), ["/tmp/scratch", "/Users/me/other", "/Users/me/Dev/my.app", "/Users/me/third"])
-        XCTAssertEqual(AgentHistory.allConversations(home: home.path, limit: 2).count, 2)
-        XCTAssertEqual(history().map(\.sessionID), ["c-1"], "the folder view is unaffected")
     }
 
     func testNothingInstalledMeansNoHistory() {
-        XCTAssertTrue(AgentHistory.allConversations(home: home.path).isEmpty)
         XCTAssertTrue(history().isEmpty)
         XCTAssertTrue(history("/nonexistent/place").isEmpty)
     }
@@ -232,10 +192,6 @@ final class AgentHistoryTests: XCTestCase {
             }
         }
         return files
-    }
-
-    private func listed(_ id: String) throws -> Conversation {
-        try XCTUnwrap(history().first { $0.agent == "agy" && $0.sessionID == id })
     }
 
     // MARK: Antigravity's store of its conversations (#224)
@@ -260,10 +216,9 @@ final class AgentHistoryTests: XCTestCase {
         XCTAssertEqual(found.map(\.id), ["agy:6e1d2b63-1e1f-4c8d-8b54-2a3f4e5d6c7b", "agy:5d0c1a52-0d0e-4b7c-9a43-1f2e3d4c5b6a"], "newest first; another folder's and an empty one left out")
         XCTAssertEqual(found.map(\.title), ["tidy the README", "Plan the release"], "its title, else what was first said")
         XCTAssertEqual(found[1].cwd, project)
-        XCTAssertEqual(found[1].resumeCommand, "agy --conversation 5d0c1a52-0d0e-4b7c-9a43-1f2e3d4c5b6a")
         XCTAssertEqual(found[1].updatedAt.timeIntervalSince1970, 1_795_111_323.123, accuracy: 0.01)
         XCTAssertNil(found[1].source, "no transcript file was written for it")
-        XCTAssertEqual(AgentHistory.allConversations(home: home.path).count, 3)
+        XCTAssertEqual(history("/Users/me/Dev/other").map(\.sessionID), [storeRows[2].id])
 
         try write("\(antigravity)/brain/\(storeRows[0].id)/.system_generated/logs/transcript.jsonl", ["{}"])
         try write("\(antigravity)/brain/\(storeRows[0].id)/.system_generated/logs/transcript_full.jsonl", ["{}"])
@@ -291,28 +246,23 @@ final class AgentHistoryTests: XCTestCase {
         XCTAssertEqual(found.map(\.sessionID), [storeRows[1].id, both, "conv-1"], "once each; the one the store has in another folder is not this folder's")
         XCTAssertEqual(found[1].title, "Plan the release", "the store's, which the Antigravity in use writes")
         XCTAssertEqual(found[1].updatedAt.timeIntervalSince1970, 1_795_111_323.123, accuracy: 0.01)
-        XCTAssertEqual(AgentHistory.allConversations(home: home.path).filter { $0.sessionID == moved }.map(\.cwd), ["/Users/me/Dev/other"])
-        XCTAssertNil(AgentHistory.antigravityProblem(home: home.path))
+        XCTAssertEqual(history("/Users/me/Dev/other").map(\.sessionID), [moved])
     }
 
     /// HIST-27 (#224): a store that cannot be read, or whose table is not
     /// the one known, is said to be so with the reason. Nothing is
     /// guessed from it, nothing is written, and what the earlier list
     /// holds is still listed.
-    func testAntigravitysStoreThatCannotBeReadIsSaid() throws {
-        XCTAssertNil(AgentHistory.antigravityProblem(home: home.path), "no store is no problem")
+    func testAntigravitysStoreThatCannotBeReadIsNotGuessedAt() throws {
         try write(
             "\(antigravity)/cache/conversation_metadata.json",
             [#"{"conversations":{"conv-1":{"summary":{"Title":"Only in the list","UpdatedAt":"2026-11-09T17:00:22Z","WorkspaceURIs":["file:///Users/me/Dev/my.app"]}}}}"#])
         let store = AntigravityStoreFixture.file(in: home)
-        let said = "Antigravity's conversations are not listed: its database of them could not be read. "
 
         // Not a database at all.
         try Data("these bytes are not what SQLite writes, however long they go on".utf8).write(to: store)
         var before = try everything()
         XCTAssertEqual(history().map(\.sessionID), ["conv-1"])
-        var problem = try XCTUnwrap(AgentHistory.antigravityProblem(home: home.path))
-        XCTAssertTrue(problem.hasPrefix(said + "It is not a database that can be read"), problem)
         XCTAssertEqual(try everything(), before)
 
         // A database of a later version: the table under another name.
@@ -320,7 +270,6 @@ final class AgentHistoryTests: XCTestCase {
         try AntigravityStoreFixture.make(in: home, rows: [], schema: ["CREATE TABLE summaries (conversation_id TEXT PRIMARY KEY, title TEXT)", "INSERT INTO summaries VALUES ('a-1', 'Renamed')"])
         before = try everything()
         XCTAssertEqual(history().map(\.sessionID), ["conv-1"])
-        XCTAssertEqual(AgentHistory.antigravityProblem(home: home.path), said + "It has no table “conversation_summaries”, so it is not of a version of Antigravity that AgentTerm knows.")
         XCTAssertEqual(try everything(), before)
 
         // The table, without the columns the folder and the time are in.
@@ -333,8 +282,6 @@ final class AgentHistoryTests: XCTestCase {
             ])
         before = try everything()
         XCTAssertEqual(history().map(\.sessionID), ["conv-1"], "guessed at")
-        problem = try XCTUnwrap(AgentHistory.antigravityProblem(home: home.path))
-        XCTAssertEqual(problem, said + "Its table “conversation_summaries” has no “last_modified_time”, “workspace_uris”, so it is not of a version of Antigravity that AgentTerm knows.")
         XCTAssertEqual(try everything(), before)
     }
 
@@ -358,7 +305,6 @@ final class AgentHistoryTests: XCTestCase {
         try AntigravityStoreFixture.run("BEGIN IMMEDIATE", in: writer)
         try AntigravityStoreFixture.insert(storeRows[3], in: writer)
         XCTAssertEqual(history().map(\.sessionID), [storeRows[0].id], "what the store holds; the one in the write-ahead log is not seen yet")
-        XCTAssertNil(AgentHistory.antigravityProblem(home: home.path))
         try AntigravityStoreFixture.run("COMMIT", in: writer)
         // Nothing of the reader's holds the checkpoint back.
         try AntigravityStoreFixture.run("PRAGMA wal_checkpoint(TRUNCATE)", in: writer)
@@ -373,35 +319,6 @@ final class AgentHistoryTests: XCTestCase {
         XCTAssertEqual(history().count, 2)
         XCTAssertEqual(try names(), ["conversation_summaries.db"])
         XCTAssertEqual(try everything(), before)
-    }
-
-    /// HIST-26 (#224): a conversation of Antigravity is not deleted,
-    /// whether it is listed from its store, from the list of an earlier
-    /// version or from both: refused with where to delete it, and nothing
-    /// under the home is rewritten, moved or made.
-    func testAConversationOfAntigravityIsNotDeleted() throws {
-        let trash = home.appendingPathComponent("trash")
-        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
-        setenv(FileBrowser.trashVariable, trash.path, 1)
-        addTeardownBlock { unsetenv(FileBrowser.trashVariable) }
-        try AntigravityStoreFixture.make(in: home, rows: storeRows)
-        let id = storeRows[0].id
-        let entry = { (title: String) in #"{"summary": {"Title": "\#(title)", "UpdatedAt": "2026-11-09T17:00:22Z", "WorkspaceURIs": ["file:///Users/me/Dev/my.app"]}}"# }
-        try write("\(antigravity)/cache/conversation_metadata.json", [#"{"conversations": {"\#(id)": \#(entry("Its earlier title")), "conv-1": \#(entry("Only in the list"))}}"#])
-        for kept in [id, storeRows[1].id, "conv-1"] {
-            try write("\(antigravity)/brain/\(kept)/.system_generated/logs/transcript_full.jsonl", [#"{"type":"USER_INPUT","source":"USER_EXPLICIT","content":"said"}"#])
-            try write("\(antigravity)/conversations/\(kept).db", ["steps"])
-            try write("\(antigravity)/annotations/\(kept).pbtxt", ["title:\"t\""])
-        }
-        let before = try everything()
-        XCTAssertEqual(
-            AgentHistory.antigravityNotDeleted, "Antigravity keeps its conversations in a store of its own, which AgentTerm does not write to: this one is deleted in Antigravity.")
-        for kept in [id, storeRows[1].id, "conv-1"] {
-            XCTAssertEqual(AgentHistory.delete(try listed(kept), home: home.path), AgentHistory.antigravityNotDeleted, kept)
-        }
-        XCTAssertEqual(try everything(), before)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: trash.path), [])
-        XCTAssertEqual(history().count, 3, "no longer listed")
     }
 
     func testDatesWithAnyFractionParse() {

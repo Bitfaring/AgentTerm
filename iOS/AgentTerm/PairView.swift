@@ -6,6 +6,7 @@ import VisionKit
 /// First run: pair this iPhone with a Mac.
 struct PairView: View {
     @EnvironmentObject private var model: PhoneModel
+    @EnvironmentObject private var privacy: TelemetryPreferences
     /// True when this is the sheet for adding a Mac to the ones already paired.
     var addingAnother = false
     @State private var scanning = false
@@ -26,6 +27,11 @@ struct PairView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(Palette.canvas.ignoresSafeArea())
+        // Once the first launch's question is answered: nothing is sent
+        // before, and that screen is over this one.
+        .task(id: privacy.needsAsking) {
+            if !privacy.needsAsking { Telemetry.shared.record(.pairingShown) }
+        }
         .sheet(isPresented: $scanning) {
             ScannerSheet { url in
                 scanning = false
@@ -58,7 +64,7 @@ struct PairView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
 
-            Label("You need a Mac with macOS 14 or later, and Tailscale on both devices.", systemImage: "info.circle")
+            Label("You need a Mac with macOS 14 or later. On the same network nothing else is needed; from anywhere, Tailscale or Cloudflare Mesh.", systemImage: "info.circle")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -86,16 +92,28 @@ struct PairView: View {
                         .accessibilityIdentifier("copy-mac-link")
                     }
                 }
-                Step(number: 2, text: "Install Tailscale on this \(ThisDevice.name) and on the Mac, and sign in to the same account on both.") {
-                    Button {
-                        Telemetry.shared.record(.tailscaleOpened)
-                        openURL(ProjectLinks.tailscaleAppStore)
-                    } label: {
-                        Label("Get Tailscale", systemImage: "arrow.up.forward.app")
+                Step(
+                    number: 2,
+                    text: "In AgentTerm on the Mac, choose Pair Device and how the two connect: Local Network on the same Wi-Fi, "
+                        + "or Tailscale or Cloudflare Mesh from anywhere. Those two need their app on both devices."
+                ) {
+                    HStack(spacing: 10) {
+                        Button {
+                            Telemetry.shared.record(.tailscaleOpened)
+                            openURL(ProjectLinks.tailscaleAppStore)
+                        } label: {
+                            Label("Tailscale", systemImage: "arrow.up.forward.app")
+                        }
+                        .accessibilityIdentifier("get-tailscale")
+                        Button {
+                            openURL(ProjectLinks.cloudflareAppStore)
+                        } label: {
+                            Label("Cloudflare", systemImage: "arrow.up.forward.app")
+                        }
+                        .accessibilityIdentifier("get-cloudflare")
                     }
-                    .accessibilityIdentifier("get-tailscale")
                 }
-                Step(number: 3, text: "In AgentTerm on the Mac, choose Pair Device, then scan the code it shows.")
+                Step(number: 3, text: "Scan the code the Mac shows.")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -118,6 +136,7 @@ struct PairView: View {
                 .padding(.bottom, 14)
             }
             Button {
+                Telemetry.shared.record(.scannerOpened)
                 scanning = true
             } label: {
                 Label("Scan Code", systemImage: "qrcode.viewfinder")

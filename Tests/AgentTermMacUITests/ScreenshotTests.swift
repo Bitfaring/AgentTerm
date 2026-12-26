@@ -76,6 +76,19 @@ final class ScreenshotTests: XCTestCase {
         wait("the host's sessions") { self.messages.contains { if case .sessions = $0 { return true } else { return false } } }
     }
 
+    /// A shell the agent has beside it, under it in the sessions' lists and
+    /// in its row, with the folder's changes said in it.
+    private func openAShell(of agent: SessionInfo) throws {
+        client.send(.create(CreateRequest(cwd: agent.cwd, title: "tests", size: agent.size, openedBy: agent.id)))
+        wait("the agent's shell") { self.sessions.contains { $0.openedBy == agent.id } }
+        let shell = try XCTUnwrap(sessions.first { $0.openedBy == agent.id })
+        client.send(.attach(session: shell.id, size: shell.size))
+        pause(1)
+        client.sendInput(Data("clear; git --no-pager diff --stat --cached\n".utf8), to: shell.id)
+        pause(1)
+        client.send(.detach(session: shell.id))
+    }
+
     /// Starts a session and gives it the conversation it is named after.
     @discardableResult
     private func start(_ agent: String?, name: String, in directory: String, about title: String? = nil) throws -> SessionInfo {
@@ -100,57 +113,8 @@ final class ScreenshotTests: XCTestCase {
         try data.write(to: history.appendingPathComponent(UUID().uuidString.lowercased() + ".jsonl"))
     }
 
-    /// The first Claude Code's MCP server, started as the agent starts it:
-    /// the stand-in agent writes down its session's variable.
-    private func agentServer() throws -> MCPServerProcess {
-        let told = URL(fileURLWithPath: home).appendingPathComponent(".demo-agent/claude")
-        wait("the agent's variable") { FileManager.default.fileExists(atPath: told.path) }
-        let first = try String(contentsOf: told, encoding: .utf8).split(separator: "\n").first.map(String.init)
-        let tool = URL(fileURLWithPath: try XCTUnwrap(environment["AGENTTERM_SHOTS_TOOL"]))
-        let state = URL(fileURLWithPath: try XCTUnwrap(environment["AGENTTERM_SHOTS_STATE"]))
-        return try MCPServerProcess(tool: tool, variable: try XCTUnwrap(first), state: state)
-    }
-
-    /// The agent opens the demo project's page in AgentTerm's browser, as
-    /// an agent does through its server; with `shell`, a shell first, in
-    /// which it runs a command.
-    @discardableResult
-    private func openTheAgentsPage(shell: Bool) throws -> MCPServerProcess {
-        let server = try agentServer()
-        if shell { try openTheAgentsShell(server) }
-        // Served as a development server serves a page, so that its address
-        // says nothing of the Mac taking the pictures. Refused until the Mac
-        // app, which shows the browser, is up: asked again until it is.
-        let page = try XCTUnwrap(environment["AGENTTERM_SHOTS_PAGE"])
-        var shown = server.text("browser_open", ["url": page])
-        let deadline = Date().addingTimeInterval(60)
-        while shown.failed && Date() < deadline {
-            pause(1)
-            shown = server.text("browser_open", ["url": page])
-        }
-        XCTAssertFalse(shown.failed, shown.text)
-        // Kept for the agent to show the page as a device (part 4).
-        let tab = try XCTUnwrap(shown.text.range(of: #"tab \d+"#, options: .regularExpression).map { String(shown.text[$0].dropFirst(4)) }, shown.text)
-        try tab.write(to: agentTab, atomically: true, encoding: .utf8)
-        return server
-    }
-
-    /// The shell the agent opens and runs a command in: under it in the
-    /// sessions' lists, and a tab of its row.
-    private func openTheAgentsShell(_ server: MCPServerProcess) throws {
-        let opened = server.text("shell_open", ["title": "git"])
-        XCTAssertFalse(opened.failed, opened.text)
-        let found = opened.text.range(of: #"shell \d+"#, options: .regularExpression).flatMap { Int(opened.text[$0].dropFirst(6)) }
-        let number = try XCTUnwrap(found, opened.text)
-        let ran = server.text("shell_run", ["session": number, "command": "git --no-pager diff --stat"])
-        XCTAssertFalse(ran.failed, ran.text)
-    }
-
-    /// Where the number of the agent's tab is kept between the parts.
-    private var agentTab: URL { URL(fileURLWithPath: environment["AGENTTERM_SHOTS_STATE"] ?? "").appendingPathComponent("agent-tab") }
-
-    /// With the Mac app running: its three pictures, the agent's area first.
-    func testPart1TheMacsPictures() throws {
+    /// With the Mac app running: its picture.
+    func testPart1TheMacsPicture() throws {
         let pid = try XCTUnwrap(environment["AGENTTERM_SHOTS_PID"].flatMap { pid_t($0) })
         try XCTSkipUnless(MacDriver.isAllowed, "allow this terminal under System Settings > Privacy & Security > Accessibility")
         app = MacDriver(pid: pid)
@@ -160,61 +124,22 @@ final class ScreenshotTests: XCTestCase {
         app.wait(for: .text("my-app, folder"), timeout: 20)
         app.press(.text("my-app, folder"))
 
-        // An agent at work, the folder's changes, and what is left of the limits.
+        // An agent at work, and what is left of the limits.
         app.press(.button("Claude Code"), timeout: 20)
         app.wait(for: .id("session-1"), timeout: 20)
         app.wait(for: .containing("Fable 5.2"), timeout: 60)
-        app.wait(for: .containing("Parser.swift"), timeout: 20)
 
-        // A change's diff, as a tab next to the session.
-        app.press(.id("staged-src/Parser.swift"), timeout: 15)
-        pause(2)
-        capture("mac-diff.png")
-
-        // A Markdown file with a diagram, as it reads.
-        app.press(.button("Files"))
-        app.press(.button("README.md"), timeout: 15)
-        // The diagram is drawn a moment after the text around it.
-        let drawn = Date().addingTimeInterval(30)
-        while !app.exists(.containing("Input line")) && Date() < drawn { pause(0.5) }
-        XCTAssertTrue(app.exists(.containing("Input line")), "the diagram was not drawn")
-        pause(2)
-        capture("mac-files.png")
-
-        // The agent's tab, the first picture: the agent, the page it opened
-        // in AgentTerm's browser and the shell it ran a command in, beside
-        // it (#69, #76), each in the row under the strip (#127).
-        let server = try openTheAgentsPage(shell: true)
-        defer { server.stop() }
+        // The agent's tab: the agent and the shell beside it (#127).
+        try connect()
+        let agent = try XCTUnwrap(sessions.first { $0.agent == "claude" })
+        try openAShell(of: agent)
         app.press(.id("tab-1"), timeout: 15)
-        app.wait(for: .id("agent-browser"), timeout: 30)
         app.wait(for: .id("agent-shells"), timeout: 30)
-        wait("the agent's page and shell in its row", timeout: 30) { self.app.nodes().filter { $0.identifier.hasPrefix("item-") }.count == 3 }
-        // What the terminals and the page draw cannot be read from here:
-        // time for the agent to draw its screen for its narrower room.
+        wait("the agent's shell in its row", timeout: 30) { self.app.nodes().filter { $0.identifier.hasPrefix("item-") }.count == 2 }
+        // What the terminals draw cannot be read from here: time for the
+        // agent to draw its screen for its narrower room.
         pause(5)
         capture("mac.png")
-    }
-
-    /// With the Mac app started again, after the iPhone's other pictures:
-    /// the agent's page, which the iPhone and the iPad show live. The shell
-    /// it opened before is still there; the page went with the app.
-    func testPart3TheAgentsPageForTheiPhone() throws {
-        try connect()
-        try openTheAgentsPage(shell: false).stop()
-    }
-
-    /// The agent shows its page as the device about to take its picture
-    /// does (`AGENTTERM_SHOTS_DEVICE`): laid out for that screen, and sent
-    /// to it as sharp as it is drawn there.
-    func testPart4TheAgentsPageShownAsTheDevice() throws {
-        let device = try XCTUnwrap(environment["AGENTTERM_SHOTS_DEVICE"], "run through scripts/screenshots.sh")
-        let tab = try String(contentsOf: agentTab, encoding: .utf8)
-        let server = try agentServer()
-        defer { server.stop() }
-        let shown = server.text("browser_emulate", ["tab": tab, "device": device])
-        XCTAssertFalse(shown.failed, shown.text)
-        pause(2)
     }
 
     /// With the Mac app closed, so that no session is at its size: more
@@ -226,10 +151,7 @@ final class ScreenshotTests: XCTestCase {
         // shell its agent would have opened (#163): the same sessions
         // whichever pictures are taken.
         if environment["AGENTTERM_SHOTS_FIRST"] != nil, sessions.isEmpty {
-            try start("claude", name: "Claude Code", in: project)
-            let server = try agentServer()
-            defer { server.stop() }
-            try openTheAgentsShell(server)
+            try openAShell(of: try start("claude", name: "Claude Code", in: project))
         }
         let first = try XCTUnwrap(sessions.first, "the Mac's part left no session")
         // It was the Mac's size: a phone's, as the others, until the phone opens it.

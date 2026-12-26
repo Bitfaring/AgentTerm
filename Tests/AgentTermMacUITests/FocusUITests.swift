@@ -2,7 +2,7 @@ import AgentTermProtocol
 import XCTest
 
 /// Picking a shell or a session puts the keyboard in it: PANE-16 in
-/// docs/TESTING.md. With a page in an agent's tab, PANE-17 in BrowserUITests.
+/// docs/TESTING.md.
 ///
 /// A click of the mouse is not tried: the tests press through
 /// accessibility, and the mouse's own events cannot be given to the app
@@ -172,16 +172,15 @@ final class FocusUITests: MacUITestCase {
     /// number while ⌥⌘ was held, set above the chip, where the row's scroll
     /// view cut it off under the strip.
     func testEachItemSaysItsKeys() throws {
-        app.press(.button("Files"))
-        app.press(.button("notes.txt"), timeout: 15)
-        app.press(.button("new.txt"), timeout: 15)
-        app.wait(for: .idEnding("new.txt", prefix: "item-"), timeout: 15)
-        for (number, file) in [(1, "notes.txt"), (2, "new.txt")] {
+        let phone = try device()
+        let shells = [try newShell(phone, count: 1), try newShell(phone, count: 2)]
+        for (index, shell) in shells.enumerated() {
+            let number = index + 1
             app.wait(for: .id("row-shortcut-\(number)"), timeout: 10)
             XCTAssertEqual(app.first(.id("row-shortcut-\(number)"))?.value, "⌥⌘\(number)")
             let shortcut = try XCTUnwrap(app.frame(of: .id("row-shortcut-\(number)")))
-            let chip = try XCTUnwrap(app.frame(of: .idEnding(file, prefix: "item-")))
-            XCTAssertTrue(chip.contains(shortcut), "the shortcut of \(file) is not within its chip: \(shortcut) over \(chip)")
+            let chip = try XCTUnwrap(app.frame(of: .id("item-\(shell.id)")))
+            XCTAssertTrue(chip.contains(shortcut), "the shortcut of shell \(number) is not within its chip: \(shortcut) over \(chip)")
         }
         shot("row-shortcuts")
     }
@@ -236,36 +235,6 @@ final class FocusUITests: MacUITestCase {
         app.waitForKeyboard(in: "terminal-\(third.id)", "the third item of the row")
         app.menu(["View", "Item 2 in Group"])
         app.waitForKeyboard(in: "terminal-\(second.id)", "the second item of the row")
-    }
-
-    /// PANE-25 (#171): the same in the Files tab and in the Diffs tab: the
-    /// file or the diff of that number shown, with the keyboard; the next
-    /// one by the shortcut that moves by one, as before.
-    func testOptionCommandANumberPicksAFileOrADiff() throws {
-        /// Whether the text that has the keyboard is this file's, or this diff's.
-        func keyboard(in text: String) -> Bool { app.keyboardPath().role == kAXTextAreaRole as String && app.keyboardValue().contains(text) }
-        app.press(.button("Files"))
-        app.press(.button("notes.txt"), timeout: 15)
-        app.wait(for: .idEnding("notes.txt", prefix: "item-"), timeout: 15)
-        app.press(.button("new.txt"))
-        app.wait(for: .idEnding("new.txt", prefix: "item-"), timeout: 15)
-        app.menu(["View", "Item 1 in Group"])
-        app.wait("the first file by its number, with the keyboard") { keyboard(in: "second line") }
-        app.menu(["View", "Item 2 in Group"])
-        app.wait("the second file by its number, with the keyboard") { keyboard(in: "a file that is new") }
-        app.menu(["View", "Previous Item in Group"])
-        app.wait("the one before it, as before") { keyboard(in: "second line") }
-
-        app.press(.button("Git"))
-        app.press(.id("change-notes.txt"), timeout: 15)
-        app.press(.id("change-new.txt"), timeout: 15)
-        app.wait("two diffs in the row") { self.app.nodes().filter { $0.identifier.hasPrefix("item-") }.count == 2 }
-        app.menu(["View", "Item 1 in Group"])
-        app.wait("the first diff by its number, with the keyboard") { keyboard(in: "second line") && !keyboard(in: "a file that is new") }
-        app.menu(["View", "Item 2 in Group"])
-        app.wait("the second diff by its number, with the keyboard") { keyboard(in: "a file that is new") }
-        app.menu(["View", "Next Item in Group"])
-        app.wait("round to the first, as before") { keyboard(in: "second line") && !keyboard(in: "a file that is new") }
     }
 }
 

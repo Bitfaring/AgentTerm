@@ -27,6 +27,8 @@ public enum HostEnvironment {
     public static var tokenFile: URL { supportDirectory.appendingPathComponent("token") }
 
     public static var devicesFile: URL { supportDirectory.appendingPathComponent("devices.json") }
+    /// Which ways a device may reach this Mac (`RemoteWay`).
+    public static var remoteWaysFile: URL { supportDirectory.appendingPathComponent("remote-ways.json") }
 
     /// The devices told through Apple while they are away, with their keys (#66).
     public static var pushesFile: URL { supportDirectory.appendingPathComponent("pushes.json") }
@@ -38,10 +40,6 @@ public enum HostEnvironment {
 
     /// What Claude Code sessions report about their usage, one file each.
     public static var usageDirectory: URL { supportDirectory.appendingPathComponent("usage", isDirectory: true) }
-
-    /// Where an agent that writes a commit message runs: a folder of the
-    /// host's own, so the run leaves nothing in the project.
-    public static var commitWriterDirectory: URL { supportDirectory.appendingPathComponent("commit-writer", isDirectory: true) }
 
     public static var homeDirectory: String { NSHomeDirectory() }
 
@@ -89,7 +87,8 @@ public enum HostEnvironment {
         // XCTest it can only be theirs. A host a test script starts, with a
         // home of its own as ZDOTDIR, is not under XCTest.
         if LoginShellPath.underTests { env["ZDOTDIR"] = testShellHome.path }
-        keepGitOffTheirConfiguration(&env)
+        // Nor does a git run in one read their identity, hooks or signing.
+        if LoginShellPath.underTests { env["GIT_CONFIG_GLOBAL"] = "/dev/null" }
         return env
     }
 
@@ -101,52 +100,12 @@ public enum HostEnvironment {
     /// own build's afterwards; the other build's a session does not have.
     static let sessionsOwnVariables = [
         AppChannel.release.eventsVariable, AppChannel.dev.eventsVariable, AppChannel.release.usageVariable, AppChannel.dev.usageVariable,
-        HostServer.agentShellsVariable,
+        // Given by the hosts before 0.16.0, for their MCP server.
+        "AGENTTERM_MCP",
     ]
 
     static func withoutTheOuterSessions(_ env: inout [String: String]) {
         for key in sessionsOwnVariables { env[key] = nil }
-    }
-
-    /// Under XCTest, git reads no global configuration: the identity, hooks
-    /// and signing of the person running the tests are theirs, and a test
-    /// sets in its repository what it needs.
-    static func keepGitOffTheirConfiguration(_ env: inout [String: String]) {
-        if LoginShellPath.underTests { env["GIT_CONFIG_GLOBAL"] = "/dev/null" }
-    }
-
-    /// What every command the host starts by itself is given, a session's
-    /// program not among them: the gits it starts take no lock they can do
-    /// without (`GIT_OPTIONAL_LOCKS=0`). Asked for a status, git otherwise
-    /// rewrites the index when a file's time changed, holding `index.lock`
-    /// meanwhile; the host asks whenever a file changes, and a commit made
-    /// in a terminal in that moment, by the user or by an agent, failed
-    /// with "Unable to create index.lock". A git that has to write, a
-    /// commit or an add the user asked for, still takes its lock.
-    ///
-    /// `git diff` rewrites the index too, whatever that says, when it finds
-    /// files whose time changed and whose text did not: it is told not to
-    /// (`diff.autoRefreshIndex=false`), after whatever settings the
-    /// environment already carries.
-    static func forTheHostsOwnCommands(_ env: inout [String: String]) {
-        keepGitOffTheirConfiguration(&env)
-        env["GIT_OPTIONAL_LOCKS"] = "0"
-        let count = env["GIT_CONFIG_COUNT"].flatMap(Int.init) ?? 0
-        env["GIT_CONFIG_KEY_\(count)"] = "diff.autoRefreshIndex"
-        env["GIT_CONFIG_VALUE_\(count)"] = "false"
-        env["GIT_CONFIG_COUNT"] = String(count + 1)
-    }
-
-    /// What a command the host runs for the user through their login shell
-    /// is given, as a worktree's setup command or `gh`: the host's own
-    /// environment, and under XCTest none of the user's startup files, as
-    /// a session's shell (`sessionEnvironment`). Nil: the host's own.
-    static var loginShellCommandEnvironment: [String: String]? {
-        guard LoginShellPath.underTests else { return nil }
-        var env = ProcessInfo.processInfo.environment
-        env["ZDOTDIR"] = testShellHome.path
-        withoutTheOuterSessions(&env)
-        return env
     }
 
     /// An empty folder for a session's zsh to read its startup files from,
@@ -212,221 +171,6 @@ enum Subprocess {
         }
     }
 
-    /// Asks a command to end. One that the terminal stopped (a shell that
-    /// reached for the terminal the host was started from) does not get the
-    /// signal until it is let go on, so it is.
-    static func end(_ pid: pid_t) {
-        kill(pid, SIGTERM)
-        kill(pid, SIGCONT)
-    }
-
-    /// The programs running in the session a program leads, itself among them.
-    static func session(of leader: pid_t) -> [pid_t] {
-        let room = proc_listallpids(nil, 0)
-        guard room > 0 else { return [leader] }
-        var pids = [pid_t](repeating: 0, count: Int(room) + 64)
-        let found = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        guard found > 0 else { return [leader] }
-        return pids.prefix(Int(found)).filter { $0 > 0 && getsid($0) == leader }
-    }
-
-    /// A command that was started and runs by itself, to be stopped or
-    /// waited for: an agent that writes a commit message, which takes as
-    /// long as it takes and can be given up on.
-    ///
-    /// It runs in a session of its own, without the terminal the host may
-    /// have been started from. A login shell that is interactive and finds
-    /// itself at the head of a process group with a terminal takes that
-    /// terminal for its own; from the background it is stopped for it, and
-    /// neither runs its command nor ends.
-    final class Started {
-        let pid: pid_t
-        private let lock = NSLock()
-        private var status: Int32?
-        /// The programs seen in its session once it was asked to end.
-        private var seen: [pid_t] = []
-
-        fileprivate init(pid: pid_t) { self.pid = pid }
-
-        /// Whether it has not ended yet.
-        var isRunning: Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            guard status == nil else { return false }
-            var found: Int32 = 0
-            if waitpid(pid, &found, WNOHANG) == pid { status = found }
-            return status == nil
-        }
-
-        /// Asks it to end, unless it has: its number may be another
-        /// program's once it was waited for.
-        ///
-        /// With everything it started: it is the first of a session of its
-        /// own, and every program of that session is asked to end. An
-        /// interactive shell takes no notice of being asked, and where it
-        /// stays the parent of the program it runs, that program would
-        /// otherwise go on to its own end. A shell that is still there a
-        /// moment later is told its terminal is gone, which it does heed,
-        /// and what is there after three seconds is killed: also when the
-        /// shell itself ended at once, since what it started may not have.
-        func stop() {
-            lock.lock()
-            defer { lock.unlock() }
-            guard status == nil else { return }
-            seen = Subprocess.session(of: pid)
-            for member in seen where member != pid { Subprocess.end(member) }
-            Subprocess.end(pid)
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { [self] in
-                lock.lock()
-                defer { lock.unlock() }
-                // Not waited for here: its number stays its own until `wait`.
-                guard status == nil else { return }
-                seen += Subprocess.session(of: pid).filter { !seen.contains($0) }
-                guard !hasExited else { return }
-                kill(pid, SIGHUP)
-                kill(pid, SIGCONT)
-            }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [self] in
-                lock.lock()
-                defer { lock.unlock() }
-                if status == nil {
-                    // Not waited for yet, so the session is still its own:
-                    // everything in it, what was started since too.
-                    for member in Subprocess.session(of: pid) { kill(member, SIGKILL) }
-                } else {
-                    // Waited for: its number may be another program's now.
-                    // What was seen in its session and is there still.
-                    for member in seen where member != pid && getsid(member) == pid { kill(member, SIGKILL) }
-                }
-            }
-        }
-
-        /// Whether it ended, without waiting for it: its number stays its
-        /// own. Called with the lock held.
-        private var hasExited: Bool {
-            var info = siginfo_t()
-            return waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT) == 0 && info.si_pid == pid
-        }
-
-        /// Waits for it to end, and says how it did.
-        @discardableResult
-        func wait() -> Ending {
-            // Seen to end before it is reaped, so that `stop` never signals
-            // a number the system has given to another program.
-            var info = siginfo_t()
-            while waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT) < 0 && errno == EINTR {}
-            lock.lock()
-            defer { lock.unlock() }
-            if status == nil {
-                var found: Int32 = 0
-                while waitpid(pid, &found, 0) < 0 && errno == EINTR {}
-                status = found
-            }
-            let signal = (status ?? 0) & 0x7f
-            return signal == 0 ? .exited(((status ?? 0) >> 8) & 0xff) : .signalled(signal)
-        }
-    }
-
-    /// Starts a command by itself, with nothing to read and nowhere to
-    /// write, in a session of its own. Nil when it could not be started.
-    static func start(_ executable: String, _ arguments: [String], cwd: String? = nil, environment: [String: String]? = nil) -> Started? {
-        var actions: posix_spawn_file_actions_t?
-        posix_spawn_file_actions_init(&actions)
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0)
-        posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
-        if let cwd { posix_spawn_file_actions_addchdir_np(&actions, cwd) }
-        var attributes: posix_spawnattr_t?
-        posix_spawnattr_init(&attributes)
-        defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSID))
-        let argv: [UnsafeMutablePointer<CChar>?] = ([executable] + arguments).map { strdup($0) } + [nil]
-        var given = environment ?? ProcessInfo.processInfo.environment
-        HostEnvironment.forTheHostsOwnCommands(&given)
-        let envp: [UnsafeMutablePointer<CChar>?] = given.map { strdup("\($0.key)=\($0.value)") } + [nil]
-        defer {
-            argv.forEach { free($0) }
-            envp.forEach { free($0) }
-        }
-        var pid: pid_t = 0
-        guard posix_spawn(&pid, executable, &actions, &attributes, argv, envp) == 0 else { return nil }
-        return Started(pid: pid)
-    }
-
-    /// Runs a command and hands over what it prints as it prints it, a
-    /// piece at a time, on the calling thread (#45): a search gives its
-    /// first results while it goes on. `taken` returns false to have the
-    /// command ended there, and so does `isCancelled` returning true,
-    /// asked also while the command prints nothing (#50). Nil when it
-    /// could not be started.
-    @discardableResult
-    static func stream(
-        _ executable: String, _ arguments: [String], cwd: String? = nil, environment: [String: String]? = nil, isCancelled: (() -> Bool)? = nil,
-        taken: (Data) -> Bool
-    ) -> Ending? {
-        var pipe: [Int32] = [0, 0]
-        guard Darwin.pipe(&pipe) == 0 else { return nil }
-        var actions: posix_spawn_file_actions_t?
-        posix_spawn_file_actions_init(&actions)
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_adddup2(&actions, pipe[1], STDOUT_FILENO)
-        posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
-        if let cwd { posix_spawn_file_actions_addchdir_np(&actions, cwd) }
-        var attributes: posix_spawnattr_t?
-        posix_spawnattr_init(&attributes)
-        defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
-        let argv: [UnsafeMutablePointer<CChar>?] = ([executable] + arguments).map { strdup($0) } + [nil]
-        var given = environment ?? ProcessInfo.processInfo.environment
-        HostEnvironment.forTheHostsOwnCommands(&given)
-        let envp: [UnsafeMutablePointer<CChar>?] = given.map { strdup("\($0.key)=\($0.value)") } + [nil]
-        defer {
-            argv.forEach { free($0) }
-            envp.forEach { free($0) }
-        }
-        var pid: pid_t = 0
-        let spawned = posix_spawn(&pid, executable, &actions, &attributes, argv, envp)
-        close(pipe[1])
-        guard spawned == 0 else {
-            close(pipe[0])
-            return nil
-        }
-        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-        var ended = false
-        while true {
-            // Looked at between reads, and every tenth of a second while it
-            // prints nothing: not wanted any more, it is ended there.
-            if let isCancelled {
-                var ready = pollfd(fd: pipe[0], events: Int16(POLLIN), revents: 0)
-                let polled = poll(&ready, 1, 100)
-                if polled < 0, errno == EINTR { continue }
-                if isCancelled() {
-                    end(pid)
-                    ended = true
-                    break
-                }
-                if polled == 0 { continue }
-            }
-            let count = read(pipe[0], &buffer, buffer.count)
-            if count < 0, errno == EINTR { continue }
-            guard count > 0 else { break }
-            if !taken(Data(buffer[0..<count])) {
-                // Enough was had: it is not waited on to print the rest.
-                end(pid)
-                ended = true
-                break
-            }
-        }
-        close(pipe[0])
-        var status: Int32 = 0
-        while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
-        let signal = status & 0x7f
-        if ended { return .signalled(SIGTERM) }
-        return signal == 0 ? .exited((status >> 8) & 0xff) : .signalled(signal)
-    }
-
     /// How long a command that reached its time limit, and everything it
     /// started, is given to end at SIGTERM before it is killed, and its
     /// output is read no more (#261).
@@ -435,13 +179,9 @@ enum Subprocess {
     /// - Parameters:
     ///   - mergeErrors: also capture what the command writes to standard error.
     ///   - input: what it reads, instead of nothing.
-    ///   - forTheHost: whether it is one of the host's own commands, given
-    ///     `forTheHostsOwnCommands`, or the user's, given `environment` as
-    ///     it is.
     ///
     /// Started with `posix_spawn` and waited for with `waitpid`: Foundation's
-    /// `Process` took some 70 ms to start a command and to see it end, which
-    /// a git action or a look at the changes runs several of (#21).
+    /// `Process` took some 70 ms to start a command and to see it end (#21).
     ///
     /// The time limit holds (#261): the command runs in a session and a
     /// process group of its own, with no terminal, and at its limit the
@@ -450,7 +190,7 @@ enum Subprocess {
     /// in another group keeps it open.
     static func run(
         _ executable: String, _ arguments: [String], cwd: String? = nil, timeout: TimeInterval = 10, mergeErrors: Bool = false,
-        environment: [String: String]? = nil, input: Data? = nil, forTheHost: Bool = true
+        environment: [String: String]? = nil, input: Data? = nil
     ) -> Result? {
         var pipe: [Int32] = [0, 0]
         guard Darwin.pipe(&pipe) == 0 else { return nil }
@@ -483,9 +223,7 @@ enum Subprocess {
         posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSID))
 
         let argv: [UnsafeMutablePointer<CChar>?] = ([executable] + arguments).map { strdup($0) } + [nil]
-        var given = environment ?? ProcessInfo.processInfo.environment
-        if forTheHost { HostEnvironment.forTheHostsOwnCommands(&given) }
-        let envp: [UnsafeMutablePointer<CChar>?] = given.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        let envp: [UnsafeMutablePointer<CChar>?] = (environment ?? ProcessInfo.processInfo.environment).map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer {
             argv.forEach { free($0) }
             envp.forEach { free($0) }

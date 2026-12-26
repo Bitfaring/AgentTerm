@@ -45,8 +45,7 @@ enum ReviewCore {
         func configuration(agents: [AgentInfo] = []) -> HostServer.Configuration {
             HostServer.Configuration(
                 port: 0, token: ReviewCore.token, listenOnTailscale: false, detectAgents: { agents },
-                foldersFile: root.appendingPathComponent("state/folders.json"), home: root.path, statusLineTool: "/usr/bin/true",
-                usageDirectory: root.appendingPathComponent("usage"))
+                foldersFile: root.appendingPathComponent("state/folders.json"), home: root.path, usageDirectory: root.appendingPathComponent("usage"))
         }
     }
 
@@ -64,11 +63,7 @@ enum ReviewCore {
         }
 
         var welcomed: Bool { messages.contains { if case .welcome = $0 { return true } else { return false } } }
-        var isClosed: Bool { if case .closed = state { return true } else { return false } }
-        var errors: [String] { messages.compactMap { if case .error(let text, _) = $0 { return text } else { return nil } } }
-        var sessions: [SessionInfo]? { messages.compactMap { if case .sessions(let list) = $0 { return list } else { return nil } }.last }
         var attached: SessionInfo? { messages.compactMap { if case .attached(let info, _) = $0 { return info } else { return nil } }.last }
-        var failures: [PartFailure] { messages.compactMap { if case .failures(let list) = $0 { return list } else { return nil } }.last ?? [] }
     }
 
     /// A WebSocket that sends exactly the frames it is given, signed in or

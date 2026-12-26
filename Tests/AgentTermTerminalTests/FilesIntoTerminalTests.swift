@@ -1,6 +1,5 @@
 #if os(macOS)
 import AppKit
-import SwiftTerm
 import XCTest
 
 @testable import AgentTermTerminal
@@ -31,9 +30,7 @@ final class FilesIntoTerminalTests: XCTestCase {
     /// The Mac's terminal is the one that takes them, and registers for files dropped on it.
     func testTheMacsTerminalTakesFiles() {
         let controller = TerminalController(session: 1)
-        let view = controller.view as? FileTakingTerminalView
-        XCTAssertNotNil(view, "the Mac's terminal is not the one that takes files")
-        XCTAssertTrue(view?.registeredDraggedTypes.contains(.fileURL) ?? false, "files dropped on it are not taken")
+        XCTAssertTrue(controller.view.registeredDraggedTypes.contains(.fileURL), "files dropped on it are not taken")
     }
 }
 #endif

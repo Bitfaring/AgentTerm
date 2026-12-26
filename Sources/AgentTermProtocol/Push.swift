@@ -125,7 +125,8 @@ public struct PushNotice: Codable, Equatable, Sendable {
                 func question(_ asked: AgentQuestion) -> AgentQuestion { AgentQuestion(text: cut(asked.text), choices: asked.choices.map(cut)) }
                 switch shortened {
                 case .done(let said): state = .done(said: said.map { String($0.suffix(Int(Double($0.count) * share))) })
-                case .waitingForPermission(let asked): state = .waitingForPermission(question(asked))
+                // Not to be allowed from here once a part of it is cut off.
+                case .waitingForPermission(let asked): state = .waitingForPermission(AgentQuestion(text: cut(asked.text)))
                 case .waitingForAnswer(let asked): state = .waitingForAnswer(question(asked))
                 case .working: break
                 }
@@ -167,6 +168,16 @@ public struct PushNotice: Codable, Equatable, Sendable {
     /// rather than showing twice. It is not secret: the device's own name
     /// for the Mac, and the notice's number.
     public static func identifier(mac: String, notice: UInt64) -> String { "\(mac)-\(notice)" }
+
+    /// Whether a notification shown earlier says nothing any more, by what
+    /// the sessions say now: its agent moved on or ended, or it was done and
+    /// the user has seen it since, on another device. What a device that was
+    /// away finds in its Notification Center is asked this once it is back.
+    public static func isOver(session: SessionID, digest: String, sessions: [SessionInfo]) -> Bool {
+        guard let info = sessions.first(where: { $0.id == session }), let state = info.state, self.digest(state) == digest else { return true }
+        if case .done = state { return info.unseen != true }
+        return false
+    }
 
     /// The Mac's name and the notice back from an identifier.
     public static func parse(identifier: String) -> (mac: String, notice: UInt64)? {

@@ -78,7 +78,8 @@ public enum ComposeWords {
         if case .waitingForPermission = state { return "It asks for permission" }
         return "It asks"
     }
-    /// A permission's choices are the agent's own, not told to AgentTerm.
+    /// A permission without Allow and Deny (`PermissionChoice`): its choices
+    /// are the agent's own, not told to AgentTerm.
     public static let choicesInTerminal = "Its choices are in the terminal above: write the one you pick."
     /// A prompt not sent while the agent asks.
     public static func held(_ state: AgentState) -> String {

@@ -91,6 +91,18 @@ public final class DeviceRegistry {
         return (info(record, connected: true), token)
     }
 
+    // MARK: The channel
+
+    /// The key a device's greeting names: the code on show, or a paired
+    /// device's token. Nil when there is no such code or device any more.
+    public func channelKey(id: Data) -> ChannelKey? {
+        if let code, now() < code.expiresAt {
+            let key = ChannelKey(pairingCode: code.value)
+            if key.id == id { return key }
+        }
+        return records.lazy.compactMap { ChannelKey(tokenHash: $0.tokenHash) }.first { $0.id == id }
+    }
+
     // MARK: Authentication
 
     /// - Parameter isLocal: whether the connection arrived on the loopback interface.

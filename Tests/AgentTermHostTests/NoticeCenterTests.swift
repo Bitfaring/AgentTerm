@@ -40,20 +40,16 @@ final class NoticeCenterTests: XCTestCase {
         XCTAssertEqual(center.log.count, 2)
     }
 
-    /// NOTICE-7 (#321): a notice whose agent moved on is read, on every
+    /// NOTICE-7 (#321): a notice whose agent moved on is over, on every
     /// device, whatever it moved on to: working again (someone answered in
     /// the session), something else asked, or its session ended.
-    func testANoticeWhoseAgentMovedOnIsRead() {
+    func testANoticeWhoseAgentMovedOnIsOver() {
         let center = NoticeCenter(file: file)
         _ = center.update(sessions: [session(1, asked), session(2, asked), session(3, .done(said: "ok"))], now: now)
         let other = AgentState.waitingForAnswer(AgentQuestion(text: "And then?", choices: ["c"]))
         let (_, handled) = center.update(sessions: [session(1, .working(since: now)), session(2, other)], now: now)
-        XCTAssertEqual(handled.count, 3)
-        XCTAssertTrue(handled.allSatisfy { $0.read == true }, "moved on is not read: \(handled.map { ($0.session ?? 0, $0.read ?? false) })")
-        XCTAssertEqual(center.log.filter { $0.read != true }.map(\.state), [other], "only the new question is unread")
-        var book = InboxBook()
-        book.take(center.log, now: now)
-        XCTAssertEqual(book.unread, 1, "the Inbox of a device")
+        XCTAssertEqual(handled.map(\.handled?.how), [.movedOn, .movedOn, .movedOn])
+        XCTAssertEqual(center.log.filter { $0.handled == nil }.map(\.state), [other], "only the new question is left")
     }
 
     /// NOTICE-2: handled by a device once; opened or answered names the
@@ -67,8 +63,8 @@ final class NoticeCenterTests: XCTestCase {
         XCTAssertEqual(center.log.first?.handled?.how, .answered)
     }
 
-    /// NOTICE-3: every failure is a notice, for the Inbox, dismissed with
-    /// the failure; only one that stopped work is a notification too.
+    /// NOTICE-3: every failure is a notice, dismissed with the failure;
+    /// only one that stopped work is a notification too.
     func testAFailureThatStoppedWorkIsANotice() throws {
         let center = NoticeCenter(file: file)
         let stopped = PartFailure(part: .session, name: "build", at: now, restarted: false)
@@ -108,34 +104,10 @@ final class NoticeCenterTests: XCTestCase {
         XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
     }
 
-    /// NOTICE-5 (#180): read on one device is read in the log, once, and
-    /// no longer to be shown; handled by being answered, opened,
-    /// dismissed or moved on is read too (#321).
-    func testReadOnOneDeviceIsReadForAll() throws {
-        let center = NoticeCenter(file: file)
-        let first = try XCTUnwrap(center.update(sessions: [session(1, asked)], now: now).new.first)
-        let second = try XCTUnwrap(center.update(sessions: [session(1, asked), session(2, .done(said: nil))], now: now).new.first)
-        center.becameDue(first.id)
-        center.becameDue(second.id)
-        XCTAssertEqual(center.read([first.id]), [first.id])
-        XCTAssertEqual(center.read([first.id]), [], "read once")
-        XCTAssertNil(center.pending(first.id), "read: not to be shown")
-        XCTAssertEqual(center.untold(to: "phone").map(\.id), [second.id])
-        XCTAssertEqual(NoticeCenter(file: file).log.first { $0.id == first.id }?.read, true, "kept")
-
-        _ = center.handle(second.id, how: .opened, now: now)
-        XCTAssertEqual(center.log.first { $0.id == second.id }?.read, true)
-        let third = try XCTUnwrap(center.update(sessions: [session(1, asked), session(2, .done(said: nil)), session(3, asked)], now: now).new.first)
-        _ = center.update(sessions: [session(1, asked), session(2, .done(said: nil))], now: now)
-        XCTAssertEqual(center.log.first { $0.id == third.id }?.handled?.how, .movedOn)
-        // Read too since #321 (the owner's decision of 2026-11-23).
-        XCTAssertEqual(center.log.first { $0.id == third.id }?.read, true, "moved on is read")
-    }
-
     /// NOTICE-6 (#193, #234): nothing waits to be a notification; what
     /// was made one, and which device was shown it, is kept by a host that
     /// starts again: a device shown it is not shown it again, one that was
-    /// not is, until it is read.
+    /// not is, until it is handled.
     func testWhatWasShownIsKeptWhenTheHostStartsAgain() throws {
         let center = NoticeCenter(file: file)
         let stopped = try XCTUnwrap(center.report(PartFailure(part: .session, name: "build", at: now, restarted: false), now: now))
@@ -144,7 +116,7 @@ final class NoticeCenterTests: XCTestCase {
         let again = NoticeCenter(file: file)
         XCTAssertEqual(again.untold(to: "local").map(\.id), [], "shown again where it was shown")
         XCTAssertEqual(again.untold(to: "phone").map(\.id), [stopped.id], "not shown where it was not")
-        _ = again.read([stopped.id])
-        XCTAssertEqual(again.untold(to: "phone").map(\.id), [], "read: shown nowhere")
+        _ = again.handle(stopped.id, how: .dismissed, now: now)
+        XCTAssertEqual(again.untold(to: "phone").map(\.id), [], "dismissed: shown nowhere")
     }
 }

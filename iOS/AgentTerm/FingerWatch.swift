@@ -5,8 +5,8 @@ import UIKit
 ///
 /// Once a menu is shown, SwiftUI asks UIKit to make it anew
 /// (`updateVisibleMenu`), and does so at its next drawing of the view the
-/// menu belongs to: the Mac's figures, which come every few seconds, or
-/// anything else drawn there. When that drawing came while a finger was on
+/// menu belongs to: a session's state or usage that changed, or anything
+/// else drawn there. When that drawing came while a finger was on
 /// an entry, the entry under it was replaced, the touch chose nothing and
 /// the menu stayed open. Such an update now waits until the finger is
 /// lifted, and is made at once when no finger is down.

@@ -7,7 +7,7 @@ How AgentTerm is built and why. For what it should do, see [SPEC.md](SPEC.md).
 ```
  iPhone app ──┐                      ┌── PTY ── claude
               │  WebSocket           │
-              ├──(Tailscale)──┐      ├── PTY ── codex
+              ├──(a way)──────┐      ├── PTY ── codex
               │               ▼      │
  macOS app ───┴─(loopback)─ agenttermd ┴── PTY ── zsh
 ```
@@ -22,10 +22,10 @@ iPhone can do too, and the protocol is exercised every time the Mac app is used.
 | Module | Platforms | Role |
 |---|---|---|
 | `AgentTermProtocol` | macOS, iOS | Message types, binary frame, pairing URL. No dependencies. |
-| `AgentTermHost` | macOS | `PTYProcess`, `SizeArbiter`, `HostServer`, agent detection, Tailscale lookup, git diff, daemon launcher. |
+| `AgentTermHost` | macOS | `PTYProcess`, `SizeArbiter`, `HostServer`, agent detection, the ways a device reaches the Mac, daemon launcher. |
 | `agenttermd` | macOS | Command line entry point around `HostServer`. |
 | `AgentTermClient` | macOS, iOS | `AgentTermConnection`, a WebSocket client built on Network.framework. |
-| `AgentTermTerminal` | macOS, iOS | `TerminalController`: a SwiftTerm view bound to one session, plus shared colors. |
+| `AgentTermTerminal` | macOS, iOS | `TerminalController`: a terminal view bound to one session, plus shared colors. The view is the app's own on the Mac (`MacTerminalView`) and SwiftTerm's on the iPhone (`PhoneTerminalView`), behind the same calls. |
 | `AgentTermMac` | macOS | SwiftUI app. |
 | `iOS/AgentTerm` | iOS | SwiftUI app. Not part of the package. |
 
@@ -121,7 +121,7 @@ asks for it.
 
 While a session has a foreign size, every client's emulator takes that grid,
 so all of them draw exactly what the driver sees. The terminal view is then
-made exactly as large as the grid (SwiftTerm's `getOptimalFrameSize()`), and
+made exactly as large as the grid, and
 the container decides how to show it:
 
 - **Mac**, where the foreign grid is usually a phone's and small: centered,
@@ -129,11 +129,11 @@ the container decides how to show it:
 - **iPhone**, where it is usually a Mac's and large: scaled down with a view
   transform until the whole grid fits, against the top.
 
-Because the view no longer has the container's size, what SwiftTerm reports
+Because the view no longer has the container's size, what the view reports
 as its size is the foreign grid. The grid that would fit the container, which
 is what the client asks for when the user comes back to it, is worked out by
 `TerminalController.containerResized` from the cell size. Once the client
-drives again the view fills the container and SwiftTerm's own figure is used.
+drives again the view fills the container and its own figure is used.
 
 Keeping the Mac's own, larger grid and letting the narrower output flow into
 it was tried and dropped: it reads well for programs that draw relative to
@@ -165,6 +165,55 @@ still coasting is stopped and the row that was at the top is put back by
 number, again after the emulator's next frames, which follow its output to
 the bottom, until it stays (HIST-6). A reconnect asks with `have` and the
 same `history`, and gets only what came since.
+
+### Terminals out of sight on the Mac
+
+The Mac app attaches to every session, so that each is there at once and its
+program's questions are answered, but asks for 500 lines above the screen
+(`TerminalController.linesOutOfSight`) and its terminal keeps no more
+(`keepFewLines`). Put where it is seen (`onShown`), it gets its room back,
+and when it is full, so may miss some, the app attaches again for all of
+them: the replay is drawn over the same screen. A terminal out of the window
+for five minutes keeps few again, but for one left scrolled up, and one
+through which more lines went than the host keeps
+(`HostServer.Configuration.screenLinesKept`): what it has is nowhere else.
+Nothing runs on a clock for this: a look is due only while a terminal out of
+sight still has all of its lines. Ten sessions of 20,000 lines took the app
+254 MB before and take 111 MB (PERF-14). Whether some are
+missing is asked once the emulator worked through the replay (`onReplayed`),
+not when the last of it was fed: asked earlier, a session on show was left
+with 500 lines. The session the app opens with is asked for in full at once.
+
+### Drawing the terminal on the Mac
+
+Since 0.16.0 the Mac draws its terminals itself (`Sources/AgentTermTerminal/Mac`),
+from libghostty-vt, the emulator the host has too. `TerminalEngine` is the
+emulator, `TerminalRenderer` the picture, `GlyphAtlas` the letters, made once
+each with CoreText, and `MacTerminalView` the keys, the mouse, the selection,
+the find bar and the layers.
+
+- **On the processor, not the GPU.** Drawn with Metal first, one terminal
+  took 40 MB more for the driver and its pictures, and a blinking cursor woke
+  the processor 33 times a second. What changes in a terminal is a row or two,
+  so only the rows that changed are drawn again, into pictures of the app's
+  own (`IOSurface`) that the layer is given as they are. Two of them take
+  turns while something is written; at rest one is left, and a terminal out
+  of sight has none.
+- **The cursor is a small layer of its own**, and its blinking an animation
+  macOS runs: nothing runs in the app for it. It stops blinking after five
+  minutes with no key and no output, and is then steady.
+- **Nothing runs at rest.** The display's clock (`CADisplayLink`) is paused
+  as soon as there is nothing to draw. The first output after a pause is drawn
+  at once, not at the display's next turn: that is a key's echo.
+- **A frame a program marks as one** (mode 2026) is not seen halfway: the
+  picture stays as it was when the frame began, for half a second at most.
+- **Lines and corners are drawn by the app**, not taken from the font, so
+  that they meet between cells. A letter that reaches out of its row, as
+  Vietnamese capitals with two marks do, has its neighbours' rows drawn again
+  with it.
+
+The app has the session it opens with on show before the session's lines are
+there (`showFirstSession`), so the window is built once.
 
 ### The size a session starts with
 
@@ -210,9 +259,8 @@ for enums (`{"attach":{"session":1,"size":{"cols":48,"rows":30}}}`).
 and one larger closes the connection. A message larger than 256 KB is sent
 as binary frames of that size (`MessageParts`: `messagePart`, then
 `messageEnd`, numbered by the sender), and joined before it is read: by a
-client since #21, by the host since #289 (protocol 41), for a text opened
-anyway and saved from the iPhone or another Mac, or a page's picture a Mac
-answers an agent with. The host joins at most 64 MB of one message
+client since #21, by the host since #289 (protocol 41), for a long
+text pasted from the iPhone or another Mac. The host joins at most 64 MB of one message
 (`MessageParts.largestFromAClient`); one larger is answered with `error`
 `message too large`, which both apps say as `HostErrorWords.tooLarge`, its
 other pieces are left, and the connection goes on. Only a client that
@@ -246,46 +294,21 @@ Client to host:
 | `attach(session, size, have)` / `detach(session)` | Start or stop receiving a session. `have` is how far into the session's output the client's terminal already is; nil for a terminal that starts empty. |
 | `resize(session, size)` | Report that this client's grid changed. Applied only if it drives the session. |
 | `takeControl(session, size)` | The user is using the session here: become the driver at this size. |
-| `kill(session)` | Hang up the session (SIGHUP, then SIGKILL after 3 s). An agent's session is ended with the shells it opened, and the app that shows the browser is asked to close the pages it opened (`browserCall` `close`, as a device's: nobody waits for the answer) (#145, protocol 29). An agent that ends by itself leaves them to the user. |
+| `kill(session)` | Hang up the session (SIGHUP, then SIGKILL after 3 s).  An agent's session is ended with the shells opened beside it (#145). |
 | `addFolder(path)` / `removeFolder(path)` | Change the shared folder list. |
-| `diff(path)` / `diffFile(path, file, staged)` | A folder's uncommitted changes without the diffs, then one file's diff: its staged part, or what is only in the working tree. |
-| `gitStage(path, files)` / `gitUnstage(path, files)` / `gitCommit(path, message)` | Change what the next commit contains (no files means all), and commit it. Answered with `diff`, after an `error` carrying git's words if it failed; a commit then with `gitCommitted(path, problem)`, nil when git took it (#285, #302). The apps keep the commit's message until that comes: a `diff` or an `error` meanwhile may answer something else. |
-| `gitDiscard(path, files)` | Throw away changes that are not staged (no files means all): `git restore --worktree` for what git tracks, the Trash for what it does not (`GitActions.discard`, `FileBrowser.trash`). Answered as `gitStage` is. The apps ask first, in the words of `DiscardQuestion`, and then name each file they asked about, Discard All too: not a change made since, nor a new file past the fifty listed (#50). A worktree of the repository inside the folder (`.claude/worktrees`) is never thrown away; a folder git tracks nothing of goes to the Trash whole only when all of it was named (`GitActions.trashed`). |
-| `gitBranches(path)` | The repository's branches, its own first and the checked out one before the rest, then its remotes' (`GitActions.branches`, one `git for-each-ref`). Answered with `gitBranches(path, branches)`. |
-| `gitSwitch(path, branch)` / `gitCreateBranch(path, name, from, checkout)` / `gitRenameBranch(path, from, to)` / `gitDeleteBranch(path, name, force)` | Change the branches (#35). Answered with an `error` carrying what git said if it refused, then `gitBranches` and `diff`. A branch with commits of its own is deleted only with `force`: the apps ask twice before they send it (`DeleteBranchQuestion`). |
-| `gitResolve(path, file, take)` / `gitContinue(path)` / `gitAbort(path)` | While a merge, rebase, cherry-pick or revert is stopped on conflicts (#42). `diff` says so: `DiffSnapshot.operation`, from what git keeps in its own folder meanwhile, and the files that conflict first, each a `FileDiff` with `conflict` (git's two letters) and the file as it is against both sides. A side is taken with `git checkout --ours/--theirs` and `git add`, or `git rm` where that side has no such file; "edited" is `git add`, refused while a marker is in the file. Continue runs the operation's own `--continue` with no editor; a pull, a revert or a pick that stops is no longer aborted by the host. |
-| Submodules (#44) | No message of their own. `DiffSnapshot.submodules` holds, for each submodule `git status` says has modified or untracked files inside (`S.M.`, `S..U`), its path and a `DiffSnapshot` of its own, read by the same code in the submodule's folder, so one inside another nests. The folder's own diff is run with `--ignore-submodules=dirty`: a submodule is among `files` only when its commit moved, marked `isSubmodule`. The apps act inside a submodule with the ordinary messages and the submodule's folder as `path`; the host then forgets what it kept of every folder around that path, and a client that is answered for a submodule's folder asks for the folder around it again. Discarding a submodule's row runs `git submodule update --init` for it. `GitWorktrees.checkOutSubmodules` checks out a new worktree's submodules, theirs too, one by one: each that is checked out in the repository's own checkout is cloned from there (`git submodule init`, then `git -c protocol.file.allow=always -c submodule.<name>.url=<its git folder there> submodule update`, then its `origin` set back to the URL in `.gitmodules`), and any other is fetched from its URL (`git submodule update --init`) (#244). It tells the host which one of the worktree's own it is at, of how many, which the host sends every device in `worktreesInProgress`. |
-| `gitApplyPart(path, file, patch, use)` | One hunk of a file's diff, or lines of one, staged, unstaged or discarded (#40). The app takes the diff apart and puts the part together as a patch (`PatchParts`): lines left out read as what the side the patch is applied to holds. The hunk a long diff was cut off in (`PatchHunk.isCut`) is shown and is no part: it may end in the middle of a line. The host applies it with `git apply`, `--cached` for the index and `--reverse` to take it out, after `git add --intent-to-add` for a file git does not track; from a folder inside its repository with `--directory=<prefix>`, since the patch names the file from the folder and git reads the names of a patch from the top (#50). Answered as `gitStage` is. |
-| `gitLastCommit(path)` / `gitAmend(path, message)` / `gitUndoCommit(path)` | The commit the checked out branch is at, with its whole message and whether a remote has it (`gitLastCommit(path, last)`); `git commit --amend` with what is staged; `git reset --soft HEAD~1`, or the branch unborn again for the first commit (#41). The apps amend through their commit box, and ask before undoing, twice for a commit that is pushed (`RewriteCommitQuestion`). Answered as `gitPush` is, an amend then with `gitCommitted` as a commit is. |
-| `gitStashes(path)` / `gitStash(path, message, untracked)` / `gitStashShow(path, hash)` / `gitStashApply(path, hash, pop)` / `gitStashDrop(path, hash)` | The stash (#38). A stash is named by the hash of the commit git keeps it as, not by its place (`stash@{1}`), which moves when another is dropped: the host looks its place up each time, and says when it is gone. Changes are answered with an `error` carrying what was said, then `gitStashes` and `diff`; `gitStashShow` with the files and their diffs. The apps ask before `gitStashDrop` (`DropStashQuestion`). |
-| `gitLog(path, branch, skip, limit)` | Commits of a branch, the checked out one when none is named, newest first and a page at a time (`GitActions.log`). Answered with `gitLog(path, branch, skip, commits, more)`. The graph beside the list is worked out by the apps from each commit's parents (`CommitGraphRow.rows`). |
-| `gitShow(path, hash)` | A commit's message and what it changed, a merge against its first parent, each file with its diff unless together they pass `GitActions.showLimit`. Answered with `gitShow(path, hash, details)`. |
-| `gitRevert(path, hash)` / `gitCherryPick(path, hash)` | A new commit on the checked out branch that takes the named one back, or makes its change there too. One that conflicts is left to be resolved and continued, or aborted (`gitResolve`, #42), and says so; a merge is refused, in words. Answered as `gitPush` is. |
-| `gitFetch(path, automatic)` | Ask the remotes for what is new (`git fetch --all --prune`). Answered with `gitFetched(path, problem, automatic)`, then `diff`. The apps send it by themselves every `DisplaySettings.fetchInterval` while a folder's changes are shown and `fetchAutomatically` is on; what an automatic one says when it fails is shown beside the buttons, never in an alert. It holds no button either: what the user asks for in the folder while it is under way is kept by the client (`RemoteWork`, in `AgentTermProtocol`, which the Mac and the iPhone both go by) and sent when `gitFetched` comes, so that the two are never at the remotes together and nothing asked for is thrown away (#116). |
-| `gitForcePushPreview(path)` | What a forced push would overwrite: the host fetches, then lists `HEAD..@{upstream}`. Answered with `gitForcePushPreview(path, upstream, loses, at)`, `at` being the commit the upstream is at; the apps ask in the words of `ForcePushQuestion` before they send `gitPush(path, force: true, lease: at)`, which is `git push --force-with-lease=<branch.merge>:<at> <branch.remote> HEAD:<branch.merge>`. The lease is named, not left to the remote-tracking branch: the fetch every few minutes moves that one, and a bare `--force-with-lease` then overwrites a commit that came after the question (#50). A forced push without a lease is refused. |
-| `gitPush(path, force, lease)` / `gitPull(path, mode)` | Push the checked out branch, or bring in what its upstream has, the way the repository is set up to or by `merge` or `rebase`. Answered the same way, then with `gitSynced(path)`: a `diff` alone may answer something asked while git was still at work. |
-| `writeCommitMessage(path)` / `cancelCommitMessage(path)` | Have an agent write the message for what is staged, or stop it. Answered with `commitMessage(path, message)`, whose message is nil when it was stopped or failed. |
-| `setCommitWriter(settings)` | Which agent writes commit messages, on which model, with which prompt. |
+| `setRemoteWay(way, on)` / `checkRemoteWays` | Listen for devices on a way or stop (`remoteWays` answers), and look again at which are ready ("Pairing and security"). |
 | `setKeepAwake(on)` / `setKeepAwakeOptions(options)` | Keep the Mac awake while sessions run, and how: the display too, only on power, for how long. |
 | `setStartAtLogin(on)` | Have the host start when the user logs in to the Mac, or not. The host writes or removes its launch agent (`LoginItem`) and tells every client with `startAtLogin(on)`. A host that cannot be started that way, one with a state folder of its own, never sends `startAtLogin`, and the clients show no switch. |
-| `setDisplaySettings(settings)` | How things are shown on every device: the temperature's unit, diffs in one panel or two, changes as a list or a tree. The host keeps it in `settings.json` and passes it on as `displaySettings`. A host that keeps none yet sends nil, and the client hands it its own. Each app also writes the values to its own preferences, which is what its views read. |
-| `sshHosts` / `connectSSH(host, size)` | The hosts of the Mac's SSH configuration, and `ssh <host>` in a new session. |
-| `history(path)` | Conversations agents had in a folder, or everywhere when `path` is nil. |
-| `historyOlder(path, before)` / `readConversation(agent, sessionID, cwd)` / `searchHistory(search, path, query, titlesOnly)` / `deleteConversation(…)` / `deleteConversations(ids)` / `exportConversation(…)` | What History does with the conversations (#46), answered with `historyOlder(path, conversations, more)`, `conversationRead(id, details)`, `historyFound(search, hits)` and `historySearchEnded(search)`, `conversationDeleted(id)` to every device, `conversationExported(id, path)`. With `titlesOnly` a search reads no file (#50). `deleteConversations` deletes those named, or every one on the host when `ids` is nil, leaving those a session is having, Antigravity's being refused by `AgentHistory.delete`; each deleted is told to every device with `conversationDeleted`, and the sender gets `conversationsDeleted(deleted, kept)` (#50). The host does all of it, for the Mac it runs on too, so that every device shows the same. A conversation is named by its agent, its id and its folder and looked up among the agents' own files (`AgentHistory.conversation`), never taken as a path from a client. `AgentHistory.details` reads a file line by line into `ConversationDetails`: entries (user, agent, tool), first and last time, model, tokens, branch, files written; how each agent writes these was read from the files of the versions in use on 2026-11-14 (Claude Code 2.1, Codex CLI 0.169, Copilot CLI 1.0.112, Antigravity CLI). `AgentHistory.search` looks first at the file's bytes and reads a file as a conversation only when they hold the words. A client has one search of the history going for each of the two lists the Mac shows side by side, everywhere's and a folder's, and its searches for text apart: each kind is numbered by the client by itself (#50). A transcript is written to `transcripts/` in the host's own folder. Filtering and grouping are `HistoryFilter` in `AgentTermProtocol`, which both apps apply to what was listed. |
-| `resume(agent, sessionID, cwd, size)` | Reopen a conversation in its agent, in a new session. |
-| `handoffPlan(agent)` | What the receiving agent would be told, to show it before handing off. |
-| `handoff(agent, sessionID, cwd, target, plan, prompt, note, size, folder, worktree)` | Hand a conversation to another agent, in a new session; in `folder`, or with `worktree` in a new worktree of it, made first (#150, protocol 31). |
-| `files(path)` / `readFile(path)` / `writeFile(path, text)` | A folder's files, what a file holds, and saving it. |
-| `findFiles(search, path, query)` / `findText(search, path, query, caseSensitive)` / `stopSearch(search)` | Searching a folder's files (#45), answered with `filesFound(search, files, among)`, and with any number of `textFound(search, matches)` and one `searchEnded(search, truncated, problem)`. `search` is a number the client picks, so an answer to what was typed before is told from the answer to what is typed now. `FileSearch` (host) does it: the files are `git ls-files --stage` and `--others --exclude-standard`, each submodule's own the same way, or a walk of a folder that is no repository; names are ranked in Swift; text is `git grep --untracked -I -n --column -F -z` in the repository and in each submodule, read as it is printed (`Subprocess.stream`) and ended once 2,000 lines were had or the search was stopped, which is looked at every tenth of a second while git prints nothing, and a walk that reads each file elsewhere. The host keeps a folder's list of files for 30 seconds and reads it again when a search is opened (an empty query). ripgrep is not used: it is not installed on the Mac this was built on, so it could not be tried (decided by the owner on 2026-11-14). On this Mac the Mac app calls `FileSearch` itself. |
-| `createFile(directory, name, isDirectory)` / `renameFile(path, name)` / `trashFile(path)` | Change the files. Answered with the folder's listing. |
 | `listDirectory(path)` | The folders inside a folder, or inside home. |
+| `agentSetupStatus` / `runAgentSetup(agent, remove)` | What each agent has of AgentTerm's hooks, and adding or removing them ("The agents' hooks"). |
+| `setShellSettings(settings)` | Which program a new shell is, and what is run first in it. |
 | `dismissFailure(id)` | The user has seen the report of a part that stopped: it is dropped for every client. |
 
 Host to client: `welcome`, `sessions`, `agents`, `folders`, `attached`,
-`resized`, `exited`, `error`, `diff`, `diffFile`, `history`, `directory`,
-`commitMessage`, `sshHosts`, `failures`, and for pairing `paired`,
+`resized`, `exited`, `error`, `directory`, `failures`, `notice`,
+`noticeAlert`, `noticeHandled`, `agentSetup`, `shellSettings`, `remoteWays`, and for pairing `paired`,
 `pairingCode`, `devices`. The session list, the folder list and the host's settings
-(`tabLayout`, `keepAwake`, `keepAwakeOptions`, `commitWriter`) are pushed to
+(`tabLayout`, `keepAwake`, `keepAwakeOptions`) are pushed to
 every client when they change.
 
 `welcome` also says which release the host is from (`release`, "0.10.0")
@@ -306,13 +329,11 @@ A host of an earlier protocol is sent nothing it does not have (#214).
 Right after an update the app talks to the host it found running, of the
 release before, until the user restarts it; a message that host cannot read
 it answers with `error("malformed message")`. Each message added to the
-protocol is named in `ClientMessage.since` with the number it came in (from
-33: `readNotices`, 36: `deviceInBackground`), and `AgentTermConnection`,
+protocol is named in `ClientMessage.since` with the number it came in (36: `deviceInBackground`, 46: `setRemoteWay`), and `AgentTermConnection`,
 which keeps the number the host's `welcome` gave, leaves unsent what the
 host does not have, for both apps. Found with a host built from v0.12.0
-(protocol 32) and the app of 0.13.0: what it refused was `readNotices`,
-which the Mac app sends in answer to `noticeLog` for what was read in its
-Inbox. While the host is an earlier one the Mac app says so in its banner
+(protocol 32) and the app of 0.13.0: what it refused was a message
+of protocol 33. While the host is an earlier one the Mac app says so in its banner
 only, with Restart Host…, and a "malformed message" from it is not said a
 second time as a notice; a notice about an older host is taken away once a
 host of the app's own release answers. A message whose content changed is
@@ -322,43 +343,14 @@ message's name, never its content. `--protocol-version`, which tests give a
 host to have it stand for an earlier one, also has it refuse what came
 after that number.
 
-The protocol version is 45. 45 took out what 44 added for a question
-before an agent used a browser profile, which the owner chose not to
-keep (#251); 43 added `gitCommitted` from the host, the end
-of a commit or an amend (#285, #302); 42 the reason a host stopped itself
-(#274); 41 messages from a client in parts (#289). 40 added `worktreesInProgress` from the host:
-the worktrees being made for sessions, handoffs and schedules' runs, each with its folder, its agent,
-its branch once made and what is being done (making it, checking out its
-submodules one of how many, starting its session), sent to every device
-when one starts, moves on or ends, and on connecting (#244). 39 took away the agents' memory again (#220,
-the owner's decision of 2026-11-22): the messages 38 had added, `memories`,
-`readMemory`, `writeMemory` and `deleteMemory` from a client, which
-`ClientMessage.since` named with 38 so that a host of an earlier release
-was not sent them (#214), and `memories`, `memoryRead`, `memorySaved`,
-`memoryDeleted` and `memoryRefused` from the host, are gone, and a host
-reads none of them. 37 took away `markConversation` and
-`historyMarks`: a conversation in History is no longer pinned or hidden, on
-either app, and the host no longer reads, keeps or sends which ones were; the
-`history.json` an earlier build left in the host's folder is not read, and
-`deleteConversations` keeps none for being pinned (#219). 36 added `deviceInBackground`, which a
-device's app sends for going to the background and coming back, in place
-of the `appInFront` 35 had it send (#190), so that `appInFront` is only the
-Mac app's; and `CreateRequest.requestID`, a number the client picks for a
-launch, which the host gives back to that client alone in `attached`'s
-`request`, or in `error`'s `request` when it refuses the launch (#189). 35 had the iPhone send `appInFront` too, for whether its app is
-in the background (#190). 34 added the browser's `pointer`, `contextAt` and
-`copy`, and the result `context` (#147). 33 added `readNotices`, `noticesRead` and
-`noticeAlert`, and `Notice.read` (#180). 32 added `pushRegister`, `pushUnregister`, `pushState`, `handleNotice`,
-`liveActivity`, `noticeLog`, `notice` and `noticeHandled` (#66, #168). 15 in 0.7.0. It went up with each message that
-changed while the release was made (principle 6): 8 added `agentShellsFaults`
-and gave `agentShellResult`'s list of shells the asking agent's own (see
-"Shells an agent opens"); 13 the lease of a forced push, the commit a
-force-push preview was looked at, and when a schedule's run started; 14
-`create`'s `typed`; 15 `searchHistory`'s `titlesOnly`, `deleteConversations`
-and `conversationsDeleted`. It was 7 from 0.6.0, which added `failures` and
-`dismissFailure` (see "A part that stopped"), and 6 from 0.4.0, which
-added the messages for push and pull, commit messages, keep awake options
-and SSH hosts.
+The protocol version is 46. It goes up with each message that changed while a
+release is made (principle 6). 46 added the ways a device reaches the Mac
+(`setRemoteWay`, `checkRemoteWays`, `remoteWays`) and the encrypted channel,
+and took out every message of what left the app in 0.16.0: git, files,
+an agent's past conversations, handing off, schedules, worktrees, the browser,
+the agents' own tools and what they were told, and the list of notices
+(`noticeLog`, `readNotices`, `noticesRead`). What earlier numbers added is in
+the release notes and the issues.
 
 The folder list is host state, saved in `folders.json`, so the Mac and the
 iPhone show the same projects and the phone can start an agent in any of them.
@@ -370,8 +362,8 @@ is not attached to the session is dropped.
 ## Attaching to a running session
 
 The host keeps each session's screen: a terminal emulator of its own that
-nobody looks at (`ScreenMirror`, SwiftTerm without a view) is fed all the
-session writes and follows its size. A client that attaches is sent that
+nobody looks at (`ScreenMirror`, libghostty-vt behind `ScreenEmulator`) is fed
+all the session writes and follows its size. A client that attaches is sent that
 screen written out again as terminal output: the lines above the screen
 (10,000 of them at most), the screen, the other screen when a full screen
 program is on it, then the margins, the cursor and the modes the program
@@ -392,7 +384,7 @@ Three things about it are deliberate:
   the cursor), so a client has nothing to answer a second time. Clients
   still treat it as a replay and send none of the emulator's answers on
   until `replayed`. What the user types meanwhile is sent: the terminal
-  view (`AnsweringTerminalView`) hands the emulator's answers over apart
+  view hands the emulator's answers over apart
   from the user's keys, and only those are held back (#293).
 - The emulator's own colors are left out. A client has its own.
 - A program's output arrives in pieces cut anywhere, also inside an escape
@@ -400,18 +392,45 @@ Three things about it are deliberate:
   get the end of something whose beginning it never saw. So the host also
   follows the output byte by byte (`OutputTracker`) and ends what it sends
   with the beginning of whatever is unfinished. The same tracker remembers
-  the few settings SwiftTerm keeps to itself: how the mouse is reported,
-  whether lines wrap, the cursor's shape and the colors text was being
-  written in.
+  the cursor's shape and the colors text was being written in.
 
-Not carried over: images, links, tab stops, character sets, origin mode
-and the palette a program changed.
+Not carried over: images, tab stops, character sets, origin mode and the
+palette a program changed.
+
+The emulator is libghostty-vt, the part of Ghostty that turns output into a
+screen, since 0.16.0; before it was SwiftTerm, which the iPhone still draws
+with. It packs the lines above the screen, which are nearly all a session
+weighs, to a fifth of their size, and writes a long session out in a few
+milliseconds instead of seventy. The host packs them three seconds after a
+session wrote (`packLinesLater`), so nothing runs for a quiet one. What it
+asks for in return:
+
+- **Two emulators have to agree.** `testWhatAClientDrawsIsTheHostsScreen`
+  holds what a client draws against the host's screen over random output.
+  They are known to differ in what SwiftTerm does unlike xterm: inserting
+  and deleting lines leaves its cursor in its column, and a line that wraps
+  under the margins scrolls what is inside them. They also fold long lines
+  each in its own way when the size changes. A client that attaches gets the
+  host's version.
+- **Lines that wrapped are written out as one**, so a client can fold them
+  again. Where a program went back and changed one of its rows they are not
+  one line any more, and the library, asked for one, leaves a row out: there
+  the host ends the line itself (`brokenWraps`).
+- **It only reads the screen in front.** The lines behind a full screen
+  program are read from a copy that is taken out of that program's screen
+  (`primaryScreen`), which takes a few milliseconds more.
+- **It drops old lines a page of memory at a time**, so it is told to keep a
+  page more than the host promises.
+- **Its memory is kept out of `fork()`.** A session's program is started with
+  a fork, and macOS does not take back memory that was shared with a child
+  once: each session started kept the ones before it at their full size.
+  `agentterm_spawn_pty` leaves the library's pages out of the fork.
 
 A phone that lost its connection attaches again within seconds, with its
 terminal still holding all it was sent. Sending the screen again costs
 time and cellular data at each change of network, and would throw away
 what the terminal had scrolled back to. So the host also keeps the last
-1 MB of each session's raw output and says where in the session's output
+256 KB of each session's raw output (`RecentOutput`) and says where in the session's output
 what it sends ends up (`replaying(session, from)`, the place of the first
 byte, counted so that the end of a screen is where the session is now).
 The terminal counts on from there (`TerminalController.position`), and
@@ -440,153 +459,6 @@ known CLI with `whence -p` (zsh), `type -P` (bash) or `command -v`. The result
 is cached by the host and sent on request; `agents(refresh: true)` runs it
 again. Clients only offer agents with a path.
 
-## Changes pane
-
-The right side of the Mac window has two tabs, Git and History.
-
-The diff of a file scrolls sideways as far as its longest line, with scroll
-bars that stay visible: macOS hides them until you scroll, which would give
-no hint that a line continues.
-
-The two-panel view is laid out by `SplitDiff.rows` (in `AgentTermProtocol`)
-from the same unified patch: lines both sides share are one row, a run of
-removed lines followed by added ones is paired line by line, and what one
-side has more of faces an empty row. Line numbers come from the hunk
-headers. `SplitDiffView` (in `AgentTermTerminal`) draws it for both apps,
-as one TextKit 1 text for each side (#82), worked out off the main thread
-(`SplitDiffTexts`) and laid out a piece at a time between which the window
-answers, the whole diff, where rows of SwiftUI views stopped at 2,500. Each
-row is one line on both sides, the empty side's an empty line, every line
-of one height (its paragraph's least and greatest line height) and never
-wrapped (`byClipping`), so that both texts are as high and the same height
-shows the same row on both. A line's number and its tint are attributes,
-drawn by the layout manager (`SplitDiffLayout`) before the line and across
-the panel, not put in the text: what is selected and copied is the file's.
-On the Mac each text is in a scroll view of its own and one follows the
-other down (`boundsDidChangeNotification`); both have their sideways
-scroll bar always, so that both see as much of their height and the rows
-still face at the bottom. On the iPhone each text scrolls itself down,
-and a scroll view around it scrolls it sideways; one follows the other
-down (`scrollViewDidScroll`).
-
-`GitDiff` shells out to `git`: `diff --cached` for what is staged, `diff` for
-what is not, and `ls-files --others` plus `diff --no-index` for untracked
-files, then splits the output per file. Renames are not detected
-(`--no-renames`), so every entry is one path that can be staged on its own.
-`GitActions` runs `git add`, `git restore --staged` (`git rm --cached`
-before the first commit) and `git commit`, with `--literal-pathspecs` so a
-file name is never read as a pattern.
-
-The snapshot also says which branch the checked out one follows and how
-far the two are apart (`git for-each-ref` with `%(upstream:short)` and
-`%(upstream:track)`, one cheap call that asks nothing of the remote), and,
-for a branch that follows none, the remote a first push would go to:
-`origin`, else the first remote. `GitActions.push` runs `git push`, or
-`git push --set-upstream <remote> <branch>` for that first push;
-`GitActions.pull` runs `git pull --no-edit`, so it merges or rebases as the
-repository is set up to. Commit, push and pull all run with
-`GitActions.actionEnvironment`: `GIT_TERMINAL_PROMPT=0`, no askpass
-program, `SSH_ASKPASS_REQUIRE=never` and `GIT_EDITOR=true`, so that neither
-git nor a hook can sit waiting for a password: credential helpers and the
-SSH agent still answer, and anything that would wait for typing fails with
-git's own message, since there is no terminal to type in. A pull that
-leaves a merge or a rebase under way is aborted, unless one was already
-under way before it, which is the user's and is left alone.
-
-Commit, push and pull run with the `PATH` of the user's login shell, not
-the host's own: the host is started by the app or by launchd, whose `PATH`
-is the system's short one, and git starts credential helpers (`!gh auth
-git-credential`), hooks' tools and `git-lfs` by name. `LoginShellPath`
-asks `$SHELL -l -i -c` for it once, prints it behind a marker so whatever
-the startup files print is left out, and keeps it; when the shell says
-nothing, the host's `PATH` is used. When git then says a program was not
-found ("command not found", "is not a git command"), the shell is asked
-again, and the action is run once more only if the `PATH` it gives is
-another one: the program may have been installed since. The first ask
-waits for the shell to start (at most 8 seconds), so the actions are never
-run on the main thread. Under XCTest the user's own shell is never
-started: `LoginShellPath` answers nothing there unless a test stands a
-shell of its own in, so the tests read none of the user's startup files.
-
-**Where the agents keep their configuration** (#264) is answered in one
-place, `AgentFolders`, which setup (the status line, the hooks), a
-schedule's trust, the history, a conversation's delete and the usage use
-alike. Claude Code keeps all of it, `.claude.json` too, in
-`$CLAUDE_CONFIG_DIR` when that is set, and Codex in `$CODEX_HOME` (tried
-with Claude Code 2.1.330 and Codex 0.171.0, 2026-11-23); otherwise in
-`~/.claude`, `~/.claude.json` and `~/.codex`. The two variables are taken
-from the host's own environment, and where it has none, from the login
-shell, asked with its `PATH` in the same start: a host started by the app
-or at login has none of what `.zshrc` exports, and the agents, started
-through that shell, do. A conversation is deleted only inside the agent's
-own folder, links resolved, wherever that is.
-When a push or pull fails because nothing gave git
-a sign-in ("could not read Username for '<url>'") and a credential helper
-was not found, a sentence naming the host and the helper is put above
-git's words: "git could not sign in to github.com: its credential helper
-`gh` was not found."
-
-## Commit messages written by an agent
-
-`CommitWriter` builds the agent's input: the prompt, the list of staged
-files with their counts (`git diff --cached --stat`), then each file's
-diff, capped at 8,000 characters a file and 60,000 in all; files past that
-are named without their diff. It then runs the agent once, without a
-terminal, through the login shell as sessions are:
-
-| Agent | Run as |
-|---|---|
-| Claude Code | `claude -p --no-session-persistence --strict-mcp-config --tools '' --model <m>`, the input on stdin |
-| Codex | `codex exec --skip-git-repo-check --ephemeral --sandbox read-only -o <file> -`, the input on stdin |
-| Antigravity | `agy --print "<input>"` |
-| Copilot CLI | `copilot -p "<input>" --silent --no-custom-instructions --no-ask-user` |
-
-The agent runs in `<state>/commit-writer`, not in the project: a headless
-run inside the project would leave a conversation there, which the History
-tab would list and `SessionSummaries` could pair with a session running in
-that folder. Claude Code and Codex are told not to save one at all; what
-Antigravity and Copilot save belongs to that folder of the host's, which
-History leaves out. No agent is given a way to change anything: no tools
-for Claude Code, a read-only sandbox for Codex, and for the other two no
-approvals, which without a terminal means every tool request is refused.
-The answer is taken out of a code fence or quotes if it came in one, and is
-only ever put in the message field. A run can be stopped; it is also
-stopped after three minutes.
-
-The settings (agent, model, prompt) are the host's, in `settings.json`, so
-the Mac's Write button and the iPhone's do the same. Both apps ask the host
-with `writeCommitMessage`, the Mac too, though it runs git itself.
-
-## How the Mac is doing
-
-`SystemSampler` measures the Mac itself every three seconds while a client
-is connected, and the host sends the result as `systemStats`:
-
-| Figure | From |
-|---|---|
-| Processor | `host_statistics(HOST_CPU_LOAD_INFO)`: busy ticks over all ticks between two samples |
-| Memory | `host_statistics64(HOST_VM_INFO64)`: app memory, wired and compressed, less what can be purged, as Activity Monitor counts it; `hw.memsize` |
-| Network | `getifaddrs`: bytes in and out of every interface but the loopback, between two samples |
-| Temperature | The hottest of the processor's sensors, through IOKit's HID event system; `ProcessInfo.thermalState` always |
-| Battery | `IOPSCopyPowerSourcesInfo`: charge and whether it is charging |
-| Uptime | `kern.boottime` |
-
-The calls that read the temperature sensors are in IOKit but not in its
-headers, so `SystemSampler` declares them itself. Where they find no
-sensor, an Intel Mac for one, no temperature is sent and the apps show the
-thermal state in words. Figures are rounded (a tenth of a gigabyte, a
-kilobyte a second) so a Mac at rest is not announced again and again.
-`SystemStatsView`, in `AgentTermTerminal`, draws them for both apps.
-
-## SSH hosts
-
-`SSHConfig.hosts` reads `~/.ssh/config`: the names after `Host`, following
-`Include` (relative to `~/.ssh`, with `~` and wildcards) up to eight deep.
-Patterns are skipped, and so is any name that is not plain (letters,
-digits, `-`, `_`, `.`), because a name is put on a command line. Only the
-names are sent to a client. `connectSSH` takes a name the host finds in
-its own reading of the configuration, never a command.
-
 ## Keeping the Mac awake
 
 `SleepGuard` holds an IOKit power assertion: `PreventUserIdleSystemSleep`,
@@ -598,72 +470,7 @@ whenever a state changes), and, with "only on power",
 again on its timer, so plugging in or pulling the cable is followed within
 seconds. A hold given a length carries the time it ends in the options;
 when that passes the host switches it off and tells the clients. The
-switch, the options and the end time are kept in `settings.json`. The Mac app calls it directly every few seconds while it is
-in front. The iPhone asks the host: `diff` returns the list of files without
-their diffs, which can be megabytes, and `diffFile` returns one file's diff.
-The host keeps the last result per folder for 20 seconds so opening a file
-right after the list does not run git again. Git and file reading for
-clients run on a separate concurrent queue, off the queue that moves terminal
-bytes.
-
-## Files tab
-
-`FileBrowser` (in `AgentTermHost`) lists a folder, reads a file and tells text
-from images, other binaries and files too large to open, and creates,
-renames, writes and trashes. Names are checked to be a single path
-component, and an existing name is never overwritten. The Mac app calls it
-directly; it is not in the protocol, so the iPhone has no Files tab.
-
-`FilesModel` holds the tree (folders load when opened and are read again
-every 5 seconds while the app is in front) and the open documents. Documents
-belong to the window, not to the folder being browsed, so switching folders
-does not close a file with unsaved edits. `active` names the document in
-front; it is nil while a terminal shows. The tab strip lists sessions, then
-documents, and the tab shortcuts count across both.
-
-The editor is an `NSTextView` whose text storage is Highlightr's
-`CodeAttributedString`, which recolors text as it is edited using
-highlight.js. A Markdown file's preview is a web page (#126): cmark-gfm,
-the parser MarkdownUI is built on, called directly with GitHub's
-extensions (tables, struck-through text, links found in the text, task
-lists), turns the Markdown into HTML and leaves out the raw HTML of the
-file, and a `WKWebView` shows it with GitHub's look in the dark.
-MarkdownUI's own `renderHTML()` is not used: it builds a table's cells
-without their spans, which cmark-gfm then takes for fillers and writes no
-tags for. The
-page's only scripts are highlight.js (Highlightr's own copy), Mermaid when
-the document has a diagram, and a few lines that start them, each allowed
-by a nonce in the page's Content-Security-Policy; nothing of the file runs.
-The page is made off the main thread and laid out and scrolled in WebKit's
-process, so a long document holds nothing up. Every preview shares one website
-data store, kept in memory only: one each had WebKit start a process for
-each preview. On the Mac, for a document on
-it, the page is written to a temporary file, so that it may
-read the pictures the document names: in a folder of the build's and the
-process's own (`<bundle identifier>-preview-<pid>` in the temporary
-folder), each page taken away when its preview is, and the folders that
-ended apps of the same build left taken away at the first preview. A link
-opens where the app opens it.
-What an agent said in a transcript is still drawn by MarkdownUI in place
-(`MarkdownText`). The editor and the previews live in the
-`AgentTermEditor` target, which both apps use: on the iPhone the editor is a
-`UITextView` on the same text storage.
-
-The Mac reads and writes files itself. The iPhone asks the host: `files`
-lists a folder, `readFile` returns text, or an image's bytes up to 8 MB,
-`writeFile` saves, and `createFile`, `renameFile` and `trashFile` change the
-tree and are answered with the folder's new listing. They run `FileBrowser`,
-the same code the Mac app calls.
-
-Mermaid diagrams are drawn by `MermaidView`, a `WKWebView`, since Mermaid is
-a JavaScript library. `mermaid.min.js` (11.4.1, MIT) is checked in under
-`Sources/AgentTermEditor/Resources` and shipped in the apps, so nothing is loaded
-from the network: the page has a content security policy that allows no
-remote source at all. The diagram's source goes into the page as escaped
-text, and Mermaid runs with `securityLevel: 'strict'`.
-
-Highlightr and `AgentTermEditor` each bring a resource bundle, which
-`scripts/bundle-mac.sh` copies into the app's `Contents/Resources`.
+switch, the options and the end time are kept in `settings.json`. 
 
 ## Channels
 
@@ -709,8 +516,7 @@ and the size of the context window. The file is removed when the session ends.
 What an account has left is a second thing, `AccountUsage`, kept per agent
 and sent to clients as `accountUsage` when it changes. `AccountUsageFetcher`
 asks the agent's service, on the work queue, every five minutes while that
-agent has a session, or a schedule waiting for its limit to start over
-(that needs the time, also after the host started again):
+agent has a session:
 
 | Agent | Sign-in read from | Asked |
 |---|---|---|
@@ -729,26 +535,24 @@ is not sent at all; nothing of it is logged, stored or put in a message to
 a client. The outside world is passed in as `Environment`, so the tests run
 against canned answers and never touch a keychain or the network.
 
-## Conversation history
+## The agents' own records
 
 `AgentHistory` reads the files each agent CLI keeps about its own
-conversations and lists those that ran in a folder. Conversations of
-subfolders are left out by default, so that a workspace holding several
-projects does not list every project's conversations as its own:
+conversations, to name each session and find its usage: those that ran in the
+session's folder. The apps list none of them:
 
-| Agent | Where it looks | Title | Resume command |
-|---|---|---|---|
-| Claude Code | `~/.claude/projects/<folder>/<session>.jsonl` | newest `ai-title` line, else the first prompt | `claude --resume <id>` |
-| Codex | `~/.codex/sessions/**/rollout-*.jsonl` (first line has id and directory) | first prompt, from `~/.codex/history.jsonl` | `codex resume <id>` |
-| Antigravity | `~/.gemini/antigravity-cli/conversation_summaries.db` (SQLite, since 1.0.16), and `cache/conversation_metadata.json` of an earlier version | its `title`, else its `preview` | `agy --conversation <id>` |
-| Copilot CLI | `~/.copilot/session-state/<id>/workspace.yaml` | its `name`, else the first prompt | `copilot --resume=<id>` |
+| Agent | Where it looks | Title |
+|---|---|---|
+| Claude Code | `~/.claude/projects/<folder>/<session>.jsonl` | newest `ai-title` line, else the first prompt |
+| Codex | `~/.codex/sessions/**/rollout-*.jsonl` (first line has id and directory) | first prompt, from `~/.codex/history.jsonl` |
+| Antigravity | `~/.gemini/antigravity-cli/conversation_summaries.db` (SQLite, since 1.0.16), and `cache/conversation_metadata.json` of an earlier version | its `title`, else its `preview` |
+| Copilot CLI | `~/.copilot/session-state/<id>/workspace.yaml` | its `name`, else the first prompt |
 
 None of these are documented formats, so every reader treats missing or
 unexpected data as "no conversations", and a CLI update can empty a section
 until the reader is adjusted. Session files grow to many megabytes, so only
-the first 256 KB and the last 64 KB are read. Session ids are put on a command
-line that a shell runs, so ids with anything but letters, digits, `-`, `_` and
-`.` are dropped.
+the first 256 KB and the last 64 KB are read. Ids with
+anything but letters, digits, `-`, `_` and `.` are dropped.
 
 ### Antigravity's store
 
@@ -812,44 +616,6 @@ title or a preview is listed; how long a running Antigravity leaves a new
 conversation in its `-wal`; and from which version on the earlier list is
 no longer written.
 
-### Deleting a conversation
-
-Deleting (`AgentHistory.delete`) moves the agent's own record to the Trash
-(`FileBrowser.trash`), whatever a client names being looked up again and
-kept to the agent's folder: Claude Code's and Codex's file, Copilot CLI's
-folder.
-
-A conversation of Antigravity is never deleted, whichever of its two lists
-it was read from (#224, and #222, which was not done). Antigravity has no
-file for each conversation: its store holds them all, with the search index
-made from them, and AgentTerm never writes to that store, nor to the earlier
-list, `history.jsonl` or `cache/last_conversations.json`. Taking a
-conversation's files away while its row stays would leave it listed with
-nothing behind it. So it is refused in words, "Antigravity keeps its
-conversations in a store of its own, which AgentTerm does not write to: this
-one is deleted in Antigravity.", and when several are deleted together
-Antigravity's are among those kept, which the question says before and the
-answer after (`DeleteConversationsQuestion`).
-
-What was found in Antigravity 1.5.12 on 2026-11-21 about deleting, by reading
-what it keeps and what its binary and `agy changelog` say, without starting
-a session:
-
-- A conversation is named by its row in `conversation_summaries.db` and the
-  index beside it, `conversations/<id>.db` (its steps, SQLite since 1.0.4),
-  `brain/<id>/`, `annotations/<id>.pbtxt` (its title), `presence/<id>.lock`,
-  lines of `history.jsonl`, `cache/last_conversations.json` (the last one of
-  each folder) and `jetbox_summaries_proto.pb`.
-- Deleting in Antigravity itself (F4 in the list of `/resume`) removes the
-  conversation's SQLite file, its annotation since 1.1.24, and its subagents
-  and their worktrees since 1.4.8, as its changelog says.
-
-The Mac app calls this directly, since it runs where the files are. The
-iPhone asks the host with `history`, `resume` and `handoff`. For `resume` the
-host builds the command itself from the agent and the id, after checking
-both; for `handoff` it looks the conversation up again on its own disk, so a
-client only ever names a conversation and never supplies a path or command.
-
 ## Session names
 
 `SessionInfo` carries `agent`, `summary` and `conversationID`. The host fills
@@ -862,12 +628,11 @@ them in, so every client shows the same name without reading any files:
   the folder and time: the oldest session takes the first conversation that
   began after it started. For Antigravity, which records no start, it is the
   conversation touched most recently since the session began.
-- A resumed session's conversation is known from the start, and a pairing
-  once made is kept, so a later, newer conversation does not steal it.
+- A pairing once made is kept, so a later, newer conversation does not steal it.
 - Two sessions of one agent started in one folder within the same few
   seconds can be mixed up.
 
-Handing off a running session uses `conversationID` when it is set.
+
 
 ## What the agent is doing
 
@@ -915,18 +680,17 @@ it says the hooks are there.
 are in the environment of everything started from it, and stay in a program
 that goes on in the background and works for other terminals after: Codex
 0.169 runs its sessions through one app server they share, started by the
-first of them, which starts every session's hooks and MCP server in that
-first one's environment. So `agenttermd hook`, `agenttermd mcp` and
-`agenttermd statusline` go by their environment only when the agent that
+first of them, which starts every session's hooks in that
+first one's environment. So `agenttermd hook` and `agenttermd statusline` go by their environment only when the agent that
 started them runs in a terminal (`ProcessNames.agentInNoTerminal`): the
 process that started them is looked at, past the shells that only ran their
 command line (`sh -c`, which some agents keep and some do not), and when it
 is an agent's own program with no controlling terminal, they do as outside
-AgentTerm: nothing saved, no tools. What a real agent in a session starts
+AgentTerm: nothing is saved. What a real agent in a session starts
 is started by that agent, in the session's terminal, as all four were seen
 to on 2026-11-18, whether the hook itself has the terminal or not
 (`docs/AGENT-CLIS.md`). A process that is no agent's, a test that starts
-the server itself, is believed as before. An agent another agent runs
+the hook itself, is believed as before. An agent another agent runs
 through its command tool has no terminal either, and is no session's: its
 hooks no longer change the state of the session it was run in.
 
@@ -940,20 +704,17 @@ Codex 0.167.2 from its documentation, since it runs no hook it was not told
 to trust). Working stays working since it began.
 
 **Whether a session talks to the host** (#129). `SessionInfo.link` has, for
-an agent's session, whether its hooks were heard (any event) and whether
-AgentTerm's MCP server was (it says `started(agent:)` as it starts): true
-once heard, false when not within `linkGrace` (20 seconds) of the agent's
-start, nil until then. Both apps show it as `AgentLinkMark` at the end of the
+an agent's session, whether its hooks were heard (any event): true
+once heard, false when not within `linkGrace` (20 seconds) of the first
+message sent to it, nil until then. Both apps show it as `AgentLinkMark` at the end of the
 usage band. A shell's agent typed by hand is found every
 `foregroundInterval` (2 seconds) from the leader of the terminal's
 foreground process group (`tcgetpgrp`), by the first word of its command
 line (`ProcessNames.command`, `KERN_PROCARGS2`, the last part, as typed;
 `proc_name` gives the file's own name, `2.1.326` for Claude Code's link).
 While it runs, `SessionInfo.typedAgent` names it and the shell is its
-session: what was heard before it was found included; hooks name their
-agent, and the server names the one among its forebears
-(`ProcessNames.agent(above:)`). When the shell is in front again, its agent,
-link, state and turn go.
+session: what was heard before it was found included. When the shell is
+in front again, its agent, link and state go.
 
 What cannot be known:
 
@@ -973,148 +734,21 @@ What cannot be known:
   comes after `PreToolUse`, with nothing in between, and nothing comes
   while it is shown nor when it is cancelled (Antigravity 1.5.10, tried
   2026-11-18). So while a tool runs, its state is not known, and
-  `stateNote` says so; except for a tool of AgentTerm's own (#141). Its
-  `PreToolUse` names it (`toolCall.name` `call_mcp_tool`, `args.ServerName`
-  the build's server, `args.ToolName`; `AgentHooks.ownToolCall`), and the
-  call then comes to the host's own server: the host keeps the call it was
-  told of (`Session.announcedCall`), and when no call of the session's
-  comes to its server within `leaveGrace` (2 s), the session waits for
-  permission, its question the tool's name (`<server>/<tool>`). The call
-  that comes (`toolCalled(by:)`, any shell or browser request but a
-  shell's start) makes it work again; input that may stop a turn makes
-  its state not known. A call that came before the hook was read
-  (`lastToolCall`) is not waited for.
+  `stateNote` says so.
 - **The choices of a permission** are in no agent's hooks; those of a
-  question are, for all but Codex, which has no question event.
+  question are, for all but Codex, which has no question event. For a
+  shell command, `PermissionChoice` gives the question two of its own,
+  Allow and Deny, where they were tried: Return on the first row, marked
+  already, and Escape (Claude Code 2.1.358 and Codex 0.180.0, 2026-12-26).
+  An agent can ask for several commands at once and show them one after
+  another, and Escape in the terminal is told by no hook, so the state
+  alone does not say what the key would answer: `AgentAnswer.shows` first
+  reads the session's screen for the agent's question, that command and
+  the marked row. An agent that changes those words is answered in its
+  session until the new ones are tried.
 - **A turn the user stops** is told by Codex (`Interrupt`) and not by the
   others. Escape alone or Control C typed to a working session makes its
   state not known until the agent says more.
-
-## Worktrees
-
-`GitWorktrees` (host): `create(in:agent:branch:from:)` runs `git worktree
-add --no-track -b <branch> <top>/.agentterm/worktrees/<branch> <from or
-HEAD>` after listing
-`.agentterm/` in the exclude file, and returns the folder's place inside
-the new worktree. Paths are written the way the folder is: git gives real
-paths, and a folder opened through a symbolic link (`/var`, `/tmp`) would
-otherwise not be found in them. `list(folder:inUse:)` reads `git worktree
-list --porcelain`: each worktree's branch, commits ahead of the folder's
-branch, files changed, and whether its folder is gone; a session counts
-for the deepest worktree it is in. `finish` merges (`--no-edit`, left to
-be resolved on a conflict as #42 has it, refused with uncommitted changes) and removes, pushes and runs
-`gh pr create --fill` through the login shell, or removes with `--force`.
-
-`GitDiff.snapshot` leaves out of the untracked files a folder whose `.git`
-is a file pointing into the repository's own `worktrees` folder: a
-worktree made inside the repository (#43), which `git status` lists as a
-folder nobody tracks. Both apps ask for the list again when the changes on
-show change in number, in branch or in what they are ahead by, so that a
-worktree's counts are not stale.
-
-Messages: `createInWorktree(request:branch:from:)`, `listWorktrees(folder:)`,
-`finishWorktree(folder:path:finish:deleteBranch:)` (refused while a session
-runs in it); answered with `worktrees(folder:list:)` and
-`worktreeFinished`. No command is run in a new worktree: the folder's setup
-command of #34 was taken away on 2026-11-16 (#75), and a `worktrees.json`
-an earlier build kept is no longer read. What both apps say of a worktree
-is in `WorktreeWords` and `WorktreeInfo.chipTitle/chipCounts/chipHelp`.
-The worktrees are picked from a list with a search (#217): a popover on the
-Mac (`WorktreePicker`, as `BranchMenu`), a sheet on the iPhone
-(`WorktreeViews.swift`, as its branches'); what the search finds is
-`WorktreeInfo.matches(search:)`, and what the button outside says is
-`pickerCounts` and `pickerLabel`.
-`SessionInfo.branch` names a session's worktree branch; `WorktreePath`
-tells which folder a session in `.agentterm/worktrees` belongs to.
-
-On the Mac, `AppModel.panelFolder` is the worktree shown (`shownWorktree`)
-or the selected folder; the side panel's diff, commits, history and files
-follow it, and selecting a session in a worktree shows that worktree.
-
-## Schedules
-
-`Schedule` (protocol): its agent, folder, prompt, `ScheduleTime` (`once`,
-`daily`, `weekly`, `limitReset`), `SchedulePermissions` (`skipAll`,
-`acceptEdits`, `ask`), whether it is on, whether a missed run catches up,
-whether its warning was accepted, its last 20 runs and its next run. The
-host keeps them in `schedules.json` next to `folders.json`, with until when
-it looked (`checked`), from when each schedule is looked at (`from`, set
-when it is made or its time changes), and the last limit reset each agent
-ran for. Clients send `saveSchedule`, `removeSchedule` and are told
-`schedules`.
-
-What 0.7.0 adds to schedules (#47). `ScheduleTime.every(minutes, from,
-until)` comes due at midnight or at `from` and then every `minutes` until
-`until`, each day; `.dates` at each of its moments. A run that comes due
-goes into `waitingRuns` as before; one whose schedule has a condition or a
-worktree is got ready off the queue (`prepare`): the folder's changes are
-read, or its branch is pulled and its head compared, and its worktree is
-made (`GitWorktrees.create`, submodules, the folder trusted for the
-agent), and it then starts, is recorded as skipped, or is recorded as not
-started and reported (`PartFailure.Part.schedule`): also when its
-submodules or the trust failed, the worktree
-then kept and named in the run, and when the pull stopped on conflicts,
-which is aborted first, with nobody there to resolve them (#50). When a
-run starts, how its folder was is kept (`GitActions.baseline`: the head,
-the files as they were as a commit made by `git stash create`, which
-changes nothing, and the untracked files); when it ends
-(`runEnded`: its agent seen done at a look, or its session gone) its
-`ScheduleRun` gets `ended`, `outcome`, `changes` (commits since, `git diff
---shortstat` against the files as they were, new untracked files) and
-`hasOutput`: the session's mirror as text, with 5,000 lines above the
-screen, written to `runs/<schedule>-<time>.txt` in the host's folder and
-removed with the run. `maxMinutes` is looked at each time the schedules
-are, from the run's `startedAt`, not from when it came due: a run that
-waited has its whole time, and its length is counted from then too. A
-run's session is ended as `kill` ends one: hung up, and killed three
-seconds on if it is still there. A run's `session` is the number of a
-session of the host that started it, and the next host numbers its own
-from 1 again: a host that stops ends its runs ("Its session ended with
-the host"), one that starts ends those a host that died left going, as of
-when it last looked at the schedules, and both forget every run's session
-number (#50). Messages: `runSchedule(id)`, `stopScheduleRun(id, at)`,
-`scheduleRunOutput(id, at)` answered with `scheduleRunOutput(id, at,
-text)`, `duplicateSchedule(id)`, `pauseSchedules(Bool)` answered to every
-device with `schedulesPaused(Bool)`. The host writes what was changed
-about a schedule into its `edits` when it is saved
-(`Schedule.changes(from:)`).
-
-**Shown.** `ScheduleOverview` (protocol), which both apps use, groups the
-schedules with the sessions that still run: the runs whose session is one
-of them (running), every schedule by its next run (then those with none,
-then those off), and the other runs, newest first. Nothing is added to the
-protocol: a run names its session, and the session list says which run.
-
-**Saving.** Refused when the agent does not offer the mode, when it skips
-permissions without its warning accepted, or without a prompt. Then
-`ScheduleRunner.trustFolder` trusts the folder where the agent keeps that:
-`projects[<folder>].hasTrustDialogAccepted` in `~/.claude.json`, and
-`trustedFolders` in `~/.copilot/config.json` for Copilot CLI when it does
-not skip permissions. The rest of those files is left as it was.
-
-**Running.** Every 20 seconds, on its clock (`Configuration.now`, which
-tests set), the host takes each schedule's first time after the later of
-`checked` and its `from`: one that is now or past is due, once, however
-many came between. A look more than 90 seconds after the last means the
-Mac slept: a due time older than that is a missed run, run now or recorded
-as missed as the schedule says. `limitReset` is due two minutes after the
-latest `resetsAt` of the agent's account limits that it has not run for.
-A due run of a schedule whose last run is still going (its session runs
-and its agent is not done) is skipped; with two runs going, it waits. A
-run whose agent's state is not known (its hooks never ran, as Codex's
-before they are trusted, or it was interrupted) is going until it has
-written nothing for an hour (`quietRunIsDone`), then counts as done. A run whose folder is not there is recorded as not
-started: a session started there would be in the home folder. A
-run is `ScheduleRunner.launch`: the agent's command with its switch
-(`claude --permission-mode bypassPermissions|acceptEdits`, `codex
---dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust`,
-`copilot` with `COPILOT_ALLOW_ALL=true` or `--allow-tool=write`, `agy
---dangerously-skip-permissions` or `--mode accept-edits`) and the prompt,
-started as a session with no client attached, `SessionInfo.schedule` and
-`schedulePermissions` set; Antigravity gets the folder among those it
-trusts for the session. A run's session that has counted as done for 24 hours is closed. The
-hold on sleep is also taken while a schedule's next run is ten minutes or
-less away.
 
 ## When an agent is done or needs you
 
@@ -1153,8 +787,7 @@ shows twice, and its Live Activity is kept true through Apple; back in
 front it is told, as on connecting, what came due that it was not shown
 either way (`tellUntold`, `NoticeCenter.untold(to:)`). The app still asks
 iOS for a little more time when it leaves the front
-(`beginBackgroundTask`), during which the connection lives for what it
-shows in the Inbox. A question's or a finished task's notification has a text reply
+(`beginBackgroundTask`), during which the connection lives. A question's or a finished task's notification has a text reply
 action that asks for the phone to be unlocked; the reply is sent as
 `answer(session:to:text:)`, naming the state it answers, and the host types
 it, then Return, only while the session is still in that state; else it
@@ -1194,17 +827,17 @@ with which device was told of which and which through Apple, so that a
 device that comes back, or a host that starts again, tells nothing twice;
 a host that starts again marks what agents asked as over. A client that
 says what it is (`hello`'s `kind`) is told; one that does not
-(`agenttermd mcp`) is not. Devices are keyed by their registry id, the
+is not. Devices are keyed by their registry id, the
 Mac's own app as `local`.
 
-- On connecting, after `sessions`: `noticeLog([Notice])`, the 30 days, for
-  the device's Inbox; then `noticeAlert(id:)` for each one due, not
-  handled nor read, that it was not shown yet. A new notice is `notice` to
-  every client at once, for the Inbox and the Mac's floating notice. When it
+- On connecting, after `sessions`: `noticeAlert(id:notice:)` for each one due
+  and not handled that it was not shown yet, with the notice itself, which the
+  device was never sent (NOTICE-8). A new notice is `notice` to
+  every client at once, for the Mac's floating notice. When it
   `alerts`, an agent's notice (a question, a permission, a finished task)
   is a notification 10 seconds later (`Notice.alertDelay`,
   `Configuration.alertDelay`), whether someone is at the Mac or not, and
-  only if it is then neither handled nor read: one the user acted on
+  only if it is then not handled: one the user acted on
   meanwhile, its agent gone on, is never shown on the Mac nor the iPhone
   (decided 2026-11-23, #322, over #234's "at once"; #234 had taken away
   the 30 seconds #180 made a done agent wait). A failure that stopped work
@@ -1217,15 +850,8 @@ Mac's own app as `local`.
   push to each registered device that is away, not connected or in the
   background (#190), at the same moment. The Mac posts its macOS
   notification on `noticeAlert` as before, so it waits the same.
-- **Read** (#180) is the host's too: `readNotices(ids:)` from a device marks
-  them read in the log (`Notice.read`, `NoticeCenter.read`), and every
-  client is told `noticesRead(ids:)`; each device that had one through
-  Apple and is away has it taken back (`gone`). Handled by being answered,
-  opened or dismissed is read too (`Notice.reads`), and so is moved on (#321, the owner's decision of 2026-11-23): an agent that waits goes on only once someone answered it, often in its session, and one that asks something else has a notice of its own for it. A handled notice is taken back from every device whatever the way. A
-  device keeps read in its `InboxBook` as well, and on `noticeLog` says what
-  it read while not connected (`InboxBook.readHere(notTold:)`).
 - A notice is handled once (`Notice.Handled`: answered, opened, dismissed,
-  moved on): by `answer`, by `noticeSeen` for its session and state, by
+  moved on), on whichever device, and is then taken back from every other: by `answer`, by `noticeSeen` for its session and state, by
   `handleNotice(id:how:)` (dismissed from a floating notice or Notification
   Center, `customDismissAction`), by `dismissFailure` for a failure's, or
   when its agent's state changes or its session ends. Every client is told
@@ -1261,14 +887,6 @@ Mac's own app as `local`.
   step (`OnboardingView.Step.reports`, shown while
   `Telemetry.shouldAskAboutCrashReports`; `AppModel.showOnboarding` starts
   true then), answered by its Next.
-- **The Inbox** is the device's own `InboxBook` (`AgentTermProtocol`),
-  kept by the Mac on show, in its preferences on the Mac, and on the iPhone
-  in a file of the app's own, protected and out of its backups
-  (`PrivateFiles`, #287): notices newest first, read or
-  not, what was deleted here so that the log does not bring it back, 30
-  days. `Inbox.items(book:sessions:failures:)` shows a notice whose agent
-  still says it with its session (answered, continued, handed off there),
-  a failure with the failure, the rest as told.
 
 **Through Apple, while the iPhone app is asleep** (#66, R1 of the
 comparison in the issue). A device registers with
@@ -1409,8 +1027,8 @@ time. Now `MiddleColumn` draws `FloatingNoticeStack` as an
 place shown over them: an overlay is laid out in the room of what it is
 over and gives it none of its own, which is why the terminal keeps its
 size. It is inside the middle column only, under the banners of what
-stopped (`Banners`, still in the flow), and not over the toolbar, the
-list or the side panel. The stack is 560 points wide at most
+stopped (`Banners`, still in the flow), and not over the toolbar or
+the list. The stack is 560 points wide at most
 (`FloatingNoticeStack.width`), each notice a card (`FloatingNoticeCard`,
 the banner's content and buttons) on an opaque background with a shadow.
 Nothing but the cards is drawn, so the pointer reaches the terminal
@@ -1422,14 +1040,14 @@ value with no clock of its own: `show(_:id:at:)` for each `notice` the
 host tells (the same number again takes its own place; another of the
 same session takes that session's; an eleventh takes the place of the
 oldest that does not wait, or of the oldest), `remove(ids:)` for
-`noticesRead` and `noticeHandled`, `remove(session:)` when its session is
+`noticeHandled`, `remove(session:)` when its session is
 opened or comes to the front, `keep(where:)` with each list of sessions,
 `hover(_:_:at:)` from the card's `onHover`, and `expire(at:)`. One of an
 agent that is done has `goes`, 10 seconds on (`FloatingNotices.stays`;
 `AGENTTERM_NOTICE_SECONDS` for the tests); one that waits, or is under
 the pointer, has none. `AppModel.floatingNotices` holds it and keeps one
 timer for `nextGoes`; a notice that goes by itself tells the host
-nothing, and stays unread in the Inbox. The app posts an accessibility
+nothing, and its session stays marked. The app posts an accessibility
 announcement for each notice shown while VoiceOver is on.
 
 A notice is dropped when its session comes to the front (#60): on the Mac
@@ -1447,50 +1065,26 @@ its notification of the session out of Notification Center
 (`AgentNotifications.remove`), as it does when the session is opened on
 the phone itself.
 
-**The Inbox** (#67). Which sessions are done and not seen is the host's,
-so that every device shows the same: `SessionInfo.unseen` is set when a
-hook makes the session's state done, and taken away when its agent works
-again or `noticeSeen` is told for its done state. That message is what a
-device sends both when the session is seen there and when its Inbox item
-is dismissed; a client sends it again while the session is still unseen,
-since an agent done twice with the same words is done twice. The list is
-made by both apps the same way, from the sessions and the failures they
-have (`Inbox.items` in `AgentTermProtocol`, with the words both show): the
-waiting ones, the failures, the unseen ones. The Mac shows it as a place,
-`AppModel.Place.inbox`, with its list (`InboxList`) and the item picked
-in the middle (`InboxDetail`), over the terminals as History is; the item
-picked is kept by its id (`inboxPicked`), and the first is shown when it
-is gone. Open goes to Sessions with the session in front, which is what
-sees it. The iPhone shows it at the top of `SessionsView`, the failure
-cards among its items.
+**What is done and not seen** (#67) is the host's, so that every device marks
+the same sessions: `SessionInfo.unseen` is set when a hook makes the session's
+state done, and taken away when its agent works again or `noticeSeen` is told
+for its done state. A client sends that again while the session is still
+unseen, since an agent done twice with the same words is done twice. A session
+also counts as seen when it becomes done while it is already in front: both
+apps look again when the list of sessions comes.
 
-**What a turn came to** (#71). A turn begins when a hook makes the
-session's agent work while no turn is open (`HostServer.beginTurn`): a
-`TurnRecord` keeps when, the prompt the hooks gave, and, taken on a queue
-of its own (`turnQueue`), a `GitSnapshot` of the repository: `git status
---porcelain=v1 -z --untracked-files=all` and `git diff HEAD --numstat`,
-with each file's size and time of writing. It ends when the agent is done,
-or when the user stops it (Codex's `Interrupt`, a key that may stop a
-turn): on the same queue the folder is looked at again and the two are
-compared (`GitSnapshot.changes`: a file whose status, lines, size or time
-changed, or that came or went), and the agent's own record of the turn is
-read from the end of the file its last event names (`TurnTranscript`: the
-prompt and the answers as handoffs read them, the commands and their exit
-codes in each agent's own way, `docs/AGENT-CLIS.md`). The `TurnResult` is
-kept as the session's `lastTurn`, in memory, and sent to every device
-(`turnResult`), and to a device that connects after its list of sessions.
-Another agent's session working in the same folder, or one inside or
-around it, at any moment of the turn makes it `shared`. A file changed in
-the moment between the prompt and the first look is taken for the folder
-as it was. The Mac shows it in `InboxDetail`; the iPhone in
-`TurnResultScreen`. Every item of the iPhone's Inbox opens `NoticeScreen`
-(`Route.notice`), as every item of the Mac's shows in `InboxDetail`:
-`TurnResultScreen` for an agent done whose session runs, the notice whole
-otherwise (`Notice.fullBody`, all of what was said; `body`, the last 300
-characters, is a notification's). Continue is the `answer` a notification's reply
-sends. A session also counts as seen when it
-becomes done while it is already in front: both apps look again when the
-list of sessions comes.
+## The widgets
+
+`WidgetSnapshot` (protocol package) is what both widgets show: the Mac's
+name, `AgentsStatus` and each agent's `AccountUsage`, with the time it was
+taken. `PhoneModel.updateWidgets` keeps one when what it says changes and as
+the app is left, and asks WidgetKit to draw them again. It is one item of a
+keychain group the app shares with the widget extension only
+(`WidgetStore`, `WIDGET_KEYCHAIN_GROUP`), as the push keys have theirs; the
+pairing tokens are not in it. An app group would have needed a new capability
+in the released app's profile. The timeline has an entry for now and one for
+each limit's reset, and none is asked for later. The widgets are in the Live
+Activity's extension, whose bundle identifier stays as it is.
 
 ## The Live Activity
 
@@ -1509,210 +1103,45 @@ asked for: updates come from the app while iOS lets it run.
 Its bundle identifier is the app's with `.LiveActivity`; the release lane
 signs it with a profile of its own from `match`.
 
-## Shells an agent opens
+## The agents' hooks
 
-AgentTerm's MCP server is `agenttermd mcp` (`AgentShellsMCP`): JSON-RPC, one
-message to a line, on standard input and output. Its shells' tools are
-named alike, as the browser's are: `shell_open`, `shell_run`, `shell_list`,
-`shell_read`, `shell_send`, `shell_wait`, `shell_stop` and `shell_close`.
-`shell_stop` types Control C in the shell and waits, five seconds unless
-told, for what runs to end: one call for what an agent does when the user
-says stop, rather than `shell_send` with a key to look up. Each says in
-its annotations whether it only looks (`readOnlyHint`: `shell_list`,
-`shell_read`, `shell_wait`, and the browser's that only look) and whether
-it ends something (`destructiveHint`: `shell_close`, `browser_close`).
-
-**How shells start.** The host keeps `ShellSettings` in its
-`settings.json` (`setShellSettings`, told to every device with
-`shellSettings`, with the login shell and the Mac's shells from
-`/etc/shells` and Homebrew's folders): the program of a shell (a session
-with no command; one with a command keeps the login shell), what is run
-first in the user's shells (`pendingStartup`, typed a line at a time with
-Return once the shell first writes) and in the agents' (in
-`AGENTTERM_STARTUP`, `eval`ed by the integration's `.zshrc` after the
-user's own, before the hooks; typed as in the user's when the shell is not
-set up), and `marks`, whether an agent's shell is set up at all. How the
-terminals look is the Mac app's own (`terminalFontName`, `terminalCursor`,
-`cursorBlinks`, `scrollbackLines`), given to each `TerminalController`
-and to `TerminalStyle.fontName`, which `TerminalMetrics` measures by.
-
-**A command and how it ended.** A shell an agent opens without a command
-is set up to say when each command starts and ends, with its exit code,
-in the marks of OSC 133 (`ShellIntegration`): zsh is started with
-`ZDOTDIR` pointing at the host's `shell-integration/zsh`, whose startup
-files read the user's own from their folder as zsh would (a `ZDOTDIR`
-their `.zshenv` sets included), then add a `precmd` hook, first, that
-writes `D;<exit code>` and `A`, and a `preexec` hook that writes `C`, and
-point zsh back at the user's folder. fish writes the marks by itself;
-another shell is used as it is. The user's own sessions are never set up.
-`ScreenMirror` finds the marks in the output as it comes
-(`CommandMarks`, a mark cut in two included) and feeds what a command
-writes, from its `C` to its `D`, to a terminal of its own as well, whose
-text is the command's output as a terminal shows it. `run(session:command:)`
-types the command at the prompt as a paste when the shell takes one (so
-that lines are one command) and Return, refused while a command runs;
-`command(session:lines:)` tells the commands as they stand (`AgentCommand`:
-whether the shell says anything, how many started, whether one runs, the
-last exit code, the last lines of its output). `shell_open` returns once
-the shell showed its first prompt. `shell_run` waits for the command to
-end, 60 seconds unless told otherwise, and answers its exit code and its
-last 300 lines; one still running is left running, and the server keeps
-which it is, so that `shell_wait` tells how it ended, also when it ended
-in between. From a shell that says nothing, `shell_run` answers the screen
-once it is still. `shell_wait` with a text waits for it; without, for the
-command that runs to end; with none running, for the screen to be still,
-reading it every 0.2 seconds.
-
-The server answers tool calls side by side (#64). Its lines are read in
-turn; a `tools/call` is handed to a concurrent queue and answered when its
-tool is done, under its request's id, so that a `shell_wait` or a
-`shell_run`, which may take as long as the agent lets it, does not hold up
-the calls that follow it, nor another on another shell.
-`notifications/cancelled` with a request's id ends a wait that is going
-on, and that request is then not answered: each of the four agents sends it when the user stops
-a call (MCP-25). Antigravity sends its calls one at a time, so a long wait holds up its other calls
-by its own choice, not the server's. An answer is one line, written whole. The line to the host
-(`AgentShellsLink.ask`) already took requests side by side.
-
-**Which session's agent it is.** The host gives every agent's session a key
-of its own, with its port and its build, in `AGENTTERM_MCP` (`<port> <key>
-<release or dev>`, then `use`); the agent passes its environment on to the
-server it starts. The server signs in to the host as
-any app on the Mac does, with the Mac's own token from the state folder,
-and sends each request as `agentShell(id:key:request:)`. The host looks up
-the session whose key it is and answers `agentShellResult(id:result:)` to
-that connection only. A key names a running agent's session or nothing.
-Without the variable, the server offers no tools. Nor does it when the
-agent that started it runs in no terminal, whose environment is not the
-session's it works for (#140, "An agent in no terminal is no session's").
-Nor does it in a session of the other build: a released build and a development build each install
-a server of their own (below), so an agent has both, and the one whose
-build the variable does not name stays out rather than sign in to a host
-with another host's token. A variable that names no build is from a host
-of 0.6, and is the released build's. While the agent is told anything
-(its words in Settings > Agents are not empty) the variable ends with
-`use`, and it names the session's agent (`agent:claude`).
-
-**Whether a session was told** (#172). `AgentLink.prompt` says what
-AgentTerm's instructions came to in one session: given, missing, disabled
-or unverified, from how they reach its agent (`AgentLink.prompt`):
-through the MCP server for Claude Code and Codex, so given once the server
-is heard and missing when it is not; through the environment for Copilot
-CLI, shown as “File provided” once the file is written and its directory is
-present in the launch environment, or “Not given” if preparation fails.
-Copilot does not acknowledge reading the file. Instructions come through a rule of its plugin for Antigravity, which the host
-cannot see for one session. Whether there were instructions is taken when
-the agent starts (`Session.promptGiven`): a change in Settings later is the
-next session's. The mark's popover has a row each for Hooks, MCP and System
-Prompt. The hook check waits for the first submitted message. If no hook
-arrives within 20 seconds of submission, the session reports that no hook
-responded. A later event changes its status to Heard.
-
-**What an agent is told.** The host works out one text for each agent:
-what the user saved for it in Settings > Agents (`setAgentPrompt`, kept in
-`agent-prompts.json` of the host's folder and told to every device with
-`agentPrompts`, with each agent's default), or else the default:
-`AgentShellsInstructions.useShells` and `AgentShellsInstructions.browser`,
-whenever the host gives the server (`AgentShellsInstructions.told`), with
-no switch since 2026-11-16 (the owner's decision): the words are the
-switch. An empty text tells nothing, the server's instructions included:
-without `use` the server says only what its shells are. The host writes that text for every agent to `prompts/<agent>.md` of its
-folder, when it starts and when the user changes it, which the server gives
-as its instructions, and gives it where each agent reads it (MCP-13,
-PROMPT-1 to PROMPT-4), nothing on its command line (#129): Claude Code and
-Codex take the server's instructions (Claude Code 2.1.326 was seen to give
-them to the model); Copilot CLI takes MCP servers' instructions only from
-servers it allows (seen not to, 2026-11-17), so every session's environment
-has `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` naming a folder of the host's with
-`instructions/agentterm.instructions.md` (after any the user's environment
-names); Antigravity gets them as a rule always on of its plugin, which it
-reads everywhere, so the rule says it holds only where the server has
-tools. The server outside a session of AgentTerm's gives no words but that
-it has no tools.
-
-What the default asks (#156, MCP-33): to run shell commands in a shell of
-the server's own rather than with the agent's own tool, and, when the
-server's `shell_` or `browser_` tools are not loaded yet (Claude Code
-defers an MCP server's tools until the agent asks for them by name), to
-load them by name before the first command. Tried on 2026-11-19 with the
-four real agents in the development build, each at its cheapest model
-(MCP-35): Claude Code 2.1.328 with Haiku 5.5, Codex 0.169.1 with
-`gpt-5.6-luna` (once in two runs) and Antigravity 1.5.10 opened a shell of
-the server's and ran the commands there; Copilot CLI 1.0.114 called
-`shell_open` and waited for the user's leave to use it, as it asks for any
-tool. Whether an agent follows the words is the model's: Haiku, in a host
-that refused its server, answered with its own file tools.
-
-**What it may reach.** A shell it opens is a session like any other, in the
-agent's folder and at its size, with `SessionInfo.openedBy` naming the
-agent's session. Only that agent sees it: it alone lists, reads, types
-into and closes it, and `agentShellResult`'s `shells(_:)` lists the asking
-agent's own (#61). So what runs in an agent's shell is what that agent
-started, and no agent has to guess from a screen whether a shell is free:
-one that has none, or whose own is busy, opens another. Any other shell is
-answered as if it were not there, with words that say to open one; so it
-is for a shell whose agent's session has ended: it stays open for the
-user, and nothing takes it over. A session that is resumed or handed off
-is, to the host, another agent, and does not see the shells it opened
-before. An agent never reaches the user's sessions or an agent's session. A command
-whose first word is an agent's is refused. Typing is the same as typing:
-text, and keys by name turned into the bytes a terminal sends
-(`TerminalKeys`). When the agent's session ends, the server it started
-ends with it. The apps name a shell's agent on its row
-(`SessionInfo.openedByName`).
-
-**When it cannot reach its host.** The server's line to the host
-(`AgentShellsLink` in `agenttermd`) signs in when the server starts. A
-connection that is refused or closed answers whoever waits at once, with
-the reason in words: the host is not running on its port, the host
-refused the sign-in (it answers a wrong token with `error("invalid
-token")` and closes), or the connection was lost. Each later call tries
-the host once more, so it fails as fast while the host is gone and works
-again once it is back; only a host that is up and silent is waited for,
-fifteen seconds. The host notes a sign-in it refused from a client on this
-Mac named `MCP`, and tells every client `agentShellsFaults`: an
-`AgentShellsFault` per cause (`signIn`), none when nothing is wrong. It lasts
-until an `MCP` client signs in or the server is set up again. Both apps show
-it in their top banner until it is over or it is closed there, and a closed
-one comes back only after it went away. A host that is not running cannot
-say so itself: that one is the agent's to tell.
-
-**In the agent's own configuration** (#129). What AgentTerm needs of an
-agent is in the agent's own configuration, at the user's scope, once the
-user asked: Install in Settings > Hooks & MCP, which the host runs
-(`runAgentSetup`, from this Mac's own app or a paired device, #155: the
-host runs AgentTerm's own commands only, never one a client names), or the commands the pane
-shows, in a terminal. Each part is added with the agent's own command when
-the agent has one, and that command is what the user is shown; AgentTerm's
-own (`agenttermd setup <agent>`) is for what an agent has no command for
-(decided by the owner on 2026-11-18: the user sees a standard command of
-the agent's, knows what it adds, and takes it out the same way). As tried
-with the real agents on 2026-11-18, each in a configuration folder of the
+What AgentTerm needs of an agent is in the agent's own configuration (#129),
+at the user's scope, once the user asked: Install in Settings > Agent Hooks,
+which the host runs (`runAgentSetup`, from this Mac's own app or a paired
+device, #155: the host runs AgentTerm's own commands only, never one a client
+names), or the command the pane shows, in a terminal (`agenttermd setup
+<agent>`). As tried with the real agents, each in a configuration folder of the
 trial's own (`docs/AGENT-CLIS.md`):
 
-| Agent | The MCP server, its own command | What it has no command for, AgentTerm's (`agenttermd setup <agent>`) |
-|---|---|---|
-| Claude Code 2.1.327 | `claude mcp add --scope user <name> -- <agenttermd> mcp` | its hooks, in a plugin of a marketplace in AgentTerm's folder, which it is had to install (`claude plugin marketplace add <folder> --scope user`, `claude plugin install <name>@<name> --scope user`); its status line. Its server's instructions reach the model |
-| Codex 0.169.1 | `codex mcp add <name> -- <agenttermd> mcp`; and for its shared server `codex features disable daemon_auto_start` (below) | its hooks, in `config.toml` (above), read back with `codex features list` and put back as they were when it cannot; the session's variable, `env_vars` in the table its command wrote, which has no option for it and without which Codex gives a server nothing of its session |
-| Copilot CLI 1.0.113 | `copilot mcp add <name> -- <agenttermd> mcp` | its hooks, in a plugin (`copilot plugin marketplace add <folder>`, `copilot plugin install <name>@<name>`), read from the folder at each session. It does not give a server's instructions: what it is told is in a folder of instructions its environment names (`COPILOT_CUSTOM_INSTRUCTIONS_DIRS`), in every session |
-| Antigravity 1.5.10 | `agy mcp add <name> <agenttermd> mcp` | its hooks and a rule with what it is told, in a plugin (`agy plugin install <folder>`, a copy) |
+| Agent | What `agenttermd setup <agent>` does |
+|---|---|
+| Claude Code 2.1.327 | its hooks, in a plugin of a marketplace in AgentTerm's folder, which it is had to install (`claude plugin marketplace add <folder> --scope user`, `claude plugin install <name>@<name> --scope user`); its status line |
+| Codex 0.169.1 | its hooks, in `config.toml` (below), read back with `codex features list` and put back as they were when it cannot; for its shared server `codex features disable daemon_auto_start` (below) |
+| Copilot CLI 1.0.113 | its hooks, in a plugin (`copilot plugin marketplace add <folder>`, `copilot plugin install <name>@<name>`), read from the folder at each session |
+| Antigravity 1.5.10 | its hooks, in a plugin (`agy plugin install <folder>`, a copy) |
 
-`AgentSetupState.steps` and `removeSteps` (protocol 28) are those commands
-as typed, each with what it is for, the agent's own first; Install and
-Remove run them in that order (`AgentSetup.install`, `.all`), a server of
-before taken out first, as Claude Code and Copilot CLI refuse a name they
-have. `agenttermd setup <agent>` runs AgentTerm's part only (`.own`), and
-says the agent's command for what is still missing. `AgentSetup` writes
-the plugins into the build's state folder (`agent-setup/<agent>`), with
-this build's names (`AppChannel.mcpServerName`) and program; the server is
-in none of them. A plugin that held Codex's server, of a build before, is
-taken out.
-
-`--remove` takes out this build's only, with the same commands. What each
-has is asked of the agent (`mcp get` or `mcp list` for the server, which
-has to run this build's program; `plugin list`, Codex's hooks, Claude
-Code's `statusLine`), off the host's queue; a command that fails is kept as the
+`AgentSetupState.steps` and `removeSteps` are those commands as typed, each
+with what it is for; Install and Remove run them in that order. `AgentSetup`
+writes the plugins into the build's state folder (`agent-setup/<agent>`), with
+this build's names and program. `--remove` takes out this build's only. What
+each has is asked of the agent (`plugin list`, Codex's hooks, Claude Code's
+`statusLine`), off the host's queue; a command that fails is kept as the
 agent's `problem`, in its own words.
+
+**The server of an earlier release.** Before 0.16.0 each agent was given an MCP
+server too, `agenttermd mcp`, which is gone: an agent that still has it fails
+to start it in every session. `AgentSetup` asks the agent for it (`mcp get`,
+`mcp list`), says so (`AgentSetupState.oldServer`,
+`AgentSetupWords.oldServerLeft`), and Install and Remove take it out with the
+agent's own `mcp remove`. Only one that runs an `agenttermd` under this
+build's name is taken for it. A host still keeps the variable those servers
+read (`AGENTTERM_MCP`) out of its sessions, for one started inside a session of
+an earlier host.
+
+**A shell beside an agent.** `create` with `CreateRequest.openedBy` naming an
+agent's session starts a shell of that agent's, in its folder; the host refuses
+one for a session that is no running agent. It is ended with the agent's
+session, and the apps show it with the agent.
 
 **Codex's hooks, by their own lines** (#142). Each hook is three lines in
 `config.toml`: a comment that names the build (`# AgentTerm's hook
@@ -1744,344 +1173,8 @@ that has no such feature is asked nothing of it. Being Codex's own command,
 it is one of the steps shown, and `agenttermd setup codex` leaves it to the
 user who runs the steps by hand. AgentTerm still puts nothing on the
 command line it starts Codex with (`--no-daemon` would do the same for the
-sessions it starts, and not for one typed by hand). The server finds what to say in the
-prompt files the host writes for every agent (`HostServer.promptFile`).
-Every session has its key in its environment (`AGENTTERM_MCP`, which names
-the build), a shell's too; outside a session of this build the server
-offers no tools. A host with a state folder of its own (a test) sets up
-only its stand-in agents, in its own home, and never the user's. What
-builds before 0.8.0 put in the agents' configuration (`agent-shells.json`)
-is no longer taken out (principle 6).
-
-## The browser
-
-The Mac app's browser (#76) is Chromium, embedded with the Chromium
-Embedded Framework (CEF 156.0.30, Chromium 156.0.8078.96, tried on
-2026-11-15). Nothing of CEF is in the repository: `scripts/fetch-cef.sh`
-fetches the minimal binary distribution, pinned with its SHA-1, into
-`.build/cef/<name>` and points `.build/cef/current` at it.
-
-**The right-click menu** (#131). The client's context menu handler sets
-the items from what was clicked (`on_before_context_menu`: the type flags,
-the media type, the edit state's flags), each labelled by the app; CEF
-shows them in its own menu, and does the ones that are its own (Back,
-Forward, Reload, Cut, Copy, Paste, Select All). The app's own, from
-`MENU_ID_USER_FIRST` (`ATC_MENU_*`), are told to Swift as an event,
-`ATC_EVENT_MENU_COMMAND` with the link's and the image's address:
-`BrowserTab.menuCommand` opens them as a page (as a page that asked for a
-new window is), copies them, or shows the DevTools. A page is laid out for
-accessibility only for the UI tests (`AGENTTERM_WEB_ACCESSIBILITY`, set
-when a browser is made): Chromium does it for a reader at a cost.
-
-**A button's label is of one shape** (#134). The Show As button on a
-page's bar shows a picture, and a device's name beside it when the page is
-shown as one. With the name there only for a device (`if let`), SwiftUI
-made the button anew when the first device was picked: its accessibility
-element was another, so that a press on the one found before did nothing
-and was still reported as done, and a list open under it was closed with
-the state it is shown by left as it was, so that the next press closed
-what was not there. The name is always in the label, empty and of no
-height for this Mac, so that the button is as large as it was.
-A button drawn by AppKit, the bordered ones of the Git panel, keeps its
-element through such a change: its Push, found before a commit, pushes
-after it, as tried.
-
-**Windows of Chrome's own** (#125). Chrome's own interface opens windows
-of its own kind, an extension's page say, outside the app's views; CEF
-gives them no client of the app's (`get_default_client` would, but a
-window made through it is not the one an extension opens, and hiding
-those that are broke an install, as tried on 2026-11-17). So the app
-watches its windows instead (`BrowserModel.watchChromeWindows`, on
-`didUpdate` and the windows' key, main and occlusion changes): one of
-Chromium's (`NativeWidgetMacNSWindow`, looked up once the framework is
-loaded), with a title bar, resizable, and with no parent (not a bubble or
-a dialog), that the app did not ask for, is ordered out and held, and
-kept out of sight when Chrome shows it again; held, not closed, so that
-what made it goes on. Open in Chrome Window shows them
-(`atc_open_chrome_window` makes one for a page, in the page's request
-context, marked `agentterm.chrome-window`); they are closed before
-Chromium stops, which they would keep from stopping.
-
-**The bridge.** `CAgentTermCEF` is C and Objective-C on CEF's C API, its
-headers read from `.build/cef/current` (`headerSearchPath`) with
-`CEF_API_VERSION` 15600 pinned, so that a later build of the same API is
-taken without a change. Built without the headers (`__has_include`), it
-compiles to stubs and the browser says it is not in the build. Each
-function of the header has its stub, and a build with the headers never
-compiles them: one that is missing stops only the linker of a build
-without them, which CodeQL's is (#133), so BROWSER-39 compiles the file
-as such a build does and looks for each. The
-framework is never linked: it is loaded with `dlopen` the first time a
-browser is wanted, and the dozen functions used are looked up by name.
-Reference counting follows the C API: a struct a callback receives
-carries a reference the callback releases, and a struct of ours given to
-CEF carries one CEF releases. CEF runs on the main thread with an
-external message pump: `on_schedule_message_pump_work` sets a run loop
-timer in the common modes, at most a thirtieth of a second away, as
-cefclient does. A turn of CEF's work is not done from inside another,
-except under a right-click menu (#139): CEF runs the menu from inside the
-turn that opened it, which then lasts until the menu closes, and with
-every other turn put off nothing of Chromium went on (a page asked to
-reload was not read, its title stood still). Between
-`on_before_context_menu` and `on_context_menu_dismissed` one level more
-is let in. Chromium wants its application to say whether it is
-sending an event: `isHandlingSendEvent`, `setHandlingSendEvent:` and a
-wrapped `sendEvent:` are added to `NSApplication` itself. Changing the
-running application's class instead, as first done, crashed the app the
-first time Chromium added a key-value observer to it: by then the
-application's class was the one observing had made for it. `do_close`
-answers that it is handled; answered otherwise, CEF sends `performClose:`
-to the window the page is in, the app's own.
-
-**The processes.** The pages, the GPU and the network run in the helper
-apps of the bundle's Frameworks folder, "<App> Browser (Chromium).app"
-and its four variants, named so for Activity Monitor, where the pages'
-memory is then seen to be the browser's, all one program (`AgentTermBrowserHelper`), which enters
-Chromium's sandbox (`libcef_sandbox.dylib`, `cef_sandbox_initialize`)
-before it loads the framework, then runs `cef_execute_process`. The
-browser runs in the app bundle only: `scripts/bundle-mac.sh` puts the
-framework in, in the versioned layout codesign wants, and the helpers,
-each signed with the entitlements `scripts/browser-helpers.sh` names.
-No DevTools port is opened (`remote_debugging_port` 0).
-
-**Settings and profiles.** CEF's root folder is the state folder's
-`browser`, so the two builds and every test keep their own; its
-keychain item is "<App> Safe Storage" (`keychain_service_name`, new in
-CEF 156). A test, which runs with a state folder of its own, and the
-development build use a key of Chromium's own (`use-mock-keychain`) and
-never the user's keychain: the development build is signed ad hoc, anew
-with each build, and macOS asked each time whether it may read its item
-(decided by the owner on 2026-11-15). Its cookies are then only as safe
-as its folder. A profile (`BrowserProfiles`) is a request context with
-`cache_path` `browser/profile-<id>`, right in the root folder, where
-Chromium's profiles have to be: one a level further down is refused
-("Cannot create profile at path"), and its pages fall back silently to
-a profile of Chromium's own, which every profile then shares (found on
-2026-11-15, BROWSER-10). It is opened in the background: a
-browser is made in it once `on_request_context_initialized` says it is
-open, and `atc_create` answers with `ATC_EVENT_CREATED` and the token it
-was given. The profiles, their names and the default are the app's
-preferences. Data Chromium has open is wiped at the next start, before
-Chromium opens anything (`browserProfilesToWipe`). A request context is
-named by a key (`atc_create`'s `key`), the profile's id, so that tabs of
-one profile share it. An agent's profile is the one it names, then the
-one it was given (`BrowserModel.agentProfiles`), then the only one; with
-several and none named, `browser_open` is refused at once with their
-names (`BrowserWords.whichProfile`), for the agent to ask the user in its
-conversation. A private tab's profile is `private-user` or
-`private-agent-<session>`, a request context with no `cache_path`, which
-Chromium keeps in memory; `atc_forget_profile` lets it go when the last
-of its tabs closes, and the next private tab gets a new one. A popup is
-opened in its opener's profile, made by Chromium itself so that it keeps
-its opener (#162): `on_before_popup` asks the app (`atc_popup_fn`, on the
-UI thread) for a new tab's view and a token, puts the popup's
-`window_info` in it and lets Chromium go on; `on_after_created` knows the
-browser by its view's superview and sends `ATC_EVENT_CREATED` with the
-token, as for a browser the app made. Without a view it opens the
-address in a tab, without its opener, as before. A page that closes
-itself (`ATC_EVENT_CLOSED` with the tab not closed by the app) closes
-its tab.
-
-**Tabs.** A `BrowserTab` holds Chromium's browser for one page, the view
-it draws in (`BrowserContainerView`, moved to whichever pane shows it),
-and its `DevToolsSession`. A page no pane shows waits in a one-point view
-in the window's corner (`BrowserParking`): Chromium draws, and takes
-pictures of, a page in a window only. Its tab id in a `TabLayout` is
-`b:<id>`; a tab an agent opened is its companion and shows in its area
-(see Panes). The tabs are not kept: the app opens with none, and what an
-earlier build kept in the app's preferences (`browserTabs`) is forgotten.
-An agent's tab whose agent has ended is the user's.
-
-**The devices.** A device asks with `browserAsk`, for what the user does
-(`BrowserRequest.isTheDevices`: a picture, take over and give back,
-`watch`, `tap`, `text`, `press`, `scroll`, `history`, `navigate`, `stop`,
-`emulate`, `close`, `profiles`, and `newTab`, a tab of the user's in a
-project, in a profile or private, which the Mac does not bring to the
-front). A `tap` is answered with whether a
-field of the page took the keyboard (`touched`, from the element that has
-it, through shadow roots and frames of the same site; a frame of another
-site counts as a field), and the device's keyboard comes up for it; a
-`newTab` with the new tab's id (`opened`). What a device does to a page
-is done on the Mac in the order it was sent (`BrowserTab.deviceInput`
-chains them), since each answer is awaited in a task of its own; so is
-what reads what that input made, a `copy` and a `contextAt`, which are
-not refused while the user has the tab as what acts is
-(`BrowserRequest.followsTheDevicesInput`, #191). A page
-no pane shows that takes the keyboard while it loads is not brought to
-the front, and the keyboard goes back where it was. The
-host keeps which devices watch which tab (`browserWatchers`), and asks the
-app for a tab's pictures when its first watcher comes and stops it when
-its last goes, a device that goes included. The app sends each picture
-as a JPEG no wider than the device asked, with the size in CSS pixels of
-what the page shows (`browserFrame`); the host passes it to the
-watchers. A Mac showing another Mac's page (#147, `RemotePageView`) draws
-those pictures and sends its mouse as `pointer` events in the page's CSS
-pixels: moved (a hover, and with the button held a drag, which selects
-text), pressed and released, each sent once the one before it is answered
-so that they keep their order, the moves made meanwhile kept to the latest;
-⌘C and a right click wait in the same queue, never kept to the latest,
-so that they read what the drag before them selected (#191); so do the
-keys, text typed and pasted, the wheel, a press by accessibility and the
-menu's Back, Forward and Reload, everything that follows the device's
-input on the Mac whose page it is (`followsTheDevicesInput`), so that
-text typed right after a click goes where the click's release put the
-caret and a scroll comes after the drag before it (#199). The queue is
-`PageInputQueue` (AgentTermProtocol): while one waits for its answer,
-moves are kept to the latest, scrolls added up and text typed joined,
-none dropped; a watch and a new tab, which follow no input, go at once.
-The Mac the browser runs on gives them to Chromium as
-`Input.dispatchMouseEvent`; a press takes an agent's page over, as a tap
-does, a move does not. A right click is not sent to Chromium, whose menu
-would open on that Mac: `contextAt` asks what is at the point (the link
-there, read with `document.elementFromPoint`, and the selection), and the
-viewing Mac shows its own menu with Chromium's words (`BrowserWords.PageMenu`):
-Copy, Open Link in New Tab, Copy Link Address, Back, Forward, Reload. ⌘C
-asks `copy`, the page's selection, or a field's, as text, and puts it on
-the viewing Mac's pasteboard. A page's own right-click menu, made by its
-script, is not shown from another Mac. What the viewing Mac asked and
-was not answered when the connection to that Mac closes is answered at
-once, refused, and said (`BrowserWords.otherMacClosed`: it may not have
-been done there); when the user switches to another Mac it is answered
-so without being said, and a page's view sends nothing more once its Mac
-is not the one on show (#196).
-While the Mac draws the page (`BrowserTab.isDrawn`: in a pane
-of a window on screen and not covered) the pictures are streamed
-(`Page.startScreencast`), about ten a second, each acknowledged a tenth
-of a second after it comes. While it does not, Chromium draws nothing to
-stream, and a picture is taken about five times a second
-(`Page.captureScreenshot`, made smaller with ImageIO) and sent only when
-it differs from the last. Not taken while the Mac draws it: for a page
-shown as a device whose pixels are not the screen's, Chromium lays the
-page out again for each picture, a clip or a scale given or not, and the
-Mac shows it in between, the page shaking (#100). What is streamed has a
-pixel to the page's point at most, whatever `maxWidth` asks and whatever
-the screen has, which a device draws two or three times larger, blurred.
-So a page that is streamed and has stood still for 0.7 seconds, longer
-than a caret's blink, has one picture taken of it, with all the pixels it
-is drawn with, sent in place of the last streamed one and not taken again
-until the page changes (`PageStills`): only where a picture taken has more
-pixels than a streamed one, and where taking it leaves the Mac's page as
-it is, the page shown as itself or as a device with the screen's pixels.
-A page shown as a device whose pixels are not the screen's (a phone of
-three on a screen of two) stays as streamed, soft: sharpening it costs the
-Mac's page a shake each time it comes to rest, which the owner decided
-against (2026-11-21). Measured that day on a screen of two pixels to a
-point, with `AGENTTERM_LOG_FRAMES`: the stream had two pixels to a point
-there, 814 × 1094 for a page of 407 × 547, and the picture taken of the
-page at rest had the same; one pixel to a point is what was measured
-earlier (#107) on another screen. Taking a picture
-has Chromium draw the page once more, streamed the same as the last: a
-streamed picture the same as the last is not sent and is not a change, or
-pictures would be taken without end. A device asks its pictures as wide as
-the room it draws them in has pixels (`PagePicture.width`, asked again
-when the room's width changes by more than 80), which bounds a picture
-taken, made smaller with ImageIO; one streamed has fewer anyway. JPEGs are
-of quality 80 (`PagePicture.quality`; 55 before, whose losses were what
-was seen first once drawn larger), and one that weighs more than 2.5 MB
-is made narrower until it does not (`DevToolsSession.fitted`): in base64
-it must stay under the 4 MB a message may be. A device lays a picture into
-its room whole, in the picture's own shape counted from its pixels, as
-large as the room lets it be, and places a touch by the size sent with it
-(`PageFit`). With `AGENTTERM_LOG_FRAMES` set the Mac app writes a line for
-each picture it sends, one a second at most for each tab and path
-(`screencast`, `still`, `capture`): its pixels, the size sent with it,
-whether the two are of one shape, what the page is shown as, its pane and
-the screen's pixels, and what Chromium says the streamed picture shows; to
-stderr, or to the file the variable names (`FrameLog`). A page shown as a device
-whose screen is taller than its pane has the pane's height
-(`Emulation.setDeviceMetricsOverride`'s `height`, set again when the pane
-changes size; `screenWidth` and `screenHeight` stay the device's), on a
-dark ground beside it: it is as wide as the device's screen, never drawn
-smaller, and what is below is reached by scrolling it. What the Mac draws,
-and so what is streamed, is then the page as it is shown, a pixel to its
-point (what Chromium's screencast gives, whatever the Mac's screen has), and the size sent with it is its own; the devices draw a picture
-in the picture's shape (#107, the owner's decision of 2026-11-16. Before,
-the Mac drew the screen's top only, and the devices drew that part
-squeezed into the screen's shape; then the screen was drawn smaller to
-fit, `scale`, which Chromium streams as the whole surface with the page
-small in a corner, and too few pixels for a device). Streamed, a picture has a pixel to the page's point; taken,
-as many as the page is drawn with, up to what the device asks for. A touch is placed in CSS
-pixels by that size and clicked with `Input.dispatchMouseEvent`; text is
-`Input.insertText`. Acting on an agent's tab from a device makes it the
-user's, as a click on the Mac does.
-
-**The agents.** An agent's `browser_*` tool is a `BrowserRequest`, which
-`agenttermd mcp` sends as `agentBrowser(id:key:request:)`. The host finds
-the agent's session by its key and passes the request to the app that
-said `browserProvider(true)`, the Mac app on this Mac signed in with the
-Mac's own token, as `browserCall(id:agent:request:)`; the app answers
-`browserReply(id:result:)`, passed back as `agentBrowserResult`. With no
-such app, or when it goes, whoever waits is answered at once
-(`BrowserWords.noApp`). An agent sees and reaches only the tabs it
-opened (`BrowserTabInfo.reachable`): `browser_tabs` lists those, and any
-other tab, the user's or another agent's, is answered as if it were not
-there (`BrowserWords.notYours`). The app refuses an action, not a look,
-while the user has the tab. It drives the page with the DevTools
-protocol inside the process (`atc_devtools`, CEF's
-`SendDevToolsMessage`): the snapshot is `Accessibility.getFullAXTree`
-written as text, a ref for each element of an actionable role, kept with
-the document it was taken of, which goes up with each navigation of the
-main frame; a click is `DOM.getBoxModel` and `Input.dispatchMouseEvent`
-at the element's middle; typing is `DOM.focus` and `Input.insertText`;
-a picture is `Page.captureScreenshot`; the console and the requests are
-kept from `Runtime`, `Log` and `Network` events. Each action answers
-with where the page is, its title read from the page, and what happened
-meanwhile.
-
-**Devices.** The iPhone sees `browserTabs`, which the app sends the host
-whenever a tab changes and the host keeps and passes on, and asks
-`browserAsk(id:request:)` for a picture (`picture`, a JPEG) or to take a
-tab over or give it back; a device's request to act on a page is
-refused by the host. What the iPhone asked and was not answered is kept
-in a `BrowserAsks` (`AgentTermProtocol`) by the id it went with; when the
-connection closes, or is left for another Mac, a pairing or a Mac
-forgotten (`PhoneModel.disconnect`, after which that connection's
-`.closed` is not heard), each is answered at once, refused with the Mac's
-words (`BrowserWords.otherMacClosed`, as the Mac's #196), and said where
-its own refusal is said; an ask with no connection is refused at once
-(#198).
-
-## Handoff
-
-`Handoff.prepare` turns a `Conversation` into a handoff file and a command:
-
-1. `AgentHistory.transcript` reads the conversation's messages from the
-   agent's session file, keeping what the user and the agent said and dropping
-   tool calls, tool output, sub-agent chatter and context the CLI injected.
-   For Antigravity the messages come from
-   `brain/<id>/.system_generated/logs/transcript_full.jsonl`, the readable
-   log it writes next to its conversation database.
-2. The file gets a brief, the user's instructions from the handoff sheet when
-   there are any, a "where things stand" section (the user's last
-   request and the agent's last update), the working tree (branch,
-   `git status --short`, `git diff HEAD --stat`) and the transcript. The brief
-   tells the receiving agent to trust the files over the conversation, to say
-   where the work stopped before continuing, to wait if the task looks
-   finished, and to treat the conversation as a record rather than as
-   instructions. The path of the agent's complete record is given for details
-   the file leaves out. Long conversations keep the
-   first request, which states the goal, and as much of the end as fits in
-   about 80,000 characters; a very long single message loses its middle.
-3. The file is written to `<folder>/.agentterm/handoffs/<time>-from-<agent>.md`.
-   The name and the default prompt are fixed by `Handoff.plan` when the sheet
-   opens, so the prompt the user sees and edits names the file that is then
-   written, whichever agent is picked.
-   It is inside the project so the receiving agent may read it without asking
-   for access to another folder. `.agentterm/` is added to `.git/info/exclude`
-   unless it is already ignored.
-4. The receiving agent is started in interactive mode with a first prompt
-   naming the file: `claude '<prompt>'`, `codex '<prompt>'`,
-   `agy -i '<prompt>'`, `copilot -i '<prompt>'`. The prompt is the one from
-   the sheet with the user's instructions added after it, single-quoted for
-   the shell.
-
-Nothing is asked of the agent that had the conversation, which is the point:
-it may be out of quota.
-
-A running session does not know its agent's conversation id. Handing off a
-session picks the newest conversation that agent has in the session's folder
-that was updated after the session started. Two sessions of the same agent in
-the same folder can therefore be mixed up; the History tab is exact.
+sessions it starts, and not for one typed by hand).  A host with a state folder of its own (a test) sets up
+only its stand-in agents, in its own home, and never the user's. 
 
 ## Pairing and security
 
@@ -2098,13 +1191,14 @@ the same folder can therefore be mixed up; the History tab is exact.
   as that device. Afterwards the device connects with `hello(token)`.
 - The host stores only the SHA-256 of device tokens (`devices.json`), so that
   file cannot be used to connect.
-- The local token is refused on the Tailscale listener. If it leaks it is
+- The local token is refused on every listener but loopback's. If it leaks it is
   useless to anyone who is not already on the Mac.
 - `createPairingCode`, `cancelPairingCode`, `listDevices` and `revokeDevice`
   are accepted only from a connection that authenticated with the local
   token. Revoking closes the device's live connections.
 - The pairing link is
-  `agentterm://pair?host=<tailscale name>&port=<port>&code=<code>&name=<mac>`.
+  `agentterm://pair?host=<name or address>&port=<port>&code=<code>&name=<mac>&way=<local|mesh>`;
+  without `way` it is Tailscale's, as every link was before protocol 46.
 - `agenttermd pairing-link` asks the running daemon for a code and prints the
   link. The iOS Simulator has no camera, so `scripts/pair-ios.sh` uses it.
 - `Tailscale.status()` decides what the pairing screen shows. Tailscale counts
@@ -2118,10 +1212,11 @@ the same folder can therefore be mixed up; the History tab is exact.
   interfaces with an address in 100.64.0.0/10 (`getifaddrs`), the one
   Tailscale says is its own (`tailscale status --json`, `TailscaleIPs`, asked
   off the host's queue), or when it cannot be asked the first tunnel. Another
-  VPN's tunnel in the same range (Cloudflare WARP) and a carrier's address are
-  never taken (#268). It checks every 15 seconds so it follows Tailscale going
-  up, down or changing address. It never listens on other interfaces.
-  When it cannot listen on the Tailscale address (the port is taken there,
+  VPN's tunnel in the same range (Cloudflare's) and a carrier's address are
+  never taken for it (#268). It checks every 15 seconds so it follows Tailscale going
+  up, down or changing address. What it listens on besides is said
+  below, under the ways.
+  When it cannot listen on an address (the port is taken there,
   the address went), or that listener fails, every client is told once,
   a `PartFailure` of part `listener` naming the address and why, shown in
   the top banner of both apps and on the Mac's pairing sheet; it is taken
@@ -2130,9 +1225,38 @@ the same folder can therefore be mixed up; the History tab is exact.
   after the start, the host writes why into its marker (`stopReason`) and
   stops, so that whoever started it starts it again, and the next host
   reports the stop with that reason (#274, protocol 42).
-- The WebSocket itself is not encrypted. Loopback traffic stays on the Mac and
-  Tailscale traffic is encrypted by WireGuard.
-- A token is still required on Tailscale, because other devices and shared
+- **The ways** (`RemoteWay`, protocol 46). Which are on is kept in
+  `remote-ways.json` (Tailscale alone when there is none). Every 15 seconds,
+  and when the Mac's app asks (`checkRemoteWays`, `setRemoteWay`, both for the
+  local token only), the host looks at each way's addresses off its queue and
+  keeps one listener on each address of the ways that are on. The local
+  network's are the private addresses (RFC 1918) on `en*`, never a public one;
+  devices are given the Mac's `.local` name, which outlives a change of
+  address. Mesh's is the address in 100.96.0.0/12 on a tunnel, on a Mac with
+  Cloudflare's client; that range lies inside Tailscale's, so with Tailscale
+  installed and not answering whose address it is, none is taken. A network
+  given another range in Cloudflare's dashboard is not recognized.
+- **The channel** (`SecureChannel`, over `NoiseChannel`). Beyond loopback the
+  WebSocket carries a Noise channel, `NNpsk0_25519_ChaChaPoly_SHA256`, made
+  with CryptoKit and checked against the published test vector. Its key comes
+  from a secret both sides have already (`ChannelKey`): the pairing code while
+  pairing, then the device's token, of which the Mac keeps only the hash.
+  Nothing more is put in the code or kept, and devices paired before have
+  their key too. The device's first message is binary: `ATS1`, the key's
+  16-byte id, and Noise's first message; the host answers with the second, or
+  with one zero byte when it has no such key. Everything after is sealed, in
+  pieces of at most 65,535 bytes with a byte each saying text or binary and
+  whether more follows; a message is at most 4 MB, as without the channel.
+  Who the device is, `hello` or `pair`, is said inside it.
+- On the local network and Mesh the host closes a connection that says
+  anything in the open, and the device listens to nothing in the open. Over
+  Tailscale either side may be of an earlier release: the host takes a `hello`
+  in the open, and a device whose greeting is not answered in 3 seconds says
+  its `hello` as before. The zero byte is not authenticated, so on the local
+  network and Mesh a device does not forget the Mac for it.
+- The one thing loopback says in the open is between the app and its host, on
+  the Mac.
+- A token is required every way: on Tailscale too, because other devices and shared
   nodes in a tailnet can reach the port, and the port is shell access.
 - Token and code comparison is constant time. Unauthenticated connections are
   closed after 10 seconds.
@@ -2141,8 +1265,9 @@ the same folder can therefore be mixed up; the History tab is exact.
 
 - **Host**: bytes pass through untouched and the locale is UTF-8. Covered by
   tests at the PTY level and end to end.
-- **macOS**: SwiftTerm's view implements `NSTextInputClient`, so input methods
-  that use marked text compose at the cursor. Tools that retype with
+- **macOS**: `MacTerminalView` implements `NSTextInputClient`, so input methods
+  that use marked text compose at the cursor, drawn over the cells there and
+  sent once done. Tools that retype with
   backspaces send DEL bytes followed by the new text, which the shell and the
   agents handle themselves. Both paths are checked by hand, against the
   matrix in the spec.
@@ -2176,17 +1301,12 @@ the same folder can therefore be mixed up; the History tab is exact.
   (`PrivateFiles`, #287: protected until the first unlock, left out of the
   device's backups, not among its preferences); the answer's is kept
   in memory for that session and that state, and goes when the state does.
-  The Mac's "Send to an Agent" sheet goes by the same decision for its note,
-  and keeps that note in its page's tab (`BrowserTab.pickNote`, in memory)
-  while it is written, so that one cancelled while the agent asks is there
-  again the next time the sheet opens for that tab, until it is sent
-  (#232).
 
 ## macOS app structure
 
-- `AppModel` holds all state: connection, folders, sessions, agents, the diff
+- `AppModel` holds all state: connection, folders, sessions, agents
   and one `TerminalController` per session.
-- `TerminalController` wraps a SwiftTerm `TerminalView` and is its delegate.
+- `TerminalController` wraps a session's `MacTerminalView`.
   Terminal views are kept alive while their session runs, so switching
   sessions keeps scrollback.
 - If the app cannot connect, it starts the `agenttermd` that sits next to its
@@ -2198,7 +1318,7 @@ The middle of the window shows the project on show's one pane (#69). The
 user does not split it: no button, menu item, shortcut or action does, and
 a layout split by an earlier build is put back together into one pane by
 `syncPanes`, its tab in front kept. What is shown side by side is an
-agent's area, its page and its shell beside it (below). `PaneLayout`
+agent's area, its shell under it (below). `PaneLayout`
 (`AgentTermProtocol`, so that `swift test` reaches it) can still hold a tree
 of splits,
 each with an axis and the share of its first side, whose leaves are panes;
@@ -2215,60 +1335,51 @@ The app keeps a `PaneLayout` for each project, by its folder ("" for the
 sessions of no listed folder), in its preferences under `paneLayouts` for
 this Mac and `paneLayouts.<id>` for another Mac; the host keeps none and
 the iPhone has none. A tab's project is the listed folder its session
-belongs to as the list at the left has it (`WorktreePath.belongs`), or the
-folder that holds its file, the diff's folder or the browser tab's
-project. `syncPanes` runs whenever the tabs change, after `syncTabs`: it
+belongs to as the list at the left has it. `syncPanes` runs whenever the tabs change, after `syncTabs`: it
 drops what is gone, puts a new tab in its project's pane, and keeps each
 pane's tabs in the strip's order. It waits, as `syncTabs` does, until the
 host has listed its sessions and sent its `TabLayout`, so that nothing
 saved is dropped at launch.
 
 **Tabs that hold items** (#127). A tab of the strip is a group: an
-agent's session, by its tab id, or one of a project's holders of the
-user's own, `TabID.holder(kind, project)` (`h:<kind>:<project>`, a
-`HolderKind` of `AgentTermProtocol`: shells, browser, diffs, files). Only
+agent's session, by its tab id, or a project's holder of the
+user's own shells (`ShellsTab` of `AgentTermProtocol`). Only
 groups are in the `TabLayout` and the panes (`liveTabIDs`); an item is in
-no pane. `stripTab(of:)` gives an item's group: an agent's own shell or
-page (`companions`: a running shell whose `openedBy` names a running
-agent, a browser tab it opened) is its agent's; the user's shell, page,
-diff or file is the holder of its kind in its project. `members(of:)`
-lists a group's items in the order of its row (an agent, its pages, its
+no pane. `stripTab(of:)` gives an item's group: an agent's own shell
+(`companions`: a running shell whose `openedBy` names a running agent) is
+its agent's; the user's shell is its project's holder's. `members(of:)`
+lists a group's items in the order of its row (an agent, its
 shells). The pane shows `GroupRow`, the items with + where one more can
-be made, over what the group shows. One of the user's groups shows one
+be made, over what the group shows. The user's group shows one
 item, the whole pane for it (`MemberContent`): `groupShown`, by group,
 its first when that one is gone. An agent's tab shows its area (below).
 A shell the user opens for an agent (+ Shell) is created with
 `CreateRequest.openedBy`, which the host takes for a shell of that
-agent's: in its folder, its marks prepared for `shell_run`, listed by
-`shell_list` to that agent only. When the agent's session ends, its
-shells and pages are the user's, in the Shells and Browser holders.
+agent's, in its folder.
 
-The rest of the app knows one item in front: `selectedSession`,
-`files.active`, `diffInFront` (with `diffShownID` among `diffTabs`) and
-`browserInFront`, in that order of priority the other way round. That is
+The rest of the app knows one item in front, `selectedSession`. That is
 what the group in front of the pane the keyboard is in shows. Setting it
 (`frontChanged`) shows the project of that item, has its group show it
 and brings the group to the front of its pane, with the keyboard; picking
 a group (`selectStripTab`, a click on its tab, ⌘ and a number) sets it
 to what that group shows. What acts on the item in front does not change
-(⌘W, the Browser menu); what acts on a strip (the number shortcuts,
+(⌘W); what acts on a strip (the number shortcuts,
 pinning, moving, closing many) takes `frontStripTab`, the group, and
 closes what a group holds with it.
 
-**An agent's area** (#69). An agent with a page or a shell of its own
-(`hasArea`) is shown by `AgentAreaView`: the agent and the page picked
-side by side (`SplitContainer`) over the shell picked, the agent's usage
-under all of it. What is remembered of each (the shares, a part hidden,
-the shell and the page picked) is an `AgentArea`, by the agent's tab id,
+**An agent's area** (#69). An agent with a shell of its own
+(`hasArea`) is shown by `AgentAreaView`: the agent over the shell picked, the
+agent's usage under both. What is remembered of each (the share, the shells
+hidden, the shell picked) is an `AgentArea`, by the agent's tab id,
 in `agentAreas`, kept in the app's preferences for each Mac; which part
 has the keyboard is `agentAreaFocus`, and a part shown alone for a while
 `agentAreaAlone`. The parts have no strips of their own: since #127 their
 tabs are the agent's row under the strip, which marks the items on show
 (`itemsOnShow`) and the one the keyboard is in (`shownMember(of:)`, what
-the rest of the app has in front), and whose two buttons hide a part and
-show it again (`toggleAgentPart`). Putting a companion in front (`place`)
+the rest of the app has in front), and whose button hides the shells and
+shows them again (`toggleAgentPart`). Putting a companion in front (`place`)
 makes it the one its part shows, shows that part if it was hidden, and
-puts the keyboard there. An agent opening a shell or a page changes
+puts the keyboard there. A shell opened elsewhere for the agent changes
 neither what has the keyboard nor, when one was picked, what its part
 shows. A click in a part puts the keyboard in it (`paneClicked`, by the
 frames `PaneFrameReader` reports for each part).
@@ -2302,7 +1413,7 @@ launch of the Mac's own without a number). A wait whose shell is named
 but is not in the tab (it ended before it was shown, or was started in
 another folder) ends in `tidy`. The host refuses a launch with
 `error(_, request:)`, its number in it, for a shell asked for an agent
-that does not run, a worktree it could not make and a program that did not
+that does not run and a program that did not
 start: that ends that part's wait alone (`stopWaiting(request:)`), and the
 refusal is said in the notice; an error without a number ends none. The
 waits all end when the connection goes; there is no timeout that ends
@@ -2320,14 +1431,14 @@ client in a message of its own, `failures([PartFailure])`, rather than left
 for the clients to work out from a list that emptied. The parts are the
 host, a session's program, the hold that keeps the Mac awake, and the
 status line relay (see "The other parts" below); and, as the host starts, a
-file of what it keeps (its schedules, paired devices or settings) that it
+file of what it keeps (its paired devices or settings) that it
 could not read (`savedState`, #273): put aside as `<name>.unreadable`, never
 written over, and the host starts without what it held. A `PartFailure` says:
 
 | Field | Means |
 |---|---|
 | `id` | Names the report, for `dismissFailure` |
-| `part` | Which part: `host`, `session`, `keepAwake`, `statusLine`, `schedule`, `push`, `savedState`. Text, not a closed list, so a client reads a part added after it was built |
+| `part` | Which part: `host`, `session`, `keepAwake`, `statusLine`, `push`, `savedState`. Text, not a closed list, so a client reads a part added after it was built |
 | `name` | Which one, for a part there are several of (a session); nil for the host |
 | `at` | When it stopped, as near as is known |
 | `ended` | The sessions that ended with it: name, folder, agent |
@@ -2351,8 +1462,7 @@ has it. Both apps word a report the same way (`PartFailure.headline`,
   end was asked for: closing a session sends SIGHUP and, three seconds
   later, SIGKILL, and the host notes that the end was asked for before it
   sends either. A program that exits by itself with the status a signal
-  would give (137 for SIGKILL) is taken for killed. Offering to resume the
-  agent's conversation in a new session is for a later release.
+  would give (137 for SIGKILL) is taken for killed. 
 - **The hold that keeps the Mac awake** that macOS refuses is reported
   once. The host asks for it again on every refresh, and the report says
   so once it is held (`restarted`).
@@ -2458,22 +1568,12 @@ toolbar, before the agents, switches between this Mac and the paired ones.
   are in the Keychain (`RemoteMacStore`); a host with a state folder of
   its own keeps them in that folder, which leaves the Keychain to the
   real app.
-- The terminals already went through the protocol. Changes, history,
-  handoff and files did not: on its own Mac the app reads them from disk,
-  which is faster and needs no host. For another Mac the same functions of
-  `AppModel` and `FilesModel` send the messages the iPhone sends (`diff`,
-  `diffFile`, `gitStage` …, `history`, `handoffPlan`, `handoff`, `files`,
-  `readFile` …) and take the answers in `handle`. A list of changes from
-  another Mac comes without the diffs, so the diff on show is asked for
-  by itself after each list.
-- What only this Mac's disk can do is not offered: Show in Finder, an
+- What only this Mac's disk can do is not offered: an
   open panel (a sheet lists the other Mac's folders instead), dropping
   folders from the Finder, pairing a phone, restarting the host. The app
   never starts a host for another Mac; one that cannot be reached is
   said so, with a way back to this Mac.
-- Switching Macs drops what was on screen and connects again. It is
-  refused while a file has unsaved changes: they are on the Mac that
-  would be left.
+- Switching Macs drops what was on screen and connects again.
 
 ## iPhone app structure
 
@@ -2509,7 +1609,7 @@ does nothing on an iPhone, nor on an iPad narrowed to the compact width.
 - An open menu is not made anew under a finger (`FingerWatch`, #83). Once
   a menu is shown, SwiftUI asks UIKit to update it at its next drawing of
   the view the menu belongs to, and the list is drawn every few seconds,
-  for the Mac's figures if nothing else; drawn while a finger was on an
+  for a session's state or usage; drawn while a finger was on an
   entry, the entry was replaced under it and not chosen. While a finger is
   down, SwiftUI's update is still worked out at once, as it requires, but
   the menu shown stays as it is until the finger is lifted. Fingers are
@@ -2537,8 +1637,10 @@ does nothing on an iPhone, nor on an iPad narrowed to the compact width.
   closes a connection that does not answer within six, which is what lets
   the app connect again. Coming back to the front asks at once. Bytes that
   keep arriving count as an answer: a large message over a slow link, a
-  replay or a file, holds the pong back behind it, and that link is slow,
-  not gone.
+  replay for one, holds the pong back behind it, and that link is slow,
+  not gone. The host of the Mac the app runs on is asked every ten seconds
+  only: no network can drop there, and a host that ends closes the
+  connection at once.
 
 ## Testing
 
@@ -2551,104 +1653,6 @@ does nothing on an iPhone, nor on an iPad narrowed to the compact width.
   its side, which the whole run leaves out.
 - `AGENTTERM_STATE_DIR` moves the host's token, folder list and log to another
   folder, which keeps test hosts away from the real pairing.
-
-## Large text and large diffs on the Mac
-
-The editor (`CodeEditor`) colors text with highlight.js only when its
-file is in a language the highlighter knows and its text is at most 512 KB
-(`Highlighting.colors`); otherwise its storage is a plain `NSTextStorage`.
-Its layout is non-contiguous, and its coordinator keeps the text it last
-gave its owner or was given (`held`), so that an update that only brings
-the editor's own change back compares nothing. Each file has an editor of
-its own (`.id(path)`), since the storage is chosen when it is made.
-
-Typing tells no view (#104). The text of an open file as it is edited is
-in a box of its own (`EditedText`), which `OpenDocument` holds by
-reference: a key changes what the box holds, and `FilesModel.setText`
-changes the published `documents` only when the key makes the file differ
-from the disk's, or no longer differ (`isDirty`, kept by the model, which
-is what changes the text and what the disk has). Kept in the document
-itself, the text made every view that watches the open files (the strip,
-the row of the tab, the list, the tree, the content) work out its body
-again at each key, and the window lay itself out: 20 to 30 ms a key in a
-debug build, whatever the file's size. Whether a text differs from the
-disk's is told by their lengths first (`OpenDocument.same`): Swift's `==`
-reads both through to where they differ.
-
-A text of 1 MB or more is not resized by AppKit (#104): for that AppKit
-works out again, at each key, the room the whole text takes
-(`usedRectForTextContainer`, through every line laid out), a frame or more
-for 5 MB. Its view (`EditorTextView`) sizes itself. Its height is the
-count of its lines times their height: lines are not wrapped, each is one
-line of the layout, and all are of one height, as tried on macOS 27.2 with
-Vietnamese, Chinese and Japanese, emoji and tabs. The count is taken when
-the text is given (Foundation's line ends, 16 ms for 5 MB), follows each
-change by the breaks about where it was made (`shouldChangeText`, then
-`didChangeText`: one unit more on each side, for a carriage return and a
-line feed the change parts or brings together), and is taken again off the
-main thread a second after the last change, which puts right a change that
-was missed. The layout breaks a line at a line feed, a carriage return, a
-vertical tab, a form feed, U+0085, U+2028 and U+2029 (`LineBreaks`);
-Foundation's line ends leave out the vertical tab and the form feed, which
-the count off the main thread adds. Its width is its longest line's, taken
-as so many letters of the font, made wider by any line on show
-(`viewWillDraw`) or typed in that is wider: a tab and a wide letter take
-more room than a letter, read from the layout of the line. A full layout
-to find the exact room took 1.2 s for 5 MB, and is not made.
-
-Every line is one line of the layout because the text's paragraph style
-has tabs without end (`EditorTextView.paragraphs`, #132): AppKit's own has
-twelve tab stops and none after, and the layout goes to a new line at the
-thirteenth tab. The style has to be an attribute of the text: a text
-without it is laid out with AppKit's own, whatever the view's default is,
-what is typed at the end of a text comes with AppKit's own, and the storage
-that colors replaces the attributes of what it colors. So the view is its
-storage's delegate, and gives what was put in or given attributes the
-style (`willProcessEditing`).
-
-Each change of the editor's size still has the window's layout worked out
-again (`NSHostingView`'s constraints, about 19 ms in a debug build): a line
-added, or a line typed past the right edge when it is the widest. That is
-the same for a small text, which AppKit sizes.
-
-A file's diff in one panel (`PatchView`) is one `NSTextView`: the patch as
-an attributed string, colored off the main thread, with a layout manager
-(`LineTints`) that fills each added, removed or hunk line's tint from the
-pane's left edge to its right. Its layout is non-contiguous: the top
-shows at once, and the rest is laid out 10,000 characters at a time on
-the main queue, so that the scroll bar is exact a moment later. A diff of
-the same file that changes is put in by replacing only the characters
-that differ, and the line at the top of the pane is scrolled back to
-where it was. The text view is kept as wide as the pane at least, and
-its scroll bars show only when there is something to scroll to. The two-panel diff is a text
-view for each side in the same way (`SplitDiffView`, shared with the iPhone, #82). `MainThreadWatch`
-notes stalls of the main thread, only when `AGENTTERM_MEASURE_MAIN` names
-a file to write them to (#21).
-
-## The host's own gits
-
-Every command the host starts by itself (`Subprocess`), not a session's
-program, is given `GIT_OPTIONAL_LOCKS=0` and `diff.autoRefreshIndex=false`
-(`HostEnvironment.forTheHostsOwnCommands`). Asked for a status or a diff,
-git otherwise rewrites the index when a file's time changed, holding
-`index.lock` while it does; the host asks whenever a file changes, so a
-`git commit` typed in a terminal at that moment, by the user or by an
-agent, failed now and then with "Unable to create index.lock" (it made a
-Mac UI test fail once in three runs). A git that has to write, because
-the user asked for a commit or an add, still takes its lock. How a folder
-was when a scheduled run started is written as a tree through a copy of
-the index (`GIT_INDEX_FILE`), not with `git stash create`, which rewrote
-the index too.
-
-Each runs in a session and a process group of its own, with no terminal,
-and its time limit holds (#261): at the limit the whole group is asked to
-end, and killed a second later (`Subprocess.graceAfterTimeout`), and its
-output is read no longer than that, also while a program it left behind in
-another group keeps it open. A login shell still in its startup files, which
-takes no notice of SIGTERM, and a hook that leaves a program in the
-background, made a call wait with no end. The user's own status line runs
-the same way, with what Claude Code gave it as its input and its own
-environment (`forTheHost: false`).
 
 ## Reporting
 
@@ -2665,6 +1669,13 @@ screen can be looked at and tested in a build without a service,
 sends nothing and preferences of that name; a released build with a
 service never reads it.
 
+An event's name is none of those Firebase keeps for itself, which it drops
+when an app logs them: a started session was "session_start" until 0.15.2 and
+none was ever counted; it is `agent_started` since. `InstallSource`
+(`AppTransaction`'s environment, in a build that can report) is the user
+property `install_source`, `store` or `testing`, told only while usage
+statistics are on.
+
 ## Known limitations
 
 - The iPhone app has not been run on a real device.
@@ -2673,8 +1684,8 @@ service never reads it.
 
 - The lines above the screen that a client is sent are the 10,000 newest.
   Images a program drew are not among them.
-- SwiftTerm resets some terminal modes when its grid is resized from code,
-  which happens when another device takes over the size.
+- On the iPhone, SwiftTerm resets some terminal modes when its grid is
+  resized from code, which happens when another device takes over the size.
 - A terminal wider than the Mac window (a phone in landscape next to a narrow
   window) is clipped rather than scaled.
 - The host does not apply backpressure to a slow client.
