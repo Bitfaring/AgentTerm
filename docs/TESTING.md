@@ -973,6 +973,9 @@ A second host stands in for the other Mac, with a project of its own.
 | LIVE-1 | Agents working, waiting, done; the switch | What the Live Activity does (#168) | Shown while an agent works or waits, whoever is at the Mac; kept, updated, for 15 minutes after all are done (#180), then left showing "done"; ended at once when switched off | H |
 | LIVE-2 | The released app on a real iPhone, an agent working | The lock screen and the Dynamic Island, the app in front, behind, asleep; updates stopped | They show each count and which wait; updated while asleep, started while asleep; shown out of date when updates stop; touching it opens the session that waits | hand: needs a real phone and a TestFlight build |
 | LIVE-10 (#282) | A Live Activity of one Mac | Another Mac is picked, the Mac is forgotten, or another is paired | The activity ends, and the Mac left is told to stop sending it states. Before the fix it went on with the first Mac's name over the second's agents | hand |
+| WIDGET-1 | Two agents' accounts, one counting what is used and one what is left | The limits now, and after one of them reset | Each in its agent's words, the bar filled by what the words count; the one that reset says so, and is not the nearest its end. `WidgetSnapshotTests.testTheLimitsAtAMoment` | U |
+| WIDGET-2 | A snapshot; the same a minute later; one with another state | When it is drawn again; whether it says the same | Now and at each reset still to come; the time alone is no change, another state is. `WidgetSnapshotTests.testWhenItChanges` | U |
+| WIDGET-3 | The iPhone paired with a Mac | Both widgets are added from the home screen's gallery | Both are there; the one of the agents names the Mac and says from when (`WIDGET=only scripts/test-ios.sh`) | P |
 
 ### Shells an agent opens
 

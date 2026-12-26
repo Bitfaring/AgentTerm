@@ -62,12 +62,14 @@ targets:
           APP_DISPLAY_NAME: AgentTerm Dev
           APP_LINK_SCHEME: agentterm-dev
           PUSH_KEYCHAIN_GROUP: com.manhpham.agentterm.dev.push
+          WIDGET_KEYCHAIN_GROUP: com.manhpham.agentterm.dev.widget
           CODE_SIGN_ENTITLEMENTS: AgentTerm/AgentTerm.entitlements
         Release:
           PRODUCT_BUNDLE_IDENTIFIER: com.manhpham.agentterm
           APP_DISPLAY_NAME: AgentTerm
           APP_LINK_SCHEME: agentterm
           PUSH_KEYCHAIN_GROUP: com.manhpham.agentterm.push
+          WIDGET_KEYCHAIN_GROUP: com.manhpham.agentterm.widget
           CODE_SIGN_ENTITLEMENTS: AgentTerm/AgentTermRelease.entitlements
     info:
       path: AgentTerm/Info.plist
@@ -96,6 +98,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
         AgentTermPushKeychainGroup: $(AppIdentifierPrefix)$(PUSH_KEYCHAIN_GROUP)
+        AgentTermWidgetKeychainGroup: $(AppIdentifierPrefix)$(WIDGET_KEYCHAIN_GROUP)
         # A background push takes back a notification handled on another
         # device (#66).
         UIBackgroundModes:
@@ -104,8 +107,8 @@ targets:
           - CFBundleURLName: com.manhpham.agentterm.pair
             CFBundleURLSchemes:
               - $(APP_LINK_SCHEME)
-  # The Live Activity of the agents on a Mac (#24): a widget extension, with
-  # an identifier of its own under the app's.
+  # The Live Activity of the agents on a Mac (#24) and the widgets: a widget
+  # extension, with an identifier of its own under the app's.
   AgentTermLiveActivity:
     type: app-extension
     platform: iOS
@@ -127,13 +130,16 @@ targets:
         SWIFT_VERSION: "5.0"
         CODE_SIGN_STYLE: Automatic
         ENABLE_USER_SCRIPT_SANDBOXING: YES
+        CODE_SIGN_ENTITLEMENTS: AgentTermLiveActivity/AgentTermLiveActivity.entitlements
       configs:
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: com.manhpham.agentterm.dev.LiveActivity
           APP_LINK_SCHEME: agentterm-dev
+          WIDGET_KEYCHAIN_GROUP: com.manhpham.agentterm.dev.widget
         Release:
           PRODUCT_BUNDLE_IDENTIFIER: com.manhpham.agentterm.LiveActivity
           APP_LINK_SCHEME: agentterm
+          WIDGET_KEYCHAIN_GROUP: com.manhpham.agentterm.widget
     info:
       path: AgentTermLiveActivity/Info.plist
       properties:
@@ -141,6 +147,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         AppLinkScheme: $(APP_LINK_SCHEME)
+        AgentTermWidgetKeychainGroup: $(AppIdentifierPrefix)$(WIDGET_KEYCHAIN_GROUP)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
   # Opens a push from the Mac (#66): decrypts what it says with the key

@@ -552,6 +552,7 @@ final class FlowTests: XCTestCase {
             try pairWithACodeThatIsRefused(app, launchButton: launchButton)
             return
         }
+        if environment["AGENTTERM_ONLY_WIDGET"] != nil { return addTheWidgets(app) }
         if environment["AGENTTERM_ONLY_BADSTATE"] != nil {
             // HOST-16 (#273): the host started on a schedules file it could
             // not read, and the phone's banner says so.
@@ -1357,6 +1358,39 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(notTold.waitForExistence(timeout: 15), "a forgotten Mac that could not be told was not said")
         capture("forgotten-not-told")
         app.alerts.buttons["OK"].tap()
+    }
+
+    /// WIDGET-3: both widgets are in the home screen's gallery, and one put
+    /// on the home screen says what the paired Mac's agents do.
+    private func addTheWidgets(_ app: XCUIApplication) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home)
+        let screen = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
+        for name in ["Agents", "Usage Limits"] {
+            screen.press(forDuration: 2)
+            let edit = springboard.buttons["Edit"].firstMatch
+            XCTAssertTrue(edit.waitForExistence(timeout: 10), "the home screen is not being edited")
+            edit.tap()
+            springboard.buttons["Add Widget"].firstMatch.tap()
+            let search = springboard.searchFields.firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 10), "no gallery of widgets")
+            search.tap()
+            search.typeText("AgentTerm")
+            let found = springboard.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'AgentTerm'"))
+                .matching(NSPredicate(format: "elementType == %d OR elementType == %d", XCUIElement.ElementType.cell.rawValue, XCUIElement.ElementType.button.rawValue)).firstMatch
+            XCTAssertTrue(found.waitForExistence(timeout: 10), "AgentTerm has no widgets in the gallery")
+            found.tap()
+            let title = springboard.staticTexts[name].firstMatch
+            for _ in 0..<8 where !(title.waitForExistence(timeout: 1) && title.isHittable) { springboard.swipeLeft() }
+            XCTAssertTrue(title.isHittable, "no \(name) widget")
+            capture("widget-gallery-\(name)")
+            springboard.buttons.matching(NSPredicate(format: "label CONTAINS 'Add Widget'")).firstMatch.tap()
+            let done = springboard.buttons["Done"].firstMatch
+            if done.waitForExistence(timeout: 5) { done.tap() }
+        }
+        let shown = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'First Mac'")).firstMatch
+        XCTAssertTrue(shown.waitForExistence(timeout: 15), "the widget does not name the Mac")
+        capture("widgets")
     }
 
     /// PAIR-12 (#279): a pairing link whose code the host refuses, opened

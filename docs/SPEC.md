@@ -474,6 +474,24 @@ happened; the Live Activity shows the host's state now (below).
   what each turn came to", on both apps, shared through the host. Off, no
   turn is looked at, and the Inbox shows what the agent said.
 
+### The widgets
+
+Two widgets of the iPhone's home screen and lock screen (the owner's
+decision, 2026-12-26):
+
+- **Agents**: how many need permission, ask, work, are done and not seen, or
+  stopped, and in the wider one the names of the sessions that wait or are
+  done; never what an agent said. Touching it opens the app on the session
+  that waits.
+- **Usage Limits**: each agent's main limits, in the words and with the bar
+  of the band under its terminal, and when they reset. On the lock screen's
+  round place, the limit nearest its end.
+
+They show the Mac the app was last connected to. A widget reaches no Mac by
+itself: it shows what the app last had, and always says from when. A limit
+that started over since is said to be reset, not guessed. Forgetting the Mac
+empties them.
+
 ### The Live Activity
 
 Decided by the owner on 2026-11-19 (#168): a channel of its own, which

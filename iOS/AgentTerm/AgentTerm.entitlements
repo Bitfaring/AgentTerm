@@ -9,6 +9,7 @@
 	<array>
 		<string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 		<string>$(AppIdentifierPrefix)$(PUSH_KEYCHAIN_GROUP)</string>
+		<string>$(AppIdentifierPrefix)$(WIDGET_KEYCHAIN_GROUP)</string>
 	</array>
 	<!-- A notification of an agent that asks, is done or stopped, shown
 	     during a Focus too (#233). -->

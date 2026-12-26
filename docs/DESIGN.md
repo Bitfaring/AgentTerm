@@ -1501,6 +1501,19 @@ sends. A session also counts as seen when it
 becomes done while it is already in front: both apps look again when the
 list of sessions comes.
 
+## The widgets
+
+`WidgetSnapshot` (protocol package) is what both widgets show: the Mac's
+name, `AgentsStatus` and each agent's `AccountUsage`, with the time it was
+taken. `PhoneModel.updateWidgets` keeps one when what it says changes and as
+the app is left, and asks WidgetKit to draw them again. It is one item of a
+keychain group the app shares with the widget extension only
+(`WidgetStore`, `WIDGET_KEYCHAIN_GROUP`), as the push keys have theirs; the
+pairing tokens are not in it. An app group would have needed a new capability
+in the released app's profile. The timeline has an entry for now and one for
+each limit's reset, and none is asked for later. The widgets are in the Live
+Activity's extension, whose bundle identifier stays as it is.
+
 ## The Live Activity
 
 A widget extension, `AgentTermLiveActivity` (`iOS/AgentTermLiveActivity`),

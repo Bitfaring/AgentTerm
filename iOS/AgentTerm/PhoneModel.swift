@@ -6,6 +6,7 @@ import AgentTermTerminal
 import Combine
 import SwiftUI
 import UserNotifications
+import WidgetKit
 
 enum LinkStatus: Equatable {
     case connecting
@@ -1158,6 +1159,26 @@ final class PhoneModel: ObservableObject {
     }
 
     /// To the Mac, once it keeps this iPhone told through Apple.
+    /// What the widgets were last given.
+    private var widgetSnapshot: WidgetSnapshot?
+
+    /// Gives the widgets what the Mac says now, when it says something else,
+    /// and as the app is left, so that their time is the last one known.
+    private func updateWidgets(leaving: Bool = false) {
+        guard status == .connected, sessionsKnown, let pairing else { return }
+        let accounts = accountUsage.values.sorted { $0.agent < $1.agent }.map { WidgetSnapshot.Account(name: agentName($0.agent), usage: $0) }
+        let snapshot = WidgetSnapshot(
+            macID: pairing.id, mac: pairing.name, agents: AgentsStatus.of(sessions: sessions, failures: failures), accounts: accounts, at: Date())
+        guard leaving || !snapshot.says(theSameAs: widgetSnapshot) else { return }
+        keepForWidgets(snapshot)
+    }
+
+    private func keepForWidgets(_ snapshot: WidgetSnapshot?) {
+        widgetSnapshot = snapshot
+        WidgetStore.save(snapshot)
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
     /// The Live Activity is of the Mac on screen, by its name (#282): one
     /// that is left, switched from or forgotten, ends, and is told to stop
     /// sending it states and starting it, while it can still be told.
@@ -1246,6 +1267,7 @@ final class PhoneModel: ObservableObject {
     /// a suspended app's connection may stay open, and what is sent over
     /// it is not seen until the app is in front again.
     func enteredBackground() {
+        updateWidgets(leaving: true)
         active = false
         // What it lists may be old by the time a notification is answered.
         sessionsFresh = false
@@ -1625,6 +1647,7 @@ final class PhoneModel: ObservableObject {
         // own for the purpose; one that cannot be reached is said (#283).
         if wasCurrent, status == .connected { connection?.send(.pushUnregister) } else { tellToStopPushes(host) }
         PushKeys.delete(mac: host.id)
+        if (widgetSnapshot ?? WidgetStore.load())?.macID == host.id { keepForWidgets(nil) }
         PrivateFiles.remove(Self.inboxKey(host.id))
         hosts.removeAll { $0.id == host.id }
         PairingStore.shared.save(hosts)
@@ -1930,6 +1953,7 @@ final class PhoneModel: ObservableObject {
             sessionsFresh = true
             turnResults = turnResults.filter { id, _ in list.contains { $0.id == id } }
             updateLiveActivity()
+            updateWidgets()
             if !pendingPushAnswers.isEmpty { sendPushAnswers() }
             for answer in pendingAnswers { connection?.send(.answer(session: answer.session, to: answer.state, text: answer.text)) }
             pendingAnswers.removeAll()
@@ -2319,6 +2343,7 @@ final class PhoneModel: ObservableObject {
             handoffPlan = HandoffPlan(id: id, prompt: prompt)
         case .accountUsage(let list):
             accountUsage = Dictionary(list.map { ($0.agent, $0) }, uniquingKeysWith: { $1 })
+            updateWidgets()
         case .files(let directory, let entries):
             fileListings[directory] = entries
         case .file(let path, let content, let data):
@@ -2333,6 +2358,7 @@ final class PhoneModel: ObservableObject {
             failures = list
             // What stopped is counted in the Live Activity (#168).
             updateLiveActivity()
+            updateWidgets()
         case .pairingCode, .devices:
             break
         }
