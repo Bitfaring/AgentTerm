@@ -170,11 +170,16 @@ final class MacTerminalViewTests: XCTestCase {
 
     // MARK: What is drawn
 
+    /// The pictures are drawn at two pixels a point whatever display the Mac
+    /// has, CI's none, so their cells are not the view's own.
+    private static let scale: CGFloat = 2
+    private var drawnCell: CellMetrics { CellMetrics(font: GlyphAtlas.pixelFont(view.font, scale: Self.scale)) }
+
     /// Draws the screen and gives back its pixels, red green blue.
     private func picture(composing: String = "", shift: Int = 0, by given: TerminalRenderer? = nil) throws -> (
         width: Int, height: Int, pixel: (Int, Int) -> UInt32
     ) {
-        let renderer = given ?? TerminalRenderer(font: view.font, scale: 2)
+        let renderer = given ?? TerminalRenderer(font: view.font, scale: Self.scale)
         renderer.capture(view.engine)
         renderer.update(from: view.engine)
         let width = 40 * renderer.atlas.metrics.width, height = 10 * renderer.atlas.metrics.height
@@ -199,7 +204,7 @@ final class MacTerminalViewTests: XCTestCase {
     func testColorsAndBlocksAreDrawnWhereTheyBelong() throws {
         feed("\u{1b}[?25l\u{1b}[48;2;255;0;0m  \u{1b}[0m\u{1b}[38;2;0;255;0m█▄\u{1b}[0m")
         let picture = try picture()
-        let cell = view.metrics
+        let cell = drawnCell
         XCTAssertEqual(picture.pixel(cell.width, cell.height / 2), 0xFF0000)
         XCTAssertEqual(picture.pixel(cell.width * 5 / 2, 1), 0x00FF00)
         XCTAssertEqual(picture.pixel(cell.width * 7 / 2, 1), 0x131419, "the upper half of a lower half block")
@@ -214,16 +219,16 @@ final class MacTerminalViewTests: XCTestCase {
         feed("\u{1b}[?25l" + rows.joined(separator: "\r\n"))
         let picture = try picture()
         for row in rows.indices {
-            let top = row * view.metrics.height
+            let top = row * drawnCell.height
             var ink = 0
-            for y in top..<top + view.metrics.height { for x in 0..<picture.width where picture.pixel(x, y) != 0x131419 { ink += 1 } }
+            for y in top..<top + drawnCell.height { for x in 0..<picture.width where picture.pixel(x, y) != 0x131419 { ink += 1 } }
             XCTAssertGreaterThan(ink, 300, "nothing was drawn of \(rows[row])")
         }
     }
 
     /// The cursor: full where the keyboard is, a frame where it is not.
     func testTheCursorShowsWhereTheKeyboardIs() throws {
-        let renderer = TerminalRenderer(font: view.font, scale: 2)
+        let renderer = TerminalRenderer(font: view.font, scale: Self.scale)
         feed("ab")
         _ = try picture(by: renderer)
         let cell = renderer.atlas.metrics
@@ -243,7 +248,7 @@ final class MacTerminalViewTests: XCTestCase {
     /// Only the rows that changed are drawn again: whatever is written, a
     /// picture drawn row by row is the one drawn whole.
     func testRowsDrawnAgainMakeTheSamePictureAsAllOfThem() throws {
-        let renderer = TerminalRenderer(font: view.font, scale: 2)
+        let renderer = TerminalRenderer(font: view.font, scale: Self.scale)
         let steps = [
             "first ẤỘ\r\nsecond gjpqy\r\nthird ẤỮ", "\u{1b}[2;1Hanother line\u{1b}[K", "\u{1b}[3;1Hplain    ", "\u{1b}[1;1H\u{1b}[41mred\u{1b}[0m",
             "\u{1b}[10;1H\r\nscrolled\r\nmore", "\u{1b}[4;1H┌──┐\r\n│日本│\r\n└──┘", "\u{1b}[2J",
@@ -259,10 +264,10 @@ final class MacTerminalViewTests: XCTestCase {
 
     /// What is being composed is drawn at the cursor and is gone after.
     func testWhatIsComposedIsDrawnAtTheCursor() throws {
-        let renderer = TerminalRenderer(font: view.font, scale: 2)
+        let renderer = TerminalRenderer(font: view.font, scale: Self.scale)
         feed("$ ")
         let before = try picture(by: renderer), during = try picture(composing: "việt", by: renderer), after = try picture(by: renderer)
-        let cell = view.metrics
+        let cell = drawnCell
         func ink(_ picture: (width: Int, height: Int, pixel: (Int, Int) -> UInt32)) -> Int {
             var count = 0
             for y in 0..<cell.height { for x in 2 * cell.width..<6 * cell.width where picture.pixel(x, y) != 0x131419 { count += 1 } }
@@ -276,7 +281,7 @@ final class MacTerminalViewTests: XCTestCase {
     /// Lines of a frame meet from one cell to the next.
     func testLinesMeetBetweenCells() throws {
         feed("\u{1b}[?25l╭──╮\r\n│  │\r\n├──┤\r\n╰──╯ ╔══╗ ┏━━┓\r\n     ╚══╝ ┗━━┛")
-        let picture = try picture(), cell = view.metrics
+        let picture = try picture(), cell = drawnCell
         let middle = cell.height / 2, upright = cell.width / 2
         for x in cell.width..<3 * cell.width { XCTAssertEqual(picture.pixel(x, middle), 0xDBDEE6, "a gap at \(x)") }
         for y in cell.height..<3 * cell.height { XCTAssertEqual(picture.pixel(upright, y), 0xDBDEE6, "a gap at \(y)") }
@@ -284,7 +289,7 @@ final class MacTerminalViewTests: XCTestCase {
 
     /// A program that draws a frame in steps (mode 2026) is not seen halfway.
     func testAFrameIsNotSeenHalfway() throws {
-        let renderer = TerminalRenderer(font: view.font, scale: 2)
+        let renderer = TerminalRenderer(font: view.font, scale: Self.scale)
         feed("done")
         renderer.capture(view.engine)
         renderer.update(from: view.engine)
