@@ -985,7 +985,16 @@ What cannot be known:
   its state not known. A call that came before the hook was read
   (`lastToolCall`) is not waited for.
 - **The choices of a permission** are in no agent's hooks; those of a
-  question are, for all but Codex, which has no question event.
+  question are, for all but Codex, which has no question event. For a
+  shell command, `PermissionChoice` gives the question two of its own,
+  Allow and Deny, where they were tried: Return on the first row, marked
+  already, and Escape (Claude Code 2.1.358 and Codex 0.180.0, 2026-12-26).
+  An agent can ask for several commands at once and show them one after
+  another, and Escape in the terminal is told by no hook, so the state
+  alone does not say what the key would answer: `AgentAnswer.shows` first
+  reads the session's screen for the agent's question, that command and
+  the marked row. An agent that changes those words is answered in its
+  session until the new ones are tried.
 - **A turn the user stops** is told by Codex (`Interrupt`) and not by the
   others. Escape alone or Control C typed to a working session makes its
   state not known until the agent says more.

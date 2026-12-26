@@ -189,7 +189,7 @@ final class PushTests: XCTestCase {
     func testAPhoneThatIsAwayIsToldThroughTheRelay() throws {
         let (mac, phoneToken, agent) = try phoneAway()
         mac.connection.sendInput(Data("\n".utf8), to: agent)
-        let waiting = AgentState.waitingForPermission(AgentQuestion(text: "make test"))
+        let waiting = AgentState.waitingForPermission(PermissionChoice.question(command: "make test"))
         waitUntil("waiting") { mac.sessions.first?.state == waiting }
         waitUntil("pushed") { relay.sent.count == 1 }
         let push = try XCTUnwrap(relay.sent.first)
@@ -799,7 +799,7 @@ final class PushTests: XCTestCase {
         mac.connection.sendInput(Data("\n".utf8), to: agent)
         waitUntil("working") { mac.sessions.first?.state?.isWorking == true }
 
-        func waiting(_ command: String) -> AgentState { .waitingForPermission(AgentQuestion(text: command)) }
+        func waiting(_ command: String) -> AgentState { .waitingForPermission(PermissionChoice.question(command: command)) }
         func notice(_ state: AgentState) -> Notice? { mac.notices.first { $0.state == state } }
         func handled(_ client: Client, _ id: UInt64) -> Notice.Handled? {
             client.messages.lazy.compactMap { if case .noticeHandled(id, let handled) = $0 { return handled } else { return nil } }.first

@@ -125,7 +125,8 @@ public struct PushNotice: Codable, Equatable, Sendable {
                 func question(_ asked: AgentQuestion) -> AgentQuestion { AgentQuestion(text: cut(asked.text), choices: asked.choices.map(cut)) }
                 switch shortened {
                 case .done(let said): state = .done(said: said.map { String($0.suffix(Int(Double($0.count) * share))) })
-                case .waitingForPermission(let asked): state = .waitingForPermission(question(asked))
+                // Not to be allowed from here once a part of it is cut off.
+                case .waitingForPermission(let asked): state = .waitingForPermission(AgentQuestion(text: cut(asked.text)))
                 case .waitingForAnswer(let asked): state = .waitingForAnswer(question(asked))
                 case .working: break
                 }

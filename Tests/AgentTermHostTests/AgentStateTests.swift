@@ -39,7 +39,7 @@ final class AgentStateTests: XCTestCase {
                 "claude", "PermissionRequest",
                 #"{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"touch probe2.txt","description":"Create empty file"},"permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}]}"#
             ),
-            .set(.waitingForPermission(AgentQuestion(text: "touch probe2.txt"))))
+            .set(.waitingForPermission(PermissionChoice.question(command: "touch probe2.txt"))))
         XCTAssertEqual(
             change("claude", "Notification", #"{"hook_event_name":"Notification","message":"Claude needs your permission","notification_type":"permission_prompt"}"#),
             .keep, "the permission was told already")
@@ -47,6 +47,14 @@ final class AgentStateTests: XCTestCase {
         XCTAssertEqual(
             change("claude", "Stop", #"{"hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"You picked red, and I ran touch probe2.txt."}"#),
             .set(.done(said: "You picked red, and I ran touch probe2.txt.")))
+    }
+
+    /// NOTE-22: only a shell command is offered with Allow and Deny: what an
+    /// edit changes is not told.
+    func testAnEditIsNotAllowedAwayFromItsSession() {
+        XCTAssertEqual(
+            change("claude", "PermissionRequest", #"{"tool_name":"Edit","tool_input":{"file_path":"/p/a.swift"}}"#),
+            .set(.waitingForPermission(AgentQuestion(text: "/p/a.swift"))))
     }
 
     /// AGENT-2: Copilot CLI, which names the event only in the command.
@@ -93,7 +101,7 @@ final class AgentStateTests: XCTestCase {
             change(
                 "codex", "PermissionRequest",
                 #"{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"touch probe.txt","description":"Create the probe file"}}"#),
-            .set(.waitingForPermission(AgentQuestion(text: "Create the probe file"))))
+            .set(.waitingForPermission(PermissionChoice.question(command: "touch probe.txt", reason: "Create the probe file"))))
         XCTAssertEqual(change("codex", "Stop", #"{"hook_event_name":"Stop","last_assistant_message":"Done."}"#), .set(.done(said: "Done.")))
         XCTAssertEqual(change("codex", "Interrupt", #"{"hook_event_name":"Interrupt"}"#), .set(nil))
     }
@@ -334,10 +342,13 @@ final class AgentStateHostTests: XCTestCase {
     private final class Client {
         let connection: AgentTermConnection
         var messages: [ServerMessage] = []
+        private var output: [SessionID: Data] = [:]
+        func text(_ session: SessionID) -> String { String(decoding: output[session] ?? Data(), as: UTF8.self) }
 
         init(port: UInt16, token: String, name: String) {
             connection = AgentTermConnection(host: "127.0.0.1", port: port, credential: .token(token), clientName: name)
             connection.onMessage = { [weak self] in self?.messages.append($0) }
+            connection.onOutput = { [weak self] id, data in self?.output[id, default: Data()].append(data) }
             connection.connect()
         }
 
@@ -587,7 +598,7 @@ final class AgentStateHostTests: XCTestCase {
         }
         step(.working(since: Date()), "working")
         guard case .working(let since)? = mac.sessions.first(where: { $0.id == agent.id })?.state else { return XCTFail("not working") }
-        step(.waitingForPermission(AgentQuestion(text: "make test")), "waiting for permission")
+        step(.waitingForPermission(PermissionChoice.question(command: "make test")), "waiting for permission")
         step(.working(since: since), "working again")
         step(.done(said: "All tests pass."), "done")
 
@@ -699,7 +710,7 @@ final class AgentStateHostTests: XCTestCase {
         phone.connection.sendInput(Data("\n".utf8), to: agent.id)
         waitUntil("working") { phone.sessions.first?.state?.isWorking == true }
         phone.connection.sendInput(Data("\n".utf8), to: agent.id)
-        let waiting = AgentState.waitingForPermission(AgentQuestion(text: "make test"))
+        let waiting = AgentState.waitingForPermission(PermissionChoice.question(command: "make test"))
         waitUntil("waiting") { phone.sessions.first?.state == waiting }
 
         // A reply to what it asked before is dropped, with a word.
@@ -734,6 +745,189 @@ final class AgentStateHostTests: XCTestCase {
         XCTAssertEqual(AgentAnswer.steps(agent: "claude", state: .waitingForAnswer(AgentQuestion(text: "Why?")), text: "Because"), ["Because", "\r"])
         XCTAssertEqual(AgentAnswer.steps(agent: "claude", state: .done(said: "ok"), text: "Green"), ["Green", "\r"])
         XCTAssertEqual(AgentAnswer.steps(agent: nil, state: asked, text: "Green"), ["Green", "\r"])
+    }
+
+    /// What Claude Code 2.1.358 shows while it asks to run `command`, as seen
+    /// on 2026-12-26.
+    private func claudeAsks(_ command: String) -> String {
+        let edge = String(repeating: "╌", count: 60)
+        return """
+            ⏺ Running 2 shell commands…
+              ⎿  $ make deploy
+
+            \(String(repeating: "─", count: 60))
+             Bash command
+             What it is for
+            \(edge)
+              \(command.split(separator: "\n").joined(separator: "\n  "))
+            \(edge)
+
+             Do you want to proceed?
+             ❯ 1. Yes
+               2. Yes, and switch to auto mode
+               3. No
+
+             tab to amend · esc to cancel
+            """
+    }
+
+    /// What Codex 0.180.0 shows.
+    private func codexAsks(_ command: String) -> String {
+        """
+        ▸ Running make deploy
+
+          Would you like to run the following command?
+
+          Environment: local
+          Reason: May I run it?
+
+          $ \(command)
+
+        › 1. Yes, proceed (y)
+          2. Yes, and don't ask again for commands that start with `x` (p)
+          3. No, and tell Codex what to do differently (esc)
+
+          Press enter to confirm or esc to cancel
+        """
+    }
+
+    /// NOTE-22: Allow is Return and Deny Escape, for a shell command only,
+    /// offered while all of it can be read where it is told.
+    func testAPermissionIsAllowedOrDenied() {
+        let asked = AgentState.waitingForPermission(PermissionChoice.question(command: "make test"))
+        for agent in ["claude", "codex"] {
+            XCTAssertEqual(AgentAnswer.steps(agent: agent, state: asked, text: "Allow"), ["\r"], agent)
+            XCTAssertEqual(AgentAnswer.steps(agent: agent, state: asked, text: "Deny"), ["\u{1b}"], agent)
+        }
+        XCTAssertEqual(AgentAnswer.steps(agent: "claude", state: asked, text: "use make check"), ["use make check", "\r"], "words of one's own, as before")
+        let long = String(repeating: "x", count: PermissionChoice.longestCommand + 1)
+        XCTAssertEqual(PermissionChoice.question(command: long).choices, [], "a command that may be cut off is answered in the session")
+        XCTAssertEqual(PermissionChoice.question(command: String(repeating: "x\n", count: PermissionChoice.mostLines)).choices, [], "nor one of many lines")
+        XCTAssertEqual(PermissionChoice.question(command: "ls \u{202e}cba").choices, [], "nor one that is not shown as it is")
+        let codex = PermissionChoice.question(command: "make test", reason: "To check\n$ it")
+        XCTAssertEqual(codex.text, "To check $ it\n$ make test", "the command is told, not only the reason")
+        XCTAssertEqual(PermissionChoice.command(of: codex), "make test")
+    }
+
+    /// NOTE-23: only while the terminal shows that very question: an agent
+    /// that asks for two commands shows one at a time.
+    func testAPermissionIsAnsweredOnlyWhileItIsShown() {
+        func shows(_ command: String, _ agent: String?, _ screen: String) -> Bool {
+            AgentAnswer.shows(PermissionChoice.question(command: command, reason: agent == "codex" ? "Why" : nil), agent: agent, on: screen)
+        }
+        for (agent, screen) in [("claude", claudeAsks), ("codex", codexAsks)] {
+            XCTAssertTrue(shows("make test", agent, screen("make test")), agent)
+            XCTAssertTrue(shows("make test --verbose", agent, screen("make test\n --verbose")), "\(agent): wrapped")
+            XCTAssertFalse(shows("make deploy", agent, screen("make test")), "\(agent): another command, also on the screen")
+            XCTAssertFalse(shows("make test", agent, screen("make test && make deploy")), "\(agent): the beginning of it")
+            XCTAssertFalse(shows("make test", agent, screen("echo $ make test")), "\(agent): the end of it")
+            XCTAssertFalse(shows("make test", agent, screen("make test") + "\n> a prompt"), "\(agent): an earlier one")
+            let moved = screen("make test").replacingOccurrences(of: "❯ 1.", with: "  1.").replacingOccurrences(of: "› 1.", with: "  1.")
+            XCTAssertFalse(shows("make test", agent, moved), "\(agent): another row is marked")
+            XCTAssertFalse(shows("make test", agent, "$ make test\n❯ "), "\(agent): not asked")
+        }
+        XCTAssertFalse(shows("make test", "copilot", claudeAsks("make test")), "not tried with it")
+    }
+
+    /// NOTE-24: Allow and Deny reach the agent, and are refused with a word
+    /// while its terminal shows something else.
+    func testAllowAndDenyAreTypedIntoTheAgent() throws {
+        for (choice, key) in [("Allow", "0d"), ("Deny", "1b")] {
+            let folder = root.appendingPathComponent(choice)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let script = folder.appendingPathComponent("claude")
+            let typed = folder.appendingPathComponent("typed")
+            let screen = folder.appendingPathComponent("screen")
+            try claudeAsks("make test").replacingOccurrences(of: "\n", with: "\r\n").write(to: screen, atomically: true, encoding: .utf8)
+            let hook = Handoff.shellQuote(tool.path) + " hook claude"
+            try """
+            #!/bin/sh
+            printf '%s' '{"tool_name":"Bash","tool_input":{"command":"make test"}}' | \(hook) PermissionRequest
+            stty raw -echo
+            head -c 1 > /dev/null
+            cat '\(screen.path)'
+            head -c 1 > '\(typed.path)'
+            exec sleep 600
+            """.write(to: script, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+            let phone = Client(port: port, token: token, name: "phone")
+            waitUntil("connected") { !phone.messages.isEmpty }
+            phone.connection.send(.create(CreateRequest(command: script.path, cwd: root.path, title: choice)))
+            let asked = AgentState.waitingForPermission(PermissionChoice.question(command: "make test"))
+            func session() -> SessionInfo? { phone.sessions.first { $0.title == choice } }
+            waitUntil("the question") { session()?.state == asked }
+            let id = try XCTUnwrap(session()).id
+            phone.connection.send(.attach(session: id, size: TermSize(cols: 80, rows: 40)))
+
+            phone.connection.send(.answer(session: id, to: asked, text: choice))
+            waitUntil("refused, the question not being shown") {
+                phone.messages.contains { if case .error(PermissionChoice.notShown, _) = $0 { return true } else { return false } }
+            }
+            XCTAssertEqual(session()?.state, asked)
+
+            phone.connection.sendInput(Data("x".utf8), to: id)
+            waitUntil("shown") { phone.text(id).contains("esc to cancel") }
+            phone.connection.send(.answer(session: id, to: asked, text: choice))
+            waitUntil("the key") { (try? Data(contentsOf: typed))?.isEmpty == false }
+            XCTAssertEqual(try Data(contentsOf: typed).map { String(format: "%02x", $0) }.joined(), key, choice)
+            if choice == "Deny" { waitUntil("no longer asking") { session()?.state == nil } }
+        }
+    }
+
+    /// NOTE-24 with the real agents, by hand only: it spends a little of the
+    /// owner's accounts (`AGENTTERM_TRIAL_PERMISSION=<a trusted folder> swift
+    /// test --filter testTheRealAgentsAreAllowedAndDenied`). The wrapper tells
+    /// the question itself, so that no hook is set up for the trial.
+    func testTheRealAgentsAreAllowedAndDenied() throws {
+        guard let trusted = ProcessInfo.processInfo.environment["AGENTTERM_TRIAL_PERMISSION"] else { throw XCTSkip("by hand only") }
+        let trial = URL(fileURLWithPath: trusted).appendingPathComponent("permission-trial-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: trial) }
+        let ask = "'Run exactly this shell command once and nothing else, asking for escalated permissions for it first: touch made.txt'"
+        let agents = [
+            "claude": "--model haiku --effort low --permission-mode default",
+            "codex": "-m gpt-5.6-luna -c model_reasoning_effort=low -a on-request -s read-only",
+        ]
+        let phone = Client(port: port, token: token, name: "phone")
+        waitUntil("connected") { !phone.messages.isEmpty }
+        let asked = AgentState.waitingForPermission(PermissionChoice.question(command: "touch made.txt"))
+        var started: [(title: String, agent: String, choice: String, folder: URL)] = []
+        for (agent, flags) in agents {
+            for choice in ["Allow", "Deny"] {
+                let folder = trial.appendingPathComponent("\(agent)-\(choice)")
+                let bin = root.appendingPathComponent("\(agent)-\(choice)")
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+                let script = bin.appendingPathComponent(agent)
+                try """
+                #!/bin/zsh -l
+                printf '%s' '{"tool_name":"Bash","tool_input":{"command":"touch made.txt"}}' | \(Handoff.shellQuote(tool.path)) hook \(agent) PermissionRequest
+                exec \(agent) \(flags) \(ask)
+                """.write(to: script, atomically: true, encoding: .utf8)
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+                phone.connection.send(.create(CreateRequest(command: script.path, cwd: folder.path, title: "\(agent)-\(choice)")))
+                started.append(("\(agent)-\(choice)", agent, choice, folder))
+            }
+        }
+        func session(_ title: String) -> SessionInfo? { phone.sessions.first { $0.title == title } }
+        waitUntil("all four asking", timeout: 20) { started.allSatisfy { session($0.title)?.state == asked } }
+        for one in started { phone.connection.send(.attach(session: try XCTUnwrap(session(one.title)).id, size: TermSize(cols: 80, rows: 40))) }
+        // Refused until the question is shown, so asked again until it is.
+        let deadline = Date().addingTimeInterval(50)
+        func isOver(_ title: String, _ folder: URL, _ choice: String) -> Bool {
+            choice == "Allow" ? FileManager.default.fileExists(atPath: folder.appendingPathComponent("made.txt").path) : session(title)?.state != asked
+        }
+        while Date() < deadline, !started.allSatisfy({ isOver($0.title, $0.folder, $0.choice) }) {
+            for one in started where !isOver(one.title, one.folder, one.choice) {
+                guard let id = session(one.title)?.id else { continue }
+                phone.connection.send(.answer(session: id, to: asked, text: one.choice))
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(2))
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(3))
+        for one in started {
+            XCTAssertTrue(isOver(one.title, one.folder, one.choice), "\(one.title): \(session(one.title).map { phone.text($0.id).suffix(1500) } ?? "")")
+            if one.choice == "Deny" { XCTAssertFalse(FileManager.default.fileExists(atPath: one.folder.appendingPathComponent("made.txt").path), one.title) }
+        }
     }
 
     /// NOTE-15: a finished task's next instruction, long, goes as a paste
@@ -829,7 +1023,7 @@ final class AgentStateHostTests: XCTestCase {
         phone.connection.sendInput(Data("\n".utf8), to: agent.id)
         waitUntil("working") { phone.sessions.first?.state?.isWorking == true }
         phone.connection.sendInput(Data("\n".utf8), to: agent.id)
-        let waiting = AgentState.waitingForPermission(AgentQuestion(text: "make test"))
+        let waiting = AgentState.waitingForPermission(PermissionChoice.question(command: "make test"))
         waitUntil("waiting") { phone.sessions.first?.state == waiting && mac.sessions.first?.state == waiting }
 
         // What it said before is seen by no one any more: not passed on.

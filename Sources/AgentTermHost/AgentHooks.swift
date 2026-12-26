@@ -131,7 +131,7 @@ public enum AgentHooks {
         case "PreToolUse", "PermissionRequest":
             if tool == "AskUserQuestion", let question = claudeQuestion(toolInput) { return .set(.waitingForAnswer(question)) }
             if event == "PreToolUse" { return .set(.working(since: now)) }
-            return .set(.waitingForPermission(AgentQuestion(text: describe(tool: tool, input: toolInput))))
+            return .set(.waitingForPermission(permission(tool: tool, input: toolInput)))
         case "Notification":
             guard input["notification_type"] as? String == "elicitation_dialog" else { return .keep }
             return .set(.waitingForAnswer(AgentQuestion(text: input["message"] as? String ?? "")))
@@ -151,8 +151,7 @@ public enum AgentHooks {
         case "UserPromptSubmit", "PreToolUse", "PostToolUse": return .set(.working(since: now))
         case "PermissionRequest":
             let toolInput = input["tool_input"] as? [String: Any] ?? [:]
-            let text = (toolInput["description"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? describe(tool: input["tool_name"] as? String, input: toolInput)
-            return .set(.waitingForPermission(AgentQuestion(text: text)))
+            return .set(.waitingForPermission(permission(tool: input["tool_name"] as? String, input: toolInput, reason: toolInput["description"] as? String)))
         case "Stop": return .set(.done(said: input["last_assistant_message"] as? String))
         // The user stopped the turn: what comes next is not known.
         case "Interrupt": return .set(nil)
@@ -218,6 +217,14 @@ public enum AgentHooks {
             let args = call["args"] as? [String: Any], args["ServerName"] as? String == server, let tool = args["ToolName"] as? String, !tool.isEmpty
         else { return nil }
         return server + "/" + tool
+    }
+
+    /// What Claude Code or Codex asks leave for. Only a shell command can be
+    /// allowed away from the session: of anything else (an edit, another
+    /// server's tool) the hook's line does not say all it would do.
+    private static func permission(tool: String?, input: [String: Any], reason: String? = nil) -> AgentQuestion {
+        if tool == "Bash", let command = input["command"] as? String, !command.isEmpty { return PermissionChoice.question(command: command, reason: reason) }
+        return AgentQuestion(text: reason.flatMap { $0.isEmpty ? nil : $0 } ?? describe(tool: tool, input: input))
     }
 
     /// What a tool wants to do, in a line: the command it runs, the file it

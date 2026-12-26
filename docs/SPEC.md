@@ -386,8 +386,14 @@ happened; the Live Activity shows the host's state now (below).
   asks for the phone to be unlocked first. A question's choices are
   buttons, the question alone its text. A choice is picked in the agent's
   own list of them, a reply that is none of them is given as the agent's
-  "other" answer. One for a permission has no buttons: touching it opens
-  the session. A reply that arrives after the agent moved on is dropped,
+  "other" answer. One for a permission to run a shell command, from
+  Claude Code or Codex, has **Allow** and **Deny**: this once, never
+  "always", with the phone unlocked. Deny stops the agent's turn, as
+  Escape does. They are offered only when the whole command is told (300
+  characters and 8 lines at most, nothing hidden in it), and typed only
+  while the agent's terminal shows that very command; if not, nothing is
+  sent and the app says so. Any other permission (an edit, a tool, another
+  agent) has no buttons: touching it opens the session. A reply that arrives after the agent moved on is dropped,
   and the app says so. A reply from a notification that came through
   Apple is sent once the app has reached the Mac, only while the agent
   still asks exactly that. Tapping a notification opens its session, on
@@ -1777,7 +1783,8 @@ button at the top right of Sessions goes back to the list of Macs.
   question or a permission), an "Answer the Agent" button is over the
   field, also with nothing written. It opens the place to answer: what the
   agent asks, shortened, its choices as buttons where it has some (a
-  permission's are only in the terminal, which says so), and a field of
+  shell command's Allow and Deny; another permission's are only in the
+  terminal, which says so), and a field of
   its own for an answer in the user's words; "Back to Your Prompt" goes
   back. Each keeps its text while the other is shown; the prompt's is kept
   as before, the answer's for that session and that question only. While

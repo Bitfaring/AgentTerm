@@ -383,7 +383,7 @@ final class ProtocolTests: XCTestCase {
         // Asked something else, told again.
         let question = AgentState.waitingForAnswer(AgentQuestion(text: "Which colour?", choices: ["Red", "Blue"]))
         XCTAssertEqual(AgentNotice.notices(in: [session(1, question)], told: &told).first?.detail, "Which colour?\nRed · Blue")
-        XCTAssertFalse(AgentNotice(session: 1, name: "", folder: "", state: permission).takesAReply, "a permission is answered in the session")
+        XCTAssertFalse(AgentNotice(session: 1, name: "", folder: "", state: permission).takesAReply, "a permission takes no words")
         // Ended: forgotten.
         _ = AgentNotice.notices(in: [], told: &told)
         XCTAssertTrue(told.isEmpty)
@@ -411,9 +411,14 @@ final class ProtocolTests: XCTestCase {
         let done = AgentNotice(session: 1, name: "s", folder: "/p", state: .done(said: "All tests pass."))
         XCTAssertEqual(done.words, "All tests pass.")
         XCTAssertTrue(done.buttons.isEmpty)
-        let permission = AgentNotice(session: 1, name: "s", folder: "/p", state: .waitingForPermission(AgentQuestion(text: "make test", choices: ["Yes"])))
-        XCTAssertEqual(permission.words, "make test")
-        XCTAssertTrue(permission.buttons.isEmpty, "a permission is answered in the session")
+        let permission = AgentNotice(session: 1, name: "s", folder: "/p", state: .waitingForPermission(AgentQuestion(text: "/p/a.swift")))
+        XCTAssertEqual(permission.words, "/p/a.swift")
+        XCTAssertTrue(permission.buttons.isEmpty, "answered in the session")
+        // A shell command is allowed or denied there, without a reply (NOTE-22).
+        let command = AgentNotice(session: 1, name: "s", folder: "/p", state: .waitingForPermission(PermissionChoice.question(command: "make test")))
+        XCTAssertEqual(command.words, "make test")
+        XCTAssertEqual(command.buttons.map(\.title), ["Allow", "Deny"])
+        XCTAssertFalse(command.takesAReply)
         XCTAssertNil(permission.choice(ofButton: "choice-0"))
     }
 

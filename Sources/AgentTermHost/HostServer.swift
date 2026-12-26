@@ -2446,6 +2446,7 @@ public final class HostServer {
                 send(.error(PushWords.movedOn), to: client)
                 return
             }
+            if let choice = PermissionChoice.picked(text, in: state) { return answerPermission(choice, state: state, in: session, for: client) }
             handleNotices(notices.handle(session: id, state: state, how: .answered, now: configuration.now()))
             // As a person types it, a step at a time: text and Return for a
             // prompt, the keys that pick a choice for a list of them (#55).
@@ -3501,6 +3502,32 @@ public final class HostServer {
             session.info.unseen = nil
             endTurn(of: session, at: Date(), end: .stopped, input: [:])
             broadcastSessions()
+        }
+    }
+
+    /// Allow or Deny, given away from the session: typed only while the
+    /// agent's terminal shows that very question (`AgentAnswer.shows`).
+    private func answerPermission(_ choice: PermissionChoice, state: AgentState, in session: Session, for client: Client) {
+        guard let question = ComposeSend.question(of: state) else { return }
+        let mirror = session.mirror
+        let agent = session.info.agent ?? session.info.typedAgent
+        session.mirrorQueue.async { [weak self, weak session, weak client] in
+            let shown = AgentAnswer.shows(question, agent: agent, on: mirror.text)
+            self?.queue.async {
+                guard let self, let session else { return }
+                guard shown, session.info.state == state else {
+                    if let client { self.send(.error(shown ? PushWords.movedOn : PermissionChoice.notShown), to: client) }
+                    return
+                }
+                self.handleNotices(self.notices.handle(session: session.info.id, state: state, how: .answered, now: self.configuration.now()))
+                for step in AgentAnswer.steps(agent: agent, state: state, text: choice.rawValue) { session.process.write(Data(step.utf8)) }
+                // A refusal stops the turn, which not every agent says.
+                guard choice == .deny else { return }
+                session.info.state = nil
+                session.info.unseen = nil
+                self.endTurn(of: session, at: Date(), end: .stopped, input: [:])
+                self.broadcastSessions()
+            }
         }
     }
 
