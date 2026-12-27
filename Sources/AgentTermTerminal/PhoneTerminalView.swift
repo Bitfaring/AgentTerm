@@ -98,7 +98,31 @@ public final class PhoneTerminalView: TerminalView, TerminalViewDelegate {
         scroll(toPosition: 1)
         setNeedsDisplay()
     }
-    func resize(to size: TermSize) { resize(cols: size.cols, rows: size.rows) }
+    /// Through its own size, from which the emulator works its grid out: its
+    /// `resize(cols:rows:)` also resets the modes the program set.
+    func resize(to size: TermSize) {
+        let now = gridSize
+        guard let grid = terminalInputStateSnapshot()?.dimensions, grid.cols > 0, grid.rows > 0, now.width > 0, now.height > 0 else {
+            return resize(cols: size.cols, rows: size.rows)
+        }
+        let cell = CGSize(width: now.width / CGFloat(grid.cols), height: now.height / CGFloat(grid.rows))
+        bounds.size = Self.size(ofGrid: CGSize(width: cell.width * CGFloat(size.cols), height: cell.height * CGFloat(size.rows)))
+        setNeedsLayout()
+        layoutIfNeeded()
+        if let taken = terminalInputStateSnapshot()?.dimensions, taken.cols != size.cols || taken.rows != size.rows {
+            resize(cols: size.cols, rows: size.rows)
+        }
+    }
+
+    /// The size its view has for a grid: a little slack, so that rounding
+    /// never costs the last column or row.
+    static func size(ofGrid grid: CGSize) -> CGSize { CGSize(width: grid.width + 0.5, height: grid.height + 0.5) }
+
+    /// Where the cursor's row ends, from the top of the screen.
+    var cursorBottom: CGFloat? {
+        guard let screen = terminalContentSnapshot(region: .history(maximumScrollbackRows: 0)), screen.dimensions.rows > 0 else { return nil }
+        return CGFloat(screen.cursorRow - screen.liveTopRow + 1) * gridSize.height / CGFloat(screen.dimensions.rows)
+    }
 
     func setCursor(_ cursor: TerminalCursor, blinks: Bool) {
         switch cursor {

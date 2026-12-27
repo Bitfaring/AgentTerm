@@ -1,5 +1,6 @@
 import AgentTermProtocol
 import AgentTermTerminal
+import SwiftTerm
 import UIKit
 import XCTest
 
@@ -74,5 +75,99 @@ final class PhoneTerminalViewTests: XCTestCase {
         XCTAssertTrue(controller.isScrolledUp)
         // A row less has the lines move by one.
         XCTAssertEqual(controller.view.contentOffset.y, place, accuracy: 20)
+    }
+
+    // MARK: SIZE-16: the terminal has the session's size, not one of its own
+
+    /// A session with a full screen program that draws as Claude Code does:
+    /// its last rows by their place, all of them only when its size changes.
+    @MainActor
+    private final class FullScreenSession {
+        let controller = TerminalController(session: 1, fontSize: 13)
+        let container = TerminalContainerView()
+        private(set) var size = TermSize(cols: 80, rows: 24)
+        /// What the phone reported, for the host to follow when the test says so.
+        private(set) var reported: TermSize?
+
+        init(room: CGSize) {
+            controller.onResize = { [unowned self] in reported = $0 }
+            controller.onClaim = { [unowned self] in reported = $0 }
+            controller.beginReplay(size: size)
+            write("\u{1b}[?1049h\u{1b}[?2004h")
+            controller.endReplay()
+            container.show(controller, foreignSize: nil)
+            lay(room)
+            follow()
+        }
+
+        func lay(_ room: CGSize) {
+            container.frame = CGRect(origin: .zero, size: room)
+            container.layoutIfNeeded()
+        }
+
+        /// The host gives the session the size the phone reported, and the program draws again.
+        func follow() {
+            settle()
+            guard let reported, reported != size else { return }
+            size = reported
+            controller.hostResized(to: size, driver: true)
+            container.layoutIfNeeded()
+            write("\u{1b}[2J")
+            let rule = String(repeating: "-", count: size.cols)
+            for (row, text) in [(1, "first"), (size.rows - 4, rule), (size.rows - 3, "> prompt"), (size.rows - 2, rule)] { write(at: row, text) }
+            writeLastRow("auto mode on")
+            settle()
+        }
+
+        func writeLastRow(_ text: String) { write(at: size.rows, text) }
+        func write(_ text: String) { controller.feed(Data(text.utf8)) }
+        private func write(at row: Int, _ text: String) { write("\u{1b}[\(row);1H\(text)") }
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.4)) }
+
+        var rows: [String] {
+            let data = controller.view.getBufferAsData(kind: .active, encoding: .utf8)
+            return String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).prefix(size.rows)
+                .map { $0.replacingOccurrences(of: "\0", with: " ").trimmingCharacters(in: .whitespaces) }
+        }
+
+        func assertWhole(lastRow: String, _ when: String, line: UInt = #line) {
+            let rule = String(repeating: "-", count: size.cols)
+            XCTAssertEqual(Array(rows.suffix(5)), [rule, "> prompt", rule, "", lastRow], when, line: line)
+        }
+    }
+
+    /// A bar over the terminal ("Reconnecting…") that comes and goes: the
+    /// session's size stays, so nothing draws the screen again. The rows the
+    /// phone took off meanwhile were lost, and what the program wrote on its
+    /// last row landed over the line under its prompt.
+    func testABarThatComesAndGoesCostsNoRow() {
+        let session = FullScreenSession(room: size)
+        session.assertWhole(lastRow: "auto mode on", "as drawn")
+        session.lay(CGSize(width: size.width, height: size.height - 38))
+        session.writeLastRow("auto mode off")
+        session.lay(size)
+        session.settle()
+        session.assertWhole(lastRow: "auto mode off", "the bar came and went")
+        XCTAssertEqual(session.controller.sizeThatFits, session.size)
+    }
+
+    /// The room stays smaller: the phone says so, and its terminal takes the
+    /// size once the session has it, with the modes the program set.
+    func testTheTerminalTakesASizeOnceTheSessionHasIt() {
+        let session = FullScreenSession(room: size)
+        let before = session.size
+        session.lay(CGSize(width: size.width, height: size.height - 200))
+        session.writeLastRow("auto mode off")
+        session.settle()
+        session.assertWhole(lastRow: "auto mode off", "before the host followed")
+        session.follow()
+        XCTAssertLessThan(session.size.rows, before.rows)
+        session.assertWhole(lastRow: "auto mode on", "after it did")
+        XCTAssertTrue(session.controller.bracketedPasteMode, "a mode the program set was lost")
+        XCTAssertEqual(session.controller.view.bounds.height, session.container.bounds.height, accuracy: 0.5)
+        session.lay(size)
+        session.follow()
+        XCTAssertEqual(session.size, before)
+        session.assertWhole(lastRow: "auto mode on", "at its first size again")
     }
 }

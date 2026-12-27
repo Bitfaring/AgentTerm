@@ -38,6 +38,8 @@ public final class TerminalController: NSObject {
     private var hasLaidOut = false
     /// The emulator's current grid. SwiftTerm does not expose it.
     private var grid: TermSize?
+    /// The session's grid, as the host last said it.
+    private var sessionSize: TermSize?
     private var pendingReport: DispatchWorkItem?
     private var claimWhenLaidOut = false
 
@@ -87,16 +89,38 @@ public final class TerminalController: NSObject {
     /// that would fit here has to be worked out from the cell size instead.
     /// It is what this client asks for when the user comes back to it.
     public func containerResized(to size: CGSize) {
-        guard foreignSize != nil, let grid, grid.cols > 0, grid.rows > 0 else { return }
+        guard foreignSize != nil, let fitted = gridThatFits(in: size) else { return }
+        noteNaturalSize(fitted)
+    }
+
+    private func gridThatFits(in size: CGSize) -> TermSize? {
+        guard let grid, grid.cols > 0, grid.rows > 0 else { return nil }
         let pixels = gridPixelSize
         let cell = CGSize(width: pixels.width / CGFloat(grid.cols), height: pixels.height / CGFloat(grid.rows))
-        guard cell.width > 0, cell.height > 0 else { return }
-        let fitted = TermSize(cols: max(2, Int(size.width / cell.width)), rows: max(2, Int(size.height / cell.height)))
+        guard cell.width > 0, cell.height > 0 else { return nil }
+        return TermSize(cols: max(2, Int(size.width / cell.width)), rows: max(2, Int(size.height / cell.height)))
+    }
+
+    private func noteNaturalSize(_ fitted: TermSize) {
         guard fitted != naturalSize else { return }
         naturalSize = fitted
         hasLaidOut = true
         reportNaturalSizeSoon()
     }
+
+    #if os(iOS)
+    /// Whether the terminal may fill this room. Not while another grid fits
+    /// it than the session has: the emulator picks its grid from its view, and
+    /// a row it takes off before the session does is lost, while the program
+    /// goes on drawing for all of them, its last rows over one another. The
+    /// session is asked for the new size, and the terminal takes it once the
+    /// host says so (SIZE-16).
+    func mayFill(_ room: CGSize) -> Bool {
+        guard foreignSize == nil, hasLaidOut, let grid, grid == sessionSize, let fitted = gridThatFits(in: room) else { return true }
+        noteNaturalSize(fitted)
+        return fitted == grid
+    }
+    #endif
 
     /// Where in the session's output this terminal is: how much of all the
     /// session wrote came before the next byte fed here. The host says
@@ -142,7 +166,10 @@ public final class TerminalController: NSObject {
     /// program that redraws in place, an agent for one, then shows a broken
     /// screen, and nothing makes it draw again while its size stays as it is.
     public func beginReplay(size: TermSize? = nil) {
-        if let size { setGrid(size) }
+        if let size {
+            sessionSize = size
+            setGrid(size)
+        }
         isReplaying = true
         replayIsFed = false
         armReplayTimeout(seconds: replayQuiet)
@@ -348,10 +375,18 @@ public final class TerminalController: NSObject {
     /// grid as is rather than our own, so the content lines up.
     public func hostResized(to size: TermSize, driver: Bool) {
         foreignSize = driver ? nil : (size == naturalSize ? nil : size)
+        sessionSize = size
+        #if os(iOS)
+        // The session's own, also when another fits here by now: what comes
+        // next is drawn for this one, and the other was asked for (SIZE-16).
+        setGrid(size)
+        view.superview?.setNeedsLayout()
+        #else
         // Until this view has been laid out, the grid that fits it is not
         // known: the session keeps its own rather than a made-up one. Once
         // the view is on screen it reports what fits and the session follows.
         setGrid(driver && hasLaidOut ? naturalSize : size)
+        #endif
     }
 
     private func setGrid(_ size: TermSize) {
