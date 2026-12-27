@@ -1,23 +1,33 @@
 import AgentTermProtocol
-import SwiftTerm
 import SwiftUI
 
 /// One terminal emulator view bound to one host session.
 @MainActor
-public final class TerminalController: NSObject, TerminalViewDelegate {
+public final class TerminalController: NSObject {
+    #if os(macOS)
+    /// Drawn by the app itself; takes files dropped or pasted on it (#160).
+    public typealias Surface = FileTakingTerminalView
+    #else
+    public typealias Surface = PhoneTerminalView
+    #endif
+
     public let session: SessionID
-    public let view: TerminalView
+    public let view: Surface
 
     /// Called with bytes the user typed.
     public var onInput: ((Data) -> Void)?
     /// Called when the grid that fits this view changes. The host follows
     /// only if this client is the one driving the session.
     public var onResize: ((TermSize) -> Void)?
+    /// Called when its view is put where it is seen.
+    public var onShown: (() -> Void)?
     /// Called when the user is using the session here, to become its driver.
     public var onClaim: ((TermSize) -> Void)?
 
     /// The grid that fits this view, regardless of who drives the PTY.
     public private(set) var naturalSize: TermSize = .default
+    /// The same once it is known: before the first layout it is a guess.
+    public var sizeThatFits: TermSize? { hasLaidOut ? naturalSize : nil }
     /// Set while another device's size is in effect.
     public private(set) var foreignSize: TermSize?
 
@@ -33,57 +43,43 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
 
     public init(session: SessionID, fontSize: CGFloat = 13) {
         self.session = session
-        #if os(macOS)
-        // Takes files dropped or pasted on it (#160).
-        view = FileTakingTerminalView(frame: CGRect(x: 0, y: 0, width: 800, height: 500))
-        #else
-        view = AnsweringTerminalView(frame: CGRect(x: 0, y: 0, width: 800, height: 500))
-        #endif
-        super.init()
-        // The emulator's answers are held back during a replay; what the
-        // user types never is (#293).
-        (view as? AnsweringTerminalView)?.onAnswer = { [weak self] bytes in
-            guard let self, !self.isReplayAnswer(bytes) else { return }
-            self.onInput?(bytes)
-        }
-        view.font = TerminalStyle.font(size: fontSize)
-        view.nativeBackgroundColor = TerminalStyle.background
-        view.nativeForegroundColor = TerminalStyle.foreground
-        view.terminalDelegate = self
         // Lines kept to scroll back through. The host replays megabytes of
         // a session's earlier output; without room for them here most of
         // that would be thrown away as it arrives.
-        view.changeScrollback(Self.scrollbackLines)
-        // Full-width characters at the size of their two cells: see `WideGlyphs`.
-        view.glyphFallbackProvider = WideGlyphs.shared
-        #if os(iOS)
-        // The emulator brings a key bar of its own above the keyboard, which
-        // appears when the terminal is tapped. The app has its own key bar
-        // under the terminal, so that one would be a second, different row
-        // of keys that comes and goes.
-        view.inputAccessoryView = nil
-        // Drawn on the GPU: drawing every frame on the processor made
-        // scrolling stutter on the phone (PERF-6). It falls back to the
-        // processor by itself where Metal is not there.
-        try? view.setUseMetal(true)
-        // Scrolled by a finger to the top of what is loaded: the lines above
-        // it are asked for (HIST-6). The emulator does not say it scrolled
-        // while a finger moves the view, so where the view is is watched.
-        offsetWatch = view.observe(\.contentOffset, options: [.new]) { [weak self] view, _ in
-            guard view.contentOffset.y <= 1, view.isTracking || view.isDecelerating else { return }
+        view = Surface(font: TerminalStyle.font(size: fontSize), scrollback: Self.scrollbackLines)
+        super.init()
+        // What the user types is sent on also during a replay; the
+        // emulator's answers are held back then (#293).
+        view.onType = { [weak self] bytes in self?.onInput?(bytes) }
+        view.onAnswer = { [weak self] bytes in
+            guard let self, !self.isReplayAnswer(bytes) else { return }
+            self.onInput?(bytes)
+        }
+        view.onFit = { [weak self] size in self?.fits(size) }
+        view.onTop = { [weak self] in
             DispatchQueue.main.async { self?.loadMoreHistory() }
         }
-        #endif
+        view.onLink = { url in
+            #if os(macOS)
+            NSWorkspace.shared.open(url)
+            #else
+            UIApplication.shared.open(url)
+            #endif
+        }
+        view.onCopy = { text in
+            #if os(macOS)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            #else
+            UIPasteboard.general.string = text
+            #endif
+        }
     }
-
-    #if os(iOS)
-    private var offsetWatch: NSKeyValueObservation?
-    #endif
 
     /// The exact size in points of the grid the emulator currently draws,
     /// which is smaller than the view while another device's size is shown.
     public var gridPixelSize: CGSize {
-        view.getOptimalFrameSize().size
+        view.gridSize
     }
 
     /// Called by the container with the room it has. While another device
@@ -115,12 +111,15 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
         // slow link. It is over when it says so, or when nothing more of it
         // comes: not some seconds after it began.
         if isReplaying, !replayIsFed { armReplayTimeout(seconds: replayQuiet) }
-        view.feed(byteArray: ArraySlice([UInt8](data)))
+        view.feed(data)
     }
 
     /// True while the emulator may still be answering what the host
     /// replayed: the session's output from before this client attached.
-    private var isReplaying = false
+    public private(set) var isReplaying = false
+    /// The replay was worked through: what the terminal says of its lines
+    /// is so only now, not when the last of it was fed.
+    public var onReplayed: (() -> Void)?
     /// True once all of the replay was fed and the emulator was asked to
     /// mark its end. What is fed after that is the session's live output.
     private var replayIsFed = false
@@ -156,7 +155,7 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
     public func endReplay() {
         guard isReplaying else { return }
         replayIsFed = true
-        view.feed(text: "\u{1b}[?\(Self.replayMarkMode)$p")
+        view.feed(Data("\u{1b}[?\(Self.replayMarkMode)$p".utf8))
         armReplayTimeout(seconds: 3)
     }
 
@@ -167,6 +166,7 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
         let timeout = DispatchWorkItem { [weak self] in
             self?.isReplaying = false
             self?.replayDrawn()
+            self?.onReplayed?()
         }
         replayTimeout = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: timeout)
@@ -180,7 +180,10 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
             replayTimeout?.cancel()
             replayTimeout = nil
             isReplaying = false
-            DispatchQueue.main.async { [weak self] in self?.replayDrawn() }
+            DispatchQueue.main.async { [weak self] in
+                self?.replayDrawn()
+                self?.onReplayed?()
+            }
         }
         return true
     }
@@ -217,12 +220,11 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
         // A program on the other screen (Claude Code, Codex, `top`) has no
         // lines above it: its view is always "at the top", and asking then
         // had the host replay the screen over what the program was drawing,
-        // many times a second (#235). Not called from a delegate callback,
-        // which holds the terminal's lock: `scrolled` comes here async.
-        guard view.terminalInputStateSnapshot()?.isAlternateBuffer != true else { return }
-        // The view says where it is as a share of the lines above the screen.
+        // many times a second (#235). Not called
+        // while the view says it scrolled: `onTop` comes here async.
+        guard !view.isOnOtherScreen else { return }
         let loaded = min(asked, historyKept ?? asked)
-        inView = (loaded, Int((view.scrollPosition * Double(loaded)).rounded()))
+        inView = (loaded, view.topRow(of: loaded))
         loadingHistory = true
         historyAsked = asked + Self.historyPage
         onNeedsHistory?(asked + Self.historyPage)
@@ -237,7 +239,7 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
             if self.view.isTracking { return }
             #endif
             let maximum = max(1, Swift.min(self.historyAsked ?? 0, self.historyKept ?? 0))
-            if abs(self.view.scrollPosition - Double(row) / Double(maximum)) > 0.0005 { self.view.scrollTo(row: row) }
+            if self.view.topRow(of: maximum) != row { self.view.scroll(toRow: row) }
             if tries > 1 { self.keepInView(row: row, tries: tries - 1) }
         }
     }
@@ -261,10 +263,45 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
         // in the lines it had before: it is stopped first.
         view.setContentOffset(view.contentOffset, animated: false)
         #endif
-        view.scrollTo(row: target)
+        view.scroll(toRow: target)
         keepInView(row: target, tries: 8)
         loadingHistory = false
     }
+
+    // MARK: Out of sight (PERF-15)
+
+    /// How many lines above its screen a terminal nobody looks at keeps.
+    /// The host keeps them all: ten sessions of 20,000 lines took the Mac
+    /// app 220 MB, for terminals of which one was looked at.
+    public static let linesOutOfSight = 500
+    /// Whether it keeps only those, until it is looked at.
+    public private(set) var keepsFewLines = false
+    /// How far back it scrolls once looked at.
+    private var scrollback = TerminalController.scrollbackLines
+
+    /// How many lines it has above its screen. Nil where the emulator does
+    /// not say: on the phone while a program has the other screen (`top`).
+    public var linesAbove: Int? { view.linesAbove }
+
+    /// Keeps the last lines only, and gives back the memory of the others.
+    public func keepFewLines() {
+        guard !keepsFewLines else { return }
+        keepsFewLines = true
+        view.keepLines(Self.linesOutOfSight)
+    }
+
+    /// Room for all of the session's lines again. Returns whether the host
+    /// may have some that this terminal has not: it is as full as it may be.
+    public func keepAllLines() -> Bool {
+        guard keepsFewLines else { return false }
+        let isFull = linesAbove.map { $0 >= Self.linesOutOfSight } ?? true
+        keepsFewLines = false
+        view.keepLines(scrollback)
+        return isFull
+    }
+
+    /// Whether the user has scrolled up to read earlier lines.
+    public var isScrolledUp: Bool { view.isScrolledUp }
 
     /// Sends bytes as if they were typed in the terminal.
     public func type(_ bytes: [UInt8]) {
@@ -274,19 +311,14 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
     /// Whether the program asked for bracketed paste (mode 2004), as the
     /// emulator has it from what the program wrote, or from the screen the
     /// host wrote out on attaching, which carries the mode.
-    public var bracketedPasteMode: Bool { view.terminalInputStateSnapshot()?.bracketedPasteMode ?? false }
+    public var bracketedPasteMode: Bool { view.pastesInBrackets }
 
     /// How the cursor is drawn until the program asks for another, and how
     /// far back the terminal scrolls (Settings > Shell on the Mac).
     public func setLooks(cursor: TerminalCursor, blinks: Bool, scrollback: Int) {
-        let style: CursorStyle
-        switch cursor {
-        case .block: style = blinks ? .blinkBlock : .steadyBlock
-        case .underline: style = blinks ? .blinkUnderline : .steadyUnderline
-        case .bar: style = blinks ? .blinkBar : .steadyBar
-        }
-        view.setCursorStyle(style)
-        view.changeScrollback(scrollback)
+        view.setCursor(cursor, blinks: blinks)
+        self.scrollback = scrollback
+        if !keepsFewLines { view.keepLines(scrollback) }
     }
 
     public func setFontSize(_ size: CGFloat) {
@@ -326,18 +358,13 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
         guard grid != size else { return }
         grid = size
         applyingRemoteSize = true
-        view.resize(cols: size.cols, rows: size.rows)
+        view.resize(to: size)
         applyingRemoteSize = false
         // A session that changes hands is drawn again for its new size.
         // Whoever was reading further up is brought back to the screen as
         // it is now, rather than left at a place in the old output that no
         // longer lines up, with the prompt out of sight.
-        view.scroll(toPosition: 1)
-        #if os(macOS)
-        view.needsDisplay = true
-        #else
-        view.setNeedsDisplay()
-        #endif
+        view.scrollToBottom()
     }
 
     /// Layout can change several times in a row (a window being dragged, the
@@ -359,72 +386,33 @@ public final class TerminalController: NSObject, TerminalViewDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
     }
 
-    // MARK: TerminalViewDelegate
-
-    public nonisolated func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-        MainActor.assumeIsolated {
-            guard !applyingRemoteSize else { return }
-            let reported = TermSize(cols: newCols, rows: newRows)
-            if let foreignSize {
-                // While another device drives, the view is sized to that
-                // device's grid, so what it reports is that grid or a layout
-                // pass on the way to it. It is never the size that fits here;
-                // that comes from `containerResized`.
-                grid = reported
-                if reported != foreignSize {
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.foreignSize == foreignSize else { return }
-                        self.setGrid(foreignSize)
-                    }
-                }
-                return
-            }
-            // The view fills its container and picked the grid that fits it.
-            naturalSize = reported
+    /// The grid that fits the view, or the one its emulator just took.
+    private func fits(_ reported: TermSize) {
+        guard !applyingRemoteSize else { return }
+        if let foreignSize {
+            // While another device drives, the view is sized to that
+            // device's grid, so what it reports is that grid or a layout
+            // pass on the way to it. It is never the size that fits here;
+            // that comes from `containerResized`.
+            #if os(iOS)
             grid = reported
-            hasLaidOut = true
-            reportNaturalSizeSoon()
-        }
-    }
-
-    /// What the user typed, pasted or did with the mouse: sent on also
-    /// during a replay. The emulator's answers come by `onAnswer`.
-    public nonisolated func send(source: TerminalView, data: ArraySlice<UInt8>) {
-        let bytes = Data(data)
-        MainActor.assumeIsolated { onInput?(bytes) }
-    }
-
-    public nonisolated func setTerminalTitle(source: TerminalView, title: String) {}
-    public nonisolated func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
-    public nonisolated func scrolled(source: TerminalView, position: Double) {
-        // At the top of what is loaded: the lines above it are asked for.
-        guard position <= 0.001 else { return }
-        DispatchQueue.main.async { [weak self] in self?.loadMoreHistory() }
-    }
-    public nonisolated func bell(source: TerminalView) {}
-    public nonisolated func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
-    public nonisolated func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
-
-    public nonisolated func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-        guard let url = URL(string: link), ["http", "https"].contains(url.scheme?.lowercased()) else { return }
-        DispatchQueue.main.async {
-            #if os(macOS)
-            NSWorkspace.shared.open(url)
-            #else
-            UIApplication.shared.open(url)
             #endif
+            if reported != foreignSize {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.foreignSize == foreignSize else { return }
+                    self.setGrid(foreignSize)
+                }
+            }
+            return
         }
-    }
-
-    public nonisolated func clipboardCopy(source: TerminalView, content: Data) {
-        guard let text = String(data: content, encoding: .utf8) else { return }
-        DispatchQueue.main.async {
-            #if os(macOS)
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            #else
-            UIPasteboard.general.string = text
-            #endif
-        }
+        // The view fills its container and picked the grid that fits it.
+        naturalSize = reported
+        #if os(macOS)
+        setGrid(reported)
+        #else
+        grid = reported
+        #endif
+        hasLaidOut = true
+        reportNaturalSizeSoon()
     }
 }

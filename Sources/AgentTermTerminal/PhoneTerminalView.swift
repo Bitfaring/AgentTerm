@@ -1,0 +1,138 @@
+#if os(iOS)
+import AgentTermProtocol
+import SwiftTerm
+import UIKit
+
+/// The iPhone's and iPad's terminal: SwiftTerm's, behind the same calls as
+/// the Mac's own (`MacTerminalView`).
+///
+/// It tells what its emulator answers apart from what the user types (#293).
+/// Both reach the terminal's delegate as bytes to send; here the emulator's
+/// answers (which terminal it is, where the cursor is) go to `onAnswer`
+/// instead, so that a replay of what a session once asked its terminal can
+/// hold back only those, never a key the user typed meanwhile.
+public final class PhoneTerminalView: TerminalView, TerminalViewDelegate {
+    /// What the user typed, pasted or did in the terminal.
+    public var onType: ((Data) -> Void)?
+    /// What the emulator answers, on the main thread, in order.
+    public var onAnswer: (@MainActor (Data) -> Void)?
+    /// The grid it has now, picked to fit its frame.
+    public var onFit: ((TermSize) -> Void)?
+    public var onLink: ((URL) -> Void)?
+    public var onCopy: ((String) -> Void)?
+    /// Scrolled to the first line there is.
+    public var onTop: (() -> Void)?
+
+    private var offsetWatch: NSKeyValueObservation?
+
+    public init(font: UIFont, scrollback: Int) {
+        super.init(frame: CGRect(x: 0, y: 0, width: 800, height: 500))
+        self.font = font
+        nativeBackgroundColor = TerminalStyle.background
+        nativeForegroundColor = TerminalStyle.foreground
+        terminalDelegate = self
+        changeScrollback(scrollback)
+        // Full-width characters at the size of their two cells: see `WideGlyphs`.
+        glyphFallbackProvider = WideGlyphs.shared
+        // The emulator brings a key bar of its own above the keyboard, which
+        // appears when the terminal is tapped. The app has its own key bar
+        // under the terminal, so that one would be a second, different row
+        // of keys that comes and goes.
+        inputAccessoryView = nil
+        // Drawn on the GPU: drawing every frame on the processor made
+        // scrolling stutter on the phone (PERF-6). It falls back to the
+        // processor by itself where Metal is not there.
+        try? setUseMetal(true)
+        // Scrolled by a finger to the top of what is loaded: the lines above
+        // it are asked for (HIST-6). The emulator does not say it scrolled
+        // while a finger moves the view, so where the view is is watched.
+        offsetWatch = observe(\.contentOffset, options: [.new]) { [weak self] view, _ in
+            MainActor.assumeIsolated {
+                guard view.contentOffset.y <= 1, view.isTracking || view.isDecelerating else { return }
+                self?.onTop?()
+            }
+        }
+    }
+
+    @available(*, unavailable)
+    public required init?(coder: NSCoder) { fatalError("not used") }
+
+    // MARK: What the controller asks of it
+
+    var gridSize: CGSize { getOptimalFrameSize().size }
+    var isOnOtherScreen: Bool { terminalInputStateSnapshot()?.isAlternateBuffer == true }
+    var pastesInBrackets: Bool { terminalInputStateSnapshot()?.bracketedPasteMode ?? false }
+    var isScrolledUp: Bool { canScroll && scrollPosition < 0.999 }
+
+    /// Worked out from the scroll bar, as the emulator says it nowhere else;
+    /// it stops counting at a hundred screens.
+    var linesAbove: Int? {
+        let thumb = scrollThumbsize
+        guard thumb > 0, let rows = terminalInputStateSnapshot()?.dimensions.rows else { return nil }
+        return Int((Double(rows) / Double(thumb)).rounded()) - rows
+    }
+
+    /// The first row in sight, with this many lines above the screen: the
+    /// emulator says where it is as a share of them.
+    func topRow(of loaded: Int) -> Int { Int((scrollPosition * Double(loaded)).rounded()) }
+
+    func feed(_ data: Data) { feed(byteArray: ArraySlice([UInt8](data))) }
+    func keepLines(_ count: Int) { changeScrollback(count) }
+    func scroll(toRow row: Int) { scrollTo(row: row) }
+    func scrollToBottom() {
+        scroll(toPosition: 1)
+        setNeedsDisplay()
+    }
+    func resize(to size: TermSize) { resize(cols: size.cols, rows: size.rows) }
+
+    func setCursor(_ cursor: TerminalCursor, blinks: Bool) {
+        switch cursor {
+        case .block: setCursorStyle(blinks ? .blinkBlock : .steadyBlock)
+        case .underline: setCursorStyle(blinks ? .blinkUnderline : .steadyUnderline)
+        case .bar: setCursorStyle(blinks ? .blinkBar : .steadyBar)
+        }
+    }
+
+    // MARK: What the emulator says
+
+    nonisolated public override func send(source: Terminal, data: ArraySlice<UInt8>) {
+        let bytes = Data(data)
+        // On the main thread after what was fed before it, as the view
+        // itself sends it on.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.onAnswer?(bytes) }
+        }
+    }
+
+    nonisolated public func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        let bytes = Data(data)
+        MainActor.assumeIsolated { onType?(bytes) }
+    }
+
+    nonisolated public func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+        MainActor.assumeIsolated { onFit?(TermSize(cols: newCols, rows: newRows)) }
+    }
+
+    nonisolated public func scrolled(source: TerminalView, position: Double) {
+        // At the top of what is loaded: the lines above it are asked for.
+        guard position <= 0.001 else { return }
+        DispatchQueue.main.async { [weak self] in self?.onTop?() }
+    }
+
+    nonisolated public func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        guard let url = URL(string: link), ["http", "https"].contains(url.scheme?.lowercased()) else { return }
+        DispatchQueue.main.async { [weak self] in self?.onLink?(url) }
+    }
+
+    nonisolated public func clipboardCopy(source: TerminalView, content: Data) {
+        guard let text = String(data: content, encoding: .utf8) else { return }
+        DispatchQueue.main.async { [weak self] in self?.onCopy?(text) }
+    }
+
+    nonisolated public func setTerminalTitle(source: TerminalView, title: String) {}
+    nonisolated public func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+    nonisolated public func bell(source: TerminalView) {}
+    nonisolated public func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
+    nonisolated public func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+}
+#endif

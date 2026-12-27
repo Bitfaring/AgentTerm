@@ -21,7 +21,7 @@ final class RealClaudeTrialTests: MacUITestCase {
         let folder = root.appendingPathComponent("agents")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let found = try XCTUnwrap(RealAgentsTests.which("claude"), "claude is not installed")
-        // The hooks, as Settings > Hooks & MCP would install them, but for
+        // The hooks, as Settings > Agent Hooks would install them, but for
         // this session only (`--plugin-dir`): the user's Claude Code has the
         // released build's plugin, whose hooks speak to the released host.
         let plugin = root.appendingPathComponent("claude-plugin")
@@ -43,7 +43,7 @@ final class RealClaudeTrialTests: MacUITestCase {
     /// #320: what Claude Code shows after a question's choices, and what
     /// the host takes of it. #321: the question answered by a key typed in
     /// the session's terminal moves the agent on, and its notice is handled
-    /// and read on the devices. What was seen is printed as `MEASURE`.
+    /// on the devices. What was seen is printed as `MEASURE`.
     func testClaudeAsksAndIsAnsweredInItsTerminal() throws {
         // One folder for every run, so that its trust is answered once.
         let trial = FileManager.default.temporaryDirectory.appendingPathComponent("agentterm-claude-trial")
@@ -111,8 +111,7 @@ final class RealClaudeTrialTests: MacUITestCase {
                 if case .noticeHandled(notice.id, let handled) = message { return handled }
                 return nil
             }.first
-            let read = phone.messages.contains { if case .noticesRead(let ids) = $0 { return ids.contains(notice.id) } else { return false } }
-            print("MEASURE #321 notice handled: \(handled.map { $0.how.rawValue } ?? "no"); told read: \(read)")
+            print("MEASURE #321 notice handled: \(handled.map { $0.how.rawValue } ?? "no")")
             XCTAssertNotNil(handled, "the notice of the question answered in the terminal was not handled")
         }
         shot("claude-answered")

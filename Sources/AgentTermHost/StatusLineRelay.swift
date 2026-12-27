@@ -38,7 +38,7 @@ public enum StatusLineRelay {
         }
         let project = (object?["workspace"] as? [String: Any])?["project_dir"] as? String ?? object?["cwd"] as? String
         let kept = previous.flatMap { FileManager.default.contents(atPath: $0.path) }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        // Another build's relay, which this one took the place of (MCP-15),
+        // Another build's relay, which this one took the place of (SETUP-4),
         // is run once; a relay it runs runs only the user's, never a relay
         // again: two builds that keep each other's would run without end
         // (#259).
@@ -93,7 +93,7 @@ public enum StatusLineRelay {
         if relaying { environment[relayedVariable] = "1" }
         // A status line that hangs must not hang Claude Code's: five seconds,
         // for the command and all it started (#261).
-        return Subprocess.run("/bin/sh", ["-c", command], timeout: 5, environment: environment, input: input, forTheHost: false)?.output ?? Data()
+        return Subprocess.run("/bin/sh", ["-c", command], timeout: 5, environment: environment, input: input)?.output ?? Data()
     }
 
     /// What Claude Code told the status line, as usage.

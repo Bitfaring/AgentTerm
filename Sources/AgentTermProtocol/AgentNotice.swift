@@ -81,10 +81,10 @@ public struct AgentNotice: Equatable, Sendable {
     /// them: iOS shows ten actions at most.
     public static let mostButtons = 9
 
-    /// A question's choices, the first `mostButtons` of them. None for a
-    /// permission, which is answered in the session.
+    /// A question's choices, the first `mostButtons` of them; a permission's
+    /// Allow and Deny, where the host offers them (`PermissionChoice`).
     public var buttons: [Button] {
-        guard case .waitingForAnswer(let question) = state else { return [] }
+        guard let question = ComposeSend.question(of: state) else { return [] }
         return question.choices.prefix(Self.mostButtons).enumerated().map { Button(id: "choice-\($0.offset)", title: $0.element) }
     }
 
@@ -94,7 +94,7 @@ public struct AgentNotice: Equatable, Sendable {
 
     /// Whether the user can answer it in a few words where it is told: a
     /// question, or a finished task's next instruction. A permission is
-    /// answered in the session, whose choices the agents do not tell.
+    /// answered with its buttons or in the session.
     public var takesAReply: Bool {
         switch state {
         case .done, .waitingForAnswer: return true

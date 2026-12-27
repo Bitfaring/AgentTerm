@@ -1,3 +1,4 @@
+import AgentTermProtocol
 import Foundation
 import Security
 
@@ -10,8 +11,12 @@ public struct SavedHost: Codable, Equatable, Identifiable, Sendable {
     /// This device's own token for that Mac, given when pairing. The Mac can
     /// revoke it without affecting other devices.
     public var token: String
+    /// How it is reached; nil when it was paired before there was a choice,
+    /// over Tailscale.
+    public var way: RemoteWay?
 
-    public init(id: String, host: String, port: UInt16, name: String, token: String) {
+    public init(id: String, host: String, port: UInt16, name: String, token: String, way: RemoteWay? = nil) {
+        self.way = way
         self.id = id
         self.host = host
         self.port = port

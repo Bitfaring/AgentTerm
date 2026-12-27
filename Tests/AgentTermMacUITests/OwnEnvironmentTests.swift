@@ -3,8 +3,7 @@ import Foundation
 import XCTest
 
 /// TEST-11 (#207): the tests run from a session of the installed AgentTerm,
-/// whose own variables (its hooks' file, its status line's, its MCP
-/// server's key) are in the test runner's environment. The test's host, its
+/// whose own variables (its hooks' file, its status line's) are in the test runner's environment. The test's host, its
 /// app and their sessions get no `AGENTTERM_` variable the test did not
 /// set.
 final class OwnEnvironmentTests: MacUITestCase {

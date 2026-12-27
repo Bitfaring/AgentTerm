@@ -3,7 +3,7 @@ import AgentTermProtocol
 import SwiftUI
 
 /// Where the app opens: the Macs this iPhone is paired with. Picking one
-/// goes into its sessions, files and settings; pairing another adds it here.
+/// goes into its sessions and settings; pairing another adds it here.
 struct MacsScreen: View {
     @EnvironmentObject private var model: PhoneModel
     @State private var forgetting: SavedHost?

@@ -40,126 +40,6 @@ final class PerformanceMeasurements: XCTestCase {
 
     private func ms(_ value: Double) -> String { String(format: "%.0f ms", value) }
 
-    @discardableResult
-    private func git(_ arguments: String..., in directory: URL) -> String {
-        let result = Subprocess.run("/usr/bin/git", ["-C", directory.path, "-c", "commit.gpgsign=false"] + arguments, timeout: 600, mergeErrors: true)
-        return String(decoding: result?.output ?? Data(), as: UTF8.self)
-    }
-
-    private func repository(_ name: String) -> URL {
-        let directory = root.appendingPathComponent(name)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        git("init", "-q", "-b", "main", in: directory)
-        git("config", "user.name", "M", in: directory)
-        git("config", "user.email", "m@example.com", in: directory)
-        return directory
-    }
-
-    private func writeFiles(_ count: Int, in directory: URL, perFolder: Int = 500, text: (Int) -> String) {
-        for index in 0..<count {
-            let folder = directory.appendingPathComponent("d\(index / perFolder)")
-            if index % perFolder == 0 { try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-            FileManager.default.createFile(atPath: folder.appendingPathComponent("f\(index).txt").path, contents: Data(text(index).utf8))
-        }
-    }
-
-    // MARK: Git
-
-    /// A repository of 50,000 files: the changes listed with none changed,
-    /// and with ten; what a refresh of the side panel costs every 3 seconds.
-    func testALargeRepository() {
-        let repo = repository("large")
-        writeFiles(50_000, in: repo) { "file \($0)\n" }
-        git("add", "-A", in: repo)
-        git("commit", "-q", "-m", "init", in: repo)
-        report("large repository, 50,000 files, nothing changed: changes listed in", ms(time { _ = GitDiff.snapshot(directory: repo.path) }))
-        for index in 0..<10 { try? "changed\n".write(to: repo.appendingPathComponent("d\(index)/f\(index * 500).txt"), atomically: true, encoding: .utf8) }
-        report("large repository, 10 files changed: changes listed in", ms(time { _ = GitDiff.snapshot(directory: repo.path) }))
-        let cpuBefore = clock()
-        let wall = time(1) { for _ in 0..<5 { _ = GitDiff.snapshot(directory: repo.path) } }
-        report(
-            "large repository, side panel open: one refresh every 3 s costs",
-            String(
-                format: "%.0f ms each, %.1f%% of a core at that rate (this process only: git's own work is not counted)", wall / 5,
-                Double(clock() - cpuBefore) / Double(CLOCKS_PER_SEC) * 1000 / 5 / 3000 * 100))
-    }
-
-    /// Searching a repository of 50,000 files (#45): its files listed and
-    /// ranked for a name, and how long until the first lines that hold a
-    /// word are given, and until all of them are.
-    func testSearchingALargeRepository() {
-        let repo = repository("search")
-        writeFiles(50_000, in: repo) { "file \($0)\nsome text of file \($0)\n" + ($0 % 1000 == 0 ? "the needle is here\n" : "") }
-        git("add", "-A", in: repo)
-        git("commit", "-q", "-m", "init", in: repo)
-        var files: [String] = []
-        report("search, 50,000 files: the files listed in", ms(time { files = FileSearch.files(in: repo.path) }))
-        report("search, 50,000 files: a name ranked among them in", ms(time { _ = FileSearch.rank(files, query: "f4999") }))
-        var first = Double.infinity
-        let all = time {
-            let started = Date()
-            var seen = false
-            _ = FileSearch.text("needle", in: repo.path, caseSensitive: false, isCancelled: { false }) { _ in
-                if !seen { first = min(first, Date().timeIntervalSince(started) * 1000) }
-                seen = true
-            }
-        }
-        report("search, 50,000 files: a word in 50 of them, the first lines given in", ms(first))
-        report("search, 50,000 files: a word in 50 of them, all lines given in", ms(all))
-        report(
-            "search, 50,000 files: a word in every file, stopped at 2,000 lines in", ms(time { _ = FileSearch.text("some text", in: repo.path, caseSensitive: false, isCancelled: { false }) { _ in } })
-        )
-    }
-
-    /// Thousands of changed or untracked files.
-    func testManyChanges() {
-        let repo = repository("many")
-        try? "x\n".write(to: repo.appendingPathComponent("seed.txt"), atomically: true, encoding: .utf8)
-        git("add", "-A", in: repo)
-        git("commit", "-q", "-m", "init", in: repo)
-        writeFiles(5_000, in: repo) { "new \($0)\n" }
-        var snapshot: DiffSnapshot?
-        let listed = time { snapshot = GitDiff.snapshot(directory: repo.path) }
-        let bytes = snapshot.map { MessageCoding.encode($0).count } ?? 0
-        report("many changes, 5,000 untracked files: listed in", "\(ms(listed)), \(snapshot?.unstaged.count ?? 0) files, \(bytes / 1024) KB as sent with every diff")
-    }
-
-    /// One file with 20,000 changed lines; a minified file with one line of
-    /// a megabyte; a binary file.
-    func testLargeDiffs() {
-        let repo = repository("diffs")
-        let lines = (0..<20_000).map { "line \($0) of the original text\n" }.joined()
-        try? lines.write(to: repo.appendingPathComponent("big.txt"), atomically: true, encoding: .utf8)
-        try? String(repeating: "a", count: 1_000_000).write(to: repo.appendingPathComponent("min.js"), atomically: true, encoding: .utf8)
-        FileManager.default.createFile(atPath: repo.appendingPathComponent("blob.bin").path, contents: Data((0..<2_000_000).map { UInt8($0 % 251) }))
-        git("add", "-A", in: repo)
-        git("commit", "-q", "-m", "init", in: repo)
-        try? lines.replacingOccurrences(of: "original", with: "changed").write(to: repo.appendingPathComponent("big.txt"), atomically: true, encoding: .utf8)
-        try? String(repeating: "b", count: 1_000_000).write(to: repo.appendingPathComponent("min.js"), atomically: true, encoding: .utf8)
-        FileManager.default.createFile(atPath: repo.appendingPathComponent("blob.bin").path, contents: Data((0..<2_000_000).map { UInt8($0 % 241) }))
-        var snapshot: DiffSnapshot?
-        let listed = time { snapshot = GitDiff.snapshot(directory: repo.path) }
-        let files = snapshot?.unstaged ?? []
-        let patch = files.map(\.patch.count).reduce(0, +)
-        report("large diffs, 20,000 changed lines + a 1 MB line + a binary: worked out in", "\(ms(listed)), \(patch / 1024) KB of patch text")
-        let split = time { for file in files { _ = SplitDiff.rows(for: file.patch) } }
-        report("large diffs: laid out in two panels in", ms(split))
-    }
-
-    // MARK: Files
-
-    func testALargeFileAndALargeFolder() {
-        let file = root.appendingPathComponent("big.log")
-        try? String(repeating: "a line of a log of five megabytes\n", count: 150_000).write(to: file, atomically: true, encoding: .utf8)
-        report("a text file of 5 MB: read in", ms(time { _ = FileBrowser.read(file.path) }))
-        let folder = root.appendingPathComponent("wide")
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for index in 0..<20_000 { FileManager.default.createFile(atPath: folder.appendingPathComponent("entry-\(index)").path, contents: nil) }
-        var entries: [FileEntry] = []
-        let listed = time { entries = FileBrowser.list(folder.path) }
-        report("a folder of 20,000 entries: listed in", "\(ms(listed)), \(MessageCoding.encode(entries).count / 1024) KB as sent")
-    }
-
     // MARK: Sessions
 
     /// PERF-7: how long another client waits for an answer while a session
@@ -190,7 +70,7 @@ final class PerformanceMeasurements: XCTestCase {
         other.onMessage = { asked.append($0) }
         other.connect()
         wait { asked.contains { if case .welcome = $0 { return true } else { return false } } }
-        func answers() -> Int { asked.filter { if case .commitWriter = $0 { return true } else { return false } }.count }
+        func answers() -> Int { asked.filter { if case .shellSettings = $0 { return true } else { return false } }.count }
         let before = answers()
         let phone = AgentTermConnection(host: "127.0.0.1", port: port, credential: .token(token), clientName: "phone")
         phone.connect()
@@ -198,7 +78,7 @@ final class PerformanceMeasurements: XCTestCase {
         phone.send(.attach(session: id, size: size))
         let start = Date()
         // Answered on the host's queue, as soon as it gets to it.
-        other.send(.setCommitWriter(CommitWriterSettings()))
+        other.send(.setShellSettings(ShellSettings()))
         wait { answers() > before }
         report("another client answered while a session of 10,000 lines is attached to, in", ms(Date().timeIntervalSince(start) * 1000))
     }
@@ -216,15 +96,9 @@ final class PerformanceMeasurements: XCTestCase {
             written = mirror.snapshot()
         }
         report("attaching to a session with 10,000 lines: its screen written out in", "\(ms(writing)), \(written.count / 1024) KB sent")
-        // Of which only taking the rows is done on the queue the sessions use.
-        mirror.feed(Data())
-        var capture: ScreenMirror.Capture?
-        let taking = time { capture = mirror.capture() }
-        report("  of which taken on the sessions' queue", ms(taking))
-        report("  and written out on a queue of its own", ms(time { _ = capture?.written() }))
     }
 
-    // MARK: History
+    // MARK: Conversations
 
     func testALongHistory() throws {
         let home = root.appendingPathComponent("home")

@@ -47,42 +47,8 @@ final class MainThreadMeasurements: MacUITestCase {
                     : String(format: "held up %d times, the longest %.0f ms, %.0f ms in all", found.count, longest, found.reduce(0, +))))
     }
 
-    private func size(of element: AXUIElement) -> CGSize {
-        var value: AnyObject?
-        AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &value)
-        var size = CGSize.zero
-        if let value, CFGetTypeID(value) == AXValueGetTypeID() { AXValueGetValue(value as! AXValue, .cgSize, &size) }
-        return size
-    }
-
-    /// The tallest scroll bar that goes up and down: the middle pane's.
-    private func tallestScrollBar() -> AXUIElement? {
-        app.nodes().filter { $0.role == kAXScrollBarRole as String }.map(\.element)
-            .filter { size(of: $0).height > size(of: $0).width }
-            .max { size(of: $0).height < size(of: $1).height }
-    }
-
-    /// Scrolls from the top to the bottom in sixty steps over a second.
-    private func scroll(_ bar: AXUIElement) {
-        for step in 1...60 {
-            AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, NSNumber(value: Double(step) / 60))
-            usleep(16_000)
-        }
-    }
-
     func testTheMainThreadInTheHeavyCases() throws {
-        // A file of 20,000 lines, every one of them changed; a text file
-        // of 5 MB; and the app started again so that it notes its stalls.
-        try write((1...20_000).map { "line \($0)\n" }.joined(), to: "big.txt")
-        git("add", "big.txt", in: project)
-        git("commit", "-q", "-m", "a big file", in: project)
-        try write((1...20_000).map { "changed \($0), and longer than it was\n" }.joined(), to: "big.txt")
-        try write(String(repeating: "A line of a large file, forty-nine letters long.\n", count: 5 * 1024 * 1024 / 50), to: "large.txt")
-        // #304: twelve files of nearly 2 MB, the most opened as text, to
-        // be open while the Files tab follows the disk.
-        let followed = (1...12).map { String(format: "followed-%02d.txt", $0) }
-        let twoMB = String(repeating: "A line of a followed file, forty-nine letters lon\n", count: 2 * 1000 * 1000 / 50)
-        for name in followed { try write(twoMB, to: name) }
+        // The app started again so that it notes its stalls.
         appEnvironment["AGENTTERM_MEASURE_MAIN"] = notes.path
         try relaunchApp()
         let phone = try device()
@@ -91,63 +57,6 @@ final class MainThreadMeasurements: MacUITestCase {
 
         measured("at rest, the window open") {}
 
-        // The Git tab, with the big change among the others.
-        let git = try XCTUnwrap(app.first(.button("Git")))
-        measured("the Git tab shown, 20,000 changed lines among the changes") { AXUIElementPerformAction(git.element, kAXPressAction as CFString) }
-        let change = try XCTUnwrap(app.wait(for: .id("change-big.txt"), timeout: 20))
-        measured("a diff of 20,000 changed lines opened", for: 6) { AXUIElementPerformAction(change.element, kAXPressAction as CFString) }
-        if let bar = tallestScrollBar() {
-            measured("that diff scrolled from top to bottom in a second") { self.scroll(bar) }
-        } else {
-            print("MEASURE main thread, that diff scrolled: not measured, no scroll bar was found")
-        }
-        if let split = app.first(.button("Show side by side")) {
-            measured("the diff laid out in two panels", for: 6) { AXUIElementPerformAction(split.element, kAXPressAction as CFString) }
-            if let bar = tallestScrollBar() { measured("the two panels scrolled from top to bottom in a second") { self.scroll(bar) } }
-        }
-
-        // A text file of 5 MB: opened anyway, typed into, scrolled.
-        let files = try XCTUnwrap(app.first(.button("Files")))
-        measured("the Files tab shown") { AXUIElementPerformAction(files.element, kAXPressAction as CFString) }
-        let large = try XCTUnwrap(app.wait(for: .button("large.txt"), timeout: 20))
-        measured("a text file of 5 MB picked") { AXUIElementPerformAction(large.element, kAXPressAction as CFString) }
-        let anyway = try XCTUnwrap(app.wait(for: .id("open-anyway"), timeout: 20))
-        measured("the 5 MB file opened in the editor", for: 10) { AXUIElementPerformAction(anyway.element, kAXPressAction as CFString) }
-        if let editor = app.first(.role(kAXTextAreaRole as String)) {
-            var start = CFRange(location: 0, length: 0)
-            if let range = AXValueCreate(.cfRange, &start) { AXUIElementSetAttributeValue(editor.element, kAXSelectedTextRangeAttribute as CFString, range) }
-            measured("twenty letters typed into it, one at a time", for: 6) {
-                for _ in 0..<20 {
-                    AXUIElementSetAttributeValue(editor.element, kAXSelectedTextAttribute as CFString, "x" as CFString)
-                    usleep(100_000)
-                }
-            }
-            // #104: the same line typed on until it is wider than the
-            // window, each letter then making the editor's room wider.
-            measured("a hundred letters more, the line growing past the window's edge", for: 16) {
-                for _ in 0..<100 {
-                    AXUIElementSetAttributeValue(editor.element, kAXSelectedTextAttribute as CFString, "x" as CFString)
-                    usleep(100_000)
-                }
-            }
-            if let bar = tallestScrollBar() { measured("the 5 MB file scrolled from top to bottom in a second") { self.scroll(bar) } }
-        } else {
-            print("MEASURE main thread, typing into the 5 MB file: not measured, the editor was not found")
-        }
-
-        // #304: the twelve files of 2 MB open, followed every 5 seconds;
-        // then each of them changed on the disk.
-        for name in followed {
-            let button = try XCTUnwrap(app.wait(for: .button(name), timeout: 20))
-            AXUIElementPerformAction(button.element, kAXPressAction as CFString)
-            Thread.sleep(forTimeInterval: 0.3)
-        }
-        Thread.sleep(forTimeInterval: 2)
-        measured("twelve files of 2 MB open, the disk followed for 12 seconds", for: 12) {}
-        measured("those twelve files changed on the disk", for: 12) {
-            for name in followed { try? self.write(twoMB + "one more line\n", to: name) }
-        }
-
         // A session that writes 12,000 lines at once, on show.
         phone.send(.create(CreateRequest(command: "sh -c 'sleep 4; seq 1 12000; exec cat'", cwd: project.path, title: "writes fast")))
         wait("the session", timeout: 20) { phone.sessions.contains { $0.title == "writes fast" } }
@@ -155,5 +64,234 @@ final class MainThreadMeasurements: MacUITestCase {
         let row = try XCTUnwrap(app.wait(for: .id("session-\(session.id)"), timeout: 20))
         AXUIElementPerformAction(row.element, kAXPressAction as CFString)
         measured("a session on show writing 12,000 lines at once", for: 8) {}
+    }
+
+    // MARK: What the app weighs (PERF-14)
+
+    /// The memory the app answers for, as Activity Monitor counts it, and
+    /// the processor time it has used, in seconds.
+    private func weight(of pid: pid_t? = nil) throws -> (megabytes: Double, seconds: Double) {
+        var info = rusage_info_current()
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid ?? app.pid, RUSAGE_INFO_CURRENT, $0) }
+        }
+        XCTAssertEqual(result, 0, "the app's use could not be read")
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        let ticks = Double(info.ri_user_time + info.ri_system_time)
+        return (Double(info.ri_phys_footprint) / 1_048_576, ticks * Double(timebase.numer) / Double(timebase.denom) / 1e9)
+    }
+
+    /// Leaves both alone for a while, then says what the app and its host
+    /// hold, and the share of one processor core each used meanwhile.
+    private func weigh(_ what: String, over seconds: TimeInterval = 8) throws {
+        let host = try XCTUnwrap(listeners(on: port).first)
+        let app = try weight().seconds, its = try weight(of: host).seconds, start = Date()
+        Thread.sleep(forTimeInterval: seconds)
+        let passed = Date().timeIntervalSince(start)
+        let after = try weight(), hostAfter = try weight(of: host)
+        print(
+            String(
+                format: "MEASURE %@: the app %.0f MB, %.2f%% of a core; the host %.0f MB, %.2f%%", what, after.megabytes,
+                (after.seconds - app) / passed * 100, hostAfter.megabytes, (hostAfter.seconds - its) / passed * 100))
+    }
+
+    /// PERF-14: the app's memory and processor use with no session, with ten
+    /// long ones of which one is on show, while one out of sight writes
+    /// without pause, and while the one on show does.
+    func testWhatTheAppWeighs() throws {
+        appEnvironment["AGENTTERM_KEPT_OUT_OF_SIGHT"] = "6"
+        try relaunchApp()
+        let phone = try device()
+        app.wait(for: .text("project, folder"), timeout: 20)
+        Thread.sleep(forTimeInterval: 3)
+        // Which app it is: a copy of a build folder once ran another's.
+        print("MEASURE weighing \(Self.argumentsAndEnvironment(of: app.pid)?.0.first ?? "?")")
+        try weigh("no session")
+
+        // Each fills what a terminal keeps, then waits.
+        let fill = "seq -f '%.0f the quick brown fox jumps over the lazy dog, again and again' 1 20000"
+        // Ten lines, fifty times a second: a busy build, not a flood.
+        let busy = "while :; do seq 1 10; sleep 0.02; done"
+        func start(_ title: String, _ command: String) throws -> SessionID {
+            phone.send(.create(CreateRequest(command: "sh -c \"\(command)\"", cwd: project.path, title: title)))
+            wait(title, timeout: 20) { phone.sessions.contains { $0.title == title } }
+            return try XCTUnwrap(phone.sessions.first { $0.title == title }).id
+        }
+        var long: [SessionID] = []
+        for index in 1...10 { long.append(try start("long \(index)", fill + "; exec cat")) }
+        let row = try XCTUnwrap(app.wait(for: .id("session-\(long[0])"), timeout: 20))
+        AXUIElementPerformAction(row.element, kAXPressAction as CFString)
+        Thread.sleep(forTimeInterval: 8)
+        try weigh("ten sessions of 20,000 lines, one on show")
+
+        for session in long {
+            let row = try XCTUnwrap(app.wait(for: .id("session-\(session)"), timeout: 20))
+            AXUIElementPerformAction(row.element, kAXPressAction as CFString)
+            Thread.sleep(forTimeInterval: 0.4)
+        }
+        try weigh("each of the ten just looked at", over: 1)
+        Thread.sleep(forTimeInterval: 8)
+        try weigh("the same a while after", over: 1)
+
+        let writer = try start("busy", busy)
+        Thread.sleep(forTimeInterval: 2)
+        try weigh("one out of sight writing 500 lines a second")
+        let its = try XCTUnwrap(app.wait(for: .id("session-\(writer)"), timeout: 20))
+        AXUIElementPerformAction(its.element, kAXPressAction as CFString)
+        Thread.sleep(forTimeInterval: 2)
+        try weigh("the one on show writing 500 lines a second")
+    }
+
+    // MARK: The figures to meet (PERF-16)
+
+    /// How often the app and the host woke the processor so far.
+    private func wakeUps(of pid: pid_t) -> Double {
+        var info = rusage_info_current()
+        _ = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_CURRENT, $0) }
+        }
+        return Double(info.ri_pkg_idle_wkups + info.ri_interrupt_wkups)
+    }
+
+    /// PERF-16: what PR #348 measured of its app, of this one, in the same
+    /// way: `cat` of 100,000 lines, tabs out of sight, 10,000 lines at rest,
+    /// wake-ups. The file is given by AGENTTERM_FLOOD_FILE.
+    func testTheFiguresToMeet() throws {
+        let flood = try XCTUnwrap(ProcessInfo.processInfo.environment["AGENTTERM_FLOOD_FILE"], "AGENTTERM_FLOOD_FILE names the 100,000 lines")
+        try relaunchApp()
+        let phone = try device()
+        app.wait(for: .text("project, folder"), timeout: 20)
+        let host = try XCTUnwrap(listeners(on: port).first)
+        func start(_ title: String, _ command: String) throws -> SessionID {
+            phone.send(.create(CreateRequest(command: "sh -c \"\(command)\"", cwd: project.path, title: title)))
+            wait(title, timeout: 20) { phone.sessions.contains { $0.title == title } }
+            return try XCTUnwrap(phone.sessions.first { $0.title == title }).id
+        }
+        func show(_ id: SessionID) throws {
+            let row = try XCTUnwrap(app.wait(for: .id("session-\(id)"), timeout: 20))
+            AXUIElementPerformAction(row.element, kAXPressAction as CFString)
+        }
+        func say(_ what: String, _ before: (Double, Double), _ after: (Double, Double), per count: Double = 1) {
+            print(String(format: "MEASURE %@: the app %+.1f MB, the host %+.1f MB", what, (after.0 - before.0) / count, (after.1 - before.1) / count))
+        }
+        func both() throws -> (Double, Double) { (try weight().megabytes, try weight(of: host).megabytes) }
+
+        try show(try start("first", "exec cat"))
+        Thread.sleep(forTimeInterval: 6)
+        let rest = try both()
+        print(String(format: "MEASURE one empty session on show: the app %.1f MB, the host %.1f MB", rest.0, rest.1))
+        // Twice: just after the session came, and once all of that is over.
+        for when in ["soon after", "at rest"] {
+            let woke = (wakeUps(of: app.pid), wakeUps(of: host))
+            Thread.sleep(forTimeInterval: 10)
+            print(
+                String(
+                    format: "MEASURE wake-ups a second, %@: the app %.1f, the host %.1f", when, (wakeUps(of: app.pid) - woke.0) / 10,
+                    (wakeUps(of: host) - woke.1) / 10))
+        }
+
+        for index in 1...5 { _ = try start("empty \(index)", "exec cat") }
+        Thread.sleep(forTimeInterval: 5)
+        let tabs = try both()
+        say("each further empty session, out of sight", rest, tabs, per: 5)
+
+        try show(try start("ten thousand", "head -10000 '\(flood)'; exec cat"))
+        Thread.sleep(forTimeInterval: 7)
+        say("a session of 10,000 lines on show, at rest", tabs, try both())
+
+        for index in 1...3 {
+            let out = root.appendingPathComponent("took-\(index)")
+            try show(try start("flood \(index)", "sleep 2; /usr/bin/time -p cat '\(flood)' 2> '\(out.path)'; exec cat"))
+            wait("the lines", timeout: 30) { ((try? String(contentsOf: out, encoding: .utf8)) ?? "").contains("sys") }
+            let took = try String(contentsOf: out, encoding: .utf8).split(separator: "\n").first ?? "?"
+            print("MEASURE cat of 100,000 lines, \(index): \(took) s")
+        }
+    }
+
+    /// PERF-16: what a long session weighs with all of its lines kept, and
+    /// what 200 tabs opened and closed leave behind in the app and the host.
+    func testWhatLongSessionsAndClosedTabsLeave() throws {
+        let flood = try XCTUnwrap(ProcessInfo.processInfo.environment["AGENTTERM_FLOOD_FILE"], "AGENTTERM_FLOOD_FILE names the 100,000 lines")
+        appArguments = ["-scrollbackLines", "<integer>100000</integer>"]
+        try relaunchApp()
+        let phone = try device()
+        app.wait(for: .text("project, folder"), timeout: 20)
+        let host = try XCTUnwrap(listeners(on: port).first)
+        func start(_ title: String, _ command: String) throws -> SessionID {
+            phone.send(.create(CreateRequest(command: "sh -c \"\(command)\"", cwd: project.path, title: title)))
+            wait(title, timeout: 20) { phone.sessions.contains { $0.title == title } }
+            return try XCTUnwrap(phone.sessions.first { $0.title == title }).id
+        }
+        func both() throws -> (Double, Double) { (try weight().megabytes, try weight(of: host).megabytes) }
+        func say(_ what: String, _ before: (Double, Double), _ after: (Double, Double)) {
+            print(
+                String(
+                    format: "MEASURE %@: the app %.1f to %.1f MB (%+.1f), the host %.1f to %.1f MB (%+.1f)", what, before.0, after.0, after.0 - before.0, before.1,
+                    after.1, after.1 - before.1))
+        }
+        func show(_ id: SessionID) throws {
+            let row = try XCTUnwrap(app.wait(for: .id("session-\(id)"), timeout: 20))
+            AXUIElementPerformAction(row.element, kAXPressAction as CFString)
+        }
+        let first = try start("first", "exec cat")
+        try show(first)
+        Thread.sleep(forTimeInterval: 5)
+
+        // Opened and closed before, so that what is only made once is there.
+        func openAndClose(_ count: Int) throws {
+            for round in stride(from: 0, to: count, by: 10) {
+                let ids = try (0..<10).map { try start("tab \(round + $0)", "exec cat") }
+                try show(ids[0])
+                ids.forEach { phone.send(.kill(session: $0)) }
+                wait("the tabs closed", timeout: 20) { phone.sessions.count == 1 }
+            }
+            Thread.sleep(forTimeInterval: 4)
+        }
+        try openAndClose(20)
+        let before = try both()
+        try openAndClose(200)
+        say("200 tabs opened and closed", before, try both())
+
+        let rest = try both()
+        try show(try start("all lines", "cat '\(flood)'; exec cat"))
+        Thread.sleep(forTimeInterval: 8)
+        say("100,000 lines, all kept", rest, try both())
+    }
+
+    /// PERF-17: from a key to the frame with its echo, and from the start of
+    /// the app to the first screen of a session, on a host that runs.
+    func testHowSoonAKeyAndTheFirstScreenAreSeen() throws {
+        let phone = try device()
+        phone.send(.create(CreateRequest(command: "sh -c \"exec cat\"", cwd: project.path, title: "keys")))
+        wait("the session", timeout: 20) { phone.sessions.contains { $0.title == "keys" } }
+        let id = try XCTUnwrap(phone.sessions.first { $0.title == "keys" }).id
+        let row = try XCTUnwrap(app.wait(for: .id("session-\(id)"), timeout: 20))
+        AXUIElementPerformAction(row.element, kAXPressAction as CFString)
+        func lines(_ file: URL, _ kind: String) -> [[Double]] {
+            ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0.hasPrefix(kind) }.map {
+                $0.split(separator: " ").dropFirst().compactMap { Double($0) }
+            }
+        }
+        var launches: [Double] = []
+        for index in 1...7 {
+            let file = root.appendingPathComponent("keys-\(index)")
+            appEnvironment["AGENTTERM_MEASURE_KEYS"] = file.path
+            try relaunchApp()
+            wait("the first screen", timeout: 20) { !lines(file, "launch").isEmpty }
+            launches.append(lines(file, "launch")[0][0])
+            guard index == 7 else { continue }
+            wait("the keys", timeout: 40) { !lines(file, "done").isEmpty }
+            let keys = lines(file, "key").filter { $0.count == 2 }
+            XCTAssertGreaterThan(keys.count, 250, "keys were not drawn")
+            for (what, column) in [("a key to its echo drawn", 0), ("the app's share of it", 1)] {
+                let sorted = keys.map { $0[column] }.sorted()
+                print(
+                    String(
+                        format: "MEASURE %@: median %.2f ms, 99th percentile %.2f ms, most %.2f ms", what, sorted[sorted.count / 2],
+                        sorted[sorted.count * 99 / 100], sorted.last ?? 0))
+            }
+        }
+        print("MEASURE launch to the first screen: median \(launches.sorted()[launches.count / 2]) ms of \(launches.map { Int($0) })")
     }
 }

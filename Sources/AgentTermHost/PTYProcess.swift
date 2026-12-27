@@ -3,6 +3,7 @@ import AgentTermProtocol
 import CAgentTermPTY
 import Darwin
 import Foundation
+import os
 
 public enum PTYError: Error, CustomStringConvertible {
     case openFailed(Int32)
@@ -44,10 +45,22 @@ public final class PTYProcess {
     /// terminal's or file's (#275).
     private final class Descriptor { var isOpen = true }
     private let descriptor = Descriptor()
+    /// Reading has a queue of its own: the kernel hands a terminal's output
+    /// over a thousand bytes at a time, and a program that prints fast waits
+    /// for each of them to be fetched. They are put together here and
+    /// delivered in pieces of up to `pieceSize`.
+    private let readQueue = DispatchQueue(label: "agentterm.pty.read")
     private var readSource: DispatchSourceRead?
     /// Its output is not read for now (#327): the program waits on a full
     /// PTY, as it does in a terminal that cannot keep up.
-    private var readingPaused = false
+    private var readingPaused = false {
+        didSet { stopsReading.withLock { $0 = readingPaused } }
+    }
+    /// The same for `readQueue`, which may be in the middle of reading.
+    private let stopsReading = OSAllocatedUnfairLock(initialState: false)
+    private static let pieceSize = 64 * 1024
+    /// Pieces read and not yet delivered: past 1 MB of them reading waits.
+    private let undelivered = DispatchSemaphore(value: 16)
     private var exitSource: DispatchSourceProcess?
     private var finished = false
 
@@ -76,8 +89,8 @@ public final class PTYProcess {
         self.master = master
         self.pid = pid
 
-        let readSource = DispatchSource.makeReadSource(fileDescriptor: master, queue: queue)
-        readSource.setEventHandler { [weak self] in self?.readAvailable() }
+        let readSource = DispatchSource.makeReadSource(fileDescriptor: master, queue: readQueue)
+        readSource.setEventHandler { [weak self] in self?.readAll() }
         let writeQueue = writeQueue, descriptor = descriptor
         readSource.setCancelHandler {
             writeQueue.async {
@@ -193,39 +206,62 @@ public final class PTYProcess {
         _ = ioctl(fd, ioctlSetWindowSize, &ws)
     }
 
-    /// Reads once. The read source only fires when data is ready, so this
-    /// does not block. Returns false at end of file.
-    @discardableResult
-    private func readAvailable() -> Bool {
-        var buffer = [UInt8](repeating: 0, count: 65536)
-        let n = read(master, &buffer, buffer.count)
-        if n > 0 {
-            onOutput?(Data(buffer[0..<n]))
-            return true
+    /// Reads for as long as there is something to read, on `readQueue`, and
+    /// delivers it. What a key brings back goes on at once; only in the
+    /// middle of a lot of output is a moment given to more of it.
+    /// - Parameter limit: To stop after so much, for a terminal whose
+    ///   program ended and that something else may write to forever.
+    private func readAll(limit: Int? = nil) {
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: Self.pieceSize, alignment: 16)
+        defer { buffer.deallocate() }
+        var filled = 0, total = 0
+        func deliver() {
+            guard filled > 0 else { return }
+            let piece = Data(bytes: buffer, count: filled)
+            total += filled
+            filled = 0
+            undelivered.wait()
+            queue.async { [weak self, undelivered] in
+                self?.onOutput?(piece)
+                undelivered.signal()
+            }
         }
-        if n < 0 && (errno == EINTR || errno == EAGAIN) { return true }
-        return false
+        while limit.map({ total + filled < $0 }) ?? !stopsReading.withLock({ $0 }) {
+            var ready = pollfd(fd: master, events: Int16(POLLIN), revents: 0)
+            let isBusy = filled >= 4096
+            guard poll(&ready, 1, isBusy ? 1 : 0) > 0, ready.revents & Int16(POLLIN) != 0 else { break }
+            let count = read(master, buffer + filled, Self.pieceSize - filled)
+            if count < 0, errno == EINTR { continue }
+            guard count > 0 else { break }
+            filled += count
+            if filled == Self.pieceSize { deliver() }
+        }
+        deliver()
     }
 
     private func childExited() {
         guard !finished else { return }
         var status: Int32 = 0
         while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
-
-        // Deliver whatever the program wrote just before exiting.
-        var pending = pollfd(fd: master, events: Int16(POLLIN), revents: 0)
-        while poll(&pending, 1, 0) > 0, pending.revents & Int16(POLLIN) != 0, readAvailable() {}
-
         finished = true
         exitSource?.cancel()
         exitSource = nil
-        resumeReading()
-        readSource?.cancel()
-        readSource = nil
-
         let exited = (status & 0x7f) == 0
         let code = exited ? (status >> 8) & 0xff : 128 + (status & 0x7f)
-        onExit?(code)
+
+        // Deliver whatever the program wrote just before exiting.
+        readQueue.async { [self] in
+            readAll(limit: 4 * 1024 * 1024)
+            queue.async { [self] in
+                if readingPaused {
+                    readingPaused = false
+                    readSource?.resume()
+                }
+                readSource?.cancel()
+                readSource = nil
+                onExit?(code)
+            }
+        }
     }
 }
 #endif

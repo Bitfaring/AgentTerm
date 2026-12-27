@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where the iPhone keeps what agents said and what the user wrote (#287):
-/// the Inbox and the drafts, in files of the app's own, protected until the
+/// the drafts, in files of the app's own, protected until the
 /// device is first unlocked and left out of its backups, not among its
 /// preferences, which go with every backup.
 enum PrivateFiles {

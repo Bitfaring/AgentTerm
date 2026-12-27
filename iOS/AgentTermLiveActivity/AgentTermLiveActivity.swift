@@ -3,12 +3,28 @@ import AgentTermProtocol
 import SwiftUI
 import WidgetKit
 
-/// The Live Activity of the agents on a Mac (#24), on the lock screen and in
-/// the Dynamic Island. Touching it opens the app on the session that waits.
+/// The widgets, and the Live Activity of the agents on a Mac (#24), on the
+/// lock screen and in the Dynamic Island. Touching one opens the app on the
+/// session that waits.
 @main
 struct AgentTermLiveActivities: WidgetBundle {
     var body: some Widget {
         AgentsLiveActivity()
+        AgentsWidget()
+        UsageWidget()
+    }
+}
+
+/// How the agents' state looks, in the Live Activity and the widgets alike.
+enum AgentsLook {
+    static func waits(_ state: AgentsStatus) -> Bool { state.permission + state.asking > 0 }
+    static func mark(_ state: AgentsStatus) -> String { waits(state) ? "hand.raised.fill" : state.failed > 0 ? "exclamationmark.octagon.fill" : "circle.dotted" }
+    static func tint(_ state: AgentsStatus) -> Color { waits(state) ? .orange : state.failed > 0 ? .red : .blue }
+
+    /// Opens the app, on the session that waits when one does.
+    static func link(_ state: AgentsStatus) -> URL? {
+        let scheme = Bundle.main.object(forInfoDictionaryKey: "AppLinkScheme") as? String ?? "agentterm"
+        return URL(string: "\(scheme)://session" + (state.firstWaiting.map { "?id=\($0)" } ?? ""))
     }
 }
 
@@ -65,19 +81,13 @@ struct AgentsLiveActivity: Widget {
         }
     }
 
-    private func waits(_ state: AgentsStatus) -> Bool { state.permission + state.asking > 0 }
-    private func mark(_ state: AgentsStatus) -> String { waits(state) ? "hand.raised.fill" : state.failed > 0 ? "exclamationmark.octagon.fill" : "circle.dotted" }
-    private func tint(_ state: AgentsStatus) -> Color { waits(state) ? .orange : state.failed > 0 ? .red : .blue }
-
-    /// Opens the app, on the session that waits when one does.
-    private func link(_ state: AgentsStatus) -> URL? {
-        let scheme = Bundle.main.object(forInfoDictionaryKey: "AppLinkScheme") as? String ?? "agentterm"
-        return URL(string: "\(scheme)://session" + (state.firstWaiting.map { "?id=\($0)" } ?? ""))
-    }
+    private func mark(_ state: AgentsStatus) -> String { AgentsLook.mark(state) }
+    private func tint(_ state: AgentsStatus) -> Color { AgentsLook.tint(state) }
+    private func link(_ state: AgentsStatus) -> URL? { AgentsLook.link(state) }
 }
 
 /// One kind's count, with its mark; nothing for none.
-private struct Count: View {
+struct Count: View {
     let value: Int
     let label: String
     let symbol: String

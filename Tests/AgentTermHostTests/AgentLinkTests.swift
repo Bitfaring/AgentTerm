@@ -4,10 +4,9 @@ import XCTest
 
 @testable import AgentTermHost
 
-/// Whether each agent's session talks to the host (#129): its hooks and
-/// AgentTerm's MCP server, heard from or said missing; an agent typed by
-/// hand in a shell, found from the program in front of the terminal.
-/// LINK-2 to LINK-4 and LINK-14 in docs/TESTING.md.
+/// Whether each agent's session talks to the host (#129): its hooks heard
+/// from or said missing; an agent typed by hand in a shell, found from the
+/// program in front of the terminal. LINK-2 to LINK-4 in docs/TESTING.md.
 final class AgentLinkTests: XCTestCase {
     private var root: URL!
     private var server: HostServer!
@@ -18,11 +17,6 @@ final class AgentLinkTests: XCTestCase {
     /// heard by then: on CI's runner it had (LINK-2, 2026-11-17).
     private var firstLink: [SessionID: AgentLink] = [:]
     private let token = "test-token-0123456789abcdef0123456789"
-    /// The state folder the test's process had, while a host given the MCP
-    /// server has one of the test's.
-    private var stateBefore: String?
-    private var stateChanged = false
-
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("agentterm-link-\(UUID().uuidString)").standardizedFileURL
         try FileManager.default.createDirectory(at: root.appendingPathComponent("agents"), withIntermediateDirectories: true)
@@ -34,7 +28,6 @@ final class AgentLinkTests: XCTestCase {
     override func tearDown() {
         client?.close()
         server?.stop()
-        if let stateBefore { setenv("AGENTTERM_STATE_DIR", stateBefore, 1) } else if stateChanged { unsetenv("AGENTTERM_STATE_DIR") }
         try? FileManager.default.removeItem(at: root)
     }
 
@@ -45,24 +38,15 @@ final class AgentLinkTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
     }
 
-    /// With `shells`, the host gives the agents AgentTerm's MCP server and
-    /// its instructions, kept in the test's own state folder.
-    private func start(grace: TimeInterval, shells: Bool = false, hooksDirectory: URL? = nil) throws {
+    private func start(grace: TimeInterval) throws {
         let agents = root.appendingPathComponent("agents").path
         var configuration = HostServer.Configuration(
             port: 0, token: token, listenOnTailscale: false, detectAgents: { AgentDetector.detect(in: agents) }, home: root.path,
             usageDirectory: root.appendingPathComponent("usage"))
-        configuration.hooksDirectory = hooksDirectory
         configuration.agentsDirectory = agents
         configuration.foldersFile = root.appendingPathComponent("folders.json")
         configuration.linkGrace = grace
         configuration.foregroundInterval = 0.3
-        if shells {
-            stateBefore = ProcessInfo.processInfo.environment["AGENTTERM_STATE_DIR"]
-            stateChanged = true
-            setenv("AGENTTERM_STATE_DIR", root.appendingPathComponent("state").path, 1)
-            configuration.agentShells = AgentShellsSetup(directory: root.appendingPathComponent("state"), tool: "/usr/bin/true")
-        }
         server = HostServer(configuration: configuration)
         let port = try server.start()
         client = AgentTermConnection(host: "127.0.0.1", port: port, credential: .token(token), clientName: "mac")
@@ -85,24 +69,15 @@ final class AgentLinkTests: XCTestCase {
         #"printf '{"agent":"\#(agent)","event":"\#(name)","at":%s,"input":{}}' "$(date +%s)" > "$\#(AppChannel.current.eventsVariable)""#
     }
 
-    /// LINK-2: an agent's session hears its hooks and its MCP server: the
-    /// server says it started, for its session's key.
-    func testAnAgentsHooksAndServerAreHeard() throws {
-        let key = root.appendingPathComponent("key")
-        try standIn("claude", "printf '%s' \"$AGENTTERM_MCP\" > '\(key.path)'\n\(event("claude", "SessionStart"))\nexec sleep 600")
+    /// LINK-2: an agent's session hears its hooks.
+    func testAnAgentsHooksAreHeard() throws {
+        try standIn("claude", "\(event("claude", "SessionStart"))\nexec sleep 600")
         try start(grace: 30)
         client.send(.create(CreateRequest(command: "claude", cwd: root.path)))
         wait("the session") { sessions.count == 1 }
         // As the host first said it, before anything of the agent's ran.
-        // No instructions in a test's host, which gives no MCP server: said
-        // disabled from the start (#172).
-        XCTAssertEqual(sessions.first.flatMap { firstLink[$0.id] }, AgentLink(prompt: .disabled), "known before it was heard")
-        wait("its hooks heard") { sessions.first?.link?.hooks == true }
-        XCTAssertNil(sessions.first?.link?.mcp)
-        wait("its key") { FileManager.default.fileExists(atPath: key.path) }
-        let session = try XCTUnwrap(AgentShellsMCP.Session(variable: try String(contentsOf: key, encoding: .utf8)))
-        client.send(.agentShell(id: 0, key: session.key, request: .started(agent: "claude")))
-        wait("its server heard") { sessions.first?.link == AgentLink(hooks: true, mcp: true, prompt: .disabled) }
+        XCTAssertEqual(sessions.first.flatMap { firstLink[$0.id] }, AgentLink(), "known before it was heard")
+        wait("its hooks heard") { sessions.first?.link == AgentLink(hooks: true) }
     }
 
     func testOnlySubmittedTextStartsTheHookCheck() {
@@ -125,7 +100,8 @@ final class AgentLinkTests: XCTestCase {
         }
         try start(grace: 0.5)
         for agent in agents { client.send(.create(CreateRequest(command: agent, cwd: root.path))) }
-        wait("all sessions past the grace period") { sessions.count == agents.count && sessions.allSatisfy { $0.link?.mcp == false } }
+        wait("the sessions") { sessions.count == agents.count }
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
         XCTAssertTrue(sessions.allSatisfy { $0.link?.hooks == nil })
         for session in sessions {
             client.send(.attach(session: session.id, size: .default))
@@ -149,51 +125,7 @@ final class AgentLinkTests: XCTestCase {
         let id = try XCTUnwrap(sessions.first?.id)
         client.send(.attach(session: id, size: .default))
         client.connection(send: id, "hello\r")
-        wait("both said missing") { sessions.first?.link == AgentLink(hooks: false, mcp: false, prompt: .disabled) }
-    }
-
-    /// LINK-14 (#172): an agent given AgentTerm's instructions, which come
-    /// through its MCP server, is checking until the server is heard, then
-    /// given; one whose server is not heard within the grace, not given.
-    func testInstructionsComeThroughTheServerAndAreSaidGivenOrNot() throws {
-        let key = root.appendingPathComponent("key")
-        try standIn("claude", "printf '%s' \"$AGENTTERM_MCP\" > '\(key.path)'\nexec sleep 600")
-        try start(grace: 30, shells: true)
-        client.send(.create(CreateRequest(command: "claude", cwd: root.path)))
-        wait("the session") { sessions.count == 1 }
-        XCTAssertEqual(sessions.first.flatMap { firstLink[$0.id] }, AgentLink(), "not checking before its server was heard")
-        wait("its key") { FileManager.default.fileExists(atPath: key.path) }
-        let session = try XCTUnwrap(AgentShellsMCP.Session(variable: try String(contentsOf: key, encoding: .utf8)))
-        client.send(.agentShell(id: 0, key: session.key, request: .started(agent: "claude")))
-        wait("given") { sessions.first?.link == AgentLink(mcp: true, prompt: .given) }
-    }
-
-    func testInstructionsAreSaidNotGivenWhenTheServerIsNotHeard() throws {
-        try standIn("claude", "exec sleep 600")
-        try start(grace: 1, shells: true)
-        client.send(.create(CreateRequest(command: "claude", cwd: root.path)))
-        wait("not given") { sessions.first?.link == AgentLink(mcp: false, prompt: .missing) }
-    }
-
-    func testCopilotCannotBeGivenInstructionsInAnUnwritableLocation() throws {
-        let file = root.appendingPathComponent("regular-file")
-        try Data().write(to: file)
-        try standIn("copilot", "exec sleep 600")
-        try start(grace: 1, shells: true, hooksDirectory: file)
-        client.send(.create(CreateRequest(command: "copilot", cwd: root.path)))
-        wait("the link check") { sessions.first?.link?.mcp == false }
-        XCTAssertEqual(sessions.first?.link?.prompt, .missing)
-    }
-
-    func testCopilotIsGivenThePreparedDirectory() throws {
-        let file = root.appendingPathComponent("instructions-path")
-        try standIn("copilot", #"printf '%s' "$COPILOT_CUSTOM_INSTRUCTIONS_DIRS" > '\#(file.path)'; exec sleep 600"#)
-        try start(grace: 1, shells: true, hooksDirectory: root)
-        client.send(.create(CreateRequest(command: "copilot", cwd: root.path)))
-        wait("the link check") { sessions.first?.link?.mcp == false }
-        let directories = try String(contentsOf: file, encoding: .utf8).split(separator: ",")
-        XCTAssertEqual(directories.last.map(String.init), root.appendingPathComponent("copilot-instructions").path)
-        XCTAssertEqual(sessions.first?.link?.prompt, .given)
+        wait("said missing") { sessions.first?.link == AgentLink(hooks: false) }
     }
 
     /// LINK-4: an agent typed by hand in a shell is found from the program
@@ -214,7 +146,6 @@ final class AgentLinkTests: XCTestCase {
         wait("the agent typed in it") { sessions.first?.typedAgent == "claude" }
         wait("its hooks heard") { sessions.first?.link?.hooks == true }
         XCTAssertEqual(sessions.first?.state?.isWorking, true, "its state is not shown")
-        wait("its server said missing") { sessions.first?.link?.mcp == false }
         // Ended: a shell again.
         client.connection(send: shell.id, "\u{03}")
         wait("the agent gone") { sessions.first?.typedAgent == nil }
@@ -256,10 +187,6 @@ final class AgentLinkTests: XCTestCase {
         defer { process.terminate() }
         wait("its name") { ProcessNames.command(of: process.processIdentifier) == "claude" }
         XCTAssertEqual(ProcessNames.parent(of: process.processIdentifier), getpid())
-        XCTAssertEqual(ProcessNames.agent(above: process.processIdentifier, known: { SessionSummaries.agent(forCommand: $0) }), "claude")
-        // None above launchd: the test's own process may well be under an
-        // agent, the tests being run from one (#187).
-        XCTAssertNil(ProcessNames.agent(above: 1, known: { SessionSummaries.agent(forCommand: $0) }))
     }
 }
 

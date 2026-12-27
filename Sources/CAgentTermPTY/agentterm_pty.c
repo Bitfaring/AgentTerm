@@ -2,6 +2,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +25,36 @@
 //
 // Between fork() and execve() the child only calls async-signal-safe
 // functions, which is what makes fork() acceptable in a threaded process.
+
+// The tag libghostty-vt maps the pages of its terminals with ("App-Specific
+// Tag 1" in vmmap).
+static const unsigned int terminal_page_tag = VM_MEMORY_APPLICATION_SPECIFIC_1;
+
+// Leaves the lines of the sessions there are out of what fork() shares with
+// the child, which never reads them. Memory that was shared once is not given
+// back to the system when the lines in it are packed: with every session
+// started, the ones before it kept their full size.
+static void keep_terminal_pages_from_child(void)
+{
+    mach_vm_address_t address = 0;
+    natural_t depth = 0;
+    for (;;) {
+        mach_vm_size_t size = 0;
+        vm_region_submap_info_data_64_t info;
+        mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
+        if (mach_vm_region_recurse(mach_task_self(), &address, &size, &depth,
+                                   (vm_region_recurse_info_t)&info, &count) != KERN_SUCCESS) {
+            return;
+        }
+        if (info.is_submap) {
+            // The system's libraries. Nothing of ours is in there.
+            depth = 0;
+        } else if (info.user_tag == terminal_page_tag && info.inheritance != VM_INHERIT_NONE) {
+            mach_vm_inherit(mach_task_self(), address, size, VM_INHERIT_NONE);
+        }
+        address += size;
+    }
+}
 
 pid_t agentterm_spawn_pty(
     int *master_out,
@@ -62,6 +94,7 @@ pid_t agentterm_spawn_pty(
     struct winsize size = {.ws_row = rows, .ws_col = cols};
     int max_fd = getdtablesize();
 
+    keep_terminal_pages_from_child();
     pid_t pid = fork();
     if (pid < 0) {
         *error_out = errno;

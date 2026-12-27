@@ -66,7 +66,7 @@ public final class TelemetryPreferences: ObservableObject {
         public static let questionDetail =
             "When AgentTerm crashes, a report can be sent to its developer through Google's Firebase: where in the app it happened, the app's version and your device's model and system. Never what your terminals show, your prompts, file names or folders."
         public static let usageDetail =
-            "Counts of what is used: the app being opened and for how long, a session being started and with which agent, pairing, handoff. No text you type or see, no file or folder names. Sent through Google's Firebase."
+            "Counts of what is used: the app being opened and for how long, a session being started and with which agent, pairing. No text you type or see, no file or folder names. Sent through Google's Firebase."
         public static let unavailable =
             "This build has no reporting service, so both are off and it sends nothing. That is the case for a build from source and for AgentTerm Dev."
     }

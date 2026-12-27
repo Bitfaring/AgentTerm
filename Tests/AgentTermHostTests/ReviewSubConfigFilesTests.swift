@@ -24,7 +24,7 @@ final class ReviewSubConfigFilesTests: XCTestCase {
     private func setup(environment: [String: String] = [:], run: @escaping AgentSetup.Run = { _ in (0, "") }) -> AgentSetup {
         AgentSetup(
             directory: root.appendingPathComponent("setup"), tool: "/Apps/AgentTerm Dev.app/agenttermd", home: home.path, name: "agentterm-dev",
-            environment: environment, locate: { [] }, prompt: { _ in nil }, run: run)
+            environment: environment, locate: { [] }, run: run)
     }
 
     /// A file kept elsewhere (a dotfiles folder) and linked to from `path`.
@@ -62,33 +62,7 @@ final class ReviewSubConfigFilesTests: XCTestCase {
         XCTAssertTrue(try String(contentsOf: real, encoding: .utf8).contains("AgentTerm's hook"), "the file linked to did not get the hooks")
     }
 
-    /// #263: a file saved from the Files tab that is a link, the same.
-    func testAFileSavedThroughALinkStaysALink() throws {
-        let file = home.appendingPathComponent("project/notes.md")
-        let real = try linked(file, text: "before\n")
-        try FileBrowser.write("after\n", to: file.path)
-        XCTAssertTrue(isLink(file), "the link was replaced by a plain file")
-        XCTAssertEqual(try String(contentsOf: real, encoding: .utf8), "after\n", "the file linked to was not written")
-    }
-
-    /// #263: the folder an agent is trusted in for a schedule, the same.
-    func testTheTrustFileThatIsALinkStaysALink() throws {
-        let file = home.appendingPathComponent(".claude.json")
-        let real = try linked(file, text: #"{"numStartups":3}"#)
-        try ScheduleRunner.trustFolder(of: Schedule(name: "n", agent: "claude", folder: "/work", prompt: "p", when: .limitReset), home: home.path)
-        XCTAssertTrue(isLink(file), "the link was replaced by a plain file")
-        XCTAssertTrue(try String(contentsOf: real, encoding: .utf8).contains("/work"), "the file linked to did not get the folder")
-    }
-
     // MARK: #264
-
-    /// Sets a variable of this process for the test, and puts back what was there.
-    private func with(_ name: String, _ value: String, _ body: () throws -> Void) rethrows {
-        let before = ProcessInfo.processInfo.environment[name]
-        setenv(name, value, 1)
-        defer { if let before { setenv(name, before, 1) } else { unsetenv(name) } }
-        try body()
-    }
 
     /// #264: with `CLAUDE_CONFIG_DIR` in the host's environment, the status
     /// line is written where it names (the ground of the next two tests).

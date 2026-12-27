@@ -23,7 +23,7 @@ final class HostDeathTests: XCTestCase {
         /// The last list of failures the host sent, nil when it sent none.
         var failures: [PartFailure]? { messages.compactMap { if case .failures(let list) = $0 { return list } else { return nil } }.last }
         /// Whether the host has sent all it sends on connecting.
-        var settled: Bool { messages.contains { if case .displaySettings = $0 { return true } else { return false } } }
+        var settled: Bool { messages.contains { if case .shellSettings = $0 { return true } else { return false } } }
     }
 
     private var root: URL!

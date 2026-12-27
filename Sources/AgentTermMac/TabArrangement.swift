@@ -4,8 +4,6 @@ import SwiftUI
 /// Names of the tabs of the middle pane, as `TabLayout` knows them.
 enum TabID {
     static func session(_ session: SessionInfo) -> String { session.layoutID }
-
-    static func file(_ path: String) -> String { "f:" + path }
 }
 
 extension AppModel {
@@ -38,10 +36,7 @@ extension AppModel {
 
     /// The tab shown in the middle pane.
     var frontTabID: String? {
-        if let browser = browserInFront, browsers.tab(forTab: browser) != nil { return browser }
-        if diffInFront, let diff = diffTab { return diff.tabID }
-        if let path = files.active, files.documents.contains(where: { $0.path == path }) { return TabID.file(path) }
-        return sessions.first { $0.id == selectedSession }.map(TabID.session)
+        sessions.first { $0.id == selectedSession }.map(TabID.session)
     }
 
     /// The tabs on show in the pane the keyboard is in, in the order of
@@ -50,18 +45,9 @@ extension AppModel {
 
     func session(forTab id: String) -> SessionInfo? { sessions.first { TabID.session($0) == id } }
 
-    func document(forTab id: String) -> OpenDocument? {
-        guard id.hasPrefix("f:") else { return nil }
-        let path = String(id.dropFirst(2))
-        return files.documents.first { $0.path == path }
-    }
-
     func tabName(_ id: String) -> String {
         if let session = session(forTab: id) { return session.displayName }
-        if let document = document(forTab: id) { return document.name }
-        if let holder = TabID.holder(of: id) { return holder.kind.title }
-        if let diff = diffTabs.first(where: { $0.tabID == id }) { return (diff.file.path as NSString).lastPathComponent }
-        if let browser = browsers.tab(forTab: id) { return browser.displayTitle }
+        if TabID.shellsProject(of: id) != nil { return ShellsTab.title }
         return "Tab"
     }
 
@@ -69,23 +55,8 @@ extension AppModel {
         listPicked = nil
         if let session = session(forTab: id) {
             select(session: session)
-        } else if let document = document(forTab: id) {
-            browserInFront = nil
-            if files.active == document.path { frontChanged() }
-            files.active = document.path
-        } else if diffTabs.contains(where: { $0.tabID == id }) {
-            files.active = nil
-            browserInFront = nil
-            showDiff(id)
-        } else if TabID.holder(of: id) != nil {
+        } else if TabID.shellsProject(of: id) != nil {
             selectStripTab(id)
-        } else if browsers.tab(forTab: id) != nil {
-            files.active = nil
-            showingNoDiff()
-            if browserInFront == id { frontChanged() }
-            browserInFront = id
-            // Picked by the user: its page takes the keyboard (PANE-17).
-            focusKeyboard()
         }
     }
 
@@ -114,11 +85,5 @@ extension AppModel {
 
     func setTabPinned(_ id: String, _ pinned: Bool) {
         tabLayout.setPinned(id, pinned)
-    }
-
-    /// The paths of the files whose tabs are pinned. Closing many tabs at
-    /// once leaves pinned ones open.
-    var pinnedFilePaths: Set<String> {
-        Set(files.documents.map(\.path).filter { tabLayout.isPinned(TabID.holder(.files, project(ofPath: $0))) })
     }
 }

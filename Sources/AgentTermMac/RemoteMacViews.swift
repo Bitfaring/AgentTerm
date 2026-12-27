@@ -115,7 +115,7 @@ struct PairMacSheet: View {
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Both Macs have to reach each other: on the same Tailscale network, as for the iPhone.")
+            Text("Both Macs have to reach each other the way chosen on the other one: the same local network, Tailscale or Cloudflare Mesh.")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
             HStack {
@@ -147,17 +147,10 @@ struct PairMacSheet: View {
 /// show this Mac's disk, so the other Mac's host lists its folders instead.
 struct BrowseFoldersSheet: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
-    /// Set to pick a folder for something else than the list: a handoff's,
-    /// a schedule's. The sheet then opens at `start` and hands the folder back.
-    var onPick: ((String) -> Void)?
-    var start: String?
-    var pickTitle = "Choose"
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(onPick == nil ? "Add a Folder on \(model.macName)" : "Choose a Folder on \(model.macName)").font(.system(size: 15, weight: .semibold))
+                Text("Add a Folder on \(model.macName)").font(.system(size: 15, weight: .semibold))
                 Text(model.browseListing?.path ?? " ")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
@@ -187,23 +180,18 @@ struct BrowseFoldersSheet: View {
                     .padding(.vertical, 6)
                 }
             } else {
-                LoadingView("Loading the folders…") { model.browse(start) }
+                LoadingView("Loading the folders…") { model.browse(nil) }
             }
             Theme.hairline.frame(height: 1)
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) {
-                    if onPick == nil { model.showBrowseFolders = false } else { dismiss() }
+                    model.showBrowseFolders = false
                 }
                 .keyboardShortcut(.cancelAction)
-                Button(onPick == nil ? "Add This Folder" : pickTitle) {
+                Button("Add This Folder") {
                     guard let path = model.browseListing?.path else { return }
-                    if let onPick {
-                        onPick(path)
-                        dismiss()
-                    } else {
-                        model.addRemoteFolder(path)
-                    }
+                    model.addRemoteFolder(path)
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
@@ -213,8 +201,6 @@ struct BrowseFoldersSheet: View {
             .padding(14)
         }
         .frame(width: 440, height: 420)
-        // Where it starts, not where the last look was left.
-        .onAppear { if onPick != nil { model.browse(start) } }
     }
 
     private func row(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {

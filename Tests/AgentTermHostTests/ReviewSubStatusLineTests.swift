@@ -5,7 +5,7 @@ import XCTest
 
 /// SETUP-11 (#259): two builds' status line relays never run each other
 /// without end. A build set up after the other runs the other's after its
-/// own (MCP-15), once; the relay that one runs runs only the user's, and a
+/// own (SETUP-4), once; the relay that one runs runs only the user's, and a
 /// build set up again keeps the user's own over the other build's.
 final class ReviewSubStatusLineTests: XCTestCase {
     private var root: URL!
@@ -24,7 +24,7 @@ final class ReviewSubStatusLineTests: XCTestCase {
     private func setup(name: String, tool: String) -> AgentSetup {
         AgentSetup(
             directory: root.appendingPathComponent("setup-\(name)"), tool: tool, home: home.path, name: name, environment: [:],
-            locate: { [] }, prompt: { _ in nil }, run: { _ in nil })
+            locate: { [] }, run: { _ in nil })
     }
 
     private func keptCommand(_ setup: AgentSetup) throws -> String? {
@@ -60,7 +60,7 @@ final class ReviewSubStatusLineTests: XCTestCase {
         let standIn = bin.appendingPathComponent("agenttermd")
         try "#!/bin/sh\necho \"run ${\(StatusLineRelay.relayedVariable):-}\" >> '\(ran.path)'\n".write(to: standIn, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: standIn.path)
-        return (Handoff.shellQuote(standIn.path) + " statusline", ran)
+        return (shellQuote(standIn.path) + " statusline", ran)
     }
 
     private func lines(_ file: URL) -> [String] {
@@ -108,7 +108,7 @@ final class ReviewSubStatusLineTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: standIn.path)
         let previous = AgentSetup.previousStatusLine(in: state.appendingPathComponent("agent-setup"))
         try FileManager.default.createDirectory(at: previous.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONSerialization.data(withJSONObject: ["type": "command", "command": Handoff.shellQuote(standIn.path) + " statusline"]).write(to: previous)
+        try JSONSerialization.data(withJSONObject: ["type": "command", "command": shellQuote(standIn.path) + " statusline"]).write(to: previous)
 
         let process = Process()
         process.executableURL = tool

@@ -33,7 +33,7 @@ enum NoticeContent {
         // is unlocked first.
         let actions = buttons.map { UNNotificationAction(identifier: $0.id, title: $0.title, options: [.authenticationRequired]) }
         return UNNotificationCategory(
-            identifier: "agent-choices-\(request)", actions: [reply] + actions, intentIdentifiers: [], options: [.hiddenPreviewsShowTitle, .customDismissAction])
+            identifier: "agent-choices-\(request)", actions: (notice.takesAReply ? [reply] : []) + actions, intentIdentifiers: [], options: [.hiddenPreviewsShowTitle, .customDismissAction])
     }
 
     /// The content of a notice, with its category for a notice that has
@@ -79,7 +79,4 @@ enum NoticeContent {
         content.userInfo = info
         return content
     }
-
-    /// The notice a notification is of, from its identifier.
-    static func notice(of request: UNNotificationRequest) -> (mac: String, notice: UInt64)? { PushNotice.parse(identifier: request.identifier) }
 }

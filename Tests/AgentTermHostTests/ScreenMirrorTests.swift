@@ -1,4 +1,5 @@
 import AgentTermProtocol
+import CAgentTermPTY
 import SwiftTerm
 import XCTest
 
@@ -238,6 +239,15 @@ final class ScreenMirrorTests: XCTestCase {
         XCTAssertFalse(written.contains("\(escape)]"), "the snapshot sets colors or a title: \(written.debugDescription)")
     }
 
+    /// SES-34.
+    func testALinkIsStillALink() {
+        let (mirror, _) = session(["see \(escape)]8;;https://example.com/a\u{07}the page\(escape)]8;;\u{07} now"])
+        let client = attach(to: mirror)
+        XCTAssertEqual(text(of: client).first, "see the page now")
+        XCTAssertTrue(client.terminal.getCharData(col: 5, row: 0)?.getPayload().map { "\($0)".contains("https://example.com/a") } ?? false, "the link was not carried over")
+        XCTAssertNil(client.terminal.getCharData(col: 14, row: 0)?.getPayload())
+    }
+
     /// SES-19.
     func testAStringCutShortByAnotherSequenceIsOver() {
         // A program killed in the middle of a title: the emulator takes the
@@ -275,6 +285,140 @@ final class ScreenMirrorTests: XCTestCase {
         client.feed("\u{07}after")
         mirror.feed(Data("\u{07}after".utf8))
         XCTAssertEqual(text(of: client).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }, ["before", "after"])
+    }
+
+    private struct Generator: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    /// Rows as they look: without what is empty at their end and under them.
+    private func shown(_ rows: [String]) -> [String] {
+        var rows = rows.map { row in String(row.reversed().drop { $0 == " " }.reversed()) }
+        while rows.last?.isEmpty == true { rows.removeLast() }
+        return rows
+    }
+
+    /// SES-32. The host's emulator is not the clients' own, so what it writes
+    /// out is held against its own screen: long lines a program went back to
+    /// and changed, wide characters at the edge, full screen programs, sizes.
+    func testWhatAClientDrawsIsTheHostsScreen() {
+        let plain = ["alpha", "beta", "x", "--flag", "longerwordhere"]
+        let kinds: [(name: String, words: [String])] = [
+            ("Vietnamese", ["Tiếng", "Việt", "đường", "e\u{301}", "o\u{31b}\u{301}"]),
+            ("wide", ["漢字", "日本", "한글"]),
+            ("emoji", ["🙂", "✅", "⏺", "❯", "⚠️", "👍🏽", "🇻🇳", "👩‍💻", "1️⃣"]),
+        ]
+        let edits = ["[J", "[1J", "[K", "[1K", "[2L", "[M", "[3P", "[2@", "[4X", "[2S", "[2T", "M", "[3;9r", "[r", "[?1049h", "[?1049l"]
+        for (kind, words) in kinds {
+            for seed in UInt64(0)..<150 {
+                var random = Generator(state: seed)
+                var size = TermSize(cols: 44, rows: 14)
+                let mirror = ScreenMirror(size: size, scrollback: 1000)
+                for _ in 0..<40 {
+                    var piece = ""
+                    switch Int.random(in: 0..<10, using: &random) {
+                    case 0...4:
+                        for _ in 0..<Int.random(in: 1...12, using: &random) {
+                            piece += (plain + words).randomElement(using: &random)! + (Bool.random(using: &random) ? " " : "")
+                        }
+                        if Bool.random(using: &random) { piece += "\r\n" }
+                    case 5: piece = "\(escape)[3\(Int.random(in: 0...7, using: &random))m"
+                    case 6: piece = "\(escape)[\(Int.random(in: 1...3, using: &random))A\(escape)[2K\r"
+                    case 7: piece = "\(escape)[\(Int.random(in: 1...14, using: &random));\(Int.random(in: 1...44, using: &random))H"
+                    case 8: piece = escape + edits.randomElement(using: &random)!
+                    default:
+                        size = TermSize(cols: Int.random(in: 20...60, using: &random), rows: Int.random(in: 6...20, using: &random))
+                        mirror.resize(size)
+                    }
+                    mirror.feed(Data(piece.utf8))
+                }
+                let client = attach(to: mirror, size: size)
+                XCTAssertEqual(shown(text(of: client).suffix(size.rows)), shown(mirror.text.components(separatedBy: "\n")), "\(kind), seed \(seed)")
+            }
+        }
+    }
+
+    /// SES-33.
+    func testPackedLinesAreTheSameLines() {
+        let data = manyLines
+        let mirror = ScreenMirror(size: TermSize(cols: 120, rows: 40), scrollback: 10_000)
+        for _ in 0..<60 { mirror.feed(data) }
+        let before = (memory: mirror.memory, written: mirror.snapshot())
+        mirror.compress()
+        XCTAssertLessThan(mirror.memory, before.memory / 3, "packing the lines did not make them smaller")
+        mirror.feed(Data())
+        XCTAssertEqual(mirror.snapshot(), before.written)
+        // Written to while they are packed, they go on where they were.
+        mirror.compress()
+        mirror.feed(Data("one more\r\n".utf8))
+        XCTAssertEqual(mirror.linesAbove, 10_000)
+        XCTAssertTrue(mirror.text.contains("one more"))
+    }
+
+    /// SES-33. The system has the memory back too, with a session started
+    /// meanwhile: what a fork shared with its child was not given back.
+    func testPackedLinesGiveTheirMemoryBackWithSessionsStarted() throws {
+        func footprint() -> Int {
+            var usage = rusage_info_v4()
+            _ = withUnsafeMutablePointer(to: &usage) {
+                $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
+            }
+            return Int(usage.ri_phys_footprint)
+        }
+        let data = manyLines
+        let before = footprint()
+        let mirrors = (0..<10).map { _ in ScreenMirror(size: TermSize(cols: 120, rows: 40), scrollback: 10_000) }
+        for mirror in mirrors { for _ in 0..<55 { mirror.feed(data) } }
+        let full = footprint() - before
+
+        var master: Int32 = -1, failure: Int32 = 0
+        var arguments: [UnsafeMutablePointer<CChar>?] = [strdup("/usr/bin/true"), nil], environment: [UnsafeMutablePointer<CChar>?] = [nil]
+        defer { free(arguments[0]) }
+        let child = agentterm_spawn_pty(&master, &failure, "/usr/bin/true", &arguments, &environment, nil, 24, 80)
+        XCTAssertGreaterThan(child, 0, "not started: \(failure)")
+        var status: Int32 = 0
+        waitpid(child, &status, 0)
+        close(master)
+
+        for mirror in mirrors { mirror.compress() }
+        let packed = footprint() - before
+        print("ten sessions of 10,000 lines: \(full / 1_048_576) MB, packed \(packed / 1_048_576) MB")
+        XCTAssertLessThan(packed, full / 3)
+    }
+
+    /// SES-33. As many as are promised, whatever the width: the library
+    /// drops the oldest a page of memory at a time.
+    func testAsManyLinesAreKeptAtEveryWidth() {
+        let mirror = ScreenMirror(size: TermSize(cols: 120, rows: 40), scrollback: 2_000)
+        for _ in 0..<30 { mirror.feed(manyLines) }
+        for cols in [120, 44, 200, 20, 80] {
+            mirror.resize(TermSize(cols: cols, rows: 40))
+            // Wider, what was folded takes fewer rows: fill it again first.
+            for _ in 0..<12 { mirror.feed(manyLines) }
+            for _ in 0..<30 {
+                mirror.feed(manyLines)
+                XCTAssertEqual(mirror.linesAbove, 2_000, "\(cols) columns")
+            }
+        }
+    }
+
+    /// SES-32. A client attaches while a full screen program is in the
+    /// middle of a sequence: the lines behind it are there when it leaves.
+    func testTheLinesBehindAFullScreenProgramAreSentToo() {
+        let output = (1...300).map { "line \($0)\r\n" } + ["$ agent\(escape)[?1049h\(escape)[Hfull screen", "\(escape)[3"]
+        let (mirror, original) = session(output)
+        XCTAssertEqual(mirror.linesAbove, 291)
+        let client = attach(to: mirror)
+        for target in [client, original] { target.feed("1mred\(escape)[0m\(escape)[?1049l and on") }
+        assertSame(client, original)
+        XCTAssertEqual(text(of: client).count, 301)
     }
 
     /// Two hundred colored lines of a session's output.

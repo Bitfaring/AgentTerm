@@ -6,13 +6,13 @@ Claude Code, Codex, Antigravity and GitHub Copilot CLI are command-line programs
 
 HOW TO TEST
 1. On a Mac with macOS 14 or later, on the same network as the iPhone, install AgentTerm from https://github.com/Bitfaring/AgentTerm/releases (open the disk image and drag the app to Applications), and open it.
-2. In the Mac app, click "Pair iPhone". It shows a QR code.
-3. On the iPhone, open AgentTerm and scan the code. The camera is used only for this. Without a camera, "Enter a pairing link" accepts the link shown under the code.
+2. In the Mac app, click "Pair Device", choose "Local Network" and click "Turn On Local Network". It shows a QR code.
+3. On the iPhone, open AgentTerm and scan the code. The camera is used only for this. iOS asks to allow the local network: allow it, since the app reaches the Mac over it. Without a camera, "Enter a pairing link" accepts the link shown under the code.
 4. The iPhone lists the Mac's folders. Tap "Shell" under a folder to start a terminal session; no coding agent or account is needed to test.
 5. In the terminal, type in the Message field and tap Send. The key bar above the keyboard has Esc, Tab, Ctrl-C and the arrow keys.
-6. Go back, then open "Git, History, Files" of a folder to see its changes, past conversations and files.
+6. Go back: the session stays in the list and goes on running on the Mac. Open it again, or hold it to end it.
 
-For remote use outside the local network the app relies on Tailscale, a separate VPN app; it is not needed for this test.
+For use outside the local network the app relies on Tailscale or Cloudflare Mesh, separate VPN apps of their makers; neither is needed for this test.
 
 DATA
 The app sends crash reports through Firebase Crashlytics only after the user agrees in a prompt at first launch, and counts of feature use through Firebase Analytics, which can be switched off under Privacy in the app's menu. No terminal content, prompts or file names are sent. The advertising identifier is not used.

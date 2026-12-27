@@ -16,7 +16,6 @@ final class ReviewCoreTrapTests: XCTestCase {
     }
 
     func testAttachingWithACountOutOfRangeDoesNotStopTheHost() throws { try survives("testAttachingWithACountOutOfRange") }
-    func testAskingForARunsOutputAtADateOutOfRangeDoesNotStopTheHost() throws { try survives("testAskingForARunsOutputAtADateOutOfRange") }
 }
 
 /// The cases themselves, each run alone by a test above or by hand with
@@ -61,20 +60,5 @@ final class ReviewCoreTrapCases: XCTestCase {
         client.connection.send(.attach(session: session, size: .default, have: Int.min))
         XCTAssertTrue(stillAnswers(client), "the host no longer answers")
         client.connection.send(.kill(session: session))
-    }
-
-    func testAskingForARunsOutputAtADateOutOfRange() throws {
-        let client = try start(folder.configuration())
-        defer { client.connection.close() }
-        client.connection.send(.scheduleRunOutput(id: "no-such-schedule", at: Date(timeIntervalSince1970: 1e300)))
-        XCTAssertTrue(stillAnswers(client), "the host no longer answers")
-    }
-
-    /// #249: the request `browser_emulate` makes of a width no screen has.
-    func testEmulatingAWidthOutOfRange() {
-        switch AgentShellsMCP.browserRequest("browser_emulate", ["tab": "1", "width": 1e30, "height": 800]) {
-        case .failure(let refusal): XCTAssertFalse(refusal.text.isEmpty)
-        case .success(let request): XCTFail("neither refused nor stopped: \(request)")
-        }
     }
 }

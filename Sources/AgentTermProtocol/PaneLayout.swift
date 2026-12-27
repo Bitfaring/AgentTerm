@@ -242,11 +242,8 @@ public struct PaneLayout: Codable, Equatable, Sendable {
     /// Drops tabs that are gone, puts new ones in the pane the keyboard is
     /// in, and orders each pane's tabs as `live` is. A pane left empty by a
     /// tab that went closes, unless it was split off to be given one or it
-    /// is the only pane. A tab of `behind` that comes in is put in the strip
-    /// without being brought to the front: the one Browser, which every
-    /// folder's strip holds, does not stand in front of a folder that has
-    /// nothing of its own yet (#170).
-    public mutating func sync(with live: [String], behind: Set<String> = []) {
+    /// is the only pane.
+    public mutating func sync(with live: [String]) {
         let place = Dictionary(live.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let placed = Set(allTabs)
         var emptied: [String] = []
@@ -257,7 +254,7 @@ public struct PaneLayout: Codable, Equatable, Sendable {
                 update(pane.id) {
                     $0.tabs = kept
                     if let front = $0.front, !kept.contains(front) {
-                        // The tab before the one that went, as a browser does.
+                        // The tab before the one that went.
                         let before = pane.tabs.prefix { $0 != front }.last { kept.contains($0) }
                         $0.front = before ?? kept.first
                     }
@@ -270,7 +267,7 @@ public struct PaneLayout: Codable, Equatable, Sendable {
             update(focused) {
                 $0.tabs.append(contentsOf: new)
                 $0.tabs.sort { place[$0]! < place[$1]! }
-                if $0.front == nil { $0.front = new.first { !behind.contains($0) } }
+                if $0.front == nil { $0.front = new.first }
                 $0.keptEmpty = false
             }
         }
@@ -333,40 +330,26 @@ public struct PaneLayout: Codable, Equatable, Sendable {
     }
 }
 
-/// How an agent's own page and shells are laid out beside it in its tab
-/// (#69, #76, #127): the agent on the left, its page on the right, its
-/// shell under both, the full width; a part can be hidden. Which page and
-/// which shell is picked in the row under the strip. Kept by the Mac app
-/// for each agent's session.
+/// How an agent's own shells are laid out under it in its tab (#69, #127):
+/// the full width, and they can be hidden. Which shell is shown is picked in
+/// the row under the strip. Kept by the Mac app for each agent's session.
 public struct AgentArea: Codable, Equatable, Sendable {
-    /// The agent's share of the width, beside its page.
-    public var across: Double
     /// The share of the height above the shell.
     public var down: Double
     public var shellsHidden: Bool
-    public var browserHidden: Bool
     /// The shell shown among the agent's shells, by its tab id.
     public var shellFront: String?
-    /// The page shown among the agent's.
-    public var browserFront: String?
 
-    public init(across: Double = 0.5, down: Double = 0.64, shellsHidden: Bool = false, browserHidden: Bool = false, shellFront: String? = nil, browserFront: String? = nil) {
-        self.across = across
+    public init(down: Double = 0.64, shellsHidden: Bool = false, shellFront: String? = nil) {
         self.down = down
         self.shellsHidden = shellsHidden
-        self.browserHidden = browserHidden
         self.shellFront = shellFront
-        self.browserFront = browserFront
     }
 
     /// The shell shown among `shells` (tab ids in order): the one picked
     /// if it still runs, the last one otherwise.
     public func shownShell(among shells: [String]) -> String? {
         shellFront.flatMap { shells.contains($0) ? $0 : nil } ?? shells.last
-    }
-
-    public func shownBrowser(among tabs: [String]) -> String? {
-        browserFront.flatMap { tabs.contains($0) ? $0 : nil } ?? tabs.last
     }
 }
 

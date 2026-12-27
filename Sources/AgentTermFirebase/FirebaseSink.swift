@@ -45,6 +45,10 @@ public final class FirebaseSink: TelemetrySink {
         Crashlytics.crashlytics().setCrashlyticsCollectionEnabled(enabled)
     }
 
+    public func setInstallSource(_ source: InstallSource) {
+        Analytics.setUserProperty(source.rawValue, forName: "install_source")
+    }
+
     public func record(_ event: TelemetryEvent) {
         Analytics.logEvent(event.name, parameters: event.parameters)
     }

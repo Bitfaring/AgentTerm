@@ -49,7 +49,7 @@ final class PaneUITests: MacUITestCase {
         app.wait("the Shells row picked") { self.app.isSelected(.id("sidebar-shells")) }
         XCTAssertFalse(app.isSelected(.id(folder)))
         XCTAssertFalse(app.isSelected(.id("session-\(shell.id)")), "the shell is marked, not the Shells row")
-        XCTAssertTrue(app.offers(CloseWords.groupAction(.shells), on: .id("sidebar-shells")), "the Shells row has no way to end its shells")
+        XCTAssertTrue(app.offers(CloseWords.shellsAction, on: .id("sidebar-shells")), "the Shells row has no way to end its shells")
         app.press(.id("session-\(shell.id)"))
         app.wait("the shell picked again") { self.app.isSelected(.id("session-\(shell.id)")) }
         XCTAssertFalse(app.isSelected(.id("sidebar-shells")))
@@ -67,14 +67,16 @@ final class PaneUITests: MacUITestCase {
         let phone = try device()
         try newShell(phone, count: 1)
         let second = try newShell(phone, count: 2)
+        // The host takes keys only from a device that shows the session.
+        phone.send(.attach(session: second.id, size: TermSize(cols: 80, rows: 24)))
         phone.connection.sendInput(Data("sleep 600\n".utf8), to: second.id)
         wait("the command running") { phone.sessions.first { $0.id == second.id }?.running == true }
-        app.perform(CloseWords.groupAction(.shells), on: .id("strip-shells"))
-        app.wait(for: .text(CloseWords.groupQuestion(.shells, count: 2)))
+        app.perform(CloseWords.shellsAction, on: .id("strip-shells"))
+        app.wait(for: .text(CloseWords.shellsQuestion(count: 2)))
         app.press(.button("Cancel"))
         XCTAssertEqual(phone.sessions.count, 2, "a shell ended though the question was cancelled")
-        app.perform(CloseWords.groupAction(.shells), on: .id("strip-shells"))
-        app.press(.button(CloseWords.groupButton(.shells, count: 2)))
+        app.perform(CloseWords.shellsAction, on: .id("strip-shells"))
+        app.press(.button(CloseWords.shellsButton(count: 2)))
         wait("both shells ended") { phone.sessions.isEmpty }
         app.wait("the Shells tab gone") { !self.app.exists(.id("strip-shells")) }
 
@@ -82,9 +84,9 @@ final class PaneUITests: MacUITestCase {
         try newShell(phone, count: 1)
         try newShell(phone, count: 2)
         wait("both at their prompt") { phone.sessions.count == 2 && phone.sessions.allSatisfy { $0.running == false } }
-        app.perform(CloseWords.groupAction(.shells), on: .id("strip-shells"))
+        app.perform(CloseWords.shellsAction, on: .id("strip-shells"))
         wait("both shells ended without a question") { phone.sessions.isEmpty }
-        XCTAssertFalse(app.exists(.text(CloseWords.groupQuestion(.shells, count: 2))), "it asked about idle shells")
+        XCTAssertFalse(app.exists(.text(CloseWords.shellsQuestion(count: 2))), "it asked about idle shells")
     }
 
     /// PANE-9: the user does not split the window: no button in the strip,
@@ -116,7 +118,7 @@ final class PaneUITests: MacUITestCase {
     func testEachProjectHasItsOwnPanes() throws {
         let phone = try device()
         let other = root.appendingPathComponent("other")
-        try makeRepository(other, remote: nil)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         phone.send(.addFolder(path: other.path))
         app.wait(for: .text("other, folder"))
         let mine = try newShell(phone, count: 1)
@@ -136,28 +138,15 @@ final class PaneUITests: MacUITestCase {
         XCTAssertFalse(app.exists(.id("item-\(mine.id)")))
     }
 
-    /// PANE-12 (#69, #127): an agent's own shells are in its tab: shown
-    /// under it, in its area, and in its row after it; not tabs of their
-    /// own, nor in the user's Shells tab; in the list right under it. The
-    /// button at the end of its row hides its shells, which run on and stay
-    /// in the row, and shows them again; so does picking one in the row.
     /// SIZE-14 (#167): the case as the owner saw it, an agent's shell in the
     /// lower part of its area, lower than the grid, used by a phone at
     /// 45×35: the grid stays in the middle, and none of it is cut off.
     func testAnAgentsShellADeviceUsesIsShownWholeUnderIt() throws {
         let phone = try device("iPhone")
-        let call = #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"shell_open","arguments":{"title":"server"}}}"#
-        let initialize = #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#
-        try """
-        #!/bin/sh
-        echo "stand-in claude started"
-        ( printf '%s\\n' '\(initialize)' '\(call)'; sleep 3 ) | '\(hostExecutable.path)' mcp > /dev/null 2>&1 &
-        exec cat
-        """.write(to: root.appendingPathComponent("agents/claude"), atomically: true, encoding: .utf8)
         app.press(.button("Claude Code"))
-        wait("the agent and its shell") { phone.sessions.count == 2 }
+        wait("the agent") { phone.sessions.contains { $0.agent == "claude" } }
         let agent = try XCTUnwrap(phone.sessions.first { $0.agent == "claude" })
-        let shell = try XCTUnwrap(phone.sessions.first { $0.openedBy == agent.id })
+        let shell = try openShell(of: agent, on: phone)
         app.wait(for: .id("agent-shells"))
         let grid = TermSize(cols: 45, rows: 35)
         phone.send(.attach(session: shell.id, size: grid))
@@ -175,22 +164,17 @@ final class PaneUITests: MacUITestCase {
         XCTAssertEqual(terminal.help, "whole grid in sight")
     }
 
+    /// PANE-12 (#69, #127): an agent's own shells are in its tab: shown
+    /// under it, in its area, and in its row after it; not tabs of their
+    /// own, nor in the user's Shells tab; in the list right under it. The
+    /// button at the end of its row hides its shells, which run on and stay
+    /// in the row, and shows them again; so does picking one in the row.
     func testAnAgentsShellsShowUnderIt() throws {
         let phone = try device()
-        // A stand-in Claude Code that opens a shell through AgentTerm's MCP
-        // server, as the real one does, then waits.
-        let call = #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"shell_open","arguments":{"command":"cat","title":"server"}}}"#
-        let initialize = #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#
-        try """
-        #!/bin/sh
-        echo "stand-in claude started"
-        ( printf '%s\\n' '\(initialize)' '\(call)'; sleep 3 ) | '\(hostExecutable.path)' mcp > /dev/null 2>&1 &
-        exec cat
-        """.write(to: root.appendingPathComponent("agents/claude"), atomically: true, encoding: .utf8)
         app.press(.button("Claude Code"))
-        wait("the agent and its shell") { phone.sessions.count == 2 }
+        wait("the agent") { phone.sessions.contains { $0.agent == "claude" } }
         let agent = try XCTUnwrap(phone.sessions.first { $0.agent == "claude" })
-        let shell = try XCTUnwrap(phone.sessions.first { $0.openedBy == agent.id })
+        let shell = try openShell(of: agent, on: phone)
         app.wait(for: .id("agent-shells"))
         app.wait(for: .id("item-\(shell.id)"))
         // The shell is in the agent's tab, not a tab of the strip.
@@ -201,7 +185,7 @@ final class PaneUITests: MacUITestCase {
         XCTAssertTrue(app.exists(.id("terminal-\(agent.id)")), "the agent is not shown with its shell")
         XCTAssertTrue(app.exists(.id("terminal-\(shell.id)")), "the agent's shell is not shown under it")
         // In the list, right under its agent (set in: see the picture).
-        let rows = app.nodes().map(\.identifier).filter { $0.hasPrefix("session-") || $0.hasPrefix("browser-row-") }
+        let rows = app.nodes().map(\.identifier).filter { $0.hasPrefix("session-") }
         XCTAssertEqual(rows, ["session-\(agent.id)", "session-\(shell.id)"])
         shot("agent-area")
 

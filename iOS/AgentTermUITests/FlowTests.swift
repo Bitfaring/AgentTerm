@@ -125,7 +125,7 @@ final class FlowTests: XCTestCase {
             expected.swapAt(0, 1)
             let started = Date()
             // MENU_HOLD: the finger kept on the entry that long, for the
-            // Mac's figures, which come every 3 seconds, to arrive meanwhile.
+            // list to be drawn again meanwhile.
             pick("Move Down", fromMenuOf: names.element(boundBy: 0), in: app, hold: TimeInterval(ProcessInfo.processInfo.environment["AGENTTERM_MENU_HOLD"] ?? ""))
             let moved = IdleWaits.skipped { () -> Bool in
                 let deadline = Date().addingTimeInterval(8)
@@ -306,45 +306,19 @@ final class FlowTests: XCTestCase {
         app.buttons["terminal-back"].firstMatch.tap()
         sleep(1)
         capture("L4-sessions")
-        if environment["AGENTTERM_TEST_PROJECT"] != nil {
-            app.buttons["folder-details"].firstMatch.tap()
-            XCTAssertTrue(app.buttons["Git"].waitForExistence(timeout: 10))
-            app.buttons["Git"].tap()
-            sleep(1)
-            capture("L5-git")
-            if app.staticTexts["notes.txt"].waitForExistence(timeout: 5) {
-                app.staticTexts["notes.txt"].tap()
-                sleep(2)
-                capture("L6-diff")
-                app.buttons["diff-layout"].tap()
-                sleep(2)
-                capture("L7-diff-two-panels")
-                app.buttons["diff-layout"].tap()
-                app.navigationBars.buttons.firstMatch.tap()
-            }
-            for tab in ["History", "Files"] where app.buttons[tab].firstMatch.exists {
-                app.buttons[tab].firstMatch.tap()
-                sleep(1)
-                capture("L8-folder-\(tab)")
-            }
-            app.navigationBars.buttons.firstMatch.tap()
-        }
         app.tab("Settings").tap()
         sleep(1)
-        capture("L9-settings")
-        app.tab("History").tap()
-        sleep(1)
-        capture("L10-history")
+        capture("L5-settings")
     }
 
     /// NOTIFY-2 (#195): Not Now on the first screen turns the app's
     /// notifications off: iOS is not asked when the phone pairs, and the
     /// switch in Settings is off; iOS is asked once it is turned on again.
     /// The script installs the app afresh for it, so that iOS was not asked.
-    /// A notice that comes after pairing, and is a notification while it is
-    /// unread, does not ask iOS either: the stand-in Claude Code says it is
-    /// done (`NOTNOW=only` has it do so, as `INBOX=only` does), and the host
-    /// says to show it at once (`noticeAlert`, nothing waits since #234).
+    /// A notice that comes after pairing does not ask iOS either: the
+    /// stand-in Claude Code says it is done (`NOTNOW=only` has it do so), and
+    /// the host says to show it at once (`noticeAlert`, nothing waits since
+    /// #234).
     private func notNow(_ app: XCUIApplication, link: String, launchButton: String) throws {
         app.buttons["notifications-not-now"].tap()
         XCTAssertTrue(app.buttons["notifications-not-now"].waitForNonExistence(timeout: 10), "the screen stays")
@@ -354,20 +328,15 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(app.buttons[launchButton].firstMatch.waitForExistence(timeout: 15), "not connected to the host")
         let asked = springboard.alerts.firstMatch
         XCTAssertFalse(asked.waitForExistence(timeout: 5), "iOS asked whether the app may notify after Not Now: \(asked.label)")
-        // A notice after Not Now: in the Inbox, and no question of iOS when
-        // its time to be a notification comes.
+        // A notice after Not Now: no question of iOS when it comes.
         let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start Claude Code")).firstMatch
         XCTAssertTrue(claude.waitForExistence(timeout: 10), "no Claude Code to start")
         claude.tap()
         XCTAssertTrue(app.descendants(matching: .any)["compose"].firstMatch.waitForExistence(timeout: 10), "the Claude Code session did not open")
         app.navigationBars.buttons.firstMatch.tap()
-        let item = app.descendants(matching: .any).matching(NSPredicate(format: "identifier MATCHES %@", "inbox-[0-9]+")).firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 20), "the agent that is done is not in the Inbox")
-        XCTAssertTrue(item.label.contains("is done"), item.label)
-        // Unread on the list when it is a notification, at once (#234), and
-        // some seconds on.
+        let done = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'state-' AND label == %@", "done")).firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 20), "the agent's session is not said done")
         XCTAssertFalse(asked.waitForExistence(timeout: 10), "iOS asked whether the app may notify when a notice came after Not Now: \(asked.label)")
-        XCTAssertTrue(item.exists, "the notice was read or went, so its notification was not due")
         capture("NN-0-notice-after-not-now")
         app.tab("Settings").tap()
         let notify = app.switches["notify-agents"].firstMatch
@@ -397,8 +366,6 @@ final class FlowTests: XCTestCase {
         let app = XCUIApplication()
         // #83: the app writes down the touches it receives.
         if let log = environment["AGENTTERM_TOUCH_LOG"] { app.launchEnvironment["AGENTTERM_TOUCH_LOG"] = log }
-        // PERF-16 (#126): the app notes how long its main thread is held up.
-        if let notes = environment["AGENTTERM_MEASURE_MAIN"] { app.launchEnvironment["AGENTTERM_MEASURE_MAIN"] = notes }
         // NOTIFY-1 (#180): the first screen asks only whether the app may
         // notify, whatever iOS was told before on this simulator.
         app.launchEnvironment["AGENTTERM_ASK_NOTIFICATIONS"] = "1"
@@ -419,10 +386,11 @@ final class FlowTests: XCTestCase {
         let enterLink = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Enter a pairing link'")).firstMatch
         XCTAssertTrue(enterLink.waitForExistence(timeout: 10))
         // PAIR-13: the first screen says what is needed, and helps get it:
-        // the Mac app's link to send or copy, and Tailscale.
-        XCTAssertTrue(app.descendants(matching: .any)["pair-needs"].firstMatch.exists, "the pair screen does not say a Mac and Tailscale are needed")
+        // the Mac app's link to send or copy, Tailscale and Cloudflare's client.
+        XCTAssertTrue(app.descendants(matching: .any)["pair-needs"].firstMatch.exists, "the pair screen does not say what is needed")
         XCTAssertTrue(app.descendants(matching: .any)["send-mac-link"].firstMatch.exists, "no way to send the Mac app's link")
         XCTAssertTrue(app.buttons["get-tailscale"].exists, "no way to get Tailscale")
+        XCTAssertTrue(app.buttons["get-cloudflare"].exists, "no way to get Cloudflare's client")
         let copy = app.buttons["copy-mac-link"]
         XCTAssertTrue(copy.exists, "no way to copy the Mac app's link")
         capture("1-pair")
@@ -465,9 +433,6 @@ final class FlowTests: XCTestCase {
             XCTAssertTrue(another.waitForExistence(timeout: 10))
             XCTAssertLessThanOrEqual(another.frame.width, 760, "the list is as wide as the screen")
         }
-        // The Mac's figures arrive a moment after the list and push it
-        // down: a tap aimed at where the button was would land beside it.
-        _ = app.descendants(matching: .any)["system-cpu"].firstMatch.waitForExistence(timeout: 10)
         start.tap()
 
         // The terminal opens with the key bar and the compose field.
@@ -512,39 +477,9 @@ final class FlowTests: XCTestCase {
             readANote(app, compose: compose)
             return
         }
-        if environment["AGENTTERM_ONLY_INBOX"] != nil {
-            app.navigationBars.buttons.firstMatch.tap()
-            useTheInbox(app, compose: compose)
-            return
-        }
-        if environment["AGENTTERM_ONLY_INBOXASK"] != nil {
-            app.navigationBars.buttons.firstMatch.tap()
-            answerFromTheInbox(app, compose: compose)
-            return
-        }
         if environment["AGENTTERM_ONLY_ASK"] != nil {
             app.navigationBars.buttons.firstMatch.tap()
             answerWhileWritingAPrompt(app, compose: compose)
-            return
-        }
-        if environment["AGENTTERM_ONLY_MARKDOWN"] != nil {
-            app.navigationBars.buttons.firstMatch.tap()
-            try measureMarkdown(app)
-            return
-        }
-        if environment["AGENTTERM_ONLY_CUT"] != nil {
-            app.navigationBars.buttons.firstMatch.tap()
-            listAnAnswerWhoseCutsComeToTheSameText(app, compose: compose)
-            return
-        }
-        if environment["AGENTTERM_ONLY_WORKTREE"] != nil {
-            app.navigationBars.buttons.firstMatch.tap()
-            watchAWorktreeBeingMade(app, compose: compose)
-            return
-        }
-        if environment["AGENTTERM_ONLY_UNANSWERED"] != nil {
-            app.navigationBars.buttons.firstMatch.tap()
-            commitWhileTheMacGoes(app)
             return
         }
         if environment["AGENTTERM_ONLY_BADLINK"] != nil {
@@ -552,12 +487,13 @@ final class FlowTests: XCTestCase {
             try pairWithACodeThatIsRefused(app, launchButton: launchButton)
             return
         }
+        if environment["AGENTTERM_ONLY_WIDGET"] != nil { return addTheWidgets(app) }
         if environment["AGENTTERM_ONLY_BADSTATE"] != nil {
-            // HOST-16 (#273): the host started on a schedules file it could
+            // HOST-16 (#273): the host started on a settings file it could
             // not read, and the phone's banner says so.
             app.navigationBars.buttons.firstMatch.tap()
-            let card = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "could not read its schedules")).firstMatch
-            XCTAssertTrue(card.waitForExistence(timeout: 15), "the phone does not say the host could not read its schedules")
+            let card = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "could not read its settings")).firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 15), "the phone does not say the host could not read its settings")
             capture("unreadable-state")
             // REMOTE-36 (#274): the stand-in Tailscale address it cannot
             // listen on, said in a banner of its own.
@@ -571,16 +507,6 @@ final class FlowTests: XCTestCase {
             let list = app.scrollViews.firstMatch
             XCTAssertTrue(list.exists, "no list")
             XCTAssertGreaterThanOrEqual(list.frame.minY, bottom, "the list starts at \(list.frame.minY), under the banners, which go down to \(bottom)")
-            return
-        }
-        if environment["AGENTTERM_ONLY_COMMITWAIT"] != nil {
-            app.navigationBars.buttons.firstMatch.tap()
-            commitWhileTheFolderChanges(app)
-            return
-        }
-        if environment["AGENTTERM_ONLY_DELETE"] != nil {
-            app.navigationBars.buttons.firstMatch.tap()
-            deleteASchedule(app)
             return
         }
         if environment["AGENTTERM_ONLY_NARROW"] != nil {
@@ -718,10 +644,6 @@ final class FlowTests: XCTestCase {
         waitForExpectations(timeout: 10)
         XCTAssertTrue(session.waitForExistence(timeout: 5), "the session ended though it was not confirmed")
         if environment["AGENTTERM_TEST_PROJECT"] != nil {
-            // How the Mac itself is doing, above its sessions.
-            for figure in ["system-cpu", "system-memory", "system-temperature", "system-down", "system-battery", "system-uptime"] {
-                XCTAssertTrue(app.descendants(matching: .any)[figure].firstMatch.waitForExistence(timeout: 15), "\(figure) is not shown")
-            }
             // The Settings tab: what the menu used to hold, in the order of
             // the Mac's Settings.
             app.tab("Settings").tap()
@@ -731,15 +653,11 @@ final class FlowTests: XCTestCase {
             let said = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "this \(device) can still reach them")).firstMatch
             XCTAssertTrue(said.exists, "Settings does not say this \(device)")
             capture("7-settings-tab")
-            // Further down, under the agents' settings.
-            let commitMessages = app.staticTexts["Commit Messages"].firstMatch
-            for _ in 0..<4 where !commitMessages.isHittable { app.swipeUp() }
-            XCTAssertTrue(commitMessages.exists, "Settings has no Commit Messages")
-            // SET-6 (#155): the Mac's Hooks & MCP, Shell, Browser and Agents,
-            // as its own Settings has them; Install runs on the Mac.
+            // SET-6 (#155): the Mac's Agent Hooks and Shell, as its own Settings
+            // has them; Install runs on the Mac.
             let hooks = app.buttons["settings-hooks"].firstMatch
             for _ in 0..<4 where !hooks.isHittable { app.swipeUp() }
-            XCTAssertTrue(hooks.waitForExistence(timeout: 5), "Settings has no Hooks & MCP")
+            XCTAssertTrue(hooks.waitForExistence(timeout: 5), "Settings has no Agent Hooks")
             hooks.tap()
             let install = app.buttons["setup-install-claude"].firstMatch
             XCTAssertTrue(install.waitForExistence(timeout: 20), "Claude Code's Install is not offered")
@@ -756,270 +674,13 @@ final class FlowTests: XCTestCase {
             settingsShell.tap()
             XCTAssertTrue(app.descendants(matching: .any)["shell-program"].firstMatch.waitForExistence(timeout: 10), "the Shell screen has no program")
             app.navigationBars.buttons.element(boundBy: 0).tap()
-            // Settings is longer than a screen: scrolled to it first.
-            let settingsAgents = app.buttons["settings-agents"].firstMatch
-            for _ in 0..<4 where !settingsAgents.isHittable { app.swipeUp() }
-            settingsAgents.tap()
-            XCTAssertTrue(app.textViews["prompt-text"].firstMatch.waitForExistence(timeout: 10), "the Agents screen has no words")
-            app.navigationBars.buttons.element(boundBy: 0).tap()
-            // Settings is longer than a screen: scrolled to it first.
-            let settingsBrowser = app.buttons["settings-browser"].firstMatch
-            for _ in 0..<4 where !settingsBrowser.isHittable { app.swipeUp() }
-            settingsBrowser.tap()
-            XCTAssertTrue(app.buttons["profile-new"].firstMatch.waitForExistence(timeout: 10), "the Browser screen cannot add a profile")
-            app.navigationBars.buttons.element(boundBy: 0).tap()
-            // SCHED-14: Schedules, a tab of its own as on the Mac's bar of
-            // places, in three groups, as the Mac shows them; no longer a
-            // row of Settings.
-            XCTAssertFalse(app.buttons["schedules"].exists, "Schedules is still in Settings")
-            app.tab("Schedules").tap()
-            XCTAssertTrue(app.navigationBars["Schedules"].waitForExistence(timeout: 5))
-            for group in ["RUNNING", "SCHEDULED", "PAST RUNS"] {
-                XCTAssertTrue(app.staticTexts[group].waitForExistence(timeout: 5) || app.staticTexts[group.capitalized].exists, "no \(group) group")
-            }
-            XCTAssertTrue(app.staticTexts["No run is going on."].exists)
-            capture("7-schedules")
-            app.tab("History").tap()
-            XCTAssertTrue(app.navigationBars["History"].waitForExistence(timeout: 5))
+            // Two places, as the Mac's bar has: what went with 0.16.0 has none.
+            for gone in ["History", "Schedules"] { XCTAssertFalse(app.tab(gone).exists, "\(gone) is still a tab") }
             app.tab("Sessions").tap()
-            // The hosts of the Mac's SSH configuration, without its patterns.
-            let ssh = app.buttons["ssh-menu"].firstMatch
-            XCTAssertTrue(ssh.waitForExistence(timeout: 5), "there is no SSH menu")
-            ssh.tap()
-            XCTAssertTrue(app.buttons["build-server"].waitForExistence(timeout: 5), "the SSH host is not listed")
-            capture("7-ssh-hosts")
-            // Put the menu away without connecting anywhere.
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)).tap()
-            // The menu takes a moment to go; what is under it cannot be tapped until then.
-            expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["build-server"])
-            waitForExpectations(timeout: 10)
         }
         capture("7-session-listed")
 
-        // The folder's git changes and its history, as in the Mac's side
-        // panel. The script that runs this test sets up the project.
         if environment["AGENTTERM_TEST_PROJECT"] != nil {
-            app.buttons["folder-details"].firstMatch.tap()
-            // The app remembers the tab last used, so pick it rather than assume it.
-            XCTAssertTrue(app.buttons["Git"].waitForExistence(timeout: 10))
-            app.buttons["Git"].tap()
-            XCTAssertTrue(app.staticTexts["notes.txt"].waitForExistence(timeout: 10), "the changed file is not listed")
-            capture("7a-changes")
-            // The files can be grouped by folder, and the choice sticks.
-            let group = app.buttons["Group by folder"]
-            if group.exists {
-                group.tap()
-                XCTAssertTrue(app.buttons["Show as a flat list"].waitForExistence(timeout: 5))
-                XCTAssertTrue(app.staticTexts["notes.txt"].exists)
-                capture("7a2-changes-tree")
-                app.buttons["Show as a flat list"].tap()
-            }
-            app.staticTexts["notes.txt"].tap()
-            let firstChange = app.staticTexts["+second line"]
-            XCTAssertTrue(firstChange.waitForExistence(timeout: 10), "the diff is not shown")
-            capture("7b-diff")
-            // The diff scrolls sideways, to the end of a long line, and down
-            // to its last line.
-            let left = firstChange.frame.minX
-            app.swipeLeft()
-            XCTAssertLessThan(firstChange.frame.minX, left, "the diff does not scroll sideways")
-            app.swipeRight()
-            let lastChange = app.staticTexts["+line 150"]
-            for _ in 0..<14 where !lastChange.exists { app.swipeUp() }
-            XCTAssertTrue(lastChange.exists, "the diff does not scroll down to its end")
-            capture("7b1-diff-end")
-            // The same diff as two panels, before and after, and back.
-            app.buttons["diff-layout"].tap()
-            XCTAssertTrue(app.descendants(matching: .any)["split-diff-after"].firstMatch.waitForExistence(timeout: 10), "the diff is not shown as two panels")
-            capture("7b1a-diff-two-panels")
-            // Each panel is a text, which its panel scrolls sideways on its
-            // own; the line is in the text of what it is now, without its mark.
-            let after = app.descendants(matching: .any)["split-diff-after"].firstMatch
-            let text = after.textViews.firstMatch
-            XCTAssertTrue(text.waitForExistence(timeout: 5), "the panel of what it is now has no text")
-            let shown = text.value as? String ?? ""
-            XCTAssertTrue(shown.contains("second line") && !shown.contains("+second line"), "the two panels do not show the changed line")
-            let before = text.frame.minX
-            after.swipeLeft()
-            XCTAssertLessThan(text.frame.minX, before, "the panel of what it is now does not scroll sideways")
-            after.swipeRight()
-            app.buttons["diff-layout"].tap()
-            XCTAssertTrue(app.descendants(matching: .any)["patch"].firstMatch.waitForExistence(timeout: 10))
-            app.navigationBars.buttons.firstMatch.tap()
-
-            // Stage the file, take it back, stage it again and commit it.
-            let commit = app.buttons["commit"]
-            XCTAssertTrue(commit.waitForExistence(timeout: 5))
-            XCTAssertFalse(commit.isEnabled, "nothing is staged yet")
-            app.buttons["Stage notes.txt"].tap()
-            XCTAssertTrue(app.buttons["Unstage notes.txt"].waitForExistence(timeout: 10), "the file was not staged")
-            XCTAssertTrue(app.staticTexts["STAGED"].exists)
-            capture("7b2-staged")
-            app.buttons["Unstage All"].tap()
-            XCTAssertTrue(app.buttons["Stage notes.txt"].waitForExistence(timeout: 10), "the file was not unstaged")
-            app.buttons["Stage All"].tap()
-            XCTAssertTrue(app.buttons["Unstage notes.txt"].waitForExistence(timeout: 10))
-            XCTAssertFalse(commit.isEnabled, "there is no message yet")
-            let message = app.textFields["commit-message"].exists ? app.textFields["commit-message"] : app.textViews["commit-message"]
-            message.tap()
-            message.typeText("test: add a second line")
-            XCTAssertTrue(commit.isEnabled)
-            capture("7b3-ready-to-commit")
-            commit.tap()
-            XCTAssertTrue(app.staticTexts["No uncommitted changes."].waitForExistence(timeout: 15), "the commit was not made")
-            capture("7b4-committed")
-
-            // The commit is what there is to push: the project follows a remote.
-            let push = app.buttons["git-push"]
-            XCTAssertTrue(push.waitForExistence(timeout: 10), "there is no Push button")
-            XCTAssertEqual(push.label, "Push, 1 commit", "one commit is waiting to be pushed")
-            XCTAssertTrue(app.buttons["git-pull"].exists)
-            // GIT-79 (#166): its words on one line, as Fetch's: not broken
-            // in the middle of a word to fit the count beside them.
-            let fetch = app.buttons["git-fetch"]
-            capture("7b4-push-count")
-            XCTAssertLessThanOrEqual(push.frame.height, fetch.frame.height + 1, "Push's words are broken over lines: \(push.frame) beside \(fetch.frame)")
-            XCTAssertTrue(app.staticTexts["Follows origin/main"].exists)
-            push.tap()
-            expectation(for: NSPredicate(format: "label == %@", "Push"), evaluatedWith: push)
-            waitForExpectations(timeout: 20)
-            capture("7b4a-pushed")
-
-            // GIT-73 (#35): a branch made, renamed and deleted from the
-            // phone, as on the Mac; one with nothing of its own is asked
-            // about once.
-            app.buttons["branch-menu"].tap()
-            app.buttons["new-branch"].tap()
-            let newBranch = app.textFields["new-branch-name"]
-            XCTAssertTrue(newBranch.waitForExistence(timeout: 5))
-            newBranch.tap()
-            newBranch.typeText("phone-branch")
-            // Not switched to: the switch itself, at the row's end, not its label.
-            let switchToIt = app.switches["new-branch-checkout"]
-            switchToIt.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-            XCTAssertEqual(switchToIt.value as? String, "0", "Switch to it is still on")
-            app.buttons["new-branch-create"].tap()
-            let made = app.buttons["branch-phone-branch"]
-            XCTAssertTrue(made.waitForExistence(timeout: 10), "the branch was not made")
-            made.press(forDuration: 1.2)
-            app.buttons["Rename…"].tap()
-            let newName = app.alerts.textFields.firstMatch
-            XCTAssertTrue(newName.waitForExistence(timeout: 5), "not asked for the new name")
-            newName.typeText("phone-renamed")
-            app.alerts.buttons["Rename"].tap()
-            let renamed = app.buttons["branch-phone-renamed"]
-            XCTAssertTrue(renamed.waitForExistence(timeout: 10), "the branch was not renamed")
-            XCTAssertFalse(app.buttons["branch-phone-branch"].exists)
-            capture("7b4b-branch-renamed")
-            renamed.press(forDuration: 1.2)
-            app.buttons["Delete…"].tap()
-            let deleteBranch = app.buttons["Delete Branch"]
-            XCTAssertTrue(deleteBranch.waitForExistence(timeout: 5), "not asked before deleting")
-            deleteBranch.tap()
-            expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: renamed)
-            waitForExpectations(timeout: 10)
-            app.buttons["Done"].tap()
-
-            // GIT-74 (#36): the newest commit reverted from the phone, then
-            // the revert reverted, so the files are as they were; picking
-            // is offered and asked about the same way.
-            app.buttons["git-commits"].tap()
-            func revertNewest(_ subject: String) {
-                let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", subject)).firstMatch
-                XCTAssertTrue(row.waitForExistence(timeout: 15), "the commit “\(subject)” is not listed")
-                row.tap()
-                let revert = app.buttons["commit-revert"]
-                XCTAssertTrue(revert.waitForExistence(timeout: 10), "the commit cannot be reverted")
-                XCTAssertTrue(app.buttons["commit-pick"].exists, "the commit cannot be picked")
-                revert.tap()
-                let confirm = app.buttons["Revert"]
-                XCTAssertTrue(confirm.waitForExistence(timeout: 5), "not asked before reverting")
-                confirm.tap()
-                app.navigationBars.buttons.firstMatch.tap()
-            }
-            revertNewest("test: add a second line")
-            revertNewest("Revert \"test: add a second line\"")
-            // git 2.43 and later name the revert of a revert "Reapply".
-            XCTAssertTrue(
-                app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "Reapply \"test: add a second line\"", "Revert \"Revert"))
-                    .firstMatch.waitForExistence(timeout: 15),
-                "the revert of the revert is not listed")
-            capture("7b4c-reverted")
-            app.navigationBars.buttons.firstMatch.tap()
-
-            // The folder's files: open one, edit it, save it, make a new one.
-            app.buttons["Files"].tap()
-            XCTAssertTrue(app.staticTexts["notes.txt"].waitForExistence(timeout: 10), "the file is not listed")
-            capture("7b5-files")
-            app.staticTexts["notes.txt"].tap()
-            let editor = app.textViews["code-editor"]
-            XCTAssertTrue(editor.waitForExistence(timeout: 10), "the editor did not open")
-            XCTAssertTrue((editor.value as? String)?.contains("second line") == true, "the file's text is not shown")
-            editor.tap()
-            editor.typeText("edited ")
-            XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 5))
-            capture("7b6-editing")
-            app.buttons["Save"].tap()
-            let saved = NSPredicate(format: "exists == false")
-            expectation(for: saved, evaluatedWith: app.buttons["Save"])
-            waitForExpectations(timeout: 10)
-            app.navigationBars.buttons.firstMatch.tap()
-
-            app.buttons["New File"].tap()
-            let name = app.alerts.textFields.firstMatch
-            XCTAssertTrue(name.waitForExistence(timeout: 5))
-            name.typeText("plan.md")
-            app.alerts.buttons["Create"].tap()
-            XCTAssertTrue(app.navigationBars["plan.md"].waitForExistence(timeout: 10), "the new file did not open")
-            capture("7b7-new-file")
-            app.navigationBars.buttons.firstMatch.tap()
-            XCTAssertTrue(app.staticTexts["plan.md"].waitForExistence(timeout: 10))
-            // The edit is a change git sees.
-            app.buttons["Git"].tap()
-            XCTAssertTrue(app.buttons["Stage notes.txt"].waitForExistence(timeout: 10), "the saved edit is not a change")
-
-            app.buttons["History"].tap()
-            let conversation = app.staticTexts["write tests for the parser"]
-            XCTAssertTrue(conversation.waitForExistence(timeout: 10), "the conversation is not listed")
-            capture("7c-history")
-            // HIST-24 (#50): picked to be deleted, a touch ticks a row and
-            // opens nothing; Done leaves the rows as they were.
-            app.buttons["history-select"].tap()
-            XCTAssertTrue(app.staticTexts["Pick the ones to delete"].waitForExistence(timeout: 5))
-            conversation.tap()
-            XCTAssertTrue(app.staticTexts["1 picked"].waitForExistence(timeout: 5), "a touch did not pick the row")
-            XCTAssertFalse(app.buttons["Resume in Claude Code"].exists, "a touch while picking opened the conversation")
-            // A folder's list deletes what is picked; every one on the Mac
-            // is the History tab's to offer.
-            XCTAssertTrue(app.buttons["history-delete-picked"].exists)
-            XCTAssertFalse(app.buttons["history-delete-all"].exists, "a folder's list offers to delete every conversation")
-            capture("7c2-history-picking")
-            app.buttons["history-pick-done"].tap()
-            XCTAssertTrue(app.staticTexts["history-summary"].waitForExistence(timeout: 5))
-            conversation.tap()
-            XCTAssertTrue(app.buttons["Resume in Claude Code"].waitForExistence(timeout: 5))
-            XCTAssertTrue(app.buttons["Copy Resume Command"].exists)
-            // The prompt the receiving agent would start with is shown.
-            let prompt = app.descendants(matching: .any)["handoff-prompt"].firstMatch
-            XCTAssertTrue(prompt.waitForExistence(timeout: 10), "the handoff prompt is not shown")
-            XCTAssertTrue((prompt.value as? String)?.contains("You are taking over a task from Claude Code") == true, "\(String(describing: prompt.value))")
-            capture("7d-conversation")
-            // The agent can be sent on in another folder: a repository
-            // inside the conversation's folder is offered, and any folder
-            // on the Mac can be picked.
-            app.buttons["choose-folder"].tap()
-            XCTAssertTrue(app.buttons["web"].waitForExistence(timeout: 10), "the folder picker does not open at the conversation's folder")
-            capture("7d2-choose-folder")
-            app.buttons["web"].tap()
-            let pick = app.buttons["pick-folder"]
-            XCTAssertTrue(pick.waitForExistence(timeout: 10))
-            XCTAssertEqual(pick.label, "Continue in web")
-            pick.tap()
-            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'project/web'")).firstMatch.waitForExistence(timeout: 5), "the picked folder is not the one chosen")
-            capture("7d3-folder-chosen")
-            app.buttons["Close"].tap()
-            app.navigationBars.buttons.firstMatch.tap()
-
             // Any folder on the Mac can be picked to start in.
             app.buttons["Open Another Folder…"].tap()
             XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 10), "the home folder is not listed")
@@ -1042,31 +703,17 @@ final class FlowTests: XCTestCase {
             XCTAssertTrue(app.staticTexts["demo"].waitForExistence(timeout: 5), "the session's folder is not listed")
         }
 
-        // Something that needs the user's attention shows up over whatever
-        // screen is in front. Handing off a session that has no saved
-        // conversation yet says so, right there in the terminal, not only
-        // after going back. Needs an agent, so it runs where one is installed.
         let startAgent = app.buttons["Start Claude Code"].firstMatch
         if startAgent.exists {
             startAgent.tap()
             XCTAssertTrue(compose.waitForExistence(timeout: 15), "no terminal opened for the agent")
-            // LINK-7 (#129): the mark of whether its hooks and AgentTerm's
-            // MCP server are heard, at the end of its usage band. The
-            // stand-in runs them as one `agenttermd setup` set up does
-            // (scripts/demo-agent.py): both heard.
+            // LINK-7 (#129): the mark of whether its hooks are heard, at the
+            // end of its usage band. The stand-in runs them as one
+            // `agenttermd setup` set up does (scripts/demo-agent.py): heard.
             let mark = app.buttons["agent-link"].firstMatch
-            XCTAssertTrue(mark.waitForExistence(timeout: 10), "no mark of the agent's hooks and MCP server")
-            let connected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Hooks and MCP connected"), object: mark)
+            XCTAssertTrue(mark.waitForExistence(timeout: 10), "no mark of the agent's hooks")
+            let connected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Hooks connected"), object: mark)
             XCTAssertEqual(XCTWaiter().wait(for: [connected], timeout: 15), .completed, mark.label)
-            app.buttons["session-menu"].tap()
-            let handOff = app.buttons["Hand Off…"]
-            XCTAssertTrue(handOff.waitForExistence(timeout: 5), "an agent's session offers no handoff")
-            handOff.tap()
-            let alert = app.alerts.firstMatch
-            XCTAssertTrue(alert.waitForExistence(timeout: 10), "nothing happened after choosing Hand Off")
-            XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'no conversation to hand off'")).firstMatch.exists)
-            capture("7h-handoff-nothing-yet")
-            alert.buttons["OK"].tap()
             app.buttons["session-menu"].tap()
             app.buttons["End Session"].tap()
             app.buttons["End Session"].firstMatch.tap()
@@ -1154,9 +801,9 @@ final class FlowTests: XCTestCase {
             countMenuTouches(app)
             return
         }
-        // IOS-10 (#83): the finger kept on the entry 4 seconds, for the
-        // Mac's figures, which come every 3, to be drawn meanwhile. The menu
-        // was made anew under it, and the entry not chosen.
+        // IOS-10 (#83): the finger kept on the entry 4 seconds, for the list
+        // to be drawn again meanwhile. The menu was made anew under it, and
+        // the entry not chosen.
         pick("Move Down", fromMenuOf: names.element(boundBy: 0), in: app, hold: 4) { capture("15-folder-menu") }
         XCTAssertTrue(orderBecomes(["home", "project", "demo"]), "Move Down, held, did not move the folder: \(order())")
         // Back to the top of the list, so both names are on screen and
@@ -1168,195 +815,37 @@ final class FlowTests: XCTestCase {
         readANote(app, compose: compose)
     }
 
-    /// IPAD-2 (#88): the iPad's window narrowed by the handle at its bottom
-    /// right corner, the list is laid out as on the iPhone, as wide as the
-    /// window less its margins. Starts in the sessions list.
-    /// PERF-16 (#126): the iPhone's Markdown preview, the Mac's web page,
-    /// measured as the Mac's is (PERF-15): a long document, `TESTING.md`
-    /// of this repository, opened and scrolled through, holds the app's
-    /// main thread up no longer than a small one does, give or take a
-    /// frame. The app notes its stalls (`MainThreadWatch`); while a step is
-    /// measured the test asks it nothing. Starts in the sessions list.
-    private func measureMarkdown(_ app: XCUIApplication) throws {
-        let notes = try XCTUnwrap(environment["AGENTTERM_MEASURE_MAIN"])
-        func stalls(since start: Date) -> [Double] {
-            let text = (try? String(contentsOfFile: notes, encoding: .utf8)) ?? ""
-            return text.split(separator: "\n").compactMap { line -> Double? in
-                let parts = line.split(separator: " ")
-                guard parts.count == 2, let at = Double(parts[0]), let took = Double(parts[1]) else { return nil }
-                return at >= start.timeIntervalSince1970 ? took : nil
-            }
+    /// WIDGET-3: both widgets are in the home screen's gallery, and one put
+    /// on the home screen says what the paired Mac's agents do.
+    private func addTheWidgets(_ app: XCUIApplication) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home)
+        let screen = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
+        for name in ["Agents", "Usage Limits"] {
+            screen.press(forDuration: 2)
+            let edit = springboard.buttons["Edit"].firstMatch
+            XCTAssertTrue(edit.waitForExistence(timeout: 10), "the home screen is not being edited")
+            edit.tap()
+            springboard.buttons["Add Widget"].firstMatch.tap()
+            let search = springboard.searchFields.firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 10), "no gallery of widgets")
+            search.tap()
+            search.typeText("AgentTerm")
+            let found = springboard.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'AgentTerm'"))
+                .matching(NSPredicate(format: "elementType == %d OR elementType == %d", XCUIElement.ElementType.cell.rawValue, XCUIElement.ElementType.button.rawValue)).firstMatch
+            XCTAssertTrue(found.waitForExistence(timeout: 10), "AgentTerm has no widgets in the gallery")
+            found.tap()
+            let title = springboard.staticTexts[name].firstMatch
+            for _ in 0..<8 where !(title.waitForExistence(timeout: 1) && title.isHittable) { springboard.swipeLeft() }
+            XCTAssertTrue(title.isHittable, "no \(name) widget")
+            capture("widget-gallery-\(name)")
+            springboard.buttons.matching(NSPredicate(format: "label CONTAINS 'Add Widget'")).firstMatch.tap()
+            let done = springboard.buttons["Done"].firstMatch
+            if done.waitForExistence(timeout: 5) { done.tap() }
         }
-        /// Does a step, leaves the app alone, and returns the longest stall.
-        func longestStall(_ what: String, for seconds: UInt32 = 3, _ step: () -> Void) -> Double {
-            sleep(1)
-            let start = Date()
-            step()
-            sleep(seconds)
-            let found = stalls(since: start)
-            let longest = found.max() ?? 0
-            print(
-                "MEASURE markdown, \(what): "
-                    + (found.isEmpty
-                        ? "never held up over 16 ms"
-                        : String(format: "held up %d times, the longest %.0f ms, %.0f ms in all", found.count, longest, found.reduce(0, +))))
-            return longest
-        }
-        app.buttons["folder-details"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Files"].waitForExistence(timeout: 10))
-        app.buttons["Files"].tap()
-        XCTAssertTrue(app.staticTexts["small.md"].waitForExistence(timeout: 15), "the documents are not listed")
-        /// Opens a document of the list, found before the time starts.
-        func open(_ name: String, showing words: String) -> Double {
-            let row = app.staticTexts[name].firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 10), "\(name) is not listed")
-            let point = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            let longest = longestStall("\(name) opened") { point.tap() }
-            XCTAssertTrue(app.webViews.staticTexts[words].firstMatch.waitForExistence(timeout: 20), "\(name) is not shown")
-            return longest
-        }
-        let atRest = longestStall("at rest, the list open") {}
-        // The first preview starts WebKit's process: not compared.
-        _ = open("first.md", showing: "First")
-        app.navigationBars.buttons.firstMatch.tap()
-        // A text file, in the editor: what any file opened costs.
-        _ = longestStall("notes.txt opened") { app.staticTexts["notes.txt"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
-        XCTAssertTrue(app.textViews["code-editor"].waitForExistence(timeout: 10), "notes.txt did not open")
-        app.navigationBars.buttons.firstMatch.tap()
-        // The small one twice, the longer of the two kept: what opening any
-        // document varies by.
-        var small = 0.0
-        for _ in 0..<2 {
-            small = max(small, open("small.md", showing: "Small"))
-            app.navigationBars.buttons.firstMatch.tap()
-        }
-        var opened: [String: Double] = [:]
-        for (name, heading) in [("RELEASE.md", "Releasing AgentTerm"), ("SPEC.md", "AgentTerm product spec"), ("DESIGN.md", "AgentTerm design"), ("TESTING.md", "Testing AgentTerm")] {
-            opened[name] = open(name, showing: heading)
-            if name != "TESTING.md" { app.navigationBars.buttons.firstMatch.tap() }
-        }
-        capture("M1-testing-md")
-        // TESTING.md on show: six fast swipes up, as a thumb goes through it.
-        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
-        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
-        let scrolled = longestStall("TESTING.md swiped through, six times") {
-            for _ in 0..<6 { middle.press(forDuration: 0.01, thenDragTo: top, withVelocity: .fast, thenHoldForDuration: 0) }
-        }
-        capture("M2-testing-md-scrolled")
-        app.navigationBars.buttons.firstMatch.tap()
-        let allowed = max(small, atRest) + 16
-        let testing = try XCTUnwrap(opened["TESTING.md"])
-        XCTAssertLessThanOrEqual(testing, allowed, "TESTING.md held the app up \(Int(testing)) ms as it opened; a small document \(Int(small)) ms")
-        XCTAssertLessThanOrEqual(scrolled, allowed, "swiping through TESTING.md held the app up \(Int(scrolled)) ms")
-    }
-
-    /// IOS-19 (#281): a commit waiting for the Mac when its connection
-    /// closes (the script stops the host while git runs the commit's hook)
-    /// ends, says so, and keeps its message; pressed again while the Mac is
-    /// not connected, it is refused at once. Before the fix it spun until
-    /// another commit was made.
-    private func commitWhileTheMacGoes(_ app: XCUIApplication) {
-        // A schedule, to be changed once the Mac is gone (IOS-21, #286).
-        app.tab("Schedules").tap()
-        let add = app.buttons["new-schedule"]
-        XCTAssertTrue(add.waitForExistence(timeout: 10), "no New Schedule")
-        add.tap()
-        let prompt = app.textFields["Prompt"].exists ? app.textFields["Prompt"] : app.textViews["Prompt"]
-        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
-        prompt.tap()
-        prompt.typeText("say hello")
-        app.navigationBars.buttons["Save"].tap()
-        let withoutAsking = app.buttons["Run Without Asking"]
-        if withoutAsking.waitForExistence(timeout: 3) { withoutAsking.tap() }
-        let scheduleRow = app.staticTexts["Every morning"]
-        XCTAssertTrue(scheduleRow.waitForExistence(timeout: 10), "the schedule is not listed")
-        app.tab("Sessions").tap()
-
-        app.buttons["folder-details"].firstMatch.tap()
-        // The files listed while the Mac is there.
-        XCTAssertTrue(app.buttons["Files"].waitForExistence(timeout: 10))
-        app.buttons["Files"].tap()
-        XCTAssertTrue(app.staticTexts["notes.txt"].waitForExistence(timeout: 10), "the files are not listed")
-        app.buttons["Git"].tap()
-        XCTAssertTrue(app.staticTexts["notes.txt"].waitForExistence(timeout: 10), "the changed file is not listed")
-        app.buttons["Stage All"].tap()
-        XCTAssertTrue(app.buttons["Unstage notes.txt"].waitForExistence(timeout: 10), "the file was not staged")
-        let message = app.textFields["commit-message"].exists ? app.textFields["commit-message"] : app.textViews["commit-message"]
-        message.tap()
-        message.typeText("test: the Mac goes away")
-        let commit = app.buttons["commit"]
-        XCTAssertTrue(commit.isEnabled)
-        commit.tap()
-
-        func alert(_ words: String) -> XCUIElement {
-            app.alerts.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
-        }
-        let unanswered = alert("closed before it answered what was asked")
-        XCTAssertTrue(unanswered.waitForExistence(timeout: 30), "nothing said that the Mac went before it answered the commit")
-        capture("commit-not-answered")
-        app.alerts.buttons["OK"].tap()
-        XCTAssertEqual(message.value as? String, "test: the Mac goes away", "the commit's message was thrown away")
-
-        // Pressed again with the Mac gone: refused at once, the message kept.
-        let pressed = Date()
-        if commit.isEnabled { commit.tap() }
-        let refused = alert("is not connected, so nothing was committed")
-        XCTAssertTrue(refused.waitForExistence(timeout: 5), "a commit asked while the Mac is not connected was not refused at once")
-        XCTAssertLessThan(Date().timeIntervalSince(pressed), 5)
-        app.alerts.buttons["OK"].tap()
-        XCTAssertEqual(message.value as? String, "test: the Mac goes away", "the commit's message was thrown away when it was refused")
-
-        // IOS-21 (#286): what changes the Mac is said at once, not sent
-        // nowhere. A file renamed:
-        let notDone = alert("is not connected, so nothing was done")
-        app.buttons["Files"].firstMatch.tap()
-        let file = app.staticTexts["notes.txt"].firstMatch
-        XCTAssertTrue(file.waitForExistence(timeout: 10), "the files are not listed")
-        file.press(forDuration: 1.0)
-        let rename = app.buttons["Rename…"]
-        XCTAssertTrue(rename.waitForExistence(timeout: 5), "no Rename in the file's menu")
-        rename.tap()
-        app.alerts.textFields.firstMatch.typeText("-moved")
-        app.alerts.buttons["Rename"].tap()
-        XCTAssertTrue(notDone.waitForExistence(timeout: 5), "a rename while the Mac is not connected was not said")
-        capture("rename-not-connected")
-        app.alerts.buttons["OK"].tap()
-        // A schedule saved: not taken for saved, its form still open.
-        for _ in 0..<3 where !app.tab("Schedules").exists {
-            let back = app.navigationBars.buttons.firstMatch
-            guard back.exists else { break }
-            back.tap()
-        }
-        // The Mac's screens, not the list of Macs, out of reach as it is.
-        if !app.tab("Schedules").exists, app.buttons["First Mac"].exists { app.buttons["First Mac"].tap() }
-        XCTAssertTrue(app.tab("Schedules").waitForExistence(timeout: 10), "the Mac's tabs are not shown")
-        app.tab("Schedules").tap()
-        XCTAssertTrue(scheduleRow.waitForExistence(timeout: 10))
-        scheduleRow.tap()
-        let form = app.navigationBars["Every morning"]
-        XCTAssertTrue(form.waitForExistence(timeout: 5))
-        form.buttons["Save"].tap()
-        XCTAssertTrue(notDone.waitForExistence(timeout: 5), "a schedule saved while the Mac is not connected was not said")
-        app.alerts.buttons["OK"].tap()
-        XCTAssertTrue(form.exists, "the schedule's form closed as if it were saved")
-
-        // IOS-25 (#283): the Mac forgotten while it cannot be reached is
-        // tried, to stop its notifications, and that it could not be is said.
-        form.buttons.firstMatch.tap()
-        app.tab("Sessions").tap()
-        let macs = app.buttons["mac-menu"].firstMatch
-        if macs.waitForExistence(timeout: 5) { macs.tap() }
-        let row = app.buttons.matching(identifier: "mac-row").matching(NSPredicate(format: "label == %@", "First Mac")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "the Macs are not listed")
-        row.press(forDuration: 1.0)
-        let forget = app.buttons["Forget This Mac"]
-        XCTAssertTrue(forget.waitForExistence(timeout: 5), "no Forget in the Mac's menu")
-        forget.tap()
-        app.buttons["Forget"].firstMatch.tap()
-        let notTold = alert("could not be reached to stop its notifications")
-        XCTAssertTrue(notTold.waitForExistence(timeout: 15), "a forgotten Mac that could not be told was not said")
-        capture("forgotten-not-told")
-        app.alerts.buttons["OK"].tap()
+        let shown = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'First Mac'")).firstMatch
+        XCTAssertTrue(shown.waitForExistence(timeout: 15), "the widget does not name the Mac")
+        capture("widgets")
     }
 
     /// PAIR-12 (#279): a pairing link whose code the host refuses, opened
@@ -1382,76 +871,9 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(app.buttons[launchButton].firstMatch.waitForExistence(timeout: 15), "the paired Mac does not open")
     }
 
-    /// IOS-23 (#285): while git runs a commit (its hook takes a while, and
-    /// changes another file of the folder meanwhile), the folder's changes
-    /// that come of a pull to refresh are not taken for its end: the message stays until the
-    /// commit is over, and goes then. Before the fix the first changes of
-    /// the folder ended the commit and threw its message away.
-    private func commitWhileTheFolderChanges(_ app: XCUIApplication) {
-        app.buttons["folder-details"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Git"].waitForExistence(timeout: 10))
-        app.buttons["Git"].tap()
-        XCTAssertTrue(app.staticTexts["notes.txt"].waitForExistence(timeout: 10), "the changed file is not listed")
-        app.buttons["Stage All"].tap()
-        XCTAssertTrue(app.buttons["Unstage notes.txt"].waitForExistence(timeout: 10), "the file was not staged")
-        let message = app.textFields["commit-message"].exists ? app.textFields["commit-message"] : app.textViews["commit-message"]
-        message.tap()
-        message.typeText("test: while the folder changes")
-        app.buttons["commit"].tap()
-        sleep(2)
-        // Pulled to refresh while git still runs: the hook's change is listed.
-        let top = app.staticTexts["Follows origin/main"].firstMatch
-        let start = (top.exists ? top : app.buttons["Git"]).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 400)))
-        XCTAssertTrue(app.staticTexts["during-commit.txt"].waitForExistence(timeout: 8), "the change made during the commit did not come")
-        capture("commit-while-changing")
-        XCTAssertEqual(message.value as? String, "test: while the folder changes", "the changes that came were taken for the commit's end")
-        // Over: the message goes.
-        let empty = NSPredicate(format: "value != %@", "test: while the folder changes")
-        wait(for: [expectation(for: empty, evaluatedWith: message)], timeout: 30)
-    }
-
-    /// SCHED-39 (#308) on the iPhone: a schedule made here is deleted only
-    /// once that is confirmed. Cancel keeps it, with its editor open;
-    /// Delete Schedule takes it away.
-    private func deleteASchedule(_ app: XCUIApplication) {
-        app.tab("Schedules").tap()
-        let add = app.buttons["new-schedule"]
-        XCTAssertTrue(add.waitForExistence(timeout: 10), "no New Schedule")
-        add.tap()
-        let prompt = app.textFields["Prompt"].exists ? app.textFields["Prompt"] : app.textViews["Prompt"]
-        XCTAssertTrue(prompt.waitForExistence(timeout: 5), "the editor has no prompt")
-        prompt.tap()
-        prompt.typeText("say hello")
-        app.navigationBars.buttons["Save"].tap()
-        let withoutAsking = app.buttons["Run Without Asking"]
-        if withoutAsking.waitForExistence(timeout: 3) { withoutAsking.tap() }
-        let row = app.staticTexts["Every morning"]
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "the schedule is not listed")
-        row.tap()
-
-        let delete = app.buttons["Delete Schedule…"]
-        for _ in 0..<6 where !delete.isHittable { app.swipeUp() }
-        delete.tap()
-        let title = app.staticTexts["Delete the schedule “Every morning”?"]
-        XCTAssertTrue(title.waitForExistence(timeout: 5), "deleting was not asked first")
-        capture("schedule-delete-asked")
-        // Cancel is a tap outside the question: iOS shows no button for it.
-        let cancel = app.buttons["Cancel"].firstMatch
-        if cancel.exists { cancel.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap() }
-        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.navigationBars["Every morning"].exists, "Cancel closed the editor")
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "the schedule was deleted without being confirmed")
-
-        row.tap()
-        for _ in 0..<6 where !delete.isHittable { app.swipeUp() }
-        delete.tap()
-        XCTAssertTrue(title.waitForExistence(timeout: 5))
-        app.buttons["Delete Schedule"].firstMatch.tap()
-        XCTAssertTrue(row.waitForNonExistence(timeout: 10), "the schedule was not deleted once confirmed")
-    }
-
+    /// IPAD-2 (#88): the iPad's window narrowed by the handle at its bottom
+    /// right corner, the list is laid out as on the iPhone, as wide as the
+    /// window less its margins. Starts in the sessions list.
     private func narrowTheWindow(_ app: XCUIApplication) {
         guard UIDevice.current.userInterfaceIdiom == .pad else { return }
         // In the screen's points: the app's own frame moves with its window.
@@ -1480,79 +902,6 @@ final class FlowTests: XCTestCase {
         // Whole again, for the runs after this one.
         dragCorner(to: screenWidth - 2)
         print("MEASURE narrow: window back to \(app.windows.firstMatch.frame.width)")
-    }
-
-    /// IOS-9 (#87): why an agent's state is not known is read on the phone
-    /// too. A stand-in Antigravity, whose session always has a note:
-    /// touched, its mark shows the words, and the session does not open.
-    /// Starts in the sessions list.
-    /// INBOX-10 (#66, #71): an agent done while its terminal is not on
-    /// screen is at the top of the Sessions list, under Inbox, with what it
-    /// said; touched, it shows what its turn came to; Open shows its
-    /// terminal. Read, it leaves the top of the list and stays in the whole
-    /// Inbox, kept after it is read.
-    /// IOS-26 (#320): what an agent asks, opened from the Inbox, is
-    /// answered there in words of one's own, as Claude Code's list offers
-    /// after its choices ("Type something."). Where the answer went is what
-    /// the stand-in received, which scripts/test-ios.sh checks. Before the
-    /// fix the Inbox listed the choices as text, with no way to answer.
-    private func answerFromTheInbox(_ app: XCUIApplication, compose: XCUIElement) {
-        let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start Claude Code")).firstMatch
-        XCTAssertTrue(claude.waitForExistence(timeout: 10), "no Claude Code to start")
-        claude.tap()
-        XCTAssertTrue(compose.waitForExistence(timeout: 10), "the Claude Code session did not open")
-        app.navigationBars.buttons.firstMatch.tap()
-        let items = app.descendants(matching: .any).matching(NSPredicate(format: "identifier MATCHES %@", "inbox-[0-9]+"))
-        let item = items.firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 40), "the agent's question is not in the Inbox")
-        item.tap()
-        let answer = app.descendants(matching: .any)["notice-answer"].firstMatch
-        XCTAssertTrue(answer.waitForExistence(timeout: 10), "no field to answer the agent in words of one's own")
-        XCTAssertTrue(app.buttons["notice-choice-1"].exists, "the question's choices are not offered")
-        answer.tap()
-        answer.typeText("a parser of my own")
-        capture("25-inbox-answer")
-        app.buttons["notice-answer-send"].tap()
-        XCTAssertTrue(answer.waitForNonExistence(timeout: 15), "the answered question still offers to answer")
-        capture("26-inbox-answered")
-    }
-
-    private func useTheInbox(_ app: XCUIApplication, compose: XCUIElement) {
-        // The stand-in Claude Code says it is done a few seconds after it
-        // starts (scripts/test-ios.sh): by then the list is on screen.
-        let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start Claude Code")).firstMatch
-        XCTAssertTrue(claude.waitForExistence(timeout: 10), "no Claude Code to start")
-        claude.tap()
-        XCTAssertTrue(compose.waitForExistence(timeout: 10), "the Claude Code session did not open")
-        app.navigationBars.buttons.firstMatch.tap()
-        let title = app.descendants(matching: .any)["inbox-title"].firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 15), "nothing came to the Inbox")
-        let items = app.descendants(matching: .any).matching(NSPredicate(format: "identifier MATCHES %@", "inbox-[0-9]+"))
-        let item = items.firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "the agent that is done is not in the Inbox")
-        XCTAssertTrue(item.label.contains("is done"), item.label)
-        XCTAssertTrue(item.label.contains("Decide what you want there"), item.label)
-        let id = item.identifier
-        capture("18-inbox")
-        item.tap()
-        let said = app.descendants(matching: .any)["result-said"].firstMatch
-        XCTAssertTrue(said.waitForExistence(timeout: 10), "the item did not show what the turn came to")
-        let request = app.descendants(matching: .any)["result-request"].firstMatch
-        XCTAssertTrue(request.waitForExistence(timeout: 5), "what the agent was asked is not shown")
-        XCTAssertTrue(request.label.contains("Explain in short lines"), request.label)
-        capture("19-result")
-        app.buttons["result-open"].tap()
-        XCTAssertTrue(compose.waitForExistence(timeout: 10), "Open did not show the terminal")
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(said.waitForExistence(timeout: 5), "back from the terminal is not the result")
-        app.navigationBars.buttons.firstMatch.tap()
-        let read = app.descendants(matching: .any)[id]
-        XCTAssertTrue(read.waitForNonExistence(timeout: 10), "read, it stayed at the top of the list")
-        capture("20-inbox-seen")
-        app.descendants(matching: .any)["inbox-all"].firstMatch.tap()
-        XCTAssertTrue(app.descendants(matching: .any)[id].waitForExistence(timeout: 10), "read, it is no longer in the Inbox")
-        capture("20a-inbox-all")
-        app.navigationBars.buttons.firstMatch.tap()
     }
 
     /// IOS-12 (#232): a prompt is being written when the agent asks
@@ -1615,6 +964,10 @@ final class FlowTests: XCTestCase {
         wait(for: [expectation(for: sent, evaluatedWith: compose)], timeout: 5)
     }
 
+    /// IOS-9 (#87): why an agent's state is not known is read on the phone
+    /// too. A stand-in Antigravity, whose session always has a note:
+    /// touched, its mark shows the words, and the session does not open.
+    /// Starts in the sessions list.
     private func readANote(_ app: XCUIApplication, compose: XCUIElement) {
         let antigravity = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start Antigravity")).firstMatch
         XCTAssertTrue(antigravity.waitForExistence(timeout: 10), "no Antigravity to start")
@@ -1639,55 +992,5 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(note.label.contains("does not say when it waits for permission"), note.label)
         XCTAssertFalse(compose.exists, "touching the mark opened the session")
         capture("17-note")
-    }
-
-    /// WT-25 (#244): a worktree being made is shown in the list, under its
-    /// folder, with what is being done, in the Mac's words, until its
-    /// session takes its place. The test project's checkout is made slow by
-    /// a hook `test-ios.sh` gives it in this mode.
-    private func watchAWorktreeBeingMade(_ app: XCUIApplication, compose: XCUIElement) {
-        let shell = app.buttons["Start Shell"].firstMatch
-        XCTAssertTrue(shell.waitForExistence(timeout: 15), "no Shell button in the list")
-        shell.press(forDuration: 1.0)
-        let item = app.buttons["Start a Shell in a New Worktree…"]
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "the Shell button has no New Worktree item")
-        item.tap()
-        let branch = app.textFields["worktree-branch"]
-        XCTAssertTrue(branch.waitForExistence(timeout: 10), "the New Worktree sheet did not open")
-        branch.tap()
-        branch.press(forDuration: 1.0)
-        if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
-        branch.typeText("feature/slow")
-        app.buttons["worktree-create"].tap()
-
-        let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "worktree-in-progress-")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "nothing is shown while the worktree is made")
-        XCTAssertEqual(row.label, "feature/slow, Making the worktree…")
-        capture("worktree-in-progress")
-        let gone = NSPredicate(format: "exists == false")
-        wait(for: [expectation(for: gone, evaluatedWith: row)], timeout: 30)
-        // Its session takes its place, and is opened, as one started is.
-        XCTAssertTrue(compose.waitForExistence(timeout: 15), "the session in the new worktree did not open")
-        app.navigationBars.buttons.firstMatch.tap()
-        let listed = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "feature/slow")).firstMatch
-        XCTAssertTrue(listed.waitForExistence(timeout: 10), "the session in its worktree is not listed with its branch")
-    }
-
-    /// INBOX-13 (#240): an Inbox row of an answer whose end, cut at two
-    /// lengths and begun at a word, comes to the same text is shown, and the
-    /// app is still there: given twice to SwiftUI, it stopped the app, also
-    /// when a notification was touched, which shows that list.
-    private func listAnAnswerWhoseCutsComeToTheSameText(_ app: XCUIApplication, compose: XCUIElement) {
-        let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start Claude Code")).firstMatch
-        XCTAssertTrue(claude.waitForExistence(timeout: 10), "no Claude Code to start")
-        claude.tap()
-        XCTAssertTrue(compose.waitForExistence(timeout: 10), "the Claude Code session did not open")
-        app.navigationBars.buttons.firstMatch.tap()
-        let item = app.descendants(matching: .any).matching(NSPredicate(format: "identifier MATCHES %@", "inbox-[0-9]+")).firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 20), "the agent that is done is not in the Inbox")
-        sleep(2)
-        XCTAssertEqual(app.state, .runningForeground, "the app is gone")
-        XCTAssertTrue(item.exists, "the row went")
-        capture("inbox-cut")
     }
 }

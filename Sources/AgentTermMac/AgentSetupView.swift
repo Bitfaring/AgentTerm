@@ -2,10 +2,10 @@ import AgentTermProtocol
 import AppKit
 import SwiftUI
 
-/// Settings > Hooks & MCP (#129): what each agent has of AgentTerm's in its
+/// Settings > Agent Hooks (#129): what each agent has of AgentTerm's in its
 /// own configuration, asked of the agent itself, with Install and Remove,
 /// and the command that does the same in a terminal.
-struct HooksAndMCPSettingsView: View {
+struct AgentHooksSettingsView: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
@@ -95,7 +95,7 @@ private struct AgentSetupRow: View {
                         ProgressView().controlSize(.small)
                         Text(AgentSetupWords.working).font(.system(size: 11.5)).foregroundStyle(.secondary)
                     } else if state.installed {
-                        if state.hooks == true || state.mcp == true || state.statusLine == true {
+                        if state.hooks == true || state.oldServer == true || state.statusLine == true {
                             Button(AgentSetupWords.remove) { model.runAgentSetup(agent: state.agent, remove: true) }
                                 .accessibilityIdentifier("setup-remove-\(state.agent)")
                         }
@@ -108,7 +108,6 @@ private struct AgentSetupRow: View {
                 if state.installed {
                     HStack(spacing: 14) {
                         part(AgentSetupWords.hooks, state.hooks)
-                        part(AgentSetupWords.mcp, state.mcp)
                         if let statusLine = state.statusLine { part(AgentSetupWords.statusLine, statusLine) }
                         // Not something added: its words say how it is.
                         if let off = state.sharedServerOff {

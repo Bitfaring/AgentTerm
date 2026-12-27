@@ -3,25 +3,21 @@ import AgentTermTerminal
 import SwiftUI
 
 /// A session's terminal, sized to this screen, with a key bar and a compose
-/// field. An agent with shells or pages of its own has them here too, as on
-/// the Mac: Agent, Shells, Browser, each with its tabs (#76, #69).
+/// field. An agent with shells of its own has them here too, as on the Mac:
+/// Agent, and Shells with its tabs (#69).
 struct TerminalScreen: View {
     @EnvironmentObject private var model: PhoneModel
     let session: SessionID
-    /// What to show first: one of the agent's shells ("s:<id>") or pages ("b:<id>").
-    var initial: String?
+    /// The one of the agent's shells to show first; nil: the agent.
+    var initialShell: SessionID?
     @State private var confirmingEnd = false
     @State private var showingUsage = false
     @State private var part = Part.agent
     @State private var shellID: SessionID?
-    @State private var pageID: String?
-    /// The room the screen has, for the iPad's layout.
-    @State private var room = CGSize.zero
     @Environment(\.verticalSizeClass) private var verticalSize
-    @Environment(\.horizontalSizeClass) private var horizontalSize
     @Environment(\.dismiss) private var dismiss
 
-    enum Part: Hashable { case agent, shells, browser }
+    enum Part: Hashable { case agent, shells }
 
     /// A phone on its side: far wider than it is high, and with the
     /// keyboard up there is hardly any height left. The navigation bar, the
@@ -29,75 +25,35 @@ struct TerminalScreen: View {
     /// there they share one row and the terminal has the rest.
     private var isOnItsSide: Bool { verticalSize == .compact }
 
-    /// An iPad on its side, the app on all of its screen: the agent's page
-    /// beside it, as on the Mac, and its terminal or one of its shells on
-    /// the left (#76). Upright, or sharing the screen, it is as on the iPhone.
-    private var sideBySide: Bool {
-        horizontalSize == .regular && verticalSize == .regular && room.width > room.height && page != nil
-    }
-
-    private var companions: (shells: [SessionInfo], pages: [BrowserTabInfo]) { model.companions(of: session) }
-
     /// The session whose terminal is on screen: the agent's, or one of its shells.
     private var shown: SessionID {
         guard part == .shells else { return session }
-        let shells = companions.shells
+        let shells = model.shells(of: session)
         return shellID.flatMap { id in shells.contains { $0.id == id } ? id : nil } ?? shells.first?.id ?? session
-    }
-
-    private var page: String? {
-        let pages = companions.pages
-        return pageID.flatMap { id in pages.contains { $0.id == id } ? id : nil } ?? pages.first?.id
     }
 
     private var controller: TerminalController? {
         model.controller?.session == shown ? model.controller : nil
     }
 
-    /// Agent | Shells | Browser, and the tabs of the one picked; beside
-    /// the page, Agent | Shells only.
+    /// Agent | Shells, and the shells' tabs.
     @ViewBuilder private var partBar: some View {
-        let (shells, pages) = companions
-        let withPages = !pages.isEmpty && !sideBySide
-        if !shells.isEmpty || withPages {
+        let shells = model.shells(of: session)
+        if !shells.isEmpty {
             VStack(spacing: 6) {
                 Picker("Part", selection: $part) {
                     Text(AgentPartWords.agent).tag(Part.agent)
-                    if !shells.isEmpty { Text("Shells (\(shells.count))").tag(Part.shells) }
-                    if withPages { Text("Browser (\(pages.count))").tag(Part.browser) }
+                    Text("\(ShellsTab.title) (\(shells.count))").tag(Part.shells)
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("agent-parts")
                 if part == .shells, shells.count > 1 {
                     chips(shells.map { ($0.id.description, $0.displayName) }, selected: shown.description) { id in shellID = SessionID(id) }
                 }
-                if part == .browser, withPages, pages.count > 1 {
-                    pageChips
-                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(Palette.panel)
-        }
-    }
-
-    private var pageChips: some View {
-        chips(companions.pages.map { ($0.id, $0.displayTitle) }, selected: page ?? "") { id in pageID = id }
-    }
-
-    /// The agent's page, live, with its tabs over it when it has several.
-    @ViewBuilder private var pageColumn: some View {
-        if let page {
-            VStack(spacing: 0) {
-                if sideBySide, companions.pages.count > 1 {
-                    pageChips
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Palette.panel)
-                }
-                LivePageView(tabID: page)
-                    .id(page)
-            }
         }
     }
 
@@ -117,7 +73,7 @@ struct TerminalScreen: View {
         }
     }
 
-    /// Text size, handing off and ending the session.
+    /// Text size and ending the session.
     private var sessionMenu: some View {
         Menu {
             Button {
@@ -129,23 +85,6 @@ struct TerminalScreen: View {
                 model.changeFontSize(by: -1)
             } label: {
                 Label("Smaller Text", systemImage: "textformat.size.smaller")
-            }
-            if let info = model.session(session), model.folders.contains(model.project(ofWorktree: info.cwd) ?? info.cwd) {
-                // The session's folder, on the worktree it runs in (#34).
-                Divider()
-                Button {
-                    model.path.append(.folder(info.cwd))
-                } label: {
-                    Label("Changes, History and Files", systemImage: "square.stack.3d.up")
-                }
-            }
-            if let info = model.session(session), model.canHandOff(info) {
-                Divider()
-                Button {
-                    model.requestHandoff(session: info)
-                } label: {
-                    Label("Hand Off…", systemImage: "arrowshape.turn.up.right")
-                }
             }
             Divider()
             Button(role: .destructive) {
@@ -178,35 +117,11 @@ struct TerminalScreen: View {
                 .background(Palette.panel)
                 .accessibilityIdentifier("reconnecting")
             }
-            if sideBySide {
-                HStack(spacing: 0) {
-                    VStack(spacing: 0) {
-                        partBar
-                        terminalColumn
-                    }
-                    Palette.hairline.frame(width: 1)
-                    pageColumn
-                        .frame(width: room.width * 0.5)
-                }
-            } else {
-                // On its side, the iPhone has no room for the bar, but for
-                // the way back from a page.
-                if !isOnItsSide || part == .browser { partBar }
-                if part == .browser, page != nil {
-                    pageColumn
-                } else {
-                    terminalColumn
-                }
-            }
+            // On its side, the iPhone has no room for the bar.
+            if !isOnItsSide { partBar }
+            terminalColumn
         }
         .background(Palette.canvas.ignoresSafeArea())
-        .background {
-            GeometryReader { geometry in
-                Color.clear
-                    .onAppear { room = geometry.size }
-                    .onChange(of: geometry.size) { _, size in room = size }
-            }
-        }
         // With what its agent is doing, when that is known (#3).
         .navigationTitle(model.session(session).map { info in info.state.map { "\(info.displayName) · \($0.name)" } ?? info.displayName } ?? "Session")
         // The terminal needs the room, and its own bars are under it.
@@ -221,18 +136,14 @@ struct TerminalScreen: View {
         .confirmationDialog(CloseWords.endQuestion("this session"), isPresented: $confirmingEnd, titleVisibility: .visible) {
             Button(CloseWords.endButton, role: .destructive) { model.end(session) }
         } message: {
-            // An agent's shells and pages end with it (#145).
-            let own = model.companions(of: session)
-            Text(CloseWords.endMessage(shells: own.shells.count, pages: own.pages.count))
+            // An agent's shells end with it (#145).
+            Text(CloseWords.endMessage(shells: model.shells(of: session).count))
         }
         .onAppear {
-            // Shown first as asked: one of the agent's shells, or pages.
-            if let initial, initial.hasPrefix("s:") {
+            // Shown first as asked: one of the agent's shells.
+            if let initialShell {
                 part = .shells
-                shellID = SessionID(initial.dropFirst(2))
-            } else if let initial, initial.hasPrefix("b:") {
-                part = .browser
-                pageID = String(initial.dropFirst(2))
+                shellID = initialShell
             }
             model.open(shown)
         }
@@ -240,10 +151,6 @@ struct TerminalScreen: View {
             // One terminal at a time on the phone: the other one is left.
             model.leave(old)
             model.open(new)
-        }
-        .onChange(of: sideBySide) { _, beside in
-            // The page has a side of its own: the left shows the agent.
-            if beside, part == .browser { part = .agent }
         }
         .onDisappear { model.leave(shown) }
     }
@@ -320,10 +227,10 @@ struct TerminalScreen: View {
                             UsageBar(agent: agent, name: info.agent == nil ? model.agentName(agent) : info.title, usage: info.usage, account: model.accountUsage[agent], compact: true) {
                                 showingUsage = true
                             }
-                            // Whether its hooks and AgentTerm's MCP server talk to the Mac.
+                            // Whether its hooks talk to the Mac.
                             if let link = info.link {
                                 Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1, height: 22)
-                                AgentLinkMark(link: link, agent: agent, typed: info.agent == nil ? model.agentName(agent) : nil, compact: true)
+                                AgentLinkMark(link: link, typed: info.agent == nil ? model.agentName(agent) : nil, compact: true)
                             }
                         }
                         .frame(height: 38)

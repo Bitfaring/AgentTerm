@@ -1,6 +1,9 @@
 import AgentTermProtocol
-import SwiftTerm
 import SwiftUI
+
+#if os(iOS)
+import SwiftTerm
+#endif
 
 /// Works out how many columns and rows fit an area before any terminal is
 /// shown in it.
@@ -20,11 +23,27 @@ public enum TerminalMetrics {
         guard area.width > 0, area.height > 0 else { return nil }
         let metrics = measure(fontSize: fontSize)
         guard metrics.cell.width > 0, metrics.cell.height > 0 else { return nil }
-        let cols = Int((area.width - metrics.extraWidth) / metrics.cell.width)
-        let rows = Int(area.height / metrics.cell.height)
-        return TermSize(cols: max(cols, 2), rows: max(rows, 2))
+        return grid(for: CGSize(width: area.width - metrics.extraWidth, height: area.height), cell: metrics.cell)
     }
 
+    static func grid(for area: CGSize, cell: CGSize) -> TermSize {
+        // A hair more than it is: what comes out a whole number of cells is
+        // not to lose one to rounding.
+        TermSize(cols: max(Int(area.width / cell.width + 0.001), 2), rows: max(Int(area.height / cell.height + 0.001), 2))
+    }
+
+    #if os(macOS)
+    /// The Mac's own terminal gives all of its width to the grid.
+    private static func measure(fontSize: CGFloat) -> (cell: CGSize, extraWidth: CGFloat) {
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        let key = "\(TerminalStyle.fontName ?? "") \(fontSize) \(scale)"
+        if let known = cache[key] { return known }
+        let metrics = CellMetrics(font: GlyphAtlas.pixelFont(TerminalStyle.font(size: fontSize), scale: scale))
+        let result = (cell: CGSize(width: CGFloat(metrics.width) / scale, height: CGFloat(metrics.height) / scale), extraWidth: CGFloat(0))
+        cache[key] = result
+        return result
+    }
+    #else
     /// Cell size, and the width the view keeps for itself (a scroll bar),
     /// taken from a terminal view rather than from font tables so they match
     /// what the real view will do.
@@ -44,4 +63,5 @@ public enum TerminalMetrics {
         cache[key] = result
         return result
     }
+    #endif
 }

@@ -3,8 +3,8 @@ import Foundation
 import Security
 
 /// Another Mac this app is paired with, and the token it connects to it
-/// with. The app then shows that Mac's sessions, folders, changes and
-/// files, the way the iPhone does.
+/// with. The app then shows that Mac's sessions and folders, the
+/// way the iPhone does.
 struct RemoteMac: Codable, Equatable, Identifiable {
     var id: String
     var name: String
@@ -13,6 +13,8 @@ struct RemoteMac: Codable, Equatable, Identifiable {
     /// This Mac's own token for that one, given when pairing. The other
     /// Mac can take it away without affecting its other devices.
     var token: String
+    /// How it is reached; nil when it was paired before there was a choice.
+    var way: RemoteWay?
 }
 
 /// Keeps the paired Macs in the Keychain, since the tokens grant shell

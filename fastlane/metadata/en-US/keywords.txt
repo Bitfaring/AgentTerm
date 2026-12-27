@@ -1,1 +1,1 @@
-terminal,coding agent,ai,remote,shell,developer,git,cli,devtools,programming,pair,code,ssh
+terminal,coding agent,ai,remote,shell,developer,console,cli,devtools,programming,pair,code

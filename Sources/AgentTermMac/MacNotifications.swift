@@ -103,7 +103,7 @@ final class MacNotifications: NSObject, UNUserNotificationCenterDelegate {
             } else {
                 let actions = buttons.map { UNNotificationAction(identifier: $0.id, title: $0.title, options: []) }
                 let category = UNNotificationCategory(
-                    identifier: "agent-choices-\(identifier)", actions: actions + [Self.reply], intentIdentifiers: [], options: [.customDismissAction])
+                    identifier: "agent-choices-\(identifier)", actions: actions + (agent.takesAReply ? [Self.reply] : []), intentIdentifiers: [], options: [.customDismissAction])
                 choiceCategories[identifier] = category
                 content.categoryIdentifier = category.identifier
             }

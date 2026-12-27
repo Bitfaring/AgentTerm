@@ -27,6 +27,27 @@ final class PushSealTests: XCTestCase {
         XCTAssertThrowsError(try PushSeal.seal(notice, identifier: identifier, key: Data(count: 16)), "not a key")
     }
 
+    /// PUSH-21: a notification still on a device that was away is over once
+    /// its agent moved on, its session ended, or what it finished was seen
+    /// on another device; one that still asks, or was not seen, stays.
+    func testANotificationIsOverOnceItsAgentMovedOnOrItWasSeen() {
+        func session(_ state: AgentState?, unseen: Bool? = nil) -> SessionInfo {
+            var info = SessionInfo(id: 7, title: "agent", cwd: "/", size: .default, createdAt: Date())
+            info.state = state
+            info.unseen = unseen
+            return info
+        }
+        let asks = AgentState.waitingForAnswer(AgentQuestion(text: "Which?", choices: ["a"]))
+        let done = AgentState.done(said: "ok")
+        func isOver(_ told: AgentState, _ now: [SessionInfo]) -> Bool { PushNotice.isOver(session: 7, digest: PushNotice.digest(told), sessions: now) }
+        XCTAssertFalse(isOver(asks, [session(asks)]), "it still asks")
+        XCTAssertTrue(isOver(asks, [session(.working(since: Date()))]), "it moved on")
+        XCTAssertTrue(isOver(asks, [session(nil)]))
+        XCTAssertTrue(isOver(asks, []), "its session ended")
+        XCTAssertFalse(isOver(done, [session(done, unseen: true)]), "nobody has seen it")
+        XCTAssertTrue(isOver(done, [session(done)]), "it was seen on another device")
+    }
+
     /// PUSH-1: the identifier is the one the app gives a notification of
     /// its own, and gives back the Mac and the session, dashes and all.
     func testTheIdentifierNamesTheMacAndTheSession() {

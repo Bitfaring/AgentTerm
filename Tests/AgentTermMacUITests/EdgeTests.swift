@@ -99,37 +99,6 @@ final class WaitingTests: MacUITestCase {
     }
 }
 
-final class DiffPlaceTests: MacUITestCase {
-    override func makeFixtures() throws {
-        try super.makeFixtures()
-        // A change far longer than the window is high.
-        try write((1...600).map { "changed line \($0)" }.joined(separator: "\n") + "\n", to: "notes.txt")
-    }
-
-    func testADiffThatChangesStaysWhereItWasScrolledTo() throws {
-        app.press(.button("Git"))
-        app.press(.id("change-notes.txt"), timeout: 15)
-        app.wait(for: .containing("+changed line 1"), timeout: 15)
-        // Scrolled half way down.
-        let bars = app.all(.role(kAXScrollBarRole as String))
-        for bar in bars { AXUIElementSetAttributeValue(bar.element, kAXValueAttribute as CFString, NSNumber(value: 0.5)) }
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        let before = app.all(.role(kAXScrollBarRole as String)).map { Double($0.value) ?? 0 }
-        try XCTSkipIf(!before.contains { abs($0 - 0.5) < 0.1 }, "this window's scroll bars cannot be moved through accessibility")
-        // GIT-13: the file changes under the reader, as an agent keeps editing.
-        try write((1...600).map { "changed line \($0)" }.joined(separator: "\n") + "\none more line\n", to: "notes.txt")
-        app.press(.button("Refresh"))
-        RunLoop.current.run(until: Date().addingTimeInterval(3))
-        let after = app.all(.role(kAXScrollBarRole as String)).map { Double($0.value) ?? 0 }
-        XCTAssertEqual(before.count, after.count)
-        for (was, now) in zip(before, after) where abs(was - 0.5) < 0.1 {
-            XCTAssertEqual(now, was, accuracy: 0.1, "the diff jumped away from where it was scrolled to")
-        }
-    }
-}
-
-/// HOST-16 (#273) on the screen: a schedules file the host cannot read is
-/// put aside, and the banner says so, with its name.
 /// REMOTE-36 (#274), the pictures: a host that cannot listen on its
 /// Tailscale address (a stand-in, 127.0.0.2, which this Mac does not have)
 /// says so in the window's banner and on the pairing sheet.
@@ -151,17 +120,18 @@ final class ListenerFailureBannerTests: MacUITestCase {
     }
 }
 
+/// HOST-16 (#273) on the screen: a settings file the host cannot read is
+/// put aside, and the banner says so, with its name.
 final class UnreadableStateTests: MacUITestCase {
     override func makeFixtures() throws {
         try super.makeFixtures()
         // JSON, but not of a shape this build knows.
-        try #"{"paused":false,"schedules":[{"id":"x","shape":"of another build"}]}"#.write(
-            to: state.appendingPathComponent("schedules.json"), atomically: true, encoding: .utf8)
+        try #"{"keepAwake":"of another build"}"#.write(to: state.appendingPathComponent("settings.json"), atomically: true, encoding: .utf8)
     }
 
     func testAStateFileTheHostCannotReadIsSaidInTheBanner() throws {
-        app.wait(for: .containing("could not read its schedules"), timeout: 20)
+        app.wait(for: .containing("could not read its settings"), timeout: 20)
         shot("unreadable-state")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: state.appendingPathComponent("schedules.json.unreadable").path), "the file that could not be read was not put aside")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: state.appendingPathComponent("settings.json.unreadable").path), "the file that could not be read was not put aside")
     }
 }

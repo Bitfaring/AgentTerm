@@ -82,6 +82,9 @@ final class TerminalContainerView: NSView {
         return bounds.insetBy(dx: -1, dy: -1).contains(drawn) ? "whole grid in sight" : "grid cut off"
     }
 
+    /// How many lines the terminal has above its screen, for the tests (PERF-15).
+    override func accessibilityPlaceholderValue() -> String? { controller?.linesAbove.map { "\($0) lines above" } }
+
     func show(_ controller: TerminalController, foreignSize: TermSize?, focused: Bool = true) {
         if shownController !== controller || Self.owners.object(forKey: controller) == nil {
             shownController = controller
@@ -103,6 +106,7 @@ final class TerminalContainerView: NSView {
             terminal.autoresizingMask = []
             addSubview(terminal)
             self.controller = controller
+            controller.onShown?()
             // Looking at a session is not using it: the Mac app shows every
             // session, including ones a phone is typing in. The size comes
             // here when the user types, or asks for it in the banner.

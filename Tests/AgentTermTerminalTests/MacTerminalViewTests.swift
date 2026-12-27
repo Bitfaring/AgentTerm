@@ -1,0 +1,315 @@
+#if os(macOS)
+import AgentTermProtocol
+import AppKit
+import Carbon.HIToolbox
+import XCTest
+
+@testable import AgentTermTerminal
+
+/// TERM-1: the Mac's own terminal view. Its window is never shown and
+/// nothing goes through the user's keyboard or clipboard.
+@MainActor
+final class MacTerminalViewTests: XCTestCase {
+    private var view: FileTakingTerminalView!
+    private var window: NSWindow!
+    private var typed = Data()
+
+    override func setUp() async throws {
+        typed = Data()
+        view = FileTakingTerminalView(font: .monospacedSystemFont(ofSize: 13, weight: .regular), scrollback: 1_000)
+        view.onType = { [weak self] in self?.typed += $0 }
+        view.onAnswer = { [weak self] in self?.typed += $0 }
+        let size = view.size(of: TermSize(cols: 40, rows: 10))
+        window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        view.frame = NSRect(origin: .zero, size: size)
+        window.contentView?.addSubview(view)
+        view.resize(to: TermSize(cols: 40, rows: 10))
+    }
+
+    override func tearDown() async throws {
+        view.removeFromSuperview()
+        view = nil
+        window = nil
+    }
+
+    private func feed(_ text: String) { view.feed(Data(text.utf8)) }
+    private var sent: String {
+        defer { typed = Data() }
+        return String(decoding: typed, as: UTF8.self)
+    }
+
+    private func key(_ code: Int, _ characters: String, _ flags: NSEvent.ModifierFlags = [], plain: String? = nil) throws -> NSEvent {
+        try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 1, windowNumber: window.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: plain ?? characters, isARepeat: false, keyCode: UInt16(code)))
+    }
+
+    private func mouse(_ type: NSEvent.EventType, column: Double, row: Double, _ flags: NSEvent.ModifierFlags = [], clicks: Int = 1, at time: Double)
+        throws -> NSEvent
+    {
+        let cell = view.size(of: TermSize(cols: 1, rows: 1))
+        let place = view.convert(NSPoint(x: column * cell.width, y: row * cell.height), to: nil)
+        return try XCTUnwrap(
+            NSEvent.mouseEvent(
+                with: type, location: place, modifierFlags: flags, timestamp: time, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                clickCount: clicks, pressure: 1))
+    }
+
+    // MARK: Keys
+
+    func testKeysSendWhatAProgramExpects() throws {
+        view.keyDown(with: try key(kVK_Return, "\r"))
+        XCTAssertEqual(sent, "\r")
+        view.keyDown(with: try key(kVK_Delete, "\u{7f}"))
+        XCTAssertEqual(sent, "\u{7f}")
+        view.keyDown(with: try key(kVK_Tab, "\t"))
+        XCTAssertEqual(sent, "\t")
+        view.keyDown(with: try key(kVK_Escape, "\u{1b}"))
+        XCTAssertEqual(sent, "\u{1b}")
+        view.keyDown(with: try key(kVK_ANSI_C, "\u{3}", .control, plain: "c"))
+        XCTAssertEqual(sent, "\u{3}")
+        let up = String(UnicodeScalar(NSUpArrowFunctionKey)!)
+        view.keyDown(with: try key(kVK_UpArrow, up, [.function, .numericPad]))
+        XCTAssertEqual(sent, "\u{1b}[A")
+        // A program that asked for the other cursor keys gets those.
+        feed("\u{1b}[?1h")
+        view.keyDown(with: try key(kVK_UpArrow, up, [.function, .numericPad]))
+        XCTAssertEqual(sent, "\u{1b}OA")
+        let left = String(UnicodeScalar(NSLeftArrowFunctionKey)!)
+        view.keyDown(with: try key(kVK_LeftArrow, left, [.function, .numericPad, .option]))
+        XCTAssertEqual(sent, "\u{1b}b")
+        view.keyDown(with: try key(kVK_Tab, "\u{19}", .shift))
+        XCTAssertEqual(sent, "\u{1b}[Z")
+    }
+
+    /// Shift Return is told apart by a program that asked for Kitty's keys.
+    func testAProgramThatAsksGetsKittysKeys() throws {
+        feed("\u{1b}[>1u")
+        view.keyDown(with: try key(kVK_Return, "\r", .shift))
+        XCTAssertEqual(sent, "\u{1b}[13;2u")
+    }
+
+    // MARK: Input methods
+
+    /// As Telex types "việt": the word is marked while it is typed, and put
+    /// in at its end.
+    func testAWordBeingComposedIsSentOnlyWhenItIsDone() {
+        let none = NSRange(location: NSNotFound, length: 0)
+        for part in ["v", "vi", "vie", "viê", "viêt", "việt"] { view.setMarkedText(part, selectedRange: NSRange(location: part.utf16.count, length: 0), replacementRange: none) }
+        XCTAssertTrue(view.hasMarkedText())
+        XCTAssertEqual(view.markedRange(), NSRange(location: 0, length: 4))
+        XCTAssertEqual(sent, "")
+        view.insertText("việt", replacementRange: none)
+        XCTAssertFalse(view.hasMarkedText())
+        XCTAssertEqual(sent, "việt")
+    }
+
+    // MARK: The mouse
+
+    func testDraggingSelectsAndADoubleClickAWord() throws {
+        feed("hello brave world\r\nsecond line")
+        view.mouseDown(with: try mouse(.leftMouseDown, column: 6.1, row: 0.5, at: 1))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, column: 10.9, row: 0.5, at: 1.1))
+        view.mouseUp(with: try mouse(.leftMouseUp, column: 10.9, row: 0.5, at: 1.2))
+        XCTAssertEqual(view.selectedText, "brave")
+        view.mouseDown(with: try mouse(.leftMouseDown, column: 30, row: 5, at: 5))
+        view.mouseUp(with: try mouse(.leftMouseUp, column: 30, row: 5, at: 5.1))
+        XCTAssertNil(view.selectedText, "a click left the selection")
+        for time in [10.0, 10.1] {
+            view.mouseDown(with: try mouse(.leftMouseDown, column: 13.5, row: 0.5, at: time))
+            view.mouseUp(with: try mouse(.leftMouseUp, column: 13.5, row: 0.5, at: time + 0.05))
+        }
+        XCTAssertEqual(view.selectedText, "world")
+    }
+
+    func testCommandClickOpensAnAddressAndNothingElse() throws {
+        var opened: [String] = []
+        view.onLink = { opened.append($0.absoluteString) }
+        feed("see https://example.com/a?b=1, or\r\n\u{1b}]8;;https://example.org/\u{1b}\\here\u{1b}]8;;\u{1b}\\ \u{1b}]8;;file:///etc/hosts\u{1b}\\there\u{1b}]8;;\u{1b}\\")
+        view.mouseDown(with: try mouse(.leftMouseDown, column: 8.5, row: 0.5, .command, at: 1))
+        view.mouseDown(with: try mouse(.leftMouseDown, column: 1.5, row: 1.5, .command, at: 2))
+        view.mouseDown(with: try mouse(.leftMouseDown, column: 6.5, row: 1.5, .command, at: 3))
+        view.mouseDown(with: try mouse(.leftMouseDown, column: 1.5, row: 0.5, .command, at: 4))
+        XCTAssertEqual(opened, ["https://example.com/a?b=1", "https://example.org/"])
+    }
+
+    func testAProgramThatAsksGetsTheMouse() throws {
+        feed("\u{1b}[?1000h\u{1b}[?1006h")
+        view.mouseDown(with: try mouse(.leftMouseDown, column: 3.5, row: 2.5, at: 1))
+        view.mouseUp(with: try mouse(.leftMouseUp, column: 3.5, row: 2.5, at: 1.1))
+        XCTAssertEqual(sent, "\u{1b}[<0;4;3M\u{1b}[<0;4;3m")
+        // With Shift it is the user's.
+        view.mouseDown(with: try mouse(.leftMouseDown, column: 3.5, row: 2.5, .shift, at: 5))
+        view.mouseUp(with: try mouse(.leftMouseUp, column: 3.5, row: 2.5, .shift, at: 5.1))
+        XCTAssertEqual(sent, "")
+    }
+
+    // MARK: Scrolling and finding
+
+    func testScrolledUpItStaysWhileOutputComesAndTypingGoesBack() {
+        feed((1...100).map { "line \($0)\r\n" }.joined())
+        XCTAssertFalse(view.isScrolledUp)
+        view.scroll(toRow: 20)
+        XCTAssertTrue(view.isScrolledUp)
+        feed("more\r\n")
+        XCTAssertEqual(view.topRow(of: 0), 20, "output moved what is being read")
+        view.sendTyped(Data("l".utf8))
+        XCTAssertFalse(view.isScrolledUp, "typing did not go back to the prompt")
+    }
+
+    func testFindGoesFromTheNewestPlaceToEarlierOnes() {
+        feed((1...100).map { "line \($0)\r\n" }.joined())
+        XCTAssertEqual(view.engine.find("line 9").total, 11)
+        XCTAssertEqual(view.selectedText, "line 9")
+        XCTAssertEqual(view.engine.findNext(older: true).index, 1)
+        XCTAssertEqual(view.engine.find("nothing like it").total, 0)
+        XCTAssertNil(view.selectedText)
+    }
+
+    // MARK: What is drawn
+
+    /// The pictures are drawn at two pixels a point whatever display the Mac
+    /// has, CI's none, so their cells are not the view's own.
+    private static let scale: CGFloat = 2
+    private var drawnCell: CellMetrics { CellMetrics(font: GlyphAtlas.pixelFont(view.font, scale: Self.scale)) }
+
+    /// Draws the screen and gives back its pixels, red green blue.
+    private func picture(composing: String = "", shift: Int = 0, by given: TerminalRenderer? = nil) throws -> (
+        width: Int, height: Int, pixel: (Int, Int) -> UInt32
+    ) {
+        let renderer = given ?? TerminalRenderer(font: view.font, scale: Self.scale)
+        renderer.capture(view.engine)
+        renderer.update(from: view.engine)
+        let width = 40 * renderer.atlas.metrics.width, height = 10 * renderer.atlas.metrics.height
+        let surface = try XCTUnwrap(renderer.draw(width: width, height: height, composing: composing, shift: shift))
+        surface.lock(options: .readOnly, seed: nil)
+        defer { surface.unlock(options: .readOnly, seed: nil) }
+        let stride = surface.bytesPerRow / 4
+        let pixels = Array(UnsafeBufferPointer(start: surface.baseAddress.assumingMemoryBound(to: UInt32.self), count: stride * height))
+        if let folder = ProcessInfo.processInfo.environment["AGENTTERM_PICTURES"] {
+            var copy = pixels
+            let context = CGContext(
+                data: &copy, width: width, height: height, bitsPerComponent: 8, bytesPerRow: stride * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+            if let image = context?.makeImage() {
+                let name = self.name.filter { $0.isLetter }
+                try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder + "/\(name).png"))
+            }
+        }
+        return (width, height, { pixels[$1 * stride + $0] & 0xFFFFFF })
+    }
+
+    func testColorsAndBlocksAreDrawnWhereTheyBelong() throws {
+        feed("\u{1b}[?25l\u{1b}[48;2;255;0;0m  \u{1b}[0m\u{1b}[38;2;0;255;0m█▄\u{1b}[0m")
+        let picture = try picture()
+        let cell = drawnCell
+        XCTAssertEqual(picture.pixel(cell.width, cell.height / 2), 0xFF0000)
+        XCTAssertEqual(picture.pixel(cell.width * 5 / 2, 1), 0x00FF00)
+        XCTAssertEqual(picture.pixel(cell.width * 7 / 2, 1), 0x131419, "the upper half of a lower half block")
+        XCTAssertEqual(picture.pixel(cell.width * 7 / 2, cell.height - 1), 0x00FF00)
+        XCTAssertEqual(picture.pixel(cell.width * 9 / 2, cell.height / 2), 0x131419)
+    }
+
+    /// Letters with marks, full-width characters, emoji, box lines and each
+    /// kind of underline leave ink in their own cells.
+    func testEveryKindOfTextLeavesInk() throws {
+        let rows = ["Tiếng Việt Ấ Ộ Ữ", "日本語 한국어", "👍 🇻🇳 👩‍💻", "┌──┐ ├─┤", "\u{1b}[1mbold\u{1b}[0m \u{1b}[3mitalic\u{1b}[0m \u{1b}[4mline\u{1b}[0m \u{1b}[4:3mwave\u{1b}[0m \u{1b}[9mgone\u{1b}[0m"]
+        feed("\u{1b}[?25l" + rows.joined(separator: "\r\n"))
+        let picture = try picture()
+        for row in rows.indices {
+            let top = row * drawnCell.height
+            var ink = 0
+            for y in top..<top + drawnCell.height { for x in 0..<picture.width where picture.pixel(x, y) != 0x131419 { ink += 1 } }
+            XCTAssertGreaterThan(ink, 300, "nothing was drawn of \(rows[row])")
+        }
+    }
+
+    /// The cursor: full where the keyboard is, a frame where it is not.
+    func testTheCursorShowsWhereTheKeyboardIs() throws {
+        let renderer = TerminalRenderer(font: view.font, scale: Self.scale)
+        feed("ab")
+        _ = try picture(by: renderer)
+        let cell = renderer.atlas.metrics
+        XCTAssertEqual(renderer.cursorFrame, CGRect(x: 2 * cell.width, y: 0, width: cell.width, height: cell.height))
+        func alpha(_ image: CGImage?) throws -> (corner: UInt8, middle: UInt8) {
+            let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(image))
+            func at(_ x: Int, _ y: Int) -> UInt8 { UInt8((bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) * 255) }
+            return (at(0, 0), at(cell.width / 2, cell.height / 2))
+        }
+        let full = try alpha(renderer.cursorPicture(isFocused: true)), hollow = try alpha(renderer.cursorPicture(isFocused: false))
+        XCTAssertEqual([full.corner, full.middle, hollow.corner, hollow.middle], [255, 255, 255, 0])
+        feed("\u{1b}[?25l")
+        _ = try picture(by: renderer)
+        XCTAssertNil(renderer.cursorPicture(isFocused: true), "a hidden cursor is shown")
+    }
+
+    /// Only the rows that changed are drawn again: whatever is written, a
+    /// picture drawn row by row is the one drawn whole.
+    func testRowsDrawnAgainMakeTheSamePictureAsAllOfThem() throws {
+        let renderer = TerminalRenderer(font: view.font, scale: Self.scale)
+        let steps = [
+            "first ẤỘ\r\nsecond gjpqy\r\nthird ẤỮ", "\u{1b}[2;1Hanother line\u{1b}[K", "\u{1b}[3;1Hplain    ", "\u{1b}[1;1H\u{1b}[41mred\u{1b}[0m",
+            "\u{1b}[10;1H\r\nscrolled\r\nmore", "\u{1b}[4;1H┌──┐\r\n│日本│\r\n└──┘", "\u{1b}[2J",
+        ]
+        for step in steps {
+            feed(step)
+            let partly = try picture(by: renderer), whole = try picture()
+            for y in 0..<whole.height {
+                for x in 0..<whole.width where partly.pixel(x, y) != whole.pixel(x, y) { return XCTFail("other pixels at \(x), \(y) after \(step.debugDescription)") }
+            }
+        }
+    }
+
+    /// What is being composed is drawn at the cursor and is gone after.
+    func testWhatIsComposedIsDrawnAtTheCursor() throws {
+        let renderer = TerminalRenderer(font: view.font, scale: Self.scale)
+        feed("$ ")
+        let before = try picture(by: renderer), during = try picture(composing: "việt", by: renderer), after = try picture(by: renderer)
+        let cell = drawnCell
+        func ink(_ picture: (width: Int, height: Int, pixel: (Int, Int) -> UInt32)) -> Int {
+            var count = 0
+            for y in 0..<cell.height { for x in 2 * cell.width..<6 * cell.width where picture.pixel(x, y) != 0x131419 { count += 1 } }
+            return count
+        }
+        XCTAssertEqual(ink(before), 0)
+        XCTAssertGreaterThan(ink(during), 300)
+        XCTAssertEqual(ink(after), 0)
+    }
+
+    /// Lines of a frame meet from one cell to the next.
+    func testLinesMeetBetweenCells() throws {
+        feed("\u{1b}[?25l╭──╮\r\n│  │\r\n├──┤\r\n╰──╯ ╔══╗ ┏━━┓\r\n     ╚══╝ ┗━━┛")
+        let picture = try picture(), cell = drawnCell
+        let middle = cell.height / 2, upright = cell.width / 2
+        for x in cell.width..<3 * cell.width { XCTAssertEqual(picture.pixel(x, middle), 0xDBDEE6, "a gap at \(x)") }
+        for y in cell.height..<3 * cell.height { XCTAssertEqual(picture.pixel(upright, y), 0xDBDEE6, "a gap at \(y)") }
+    }
+
+    /// A program that draws a frame in steps (mode 2026) is not seen halfway.
+    func testAFrameIsNotSeenHalfway() throws {
+        let renderer = TerminalRenderer(font: view.font, scale: Self.scale)
+        feed("done")
+        renderer.capture(view.engine)
+        renderer.update(from: view.engine)
+        view.engine.onHold = { [view] in renderer.capture(view!.engine) }
+        feed("\u{1b}[2J\u{1b}[Hwhole\u{1b}[?2026h\u{1b}[2J\u{1b}[Hhal")
+        XCTAssertTrue(view.engine.isHeld)
+        renderer.update(from: view.engine)
+        XCTAssertEqual(renderer.glyphCount, 5, "what is on screen is not the last whole frame")
+        feed("f a frame\u{1b}[?2026l")
+        XCTAssertFalse(view.engine.isHeld)
+    }
+
+    /// The grid that fits an area is the same before a terminal is there.
+    func testTheGridWorkedOutBeforehandIsTheViews() {
+        var fits: TermSize?
+        view.onFit = { fits = $0 }
+        for area in [CGSize(width: 801, height: 503), CGSize(width: 1234.5, height: 777)] {
+            view.frame = NSRect(origin: .zero, size: area)
+            XCTAssertEqual(fits, TerminalMetrics.grid(for: area, fontSize: 13))
+        }
+    }
+}
+#endif

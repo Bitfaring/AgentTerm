@@ -12,7 +12,7 @@ Nothing is reported as done before it has been tested, and the report says what 
   |---|---|
   | Anything | `swift build` and `swift test` |
   | The Mac app, or anything it uses | `scripts/test-mac.sh` |
-  | The iPhone app, or code shared with it (`AgentTermClient`, `AgentTermProtocol`, `AgentTermTerminal`, `AgentTermEditor`) | `scripts/test-ios.sh "iPhone Air"` |
+  | The iPhone app, or code shared with it (`AgentTermClient`, `AgentTermProtocol`, `AgentTermTerminal`) | `scripts/test-ios.sh "iPhone Air"` |
   | What one app shows of what the other did | `scripts/test-both.sh "iPhone Air"` |
   | What a picture shows (toolbar, lists, the terminal) | `scripts/screenshots.sh`, and look at each picture |
 
