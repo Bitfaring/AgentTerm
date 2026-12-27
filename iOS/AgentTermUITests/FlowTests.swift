@@ -774,9 +774,8 @@ final class FlowTests: XCTestCase {
         XCTAssertFalse(versionCard.exists, "the warning about the second Mac's version is still shown on the first")
         capture("10-back-on-first")
 
-        // The user's shells are listed under one Shells heading in their
-        // folder (#127), as the Mac holds them in one Shells tab: three in
-        // the project now, and one in another folder under a heading of its own.
+        // TABS-1: the shells are listed at one level with everything else:
+        // three in the project now, and one in another folder.
         guard environment["AGENTTERM_TEST_PROJECT"] != nil else { return }
         for _ in 0..<2 {
             app.buttons[launchButton].firstMatch.tap()
@@ -786,10 +785,7 @@ final class FlowTests: XCTestCase {
         }
         let rows = app.staticTexts.matching(identifier: "zsh")
         XCTAssertEqual(rows.count, 4)
-        let headings = app.descendants(matching: .any).matching(identifier: "heading-Shells")
-        XCTAssertEqual(headings.count, 2, "the shells are not under one heading in each folder")
-        let three = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'heading-Shells' AND label == %@", "Shells, 3 shells")).firstMatch
-        XCTAssertTrue(three.exists, "the project's heading does not say it holds three: \((0..<headings.count).map { headings.element(boundBy: $0).label })")
+        XCTAssertFalse(app.descendants(matching: .any)["heading-Shells"].exists, "the shells are still under a heading of their own")
         XCTAssertFalse(app.buttons["session-group"].exists, "a group of sessions is still listed")
         capture("11-shells")
 

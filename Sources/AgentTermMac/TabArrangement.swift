@@ -47,17 +47,12 @@ extension AppModel {
 
     func tabName(_ id: String) -> String {
         if let session = session(forTab: id) { return session.displayName }
-        if TabID.shellsProject(of: id) != nil { return ShellsTab.title }
         return "Tab"
     }
 
     func selectTab(id: String) {
         listPicked = nil
-        if let session = session(forTab: id) {
-            select(session: session)
-        } else if TabID.shellsProject(of: id) != nil {
-            selectStripTab(id)
-        }
+        if let session = session(forTab: id) { select(session: session) }
     }
 
     // MARK: Arranging

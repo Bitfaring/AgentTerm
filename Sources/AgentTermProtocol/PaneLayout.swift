@@ -330,29 +330,6 @@ public struct PaneLayout: Codable, Equatable, Sendable {
     }
 }
 
-/// How an agent's own shells are laid out under it in its tab (#69, #127):
-/// the full width, and they can be hidden. Which shell is shown is picked in
-/// the row under the strip. Kept by the Mac app for each agent's session.
-public struct AgentArea: Codable, Equatable, Sendable {
-    /// The share of the height above the shell.
-    public var down: Double
-    public var shellsHidden: Bool
-    /// The shell shown among the agent's shells, by its tab id.
-    public var shellFront: String?
-
-    public init(down: Double = 0.64, shellsHidden: Bool = false, shellFront: String? = nil) {
-        self.down = down
-        self.shellsHidden = shellsHidden
-        self.shellFront = shellFront
-    }
-
-    /// The shell shown among `shells` (tab ids in order): the one picked
-    /// if it still runs, the last one otherwise.
-    public func shownShell(among shells: [String]) -> String? {
-        shellFront.flatMap { shells.contains($0) ? $0 : nil } ?? shells.last
-    }
-}
-
 extension TabLayout {
     /// The strip of one pane: its tabs, in the order of the layout.
     public func strip(among tabs: Set<String>) -> [String] { order.filter(tabs.contains) }

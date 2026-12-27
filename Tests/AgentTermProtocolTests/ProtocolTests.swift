@@ -438,16 +438,10 @@ final class ProtocolTests: XCTestCase {
         XCTAssertTrue(codex.needsSetup)
     }
 
-    /// TABS-2 (#145): what is asked before a tab and all it holds is
-    /// closed, and before an agent is ended with its shells.
-    func testWhatIsAskedBeforeATabAndAllItHoldsIsClosed() {
+    /// TABS-2: what is asked before a session is ended.
+    func testWhatIsAskedBeforeASessionIsEnded() {
         XCTAssertEqual(CloseWords.endQuestion("Fix login"), "End Fix login?")
-        XCTAssertEqual(CloseWords.endMessage(shells: 0), "The program running in it is stopped.")
-        XCTAssertEqual(CloseWords.endMessage(shells: 1), "The program running in it is stopped. Its 1 shell is closed with it.")
-        XCTAssertEqual(CloseWords.endMessage(shells: 2), "The program running in it is stopped. Its 2 shells are closed with it.")
-        XCTAssertEqual(CloseWords.shellsQuestion(count: 1), "End 1 shell?")
-        XCTAssertEqual(CloseWords.shellsQuestion(count: 3), "End 3 shells?")
-        XCTAssertEqual(CloseWords.shellsButton(count: 3), "End 3 Shells")
+        XCTAssertEqual(CloseWords.endMessage, "The program running in it is stopped.")
     }
 
     /// TABS-7: ending a session is asked first only while it is at work.

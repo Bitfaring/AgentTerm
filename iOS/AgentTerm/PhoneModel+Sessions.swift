@@ -32,12 +32,10 @@ extension PhoneModel {
 
     var groups: [FolderGroup] { arrangement.groups }
 
-    func items(for group: FolderGroup) -> [SessionItem] { arrangement.items(for: group) }
+    /// A folder's sessions, in the order of the Mac's tabs.
+    func sessions(in group: FolderGroup) -> [SessionInfo] { arrangement.sessions(in: group) }
 
-    /// An agent's own shells, in the order of the tabs.
-    func shells(of agent: SessionID) -> [SessionInfo] { arrangement.shells(of: agent) }
-
-    /// Moves an agent's session one place up (-1) or down (+1) among those
+    /// Moves a session one place up (-1) or down (+1) among those
     /// its folder shows.
     func move(_ session: SessionInfo, by offset: Int, in group: FolderGroup) {
         if let moved = arrangement.moving(session, by: offset, in: group) { sessionLayout = moved }
@@ -54,13 +52,12 @@ extension PhoneModel {
         sessionLayout = TabLayout()
     }
 
-    /// Brings the arrangement up to date with the sessions that run. Only
-    /// the agents' sessions, the ones with a tab of their own: the Mac's
-    /// window has tabs of its own in there, for shells.
+    /// Brings the arrangement up to date with the sessions that run: each
+    /// is a tab in the Mac's window, agent or shell.
     func syncSessionLayout() {
         guard sessionsKnown, layoutKnown else { return }
         var layout = sessionLayout
-        layout.sync(with: SessionInfo.withTabs(sessions).map(\.layoutID), owns: SessionInfo.isLayoutID)
+        layout.sync(with: sessions.map(\.layoutID), owns: SessionInfo.isLayoutID)
         sessionLayout = layout
     }
 

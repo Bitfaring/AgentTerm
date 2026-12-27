@@ -108,10 +108,10 @@ final class RemoteMacTests: MacUITestCase {
         XCTAssertEqual(app.first(.id("terminal-view"))?.help, "whole grid in sight")
     }
 
-    /// REMOTE-24 (#167): the case as the owner saw it, on another Mac: an
-    /// agent's shell in the lower part of its area, used by a phone at
+    /// REMOTE-24 (#167): the case as the owner saw it, on another Mac: a
+    /// shell below an agent, used by a phone at
     /// 45×35, is shown whole, in the middle, as on this Mac (SIZE-14).
-    func testAnAgentsShellADeviceUsesOnTheOtherMacIsShownWhole() throws {
+    func testAShellBelowAnAgentADeviceUsesOnTheOtherMacIsShownWhole() throws {
         try startOtherMac()
         let phone = try device("iPhone", state: otherState, port: otherPort)
         pair()
@@ -119,8 +119,7 @@ final class RemoteMacTests: MacUITestCase {
         app.press(.button("Claude Code"))
         wait("the agent on the other Mac") { phone.sessions.contains { $0.agent == "claude" } }
         let agent = try XCTUnwrap(phone.sessions.first { $0.agent == "claude" })
-        let shell = try openShell(of: agent, on: phone)
-        app.wait(for: .id("agent-shells"), timeout: 15)
+        let shell = try shellBelow(agent, on: phone)
         let grid = TermSize(cols: 45, rows: 35)
         phone.send(.attach(session: shell.id, size: grid))
         phone.send(.takeControl(session: shell.id, size: grid))
@@ -157,11 +156,8 @@ final class RemoteMacTests: MacUITestCase {
         app.menu(["File", "New Shell"])
         wait("a session here") { phone.sessions.count == 1 }
         let own = try XCTUnwrap(phone.sessions.first)
-        // A shell of the user's is held in the Shells tab of its project
-        // (#127): that tab is this Mac's.
-        wait("this Mac's host to have its tab") { phone.tabLayout?.order.contains { $0.hasPrefix("h:shells:") } == true }
+        wait("this Mac's host to have its tab") { phone.tabLayout?.order.contains(own.layoutID) == true }
         let ownOrder = try XCTUnwrap(phone.tabLayout?.order)
-        XCTAssertFalse(ownOrder.contains(own.layoutID), "a shell of the user's has a tab of its own: \(ownOrder)")
         pair()
         app.wait(for: .text("work, folder"), timeout: 15)
         app.press(.button("Shell"))

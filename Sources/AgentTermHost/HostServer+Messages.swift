@@ -49,7 +49,7 @@ extension HostServer {
         case .agents(let refresh):
             requestAgents(for: client, refresh: refresh)
         case .create(let request):
-            create(as: request, for: client)
+            create(request, for: client)
         case .setShellSettings(let settings):
             setShellSettings(settings, for: client)
         case .noticeSeen(let id, let state):
@@ -95,7 +95,7 @@ extension HostServer {
             used(by: client)
         case .kill(let id):
             guard let session = sessions[id] else { return }
-            endWithWhatItOpened(session)
+            end(session)
         case .setStartAtLogin(let wanted):
             setStartAtLogin(wanted, for: client)
         case .setKeepAwake(let wanted):

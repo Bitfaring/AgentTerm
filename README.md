@@ -10,7 +10,7 @@
 ![Platforms](https://img.shields.io/badge/platforms-macOS%2014%2B%20%7C%20iOS%2017%2B-lightgrey)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/Ksagmsd6j)
 
-<img src="docs/screenshots/mac.png" alt="AgentTerm on macOS: an agent with a shell beside it, and the sessions of each project folder" width="900">
+<img src="docs/screenshots/mac.png" alt="AgentTerm on macOS: an agent with a shell below it, and the sessions of each project folder" width="900">
 
 </div>
 
@@ -75,7 +75,7 @@ Use the Mac app and the iPhone app from the same row, and restart the host when 
 
 | Mac app | iPhone app | Protocol |
 |---|---|---|
-| 0.16.0 | 0.16.0 | 46 |
+| 0.16.0 | 0.16.0 | 47 |
 | 0.15.2 | 0.15.2 | 45 |
 | 0.15.1 | 0.15.1 | 45 |
 | 0.15.0 | 0.15.0 | 40 |

@@ -159,15 +159,4 @@ final class PaneLayoutTests: XCTestCase {
         XCTAssertEqual(tabs.strip(among: ["a", "c"]), ["c", "a"])
         XCTAssertEqual(tabs.strip(among: ["d"]), ["d"])
     }
-
-    /// PANE-21 (#69, #127): an agent's area shows the shell
-    /// picked while it is there, the last one otherwise.
-    func testAnAgentAreaShowsAShellThatRuns() {
-        var area = AgentArea()
-        XCTAssertEqual(area.shownShell(among: ["s1", "s2"]), "s2")
-        area.shellFront = "s1"
-        XCTAssertEqual(area.shownShell(among: ["s1", "s2"]), "s1")
-        XCTAssertEqual(area.shownShell(among: ["s2"]), "s2")
-        XCTAssertNil(area.shownShell(among: []))
-    }
 }

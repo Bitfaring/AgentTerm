@@ -83,7 +83,7 @@ extension AppModel {
         notices.empty()
         tabLayoutKnown = false
         sessions = []
-        stopShellPartWaits()
+        stopPartWaits()
         foreignSizes = [:]
         attachedInFull = []
         selectedSession = nil

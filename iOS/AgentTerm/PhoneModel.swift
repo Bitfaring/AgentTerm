@@ -12,8 +12,6 @@ enum LinkStatus: Equatable {
 /// A screen that can be pushed onto the navigation stack.
 enum Route: Hashable {
     case session(SessionID)
-    /// An agent's screen with one of its own shells in front.
-    case companion(agent: SessionID, shell: SessionID)
 }
 
 @MainActor

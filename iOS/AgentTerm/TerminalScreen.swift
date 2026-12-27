@@ -3,21 +3,14 @@ import AgentTermTerminal
 import SwiftUI
 
 /// A session's terminal, sized to this screen, with a key bar and a compose
-/// field. An agent with shells of its own has them here too, as on the Mac:
-/// Agent, and Shells with its tabs (#69).
+/// field.
 struct TerminalScreen: View {
     @EnvironmentObject private var model: PhoneModel
     let session: SessionID
-    /// The one of the agent's shells to show first; nil: the agent.
-    var initialShell: SessionID?
     @State private var confirmingEnd = false
     @State private var showingUsage = false
-    @State private var part = Part.agent
-    @State private var shellID: SessionID?
     @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.dismiss) private var dismiss
-
-    enum Part: Hashable { case agent, shells }
 
     /// A phone on its side: far wider than it is high, and with the
     /// keyboard up there is hardly any height left. The navigation bar, the
@@ -25,52 +18,8 @@ struct TerminalScreen: View {
     /// there they share one row and the terminal has the rest.
     private var isOnItsSide: Bool { verticalSize == .compact }
 
-    /// The session whose terminal is on screen: the agent's, or one of its shells.
-    private var shown: SessionID {
-        guard part == .shells else { return session }
-        let shells = model.shells(of: session)
-        return shellID.flatMap { id in shells.contains { $0.id == id } ? id : nil } ?? shells.first?.id ?? session
-    }
-
     private var controller: TerminalController? {
-        model.controller?.session == shown ? model.controller : nil
-    }
-
-    /// Agent | Shells, and the shells' tabs.
-    @ViewBuilder private var partBar: some View {
-        let shells = model.shells(of: session)
-        if !shells.isEmpty {
-            VStack(spacing: 6) {
-                Picker("Part", selection: $part) {
-                    Text(AgentPartWords.agent).tag(Part.agent)
-                    Text("\(ShellsTab.title) (\(shells.count))").tag(Part.shells)
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("agent-parts")
-                if part == .shells, shells.count > 1 {
-                    chips(shells.map { ($0.id.description, $0.displayName) }, selected: shown.description) { id in shellID = SessionID(id) }
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(Palette.panel)
-        }
-    }
-
-    private func chips(_ items: [(id: String, name: String)], selected: String, pick: @escaping (String) -> Void) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(items, id: \.id) { item in
-                    Button(item.name) { pick(item.id) }
-                        .font(.footnote.weight(item.id == selected ? .semibold : .regular))
-                        .lineLimit(1)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(item.id == selected ? Palette.tint.opacity(0.25) : Color.white.opacity(0.06)))
-                        .buttonStyle(.plain)
-                }
-            }
-        }
+        model.controller?.session == session ? model.controller : nil
     }
 
     /// Text size and ending the session.
@@ -117,8 +66,6 @@ struct TerminalScreen: View {
                 .background(Palette.panel)
                 .accessibilityIdentifier("reconnecting")
             }
-            // On its side, the iPhone has no room for the bar.
-            if !isOnItsSide { partBar }
             terminalColumn
         }
         .background(Palette.canvas.ignoresSafeArea())
@@ -136,26 +83,13 @@ struct TerminalScreen: View {
         .confirmationDialog(CloseWords.endQuestion("this session"), isPresented: $confirmingEnd, titleVisibility: .visible) {
             Button(CloseWords.endButton, role: .destructive) { model.end(session) }
         } message: {
-            // An agent's shells end with it (#145).
-            Text(CloseWords.endMessage(shells: model.shells(of: session).count))
+            Text(CloseWords.endMessage)
         }
-        .onAppear {
-            // Shown first as asked: one of the agent's shells.
-            if let initialShell {
-                part = .shells
-                shellID = initialShell
-            }
-            model.open(shown)
-        }
-        .onChange(of: shown) { old, new in
-            // One terminal at a time on the phone: the other one is left.
-            model.leave(old)
-            model.open(new)
-        }
-        .onDisappear { model.leave(shown) }
+        .onAppear { model.open(session) }
+        .onDisappear { model.leave(session) }
     }
 
-    /// The terminal on screen, the agent's or a shell's, with its bars.
+    /// The terminal on screen, with its bars.
     @ViewBuilder private var terminalColumn: some View {
         VStack(spacing: 0) {
             if let size = model.foreignSize {
@@ -169,14 +103,14 @@ struct TerminalScreen: View {
                         // The session's earlier output is on its way, up to
                         // megabytes of it: a terminal racing through all of
                         // that says less than a word that it is loading.
-                        if model.replaying == shown {
+                        if model.replaying == session {
                             LoadingView("Loading the session…", cover: Palette.canvas.opacity(0.92))
                         }
                     }
                     .overlay(alignment: .top) {
                         // Earlier lines on their way, scrolled to the top of
                         // what was loaded: a strip, the screen stays (HIST-6).
-                        if model.loadingHistory == shown {
+                        if model.loadingHistory == session {
                             HStack(spacing: 8) {
                                 ProgressView().controlSize(.small)
                                 Text("Loading earlier lines…").font(.footnote)
@@ -222,7 +156,7 @@ struct TerminalScreen: View {
                     .overlay(alignment: .top) { Palette.hairline.frame(height: 1) }
                 } else {
                     // An agent typed by hand in a shell has one too, while it runs (#129).
-                    if part == .agent, let info = model.session(session), let agent = info.agent ?? info.typedAgent {
+                    if let info = model.session(session), let agent = info.agent ?? info.typedAgent {
                         HStack(spacing: 0) {
                             UsageBar(agent: agent, name: info.agent == nil ? model.agentName(agent) : info.title, usage: info.usage, account: model.accountUsage[agent], compact: true) {
                                 showingUsage = true

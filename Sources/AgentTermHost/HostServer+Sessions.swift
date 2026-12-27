@@ -24,25 +24,9 @@ extension HostServer {
         activity.update()
     }
 
-    func create(as request: CreateRequest, for client: Client) {
-        if let agent = request.openedBy {
-            // A shell for an agent, opened by the user in its group
-            // (#127): a shell only, for an agent that runs, in its folder.
-            guard request.command == nil, let owner = sessions[agent], owner.info.agent != nil else {
-                send(.error("A shell can be opened only for an agent that runs.", request: request.requestID), to: client)
-                return
-            }
-            var shell = request
-            shell.cwd = owner.info.cwd
-            create(shell, for: client, openedBy: agent)
-        } else {
-            create(request, for: client)
-        }
-    }
-
     @discardableResult
     func create(
-        _ request: CreateRequest, for client: Client?, conversationID: String? = nil, openedBy: SessionID? = nil
+        _ request: CreateRequest, for client: Client?, conversationID: String? = nil
     ) -> SessionID? {
         // The host's home: the user's, or a test's own, never the home of
         // the person running the tests.
@@ -115,7 +99,6 @@ extension HostServer {
         }
         session.isShell = isShell
         if info.agent == nil { session.info.running = !isShell }
-        session.info.openedBy = openedBy
         session.pendingTyped = request.typed.flatMap { $0.isEmpty ? nil : $0 }
         session.pendingStartup = startup
         sessions[id] = session
@@ -164,16 +147,6 @@ extension HostServer {
     private func sizeDriver(_ client: Client) -> SizeDriver {
         if client.identity == .local, client.name == "Mac" { return SizeDriver(name: Host.current().localizedName ?? "Mac", kind: .mac) }
         return SizeDriver(name: client.name.isEmpty ? "another device" : client.name, kind: client.kind)
-    }
-
-    /// Ends a session the user asked to end, and with an agent's the shells
-    /// beside it (#145): its tab holds them, and closing it closes
-    /// all it holds, on the Mac and on the iPhone alike. An agent that ends
-    /// by itself still leaves them to the user.
-    func endWithWhatItOpened(_ session: Session) {
-        let id = session.info.id
-        for shell in sessions.values where shell.info.openedBy == id { end(shell) }
-        end(session)
     }
 
     /// Ends a session as closing its window does, and kills what is left of

@@ -30,7 +30,7 @@ struct WindowQuestions: ViewModifier {
     private var closeQuestion: String {
         guard let request = model.pendingCloseRequest else { return "" }
         let count = model.sessionsEnded(by: request).count
-        let kept = request.keepGroup != nil
+        let kept = request.keepTab != nil
         return "End \(count) \(count == 1 ? "session" : "sessions") and close \(kept ? "every other tab" : "every tab")?"
     }
 
@@ -39,12 +39,6 @@ struct WindowQuestions: ViewModifier {
     // is one more thing the compiler has to work out at once, and on a slow
     // machine it gives up.
     private var endQuestion: String { CloseWords.endQuestion(model.pendingEnd?.displayName ?? "this session") }
-
-    /// An agent's shells end with it (#145).
-    private var endMessage: String {
-        let tab = model.pendingEnd.map(TabID.session) ?? ""
-        return CloseWords.endMessage(shells: model.companions.shells[tab]?.count ?? 0)
-    }
 
     func body(content: Content) -> some View {
         content
@@ -56,7 +50,7 @@ struct WindowQuestions: ViewModifier {
                 Button(CloseWords.endButton, role: .destructive) { model.close(session.id) }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text(endMessage)
+                Text(CloseWords.endMessage)
             }
             .confirmationDialog(
                 closeQuestion,
@@ -67,29 +61,6 @@ struct WindowQuestions: ViewModifier {
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
                 Text("What is running in the terminals stops.")
-            }
-            .modifier(CloseGroupQuestion())
-    }
-}
-
-/// Closing the user's Shells tab and all it holds is asked first (#145),
-/// in the words both apps use.
-private struct CloseGroupQuestion: ViewModifier {
-    @EnvironmentObject private var model: AppModel
-
-    private var count: Int { model.pendingGroupClose.map { model.members(of: $0).count } ?? 0 }
-
-    func body(content: Content) -> some View {
-        content
-            .confirmationDialog(
-                CloseWords.shellsQuestion(count: count),
-                isPresented: Binding(get: { model.pendingGroupClose != nil }, set: { if !$0 { model.pendingGroupClose = nil } }),
-                titleVisibility: .visible, presenting: model.pendingGroupClose
-            ) { group in
-                Button(CloseWords.shellsButton(count: count), role: .destructive) { model.closeGroup(group) }
-                Button("Cancel", role: .cancel) {}
-            } message: { _ in
-                Text(CloseWords.shellsMessage)
             }
     }
 }

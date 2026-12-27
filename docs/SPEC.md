@@ -463,12 +463,11 @@ nothing (decided by the owner on 2026-11-17).
   session, a shell's too, has what they need to reach the host in its
   environment. When the shell is in front again, it is a shell again.
 
-### An agent's own shells, and the shells' settings
+### Shells, and their settings
 
-- A shell can be opened beside an agent (+ Shell in its row on the Mac): it
-  starts in the agent's folder, is shown under the agent and in its row, not
-  among the user's shells, and is ended with the agent's session. The agent
-  itself does not open, read or type into it.
+- A shell belongs to no agent: it is a session of its own, started in the
+  folder picked, and goes on when any agent ends (the owner's decision,
+  2026-12-27). An agent does not open, read or type into it.
 - **Settings > Shell**, on the Mac and in the iPhone's Settings. Which program
   a new shell is (the login shell by default, or one of the Mac's shells, or
   any other program); a session that runs a command, an agent's, still starts
@@ -600,83 +599,63 @@ filled so it stands out.
   panes; the pane picked takes the middle of the window, over the terminals,
   which keep running and come back as they were when Sessions is picked.
   Settings opens on General each time. Settings is not a window of its own.
-- **The folders.** Project folders the user added, each with what its strip
-  holds underneath (#127): each running agent, with the shells it has right
-  under it, set in; then the user's Shells, a row that says how many there
-  are, with them set in under it. A session shows its agent's icon and a
+- **The folders.** Project folders the user added, each with its sessions
+  underneath, agents and shells at one level, in the order of their tabs. A
+  session shows its agent's icon, or a shell's, and a
   name. The list belongs to the host, so the iPhone shows the same folders.
   Sessions started elsewhere are listed under "Other". A folder is dragged
   onto another to go before it, or moved up and down from its menu; a folder
-  dragged in from the Finder is added. A folder's agents are in the order of
-  their tabs and can be dragged the same way.
-- **Middle: terminal.** What the tab in front shows, under two rows (#127).
-  With nothing open, a launch screen for the selected folder. The strip holds
-  a tab for each running agent of the project on show, and one, **Shells**,
-  for the shells the user opened there, saying how many it holds. The row
-  under the strip holds what the tab in front holds: an agent first, then the
-  shells it has; or the user's shells. It is where they are picked, opened
-  and closed; both have a + for one more.
-  - **A Shells tab splits** (the owner's request, 2026-11-21): the two
-    buttons at the end of its row show a shell on the right and one below,
-    the first not on show, or a new one when none is left; the shell picked
-    stays on the left. A part waiting for its new shell takes that one only,
-    once it is in the row: not a shell the tab already had, nor one started
-    elsewhere meanwhile (File > New Shell, the iPhone); the right and below
-    can both wait, each for its own (#189). A launch the host refuses ends
-    that part's wait alone, and the refusal is said. A shell picked that is
-    not on show is shown in the part the keyboard is in; a shell's menu in
-    the row shows it on the left, on the right or below, and a shell dragged
-    from the row and dropped on a part is shown there; either turns that part
-    on, and one already shown in another part changes places with it. A shell
-    is never shown in two parts (#188): the left's shell moved to a part that
-    was off leaves the left the first shell not on show, and with none the
-    move is refused, the app saying why at once ("The left always shows a
-    shell, and this tab has none free to take this one's place. Open another
-    shell first."); a shell moved from the right or below to a part that was
-    off leaves the part it was in turned off; the left's shell ended with
-    every other one on show, the right's (else the one below's) moves to the
-    left. Turned off, a part's shell keeps running and stays in the row. The
-    split is not kept when the app quits.
+  dragged in from the Finder is added. A session can be dragged the same way,
+  which moves its tab.
+- **Middle: terminal.** The tabs on show, under one strip. With nothing
+  open, a launch screen for the selected folder. The strip holds a tab for
+  each session of the project on show, **agents and shells alike, all at one
+  level**: no tab holds others (the owner's decision, 2026-12-27).
+  - **The tabs split** (the owner's request, 2026-11-21): the two buttons at
+    the end of the strip show a tab on the right and one below the full
+    width, the first not on show, or a new shell when none is left; the tab
+    picked stays on the left. Any tab can be in any part, an agent or a
+    shell. A part waiting for its new shell takes that one only, once it is
+    in the strip: not one started elsewhere meanwhile (File > New Shell, the
+    iPhone); the right and below can both wait, each for its own (#189). A
+    launch the host refuses ends that part's wait alone, and the refusal is
+    said. A tab picked that is not on show is shown in the part the keyboard
+    is in; a tab's menu shows it on the left, on the right or below, and,
+    while the window is split, a tab dragged onto a part is shown there; one
+    already shown in another part changes places with it. A tab is never
+    shown in two parts (#188): the left's moved to a part that was off leaves
+    the left the first tab not on show, and with none the move is refused,
+    the app saying why at once ("The left always shows a tab, and this
+    project has none free to take this one's place. Open another agent or
+    shell first."); one moved from the right or below to a part that was off
+    leaves the part it was in turned off; the left's session ended with every
+    other one on show, the right's (else the one below's) moves to the left.
+    Turned off, a part's session keeps running and stays in the strip. Each
+    project has its own split, kept when the app quits.
+  - The parts are parted by a gutter lighter than them, with a grip in its
+    middle, which is dragged. While more than one is shown, the part the
+    keyboard is in is framed in the accent colour, its tab has a line under
+    it, and a click in a part puts the keyboard there. An agent's usage is
+    under its own terminal.
   - **Keys.** Command and a number (⌘1 to ⌘9) shows the tab in that place of
-    the strip, ⌘⇧] and ⌘⇧[ the next and previous tab. ⌥⌘→ and ⌥⌘← (View >
-    Next and Previous Item in Group) show the next and previous shell of the
-    Shells tab, with the keyboard in it; ⌥⌘ and a number (⌥⌘1 to ⌥⌘9) picks
-    that item of the row of the tab in front, left to right (#171). Each of
-    the first nine items shows the keys that pick it at its end, always, as
-    each tab of the strip shows its own, its × taking their place under the
-    pointer (the owner's decision, 2026-11-21). ⌘W ends the session shown.
-  - **A tab's × closes all it holds** (#145): the Shells tab ends its shells
-    ("End 2 shells?"), an agent's tab ends the agent with its shells ("Its 2
-    shells are ended with it."). Whatever would end a session at work asks
-    first; a shell at its prompt and an agent that is done close at once
-    (TABS-7). The tab's menu does the same, and closes the other tabs, or
-    every tab, of its pane.
-- **Panes** (#69). The user does not split the middle: it has one strip of
-  tabs and shows the tab in front. What is shown side by side is an agent's
-  own shells beside it, and the parts of a Shells tab. A session is shown in
+    the strip, ⌘⇧] and ⌘⇧[ the next and previous tab. ⌥⌘←, ⌥⌘→ and ⌥⌘↓
+    (the View menu) put the keyboard on the left, on the right or below,
+    where the window is split. ⌘W ends the session shown.
+  - **A tab's × ends its session, and that one alone.** Whatever would end a
+    session at work asks first; a shell at its prompt and an agent that is
+    done close at once (TABS-7). The tab's menu does the same, and closes the
+    other tabs, or every tab, of its project.
+- **Panes** (#69). The middle has one strip of tabs. A session is shown in
   one place only: the window is one device to the host, with one size for
   each session.
   - **Each project has its own**: the middle shows the project on show, with
     its tabs only. Picking a folder in the list shows its tabs as they were
-    left, and the folder's row is the one marked, not the item in front
+    left, and the folder's row is the one marked, not the tab in front
     (#152). Picking a session there, or a notice, shows that session's
     project, with the session in front. Sessions started in no listed folder
     have their own too. What is in front is kept by the app on the Mac, for
     each Mac it shows and each project, and comes back when the window opens
     again; a tab that ended meanwhile is simply gone.
-  - **An agent's shells are laid out under it**: the agent on top, the shell
-    picked under it, the agent's usage under both. They are not tabs of their
-    own. A shell picked in the row or in the list is shown in its part, with
-    the keyboard in it; the row marks what is on show and which has the
-    keyboard. The parts are parted by a gutter lighter than them, with a grip
-    in its middle, which is dragged; the part the keyboard is in is framed in
-    the accent colour while more than one is shown, and a click in a part
-    puts the keyboard there. The button at the end of the agent's row hides
-    its shells and shows them again: hidden, they keep running and stay in
-    the row. The View menu puts the keyboard in the agent (⌥⌘←) or its shells
-    (⌥⌘↓), and Show This Part Alone (⇧⌘Return) has the part the keyboard is
-    in fill the area for a while, a bar under it saying so; it is not kept
-    when the app quits.
   - Tabs are arranged by hand: dragged onto another to go before it, or moved
     from the menu. A **pinned** tab stays first and is left open by the
     commands that close many tabs.
@@ -938,10 +917,9 @@ of Macs.
   and pairs another one. It shows one Mac at a time, the one picked there.
   Forgetting a Mac leaves the others paired.
 - List of sessions on the Mac on screen, by the folder each runs in, as
-  the Mac lists them (#127): each agent with its own shells set in
-  under it, then the user's shells under a Shells heading that says how
-  many there are. An agent's session is
-  pinned and moved up or down from its menu, or dragged onto another.
+  the Mac lists them: agents and shells at one level, in the order of the
+  Mac's tabs. A session is pinned and moved up or down from its menu, or
+  dragged onto another.
 - Full terminal for a session, sized to the screen.
 - A key bar above the keyboard for keys a phone keyboard lacks: Esc, Tab,
   Shift+Tab, Ctrl, arrows, and Enter.
@@ -978,7 +956,9 @@ of Macs.
 - The host forces a UTF-8 locale for every session.
 - Input bytes travel unchanged from the client to the PTY.
 - macOS: composition with the built-in Telex and VNI input methods shows the
-  text being composed at the cursor and commits the final text only.
+  text being composed at the cursor and commits the final text only. A
+  Vietnamese word has no line under it while it is composed, as it has no
+  choice of what it becomes; Japanese and Chinese keep theirs.
   Third-party tools that retype text with backspaces (EVKey, OpenKey,
   GoTiengViet) must also give the right result.
 - iPhone: the compose field is the default way to type prose, so composition

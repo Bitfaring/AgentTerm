@@ -53,7 +53,7 @@ struct AgentTermApp: App {
                 TabCommands(model: model, front: model.front)
             }
             CommandGroup(after: .toolbar) {
-                GroupItemCommands(model: model, front: model.front)
+                SplitCommands(model: model, front: model.front)
             }
             CommandGroup(after: .sidebar) {
                 Button("Bigger Text") { model.looks.changeFontSize(by: 1) }
@@ -501,7 +501,7 @@ private struct TabCommands: View {
             .keyboardShortcut("[", modifiers: [.command, .shift])
             .disabled(model.tabCount < 2)
         Divider()
-        let front = model.frontStripTab
+        let front = model.frontTabID
         Button(front.map(model.tabLayout.isPinned) == true ? "Unpin Tab" : "Pin Tab") {
             if let front { model.setTabPinned(front, !model.tabLayout.isPinned(front)) }
         }
@@ -519,50 +519,32 @@ private struct TabCommands: View {
         // What closes many tabs closes those of the pane the keyboard is
         // in (#69): the ones the user sees there.
         let pane = model.paneLayout.focused
-        Button(model.asksToClose(.init(keepGroup: model.frontStripTab, pane: pane)) ? "Close Other Tabs…" : "Close Other Tabs") { model.closeTabs(.init(keepGroup: model.frontStripTab, pane: pane)) }
+        Button(model.asksToClose(.init(keepTab: model.frontTabID, pane: pane)) ? "Close Other Tabs…" : "Close Other Tabs") { model.closeTabs(.init(keepTab: model.frontTabID, pane: pane)) }
             .disabled(model.tabCount < 2)
         Button(model.asksToClose(.init(pane: pane)) ? "Close All Tabs…" : "Close All Tabs") { model.closeTabs(.init(pane: pane)) }
             .disabled(model.tabCount == 0)
     }
 }
 
-/// Moving about the group in front with the keyboard alone. In an agent's
-/// tab, about its area (#69): the agent, its shells, and one of them shown
-/// alone for a while. In the user's shells (#127): the one before, the one
-/// after. The same keys for both: Option and Command with an arrow.
-private struct GroupItemCommands: View {
+/// Moving the keyboard between the tabs on show, when the window shows
+/// several (#69): Option and Command with the arrow to where it goes.
+private struct SplitCommands: View {
     @ObservedObject var model: AppModel
     /// What is in front, which its items follow (#178).
     @ObservedObject var front: FrontState
 
-    private var area: Bool { model.agentAreaInFront != nil }
-    private var several: Bool { model.paneLayout.focusedPane.front.map { model.members(of: $0).count > 1 } ?? false }
-
     var body: some View {
+        let parts = model.shownParts
         Divider()
-        Button(area ? "Keyboard to the Agent" : "Previous Item in Group") {
-            if area { model.moveKeyboard(to: .agent) } else { model.showNextMember(-1) }
-        }
-        .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
-        .disabled(area ? !model.canMoveKeyboard(to: .agent) : !several)
-        Button("Next Item in Group") { model.showNextMember(1) }
+        Button("Keyboard to the Left") { model.focusPart(.main) }
+            .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+            .disabled(parts.count < 2)
+        Button("Keyboard to the Right") { model.focusPart(.right) }
             .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
-            .disabled(area || !several)
-        Button("Keyboard to Its Shells") { model.moveKeyboard(to: .shells) }
+            .disabled(!parts.contains(.right))
+        Button("Keyboard Below") { model.focusPart(.below) }
             .keyboardShortcut(.downArrow, modifiers: [.command, .option])
-            .disabled(!model.canMoveKeyboard(to: .shells))
-        // An item of the row by its number, left to right (#171).
-        ForEach(1...9, id: \.self) { number in
-            Button("Item \(number) in Group") { model.showMember(number: number) }
-                .keyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: [.command, .option])
-                .disabled(model.frontMemberCount < number)
-        }
-        Toggle(
-            "Show This Part Alone",
-            isOn: Binding(get: { model.agentAreaInFront.flatMap { model.agentAreaAlone[$0] } != nil }, set: { _ in model.toggleAlone() })
-        )
-        .keyboardShortcut(.return, modifiers: [.command, .shift])
-        .disabled(!area)
+            .disabled(!parts.contains(.below))
         Divider()
     }
 }

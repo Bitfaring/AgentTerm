@@ -340,7 +340,7 @@ Client to host:
 | `attach(session, size, have)` / `detach(session)` | Start or stop receiving a session. `have` is how far into the session's output the client's terminal already is; nil for a terminal that starts empty. |
 | `resize(session, size)` | Report that this client's grid changed. Applied only if it drives the session. |
 | `takeControl(session, size)` | The user is using the session here: become the driver at this size. |
-| `kill(session)` | Hang up the session (SIGHUP, then SIGKILL after 3 s).  An agent's session is ended with the shells opened beside it (#145). |
+| `kill(session)` | Hang up the session (SIGHUP, then SIGKILL after 3 s). That session alone. |
 | `addFolder(path)` / `removeFolder(path)` | Change the shared folder list. |
 | `setRemoteWay(way, on)` / `checkRemoteWays` | Listen for devices on a way or stop (`remoteWays` answers), and look again at which are ready ("Pairing and security"). |
 | `setKeepAwake(on)` / `setKeepAwakeOptions(options)` | Keep the Mac awake while sessions run, and how: the display too, only on power, for how long. |
@@ -389,13 +389,14 @@ message's name, never its content. `--protocol-version`, which tests give a
 host to have it stand for an earlier one, also has it refuse what came
 after that number.
 
-The protocol version is 46. It goes up with each message that changed while a
+The protocol version is 47. It goes up with each message that changed while a
 release is made (principle 6). 46 added the ways a device reaches the Mac
 (`setRemoteWay`, `checkRemoteWays`, `remoteWays`) and the encrypted channel,
 and took out every message of what left the app in 0.16.0: git, files,
 an agent's past conversations, handing off, schedules, worktrees, the browser,
 the agents' own tools and what they were told, and the list of past notices.
-What earlier numbers added is in the release notes and the issues.
+47 took out `openedBy` of a session and of `create`: a shell belongs to no
+agent. What earlier numbers added is in the release notes and the issues.
 
 The folder list is host state, saved in `folders.json`, so the Mac and the
 iPhone show the same projects and the phone can start an agent in any of them.
@@ -1231,11 +1232,6 @@ build's name is taken for it. A host still keeps the variable those servers
 read (`AGENTTERM_MCP`) out of its sessions, for one started inside a session of
 an earlier host.
 
-**A shell beside an agent.** `create` with `CreateRequest.openedBy` naming an
-agent's session starts a shell of that agent's, in its folder; the host refuses
-one for a session that is no running agent. It is ended with the agent's
-session, and the apps show it with the agent.
-
 **Codex's hooks, by their own lines** (#142). Each hook is three lines in
 `config.toml`: a comment that names the build (`# AgentTerm's hook
 (agentterm), added by …`), its table (`[[hooks.Stop]]`) and its command. A
@@ -1410,18 +1406,16 @@ only its stand-in agents, in its own home, and never the user's.
 The middle of the window shows the project on show's one pane (#69). The
 user does not split it: no button, menu item, shortcut or action does, and
 a layout split by an earlier build is put back together into one pane by
-`syncPanes`, its tab in front kept. What is shown side by side is an
-agent's area, its shell under it (below). `PaneLayout`
+`syncPanes`, its tab in front kept. What is shown side by side is its
+tabs, split (`TabSplit`, below). `PaneLayout`
 (`AgentTermProtocol`, so that `swift test` reaches it) can still hold a tree
 of splits,
 each with an axis and the share of its first side, whose leaves are panes;
 a pane has the ids of its tabs, the one in front, and whether it was split
 off empty to be given one. `TabLayout`, which the host keeps for every
-device, decides the order and the pins of the tabs, and has no groups
-(#127); a pane's strip shows `TabLayout.strip(among:)`, its own tabs in
-that order. The Mac and the phones keep the same sessions in it,
-`SessionInfo.withTabs` (the agents'), or each would take out what the
-other put in. A tab is in one pane at most: the window is one client of
+device, decides the order and the pins of the tabs; a pane's strip shows `TabLayout.strip(among:)`, its own tabs in
+that order. The Mac and the phones keep every session in it, or each would
+take out what the other put in. A tab is in one pane at most: the window is one client of
 the host, and `SizeArbiter` keeps one size for each client.
 
 The app keeps a `PaneLayout` for each project, by its folder ("" for the
@@ -1434,83 +1428,55 @@ pane's tabs in the strip's order. It waits, as `syncTabs` does, until the
 host has listed its sessions and sent its `TabLayout`, so that nothing
 saved is dropped at launch.
 
-**Tabs that hold items** (#127). A tab of the strip is a group: an
-agent's session, by its tab id, or a project's holder of the
-user's own shells (`ShellsTab` of `AgentTermProtocol`). Only
-groups are in the `TabLayout` and the panes (`liveTabIDs`); an item is in
-no pane. `stripTab(of:)` gives an item's group: an agent's own shell
-(`companions`: a running shell whose `openedBy` names a running agent) is
-its agent's; the user's shell is its project's holder's. `members(of:)`
-lists a group's items in the order of its row (an agent, its
-shells). The pane shows `GroupRow`, the items with + where one more can
-be made, over what the group shows. The user's group shows one
-item, the whole pane for it (`MemberContent`): `groupShown`, by group,
-its first when that one is gone. An agent's tab shows its area (below).
-A shell the user opens for an agent (+ Shell) is created with
-`CreateRequest.openedBy`, which the host takes for a shell of that
-agent's, in its folder.
+**Every session is a tab, at one level** (the owner's decision, 2026-12-27).
+A tab is a session, by `SessionInfo.layoutID`; none holds others, and no
+session belongs to another (`CreateRequest.openedBy` and
+`SessionInfo.openedBy` went with protocol 47). Until then a tab was a group:
+an agent with the shells opened beside it, or a Shells tab with the user's,
+its items in a row of their own under the strip.
 
-The rest of the app knows one item in front, `selectedSession`. That is
-what the group in front of the pane the keyboard is in shows. Setting it
-(`frontChanged`) shows the project of that item, has its group show it
-and brings the group to the front of its pane, with the keyboard; picking
-a group (`selectStripTab`, a click on its tab, ⌘ and a number) sets it
-to what that group shows. What acts on the item in front does not change
-(⌘W); what acts on a strip (the number shortcuts,
-pinning, moving, closing many) takes `frontStripTab`, the group, and
-closes what a group holds with it.
+The rest of the app knows one tab in front, `selectedSession`: the one the
+keyboard is in. Setting it (`frontChanged`) shows that tab's project, and has
+the split show the tab, with the keyboard. What acts on the tab in front (⌘W,
+pinning, moving) takes `frontTabID`.
 
-**An agent's area** (#69). An agent with a shell of its own
-(`hasArea`) is shown by `AgentAreaView`: the agent over the shell picked, the
-agent's usage under both. What is remembered of each (the share, the shells
-hidden, the shell picked) is an `AgentArea`, by the agent's tab id,
-in `agentAreas`, kept in the app's preferences for each Mac; which part
-has the keyboard is `agentAreaFocus`, and a part shown alone for a while
-`agentAreaAlone`. The parts have no strips of their own: since #127 their
-tabs are the agent's row under the strip, which marks the items on show
-(`itemsOnShow`) and the one the keyboard is in (`shownMember(of:)`, what
-the rest of the app has in front), and whose button hides the shells and
-shows them again (`toggleAgentShells`). Putting a companion in front (`place`)
-makes it the one its part shows, shows that part if it was hidden, and
-puts the keyboard there. A shell opened elsewhere for the agent changes
-neither what has the keyboard nor, when one was picked, what its part
-shows. A click in a part puts the keyboard in it (`paneClicked`, by the
-frames `PaneFrameReader` reports for each part).
+**The tabs, split in three** (the owner's request, 2026-11-21). What is on
+show is a `TabSplit` (`AgentTermProtocol`, a pure value, so that `swift test`
+reaches all of it), one for each project in `AppModel.splits`, kept in the
+app's preferences for each Mac under `tabSplits`: the tab on the left, the
+one on the right, the one below, the part the keyboard is in, the dividers'
+shares, and, not kept, the parts waiting for a new shell. Every answer takes
+the project's tabs in the strip's order (`tabs(in:)`), and none ever has a
+tab in two parts (#188). `place` puts a tab in front: on show, its part has
+the keyboard; not on show, it takes the place of the tab the keyboard was in.
+`show` moves a tab to a part, changing places with what that part showed, and
+when the part was off fills the left from the tabs not on show (refusing,
+with `TabSplitWords.leftKeepsIt` said in the window's notice, when there are
+none) or turns off the right or below it leaves. `tidy`, run by `syncPanes`
+after the tabs change, closes a part whose session ended, and gives the left
+the tab before the one that ended, else the first not on show, else the
+right's or the one below's. The pane's `front` follows the split's focused
+tab. `splits` is told by `FrontState` only, as what is in front is (#178).
+As the window opens, the session asked for in full first is
+the one the keyboard was in (`leftInFront`). `TabSplitView` draws the parts; a click finds its part by the frames
+`PaneFrameReader` reports (`paneClicked`).
 
-**A Shells tab split in three** (the owner's request, 2026-11-21). What a
-split Shells tab of the user's shows is a `ShellSplit`
-(`AgentTermProtocol`, a pure value the Mac app keeps in `shellSplits`, by
-the group's tab, not kept when the app quits): the shell on the right, the
-one below, the dividers' shares, and the parts waiting for a new shell.
-The left shows the shell picked, the group's `groupShown`; every answer of
-`ShellSplit` takes that and the tab's shells, and none ever has a shell in
-two parts (#188). The left never shows a shell the right or below shows;
-`show` moves a shell to a part, changing places with what that part
-showed, and when the part was off fills the left from the shells not on
-show (refusing, with `ShellSplitWords.leftKeepsIt` said in the window's
-notice, when there are none) or turns off the right or below it leaves;
-`tidy`, after the tab's shells change, closes a part whose shell ended
-and gives the left the right's shell, else the one below's, when the
-left's ended with every other one on show. A part turned on with no shell
-left to show is a `Wait` for the shell launched for it, known by its
-identity (#189): the Mac numbers that launch (`AppModel.lastShellPartLaunch`,
-sent as `CreateRequest.requestID`), and the host gives the number back to
-it alone with the session it made, in `attached(_, request:)`, the message
-by which the creator learns of its new session, before the session is put
-in front. `ShellSplit.launched(request:shell:)` then names the wait's
-shell, which the part takes once it is in the row, put in front or not.
-So the right and below can wait at once, each for its own, and no other
-shell is taken: neither one the tab already had nor one new to the tab
-from elsewhere while the part waits (File > New Shell, the iPhone, a
-launch of the Mac's own without a number). A wait whose shell is named
-but is not in the tab (it ended before it was shown, or was started in
-another folder) ends in `tidy`. The host refuses a launch with
-`error(_, request:)`, its number in it, for a shell asked for an agent
-that does not run and a program that did not
-start: that ends that part's wait alone (`stopWaiting(request:)`), and the
-refusal is said in the notice; an error without a number ends none. The
-waits all end when the connection goes; there is no timeout that ends
-them without a word. A part turned on while not
+A part turned on with no tab left to show is a `Wait` for the shell launched
+for it, known by its identity (#189): the Mac numbers that launch
+(`AppModel.lastPartLaunch`, sent as `CreateRequest.requestID`), and the host
+gives the number back to it alone with the session it made, in
+`attached(_, request:)`, the message by which the creator learns of its new
+session, before the session is put in front. `TabSplit.launched(request:shell:)`
+then names the wait's shell, which the part takes once it is in the strip, put
+in front or not. So the right and below can wait at once, each for its own,
+and no other session is taken (File > New Shell, the iPhone, a launch of the
+Mac's own without a number). A wait whose shell is named but is not in the
+project (it ended before it was shown, or was started in another folder) ends
+in `tidy`. The host refuses a launch with `error(_, request:)`, its number in
+it, for a program that did not start: that ends that part's wait alone
+(`stopWaiting(request:)`), and the refusal is said in the notice; an error
+without a number ends none. The waits all end when the connection goes; there
+is no timeout that ends them without a word. A part turned on while not
 connected does not wait at all: like every way of starting a session
 (`AppModel.canStartSessions`, #202), it is refused with
 `StateWords.notStarted` in the window's notice. That press cannot come

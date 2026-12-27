@@ -1,7 +1,7 @@
 import Foundation
 
 /// Version of the wire protocol. Bumped on incompatible changes.
-public let agenttermProtocolVersion = 46
+public let agenttermProtocolVersion = 47
 
 /// How the version a host speaks compares with this build's. The two apps
 /// of one release speak the same; anything else is not supported together.
@@ -64,9 +64,6 @@ public struct SessionInfo: Codable, Equatable, Identifiable, Sendable {
     /// Why the state of this session's agent is not known, or not all of
     /// it, and what to do about it, when there is something to say.
     public var stateNote: String?
-    /// The agent's session this shell was opened beside, when it was. The
-    /// shell stays when that one ends.
-    public var openedBy: SessionID?
     /// Its agent is done, and no device has shown the session since (#67),
     /// nor dismissed its notice; both tell the host `noticeSeen`. Nil or
     /// false for every other session.
@@ -85,7 +82,7 @@ public struct SessionInfo: Codable, Equatable, Identifiable, Sendable {
     public init(
         id: SessionID, title: String, cwd: String, size: TermSize, createdAt: Date,
         agent: String? = nil, summary: String? = nil, conversationID: String? = nil, usage: SessionUsage? = nil,
-        state: AgentState? = nil, stateNote: String? = nil, openedBy: SessionID? = nil
+        state: AgentState? = nil, stateNote: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -98,7 +95,6 @@ public struct SessionInfo: Codable, Equatable, Identifiable, Sendable {
         self.usage = usage
         self.state = state
         self.stateNote = stateNote
-        self.openedBy = openedBy
     }
 
     /// What to call the session in a list: its summary, or its title until
@@ -130,10 +126,6 @@ public struct CreateRequest: Codable, Equatable, Sendable {
     /// it, without Return: the user reads it there, then runs it or not.
     /// An agent's install command, for one (`AgentInstallGuide`).
     public var typed: String?
-    /// The agent's session a shell is opened for, by the user, in its group
-    /// (#127): the agent sees and uses it as one it opened itself. A shell
-    /// only, in the agent's folder.
-    public var openedBy: SessionID?
     /// A number the client picks for this launch (#189), given back to it
     /// alone with the session made (`attached`'s `request`) or with the
     /// refusal (`error`'s `request`), so that it knows its own launch from
@@ -142,14 +134,13 @@ public struct CreateRequest: Codable, Equatable, Sendable {
 
     public init(
         command: String? = nil, cwd: String? = nil, title: String? = nil, size: TermSize = .default, typed: String? = nil,
-        openedBy: SessionID? = nil, requestID: Int? = nil
+        requestID: Int? = nil
     ) {
         self.command = command
         self.cwd = cwd
         self.title = title
         self.size = size
         self.typed = typed
-        self.openedBy = openedBy
         self.requestID = requestID
     }
 }

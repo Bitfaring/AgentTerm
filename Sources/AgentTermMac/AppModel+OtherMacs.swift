@@ -75,9 +75,7 @@ extension AppModel {
         applyingHostLayout = false
         // Each Mac's panes are kept here, apart (#69).
         workspaces = Self.savedWorkspaces(for: mac?.id)
-        agentAreas = Self.savedAgentAreas(for: mac?.id)
-        agentAreaFocus = [:]
-        agentAreaAlone = [:]
+        splits = Self.savedSplits(for: mac?.id)
         shownProject = ""
         folders = []
         selectedFolder = nil

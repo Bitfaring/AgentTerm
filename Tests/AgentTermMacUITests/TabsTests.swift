@@ -9,15 +9,13 @@ final class TabsTests: MacUITestCase {
         app.menu(["File", "New Claude Code"])
         app.menu(["File", "New Codex"])
         wait("three sessions") { phone.sessions.count == 3 }
-        // TAB-1: each agent is a tab, the shell is in the Shells tab (#127),
-        // and picking a session from the sidebar shows it.
+        // TAB-1: each agent and each shell is a tab, at one level, and
+        // picking a session from the sidebar shows it.
         let shell = try XCTUnwrap(phone.sessions.first { $0.title != "Claude Code" && $0.title != "Codex" })
         let claude = try XCTUnwrap(phone.sessions.first { $0.title == "Claude Code" })
         app.press(.id("session-\(shell.id)"))
-        app.wait(for: .id("strip-shells"))
-        app.wait(for: .id("item-\(shell.id)"))
-        XCTAssertFalse(app.exists(.id("tab-\(shell.id)")), "the shell has a tab of its own")
-        XCTAssertTrue(app.exists(.id("tab-\(claude.id)")), "the agent has no tab of its own")
+        app.wait(for: .id("terminal-\(shell.id)"))
+        for session in phone.sessions { XCTAssertTrue(app.exists(.id("tab-\(session.id)")), "\(session.title) has no tab of its own") }
         // TAB-2: the tab in front is pinned, and the host has it so.
         app.press(.id("session-\(claude.id)"))
         app.menu(["Tab", "Pin Tab"])
