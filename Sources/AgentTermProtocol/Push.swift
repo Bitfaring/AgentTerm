@@ -67,9 +67,6 @@ public enum PushWords {
     public static let movedOn = "The agent has moved on since: the reply was not sent."
     public static let sessionEnded = "That session has ended."
     public static let macForgotten = "That notification is from a Mac this iPhone is no longer paired with."
-    /// What a notification says when it cannot be decrypted.
-    public static let fallbackTitle = "AgentTerm"
-    public static let fallbackBody = "An agent needs you"
 }
 
 /// A notice as it travels encrypted: what the extension shows. A push holds
