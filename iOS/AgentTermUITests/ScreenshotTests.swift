@@ -6,7 +6,11 @@ import XCTest
 final class ScreenshotTests: XCTestCase {
     private let environment = ProcessInfo.processInfo.environment
 
+    /// The screen, once no notification covers a part of it.
     private func capture(_ name: String) throws {
+        let banner = HomeScreenWidgets.springboard.descendants(matching: .any)["NotificationShortLookView"].firstMatch
+        XCTAssertTrue(banner.waitForNonExistence(timeout: 30), "a notification stays on the screen")
+        sleep(1)
         let directory = try XCTUnwrap(environment["AGENTTERM_SHOT_DIR"])
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
     }
@@ -15,6 +19,7 @@ final class ScreenshotTests: XCTestCase {
         try XCTSkipUnless(environment["AGENTTERM_SCREENSHOTS"] != nil, "run this test through scripts/screenshots.sh")
         let link = try XCTUnwrap(environment["AGENTTERM_PAIR_URL"])
         let app = XCUIApplication()
+        app.launchEnvironment["AGENTTERM_PICTURED"] = "1"
         app.launch()
         passNotificationAsk(app)
         let enterLink = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Enter a pairing link'")).firstMatch
@@ -53,6 +58,25 @@ final class ScreenshotTests: XCTestCase {
         sleep(1)
         if app.staticTexts["THIS SESSION"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap() }
         app.navigationBars.buttons.firstMatch.tap()
-    }
 
+        // The iPad's home screen has other apps' widgets and icons, which
+        // are not taken off for a picture.
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+
+        // Both widgets, on the home screen's first page: the second has the
+        // icon of the app that runs these tests. The small ones as well: a
+        // page they fill has no room left for the map of where one is.
+        sleep(2)
+        XCUIDevice.shared.press(.home)
+        sleep(1)
+        XCUIDevice.shared.press(.home)
+        sleep(1)
+        HomeScreenWidgets.add("Usage Limits")
+        HomeScreenWidgets.add("Agents")
+        HomeScreenWidgets.add("Usage Limits", isWide: true)
+        HomeScreenWidgets.add("Agents", isWide: true)
+        XCTAssertTrue(HomeScreenWidgets.naming("MacBook Pro").waitForExistence(timeout: 15), "the widget does not name the Mac")
+        sleep(3)
+        try capture("04-widgets")
+    }
 }

@@ -202,7 +202,7 @@ final class FlowTests: XCTestCase {
     /// around a session's menu. XCUITest waits for that before every step,
     /// up to a minute; a step that takes about that long found the app
     /// busy all the while. Printed as `MEASURE`, and nothing fails on it.
-    private func measureIdle(_ app: XCUIApplication, launchButton: String, compose: XCUIElement) {
+    private func measureIdle(_ app: XCUIApplication, compose: XCUIElement) {
         // Two agents' sessions in the list: an agent's menu has Pin, a
         // shell's only End Session (#127).
         app.navigationBars.buttons.firstMatch.tap()
@@ -351,7 +351,7 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(pushAlso.waitForExistence(timeout: 5), "Settings has no switch for notifications while the app is closed")
         XCTAssertEqual(pushAlso.value as? String, "0", "Also While the App Is Closed shows on while the app's notifications are off")
         capture("NN-1-notifications-off")
-        notify.switches.firstMatch.exists ? notify.switches.firstMatch.tap() : notify.tap()
+        (notify.switches.firstMatch.exists ? notify.switches.firstMatch : notify).tap()
         XCTAssertTrue(springboard.alerts.buttons["Allow"].firstMatch.waitForExistence(timeout: 10), "iOS was not asked once they were turned on")
         allowNotifications(timeout: 1)
         XCTAssertEqual(notify.value as? String, "1")
@@ -461,7 +461,7 @@ final class FlowTests: XCTestCase {
             return
         }
         if environment["AGENTTERM_ONLY_IDLE"] != nil {
-            measureIdle(app, launchButton: launchButton, compose: compose)
+            measureIdle(app, compose: compose)
             return
         }
         if environment["AGENTTERM_ONLY_MENU"] != nil {
@@ -487,7 +487,7 @@ final class FlowTests: XCTestCase {
             try pairWithACodeThatIsRefused(app, launchButton: launchButton)
             return
         }
-        if environment["AGENTTERM_ONLY_WIDGET"] != nil { return addTheWidgets(app) }
+        if environment["AGENTTERM_ONLY_WIDGET"] != nil { return addTheWidgets() }
         if environment["AGENTTERM_ONLY_BADSTATE"] != nil {
             // HOST-16 (#273): the host started on a settings file it could
             // not read, and the phone's banner says so.
@@ -740,7 +740,7 @@ final class FlowTests: XCTestCase {
         app.tab("Settings").tap()
         let awake = app.switches["keep-awake"].firstMatch
         XCTAssertTrue(awake.waitForExistence(timeout: 10), "the second Mac's settings are not shown")
-        awake.switches.firstMatch.exists ? awake.switches.firstMatch.tap() : awake.tap()
+        (awake.switches.firstMatch.exists ? awake.switches.firstMatch : awake).tap()
         let gone = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Not connected to Second Mac'")).firstMatch
         XCTAssertTrue(gone.waitForExistence(timeout: 20), "nothing says the Mac is out of reach")
         XCTAssertFalse(awake.isEnabled, "the setting of a Mac out of reach can still be changed")
@@ -817,34 +817,12 @@ final class FlowTests: XCTestCase {
 
     /// WIDGET-3: both widgets are in the home screen's gallery, and one put
     /// on the home screen says what the paired Mac's agents do.
-    private func addTheWidgets(_ app: XCUIApplication) {
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    private func addTheWidgets() {
         XCUIDevice.shared.press(.home)
-        let screen = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
         for name in ["Agents", "Usage Limits"] {
-            screen.press(forDuration: 2)
-            let edit = springboard.buttons["Edit"].firstMatch
-            XCTAssertTrue(edit.waitForExistence(timeout: 10), "the home screen is not being edited")
-            edit.tap()
-            springboard.buttons["Add Widget"].firstMatch.tap()
-            let search = springboard.searchFields.firstMatch
-            XCTAssertTrue(search.waitForExistence(timeout: 10), "no gallery of widgets")
-            search.tap()
-            search.typeText("AgentTerm")
-            let found = springboard.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'AgentTerm'"))
-                .matching(NSPredicate(format: "elementType == %d OR elementType == %d", XCUIElement.ElementType.cell.rawValue, XCUIElement.ElementType.button.rawValue)).firstMatch
-            XCTAssertTrue(found.waitForExistence(timeout: 10), "AgentTerm has no widgets in the gallery")
-            found.tap()
-            let title = springboard.staticTexts[name].firstMatch
-            for _ in 0..<8 where !(title.waitForExistence(timeout: 1) && title.isHittable) { springboard.swipeLeft() }
-            XCTAssertTrue(title.isHittable, "no \(name) widget")
-            capture("widget-gallery-\(name)")
-            springboard.buttons.matching(NSPredicate(format: "label CONTAINS 'Add Widget'")).firstMatch.tap()
-            let done = springboard.buttons["Done"].firstMatch
-            if done.waitForExistence(timeout: 5) { done.tap() }
+            HomeScreenWidgets.add(name) { self.capture("widget-gallery-\(name)") }
         }
-        let shown = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'First Mac'")).firstMatch
-        XCTAssertTrue(shown.waitForExistence(timeout: 15), "the widget does not name the Mac")
+        XCTAssertTrue(HomeScreenWidgets.naming("First Mac").waitForExistence(timeout: 15), "the widget does not name the Mac")
         capture("widgets")
     }
 

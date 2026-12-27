@@ -16,6 +16,9 @@ done, that many seconds after (the iPhone's tests of notices, #67, #71).
 With AGENTTERM_DEMO_ASK_AFTER=<seconds>, `claude` asks a question with
 choices that many seconds after it starts, and is done once it is
 answered; what it is sent is written down (`ask_later`, #232).
+With AGENTTERM_DEMO_STATES, each tells its hooks what the store's pictures
+show it doing: Claude Code and Antigravity done, Copilot at work, Codex
+waiting to be allowed a command.
 """
 import json
 import os
@@ -83,6 +86,19 @@ def set_up():
         return
     event = START_EVENTS[NAME]
     run_tool(["hook", NAME, event], {"hook_event_name": event})
+
+
+def tell_state():
+    """What the agent does in the store's pictures, told to its hooks."""
+    if not os.environ.get("AGENTTERM_DEMO_STATES") or not TOOL:
+        return
+    event, given = {
+        "claude": ("Stop", {"last_assistant_message": CLOSING}),
+        "agy": ("Stop", {}),
+        "copilot": ("userPromptSubmitted", {}),
+        "codex": ("PermissionRequest", {"tool_name": "Bash", "tool_input": {"command": "swift test"}}),
+    }[NAME]
+    run_tool(["hook", NAME, event], {"hook_event_name": event, **given})
 
 
 def report_usage():
@@ -237,6 +253,7 @@ def main():
         print(f"{NAME}: this stand-in has no {sys.argv[1]} command")
         sys.exit(1)
     set_up()
+    tell_state()
     if NAME == "claude":
         report_usage()
         tell_done_later()

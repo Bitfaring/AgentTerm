@@ -43,7 +43,7 @@ final class CrossTests: XCTestCase {
         XCTAssertEqual(keepAwake.value as? String, "1", "Keep Mac Awake was switched on on the Mac and is off here")
         let display = app.switches["Keep the display on too"]
         XCTAssertTrue(display.waitForExistence(timeout: 5))
-        display.switches.firstMatch.exists ? display.switches.firstMatch.tap() : display.tap()
+        (display.switches.firstMatch.exists ? display.switches.firstMatch : display).tap()
         capture("2-settings")
         app.tab("Sessions").tap()
 

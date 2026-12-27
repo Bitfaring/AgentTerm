@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Takes the pictures of both apps again: the one of the Mac app in
-# docs/screenshots (the README and the product page show it), and the three
-# of the iPhone app, on an iPhone and on an iPad (#88), in
+# docs/screenshots (the README and the product page show it), and those
+# of the iPhone app, four on an iPhone and three on an iPad (#88), in
 # fastlane/screenshots/en-US, the iPad's named ipad-*.png (the App Store,
 # which `make store-screenshots` sends them to, and the product page).
 #
@@ -129,7 +129,7 @@ IDENTIFIER="$IDENTIFIER" OUT="$ROOT/app" CONFIG=debug CHANNEL=dev ./scripts/bund
 APP="$ROOT/app/AgentTerm Dev.app/Contents/MacOS"
 swift build --build-tests > "$LOG" 2>&1 || { grep -E "error:" "$LOG" | cut -c1-300 >&2 || tail -5 "$LOG" >&2; echo "screenshots.sh: the tests did not build" >&2; exit 1; }
 
-HOME="$FAKE_HOME" ZDOTDIR="$FAKE_HOME" CFFIXED_USER_HOME="$FAKE_HOME" AGENTTERM_STATE_DIR="$STATE" AGENTTERM_DEMO_TOOL="$APP/agenttermd" "$APP/agenttermd" --port "$PORT" --local-only --no-account-usage --home "$FAKE_HOME" --agents "$AGENTS" > "$STATE/daemon.log" 2>&1 &
+HOME="$FAKE_HOME" ZDOTDIR="$FAKE_HOME" CFFIXED_USER_HOME="$FAKE_HOME" AGENTTERM_STATE_DIR="$STATE" AGENTTERM_DEMO_TOOL="$APP/agenttermd" AGENTTERM_DEMO_STATES=1 "$APP/agenttermd" --port "$PORT" --local-only --no-account-usage --home "$FAKE_HOME" --agents "$AGENTS" > "$STATE/daemon.log" 2>&1 &
 DAEMON=$!
 MAC=""
 cleanup() {
@@ -143,7 +143,11 @@ cleanup() {
     stop_then_remove "" "$ROOT"
     defaults delete "$IDENTIFIER" >/dev/null 2>&1 || true
     [ -n "${DEVICE:-}" ] && xcrun simctl status_bar "$DEVICE" clear 2>/dev/null || true
+    [ -n "${DEVICE:-}" ] && xcrun simctl ui "$DEVICE" appearance light 2>/dev/null || true
+    [ -n "${DEVICE:-}" ] && xcrun simctl location "$DEVICE" clear 2>/dev/null || true
     [ -n "${IPAD_DEVICE:-}" ] && xcrun simctl status_bar "$IPAD_DEVICE" clear 2>/dev/null || true
+    [ -n "${IPAD_DEVICE:-}" ] && xcrun simctl ui "$IPAD_DEVICE" appearance light 2>/dev/null || true
+    [ -n "${IPAD_DEVICE:-}" ] && xcrun simctl location "$IPAD_DEVICE" clear 2>/dev/null || true
     exit "$status"
 }
 trap cleanup EXIT
@@ -206,6 +210,8 @@ pictures_on() {
     local device="$1" what="$2" into="$3"
     xcrun simctl bootstatus "$device" -b >/dev/null
     xcrun simctl keychain "$device" reset
+    # With it go the widgets an earlier run put on the home screen.
+    xcrun simctl uninstall "$device" com.manhpham.agentterm.dev || true
     software_keyboard "$device"
     # Named as the store names it: the iPad shows the app's name in its
     # status bar. Its identifier stays the development build's.
@@ -215,8 +221,14 @@ pictures_on() {
     build "building the app for the $what" "${xcodebuild[@]}" build-for-testing
     # The status bar the App Store's pictures have.
     xcrun simctl status_bar "$device" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
-    export TEST_RUNNER_AGENTTERM_PAIR_URL="$(AGENTTERM_STATE_DIR="$STATE" "$APP/agenttermd" pairing-link --port "$PORT" --host 127.0.0.1 --name "MacBook Pro")"
+    TEST_RUNNER_AGENTTERM_PAIR_URL="$(AGENTTERM_STATE_DIR="$STATE" "$APP/agenttermd" pairing-link --port "$PORT" --host 127.0.0.1 --name "MacBook Pro")"
+    export TEST_RUNNER_AGENTTERM_PAIR_URL
     export TEST_RUNNER_AGENTTERM_SCREENSHOTS=1 TEST_RUNNER_AGENTTERM_SHOT_DIR="$into"
+    # The home screen has a map of where the simulator is: not where the
+    # Mac taking the pictures is.
+    xcrun simctl location "$device" set 37.7749,-122.4194
+    # The widgets are light or dark with the system, the app always dark.
+    xcrun simctl ui "$device" appearance dark
     # Nothing on the simulator's pasteboard (#143): the Simulator copies the
     # Mac's there, and the keyboard offers to paste it, in the picture, with
     # what the user last copied. The simulator's own is emptied, the Mac's
