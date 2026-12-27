@@ -249,11 +249,15 @@ jobs:
   announce:
     name: Announce on Discord
     needs: [mac, ios]
-    # Also when only one of the two was released; not when one of them failed,
-    # or was cancelled, as GitHub does to a job it finds no runner for.
+    # Only when each app that was asked for is out: `success`, and nothing
+    # else, says so. A job GitHub finds no runner for is shown as cancelled,
+    # but its result here is neither that nor a failure (#363).
     # Started by hand with both apps switched off, the run only announces:
     # for a release whose announcement did not go out.
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && (github.event_name == 'push' || inputs.announce) }}
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'push' || inputs.announce)
+      && (needs.mac.result == 'success' || (github.event_name == 'workflow_dispatch' && !inputs.mac))
+      && (needs.ios.result == 'success' || (github.event_name == 'workflow_dispatch' && !inputs.ios)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -142,6 +142,8 @@ silicon Mac). There is no universal build yet.
     (`v0.3.0-beta.4.testflight.md`). TestFlight shows that one as "What to
     Test": what changed on the iPhone and what testers should try. Without
     it TestFlight gets the release notes.
+  - `v0.3.0.appstore.md` is the App Store's "What's New", when there is one:
+    what changed on the iPhone, without how to install the Mac app.
 
   The GitHub release and the Discord announcement show the release notes.
   For TestFlight the iPhone lane waits until Apple has processed the build;
