@@ -690,6 +690,7 @@ A second host stands in for the other Mac, with a project of its own.
 | PRO-1 | No Mac paired, one, two from before; Pro or not | One is paired: new, or paired already | The first is free, one paired already pairs again, another takes Pro. `ProPlanTests` | U |
 | PRO-2 | An iPhone without Pro paired with a Mac, a store of the test's own (`iOS/Pro.storekit`) | A second Mac's link is opened; yearly is bought; the link is opened again | The offer comes up with the store's prices; it closes once bought; the second Mac pairs; Settings says Pro is on (`PRO=only scripts/test-ios.sh`) | P |
 | PRO-3 | A TestFlight build, a sandbox account | Each of the three bought, restored on another device, one cancelled and run out | Pro is on, on both; off again once it ran out, the Macs paired still there | hand |
+| PRO-4 | An iPhone without Pro, its sessions on screen | The button across from the Macs' is pressed; Pro is bought | The offer comes up; the button is gone once Pro is on, and Settings keeps it (`PRO=only scripts/test-ios.sh`) | P |
 
 ### Siri, the watch, Handoff and Focus
 

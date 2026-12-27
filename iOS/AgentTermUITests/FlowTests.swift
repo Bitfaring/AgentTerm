@@ -906,6 +906,12 @@ final class FlowTests: XCTestCase {
     /// PRO-2: a second Mac brings up the offer, with the store's prices; a
     /// purchase turns Pro on, and the second Mac pairs.
     private func buyPro(_ app: XCUIApplication) throws {
+        // PRO-4: the button over the sessions, across from the Macs'.
+        let header = app.buttons["pro-header"]
+        XCTAssertTrue(header.waitForExistence(timeout: 10), "no way to Pro over the sessions")
+        XCTAssertLessThan(header.frame.maxX, app.buttons["mac-menu"].frame.minX)
+        capture("pro-header")
+        // The app knows this store once it is started again, as the link does.
         let store = try SKTestSession(configurationFileNamed: "Pro")
         store.resetToDefaultState()
         store.clearTransactions()
@@ -916,6 +922,12 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(buy.waitForExistence(timeout: 20), "a second Mac did not bring up the offer of Pro, or it has no prices")
         XCTAssertTrue(buy.label.contains("29.99"), buy.label)
         capture("pro-offer")
+        app.buttons["pro-close"].tap()
+        XCTAssertTrue(buy.waitForNonExistence(timeout: 10))
+        if !header.waitForExistence(timeout: 3) { app.buttons["mac-row"].firstMatch.tap() }
+        XCTAssertTrue(header.waitForExistence(timeout: 10))
+        header.tap()
+        XCTAssertTrue(buy.waitForExistence(timeout: 20), "the button over the sessions did not bring up the offer")
         app.buttons["pro-lifetime"].tap()
         XCTAssertTrue(buy.label.contains("59.99 once"), buy.label)
         app.buttons["pro-yearly"].tap()
@@ -923,6 +935,7 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(buy.waitForNonExistence(timeout: 20), "the offer stayed after the purchase")
         app.openPairingLink(second)
         XCTAssertTrue(app.staticTexts["Second Mac"].waitForExistence(timeout: 15), "the second Mac did not pair with Pro")
+        XCTAssertFalse(header.exists, "Pro is still offered over the sessions once it is bought")
         app.tabBars.buttons["Settings"].tap()
         let isOn = app.descendants(matching: .any)["pro-on"].firstMatch
         for _ in 0..<6 where !isOn.exists { app.swipeUp() }
