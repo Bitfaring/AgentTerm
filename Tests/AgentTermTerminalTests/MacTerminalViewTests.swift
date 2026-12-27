@@ -212,6 +212,21 @@ final class MacTerminalViewTests: XCTestCase {
         XCTAssertEqual(picture.pixel(cell.width * 9 / 2, cell.height / 2), 0x131419)
     }
 
+    /// The sixteen colors programs name are those of the Mac's Terminal, as
+    /// the iPhone has them: another table was taken once, whose blue could
+    /// hardly be read on the terminal's background.
+    func testTheSixteenColorsAreTheTerminalsOwn() throws {
+        feed("\u{1b}[?25l" + (0..<16).map { "\u{1b}[\($0 < 8 ? 30 + $0 : 82 + $0)m█" }.joined())
+        let picture = try picture(), cell = drawnCell
+        let expected: [UInt32] = [
+            0x000000, 0xC23621, 0x25BC24, 0xADAD27, 0x492EE1, 0xD338D3, 0x33BBC8, 0xCBCCCD, 0x818383, 0xFC391F, 0x31E722, 0xEAEC23, 0x5833FF, 0xF935F8,
+            0x14F0F0, 0xE9EBEB,
+        ]
+        for (index, color) in expected.enumerated() {
+            XCTAssertEqual(picture.pixel(cell.width * index + cell.width / 2, cell.height / 2), color, "color \(index)")
+        }
+    }
+
     /// Letters with marks, full-width characters, emoji, box lines and each
     /// kind of underline leave ink in their own cells.
     func testEveryKindOfTextLeavesInk() throws {
