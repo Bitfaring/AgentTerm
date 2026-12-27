@@ -19,7 +19,7 @@ struct AgentTermLiveActivities: WidgetBundle {
 /// How the agents' state looks, in the Live Activity and the widgets alike.
 enum AgentsLook {
     static func waits(_ state: AgentsStatus) -> Bool { state.permission + state.asking > 0 }
-    static func mark(_ state: AgentsStatus) -> String { waits(state) ? "hand.raised.fill" : state.failed > 0 ? "exclamationmark.octagon.fill" : "circle.dotted" }
+    static func mark(_ state: AgentsStatus) -> String { waits(state) ? AgentCard.Kind.waitingSymbol : state.failed > 0 ? "exclamationmark.octagon.fill" : "circle.dotted" }
     static func tint(_ state: AgentsStatus) -> Color { waits(state) ? .orange : state.failed > 0 ? .red : .blue }
 
     private static var scheme: String { Bundle.main.object(forInfoDictionaryKey: "AppLinkScheme") as? String ?? "agentterm" }
@@ -28,7 +28,21 @@ enum AgentsLook {
 
     /// Opens the app, on the session that waits when one does.
     static func link(_ state: AgentsStatus) -> URL? {
-        return URL(string: "\(scheme)://session" + (state.firstWaiting.map { "?id=\($0)" } ?? ""))
+        link(session: state.firstWaiting)
+    }
+
+    /// Opens the app on a session, or on the list.
+    static func link(session: SessionID?) -> URL? {
+        URL(string: "\(scheme)://session" + (session.map { "?id=\($0)" } ?? ""))
+    }
+
+    static func tint(_ kind: AgentCard.Kind) -> Color {
+        switch kind {
+        case .permission, .asking: return .orange
+        case .working: return .blue
+        case .done: return .green
+        case .unknown: return .secondary
+        }
     }
 }
 
@@ -45,10 +59,10 @@ struct AgentsLiveActivity: Widget {
                         if context.isStale { Text("Not up to date").font(.caption).foregroundStyle(.secondary) }
                     }
                     HStack(spacing: 14) {
-                        Count(value: state.working, label: "working", symbol: "circle.dotted", tint: .blue)
-                        Count(value: state.permission, label: "permission", symbol: "lock.fill", tint: .orange)
-                        Count(value: state.asking, label: "asking", symbol: "questionmark.bubble.fill", tint: .orange)
-                        Count(value: state.done, label: "done", symbol: "checkmark.circle.fill", tint: .green)
+                        Count(value: state.working, label: "working", symbol: AgentCard.Kind.working.symbol, tint: .blue)
+                        Count(value: state.permission, label: "permission", symbol: AgentCard.Kind.permission.symbol, tint: .orange)
+                        Count(value: state.asking, label: "asking", symbol: AgentCard.Kind.asking.symbol, tint: .orange)
+                        Count(value: state.done, label: "done", symbol: AgentCard.Kind.done.symbol, tint: .green)
                         if state.failed > 0 { Count(value: state.failed, label: "stopped", symbol: "exclamationmark.octagon.fill", tint: .red) }
                     }
                     if let first = state.waiting.first {

@@ -262,10 +262,13 @@ sessions; there is no list of past notices (the Inbox went in 0.16.0).
 Two widgets of the iPhone's home screen and lock screen (the owner's
 decision, 2026-12-26):
 
-- **Agents**: how many need permission, ask, work, are done and not seen, or
-  stopped, and the names of the sessions that wait, work or are done, as many
-  as fit (the owner's ask, 2026-12-27); never what an agent said. Touching it opens the app on the session
-  that waits.
+- **Agents**: on the home screen a list (the owner's ask, 2026-12-27): each
+  session that waits, works, or is done and not seen has one row, with its
+  mark, its name and what it does, those that wait first; the small one leaves
+  the words out where they do not fit. Where not all fit, the last line says
+  how many more there are. On the lock screen, how many do what. Never what an
+  agent said. Touching a row of the wide one opens that session; elsewhere it
+  opens the session that waits.
 - **Usage Limits**: each agent's main limits, in the words and with the bar
   of the band under its terminal, and when they reset. On the lock screen's
   round place, the limit nearest its end.

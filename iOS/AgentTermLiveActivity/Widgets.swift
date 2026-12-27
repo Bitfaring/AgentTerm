@@ -26,7 +26,7 @@ struct SnapshotProvider: TimelineProvider {
             .init(
                 name: "Codex",
                 usage: AccountUsage(agent: "codex", groups: [AccountUsageGroup(limits: [AccountLimit(id: "5h", title: "5h limit", shortTitle: "5h", usedPercent: 25)])])),
-        ], workingNames: ["mobile app", "docs"], at: Date())
+        ], sessions: [.init(1, "website", .permission), .init(2, "mobile app", .working), .init(3, "docs", .working), .init(4, "api", .done)], at: Date())
 
     func placeholder(in context: Context) -> SnapshotEntry { SnapshotEntry(date: Date(), snapshot: Self.example) }
 
@@ -101,60 +101,96 @@ private struct AgentsWidgetView: View {
                 Text(WidgetWords.asOf(snapshot.at, now: entry.date)).font(.caption2).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        case .systemMedium:
-            HStack(alignment: .top, spacing: 16) {
-                counts(snapshot, agents)
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(Array(snapshot.names(most: 5).enumerated()), id: \.offset) { _, name in NameRow(name: name) }
-                }
-                .font(.caption.weight(.medium))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
         default:
-            counts(snapshot, agents, names: 3)
+            SessionList(snapshot: snapshot, now: entry.date, isWide: family == .systemMedium)
         }
-    }
-
-    /// `names`: how many sessions are named under the counts, where the
-    /// widget has no column of its own for them; fewer where fewer fit.
-    private func counts(_ snapshot: WidgetSnapshot, _ agents: AgentsStatus, names: Int = 0) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(snapshot.mac).font(.headline).lineLimit(1)
-            if agents == AgentsStatus() { Text(agents.summary).font(.caption).foregroundStyle(.secondary) }
-            Count(value: agents.permission, label: "permission", symbol: "lock.fill", tint: .orange)
-            Count(value: agents.asking, label: "asking", symbol: "questionmark.bubble.fill", tint: .orange)
-            Count(value: agents.working, label: "working", symbol: "circle.dotted", tint: .blue)
-            Count(value: agents.done, label: "done", symbol: "checkmark.circle.fill", tint: .green)
-            Count(value: agents.failed, label: "stopped", symbol: "exclamationmark.octagon.fill", tint: .red)
-            if names > 0 {
-                ViewThatFits(in: .vertical) {
-                    ForEach(Array(stride(from: names, through: 0, by: -1)), id: \.self) { most in
-                        VStack(alignment: .leading, spacing: 3) {
-                            ForEach(Array(snapshot.names(most: most).enumerated()), id: \.offset) { _, name in NameRow(name: name) }
-                        }
-                    }
-                }
-                .font(.caption2.weight(.medium))
-                .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            Text(WidgetWords.asOf(snapshot.at, now: entry.date)).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
-/// A session by its name, marked by what it does.
-private struct NameRow: View {
-    let name: WidgetSnapshot.Name
+/// The sessions on the home screen, a row for each: its mark, its name and
+/// what it does. As many as fit, and how many more there are.
+private struct SessionList: View {
+    let snapshot: WidgetSnapshot
+    let now: Date
+    let isWide: Bool
+
+    private var all: [WidgetSnapshot.Row] { snapshot.sessions ?? [] }
+    private var asOf: some View {
+        Text(WidgetWords.asOf(snapshot.at, now: now)).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+    }
 
     var body: some View {
-        switch name.kind {
-        case .waiting: Label(name.name, systemImage: "hand.raised.fill").foregroundStyle(.orange)
-        case .working: Label(name.name, systemImage: "circle.dotted").foregroundStyle(.blue)
-        case .done: Label(name.name, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        VStack(alignment: .leading, spacing: isWide ? 7 : 5) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(snapshot.mac).font(.headline).lineLimit(1)
+                if isWide {
+                    Spacer(minLength: 8)
+                    asOf
+                }
+            }
+            // All the height there is goes to the list: a spacer beside it
+            // would be offered half of it, and rows that fit left out.
+            Group {
+                if all.isEmpty {
+                    // Nothing runs, or an earlier release kept no list.
+                    Text(snapshot.agents.summary).font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ViewThatFits(in: .vertical) {
+                        if !isWide { rows(all.count, inTwoLines: true) }
+                        ForEach(Array(stride(from: min(all.count, 6), through: 1, by: -1)), id: \.self) { rows($0, inTwoLines: false) }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if !isWide { asOf }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func rows(_ most: Int, inTwoLines: Bool) -> some View {
+        VStack(alignment: .leading, spacing: isWide ? 5 : 3) {
+            ForEach(snapshot.rows(most: most)) { row in
+                // Only the wide one has places to touch; the small one is
+                // one place, which opens the session that waits.
+                if isWide, let link = AgentsLook.link(session: row.session) {
+                    Link(destination: link) { SessionRow(row: row, showsState: true, inTwoLines: false) }
+                } else {
+                    SessionRow(row: row, showsState: inTwoLines, inTwoLines: inTwoLines)
+                }
+            }
+            if all.count > most { Text(WidgetWords.more(all.count - most)).font(.caption2).foregroundStyle(.secondary) }
+            Count(value: snapshot.agents.failed, label: "stopped", symbol: "exclamationmark.octagon.fill", tint: .red)
+        }
+    }
+}
+
+private struct SessionRow: View {
+    let row: WidgetSnapshot.Row
+    let showsState: Bool
+    let inTwoLines: Bool
+
+    private var tint: Color { AgentsLook.tint(row.kind) }
+    private var name: some View { Text(row.name).fontWeight(.medium).foregroundStyle(Color.primary).lineLimit(1) }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: row.kind.symbol).foregroundStyle(tint).frame(width: 16)
+            if inTwoLines {
+                VStack(alignment: .leading, spacing: 0) {
+                    name
+                    Text(row.doing).font(.caption2).foregroundStyle(tint).lineLimit(1)
+                }
+            } else {
+                name
+                if showsState {
+                    Spacer(minLength: 8)
+                    Text(row.doing).foregroundStyle(tint).lineLimit(1).layoutPriority(1)
+                }
+            }
+        }
+        .font(.caption)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(row.name), \(row.doing)")
     }
 }
 

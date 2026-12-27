@@ -277,15 +277,14 @@ private struct StateMark: View {
 
     var body: some View {
         if let state = session.state {
-            let (symbol, color): (String, Color) = {
+            let color: Color = {
                 switch state {
-                case .working: return ("circle.dotted", .blue)
-                case .waitingForPermission: return ("hand.raised.fill", .orange)
-                case .waitingForAnswer: return ("questionmark.bubble.fill", .orange)
-                case .done: return ("checkmark.circle.fill", .green)
+                case .working: return .blue
+                case .waitingForPermission, .waitingForAnswer: return .orange
+                case .done: return .green
                 }
             }()
-            Image(systemName: symbol)
+            Image(systemName: state.symbol)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(color)
                 .accessibilityLabel(state.name)

@@ -1121,9 +1121,10 @@ apps look again when the list of sessions comes.
 ## The widgets
 
 `WidgetSnapshot` (protocol package) is what both widgets show: the Mac's
-name, `AgentsStatus`, the names of the sessions that work and each agent's
-`AccountUsage`, with the time it was taken. Those names are not in
-`AgentsStatus`, which is also pushed through Apple in the clear. `WidgetFeed.give` keeps one when what it says changes and as
+name, `AgentsStatus`, the sessions its list has (`WidgetSnapshot.Row`) and
+each agent's `AccountUsage`, with the time it was taken. The list is not in
+`AgentsStatus`, which is also pushed through Apple in the clear; one kept by
+an earlier release has none, and its counts are shown until the app is opened. `WidgetFeed.give` keeps one when what it says changes and as
 the app is left, and asks WidgetKit to draw them again. It is one item of a
 keychain group the app shares with the widget extension only
 (`WidgetStore`, `WIDGET_KEYCHAIN_GROUP`), as the push keys have theirs; the

@@ -94,7 +94,7 @@ struct AgentTermShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: WaitingAgentsIntent(),
             phrases: ["Which agents are waiting in \(.applicationName)", "What is waiting in \(.applicationName)", "Check my agents in \(.applicationName)"],
-            shortTitle: "Waiting Agents", systemImageName: "hand.raised.fill")
+            shortTitle: "Waiting Agents", systemImageName: "exclamationmark.bubble.fill")
         AppShortcut(
             intent: SendToAgentIntent(), phrases: ["Send to an agent in \(.applicationName)", "Answer an agent in \(.applicationName)"], shortTitle: "Send to Agent",
             systemImageName: "arrow.up.message.fill")

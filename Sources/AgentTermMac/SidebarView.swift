@@ -246,7 +246,7 @@ struct FolderRow: View {
                 .truncationMode(.middle)
             Spacer(minLength: 0)
             if waiting > 0 {
-                Image(systemName: "hand.raised.fill")
+                Image(systemName: AgentCard.Kind.waitingSymbol)
                     .font(.system(size: 10))
                     .foregroundStyle(.orange)
                     .help(waiting == 1 ? "A session waits for you" : "\(waiting) sessions wait for you")

@@ -10,7 +10,7 @@ struct AgentStateMark: View {
 
     var body: some View {
         if let state = session.state {
-            Image(systemName: Self.symbol(for: state))
+            Image(systemName: state.symbol)
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(Self.color(for: state))
                 .help(Self.help(for: state))
@@ -23,15 +23,6 @@ struct AgentStateMark: View {
                 .help(note)
                 .accessibilityLabel(note)
                 .accessibilityIdentifier("state-note-\(session.id)")
-        }
-    }
-
-    static func symbol(for state: AgentState) -> String {
-        switch state {
-        case .working: return "circle.dotted"
-        case .waitingForPermission: return "hand.raised.fill"
-        case .waitingForAnswer: return "questionmark.bubble.fill"
-        case .done: return "checkmark.circle.fill"
         }
     }
 

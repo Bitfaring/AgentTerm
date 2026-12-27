@@ -10,6 +10,21 @@ public struct AgentCard: Codable, Equatable, Identifiable, Sendable {
         case unknown
 
         public var isWaiting: Bool { self == .permission || self == .asking }
+
+        /// Its mark, the same in both apps, the widgets and on the watch. No
+        /// padlock for a permission: that says what needs Pro.
+        public var symbol: String {
+            switch self {
+            case .permission: return Self.waitingSymbol
+            case .asking: return "questionmark.bubble.fill"
+            case .done: return "checkmark.circle.fill"
+            case .working: return "circle.dotted"
+            case .unknown: return "terminal"
+            }
+        }
+
+        /// That some agent waits for the user, whatever for.
+        public static let waitingSymbol = "exclamationmark.bubble.fill"
     }
 
     public var session: SessionID

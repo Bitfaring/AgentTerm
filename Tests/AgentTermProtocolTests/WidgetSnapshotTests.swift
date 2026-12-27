@@ -71,31 +71,49 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(WidgetSnapshot.self, from: JSONEncoder().encode(snapshot)), snapshot)
     }
 
-    /// WIDGET-5: the sessions that work are named, after those that wait and
-    /// before those that are done, each kind keeping a row where not all fit.
-    func testTheSessionsItNames() throws {
-        let agents = AgentsStatus(working: 3, permission: 2, done: 2, waiting: ["w1", "w2"], doneNames: ["d1", "d2"])
-        let snapshot = WidgetSnapshot(macID: "a", mac: "Studio", agents: agents, accounts: [], workingNames: ["r1", "r2", "r3"], at: now)
-        XCTAssertEqual(snapshot.names(most: 5).map(\.name), ["w1", "w2", "r1", "r2", "d1"])
-        XCTAssertEqual(snapshot.names(most: 3), [.init(.waiting, "w1"), .init(.working, "r1"), .init(.done, "d1")])
-        XCTAssertEqual(snapshot.names(most: 1).map(\.name), ["w1"])
-        XCTAssertEqual(snapshot.names(most: 0), [])
-        XCTAssertEqual(snapshot.names(most: 9).count, 7)
-        var renamed = snapshot
-        renamed.workingNames = ["another"]
-        XCTAssertFalse(renamed.says(theSameAs: snapshot), "a new title is not drawn")
-
-        func session(_ id: UInt32, _ title: String, _ state: AgentState?) -> SessionInfo {
-            SessionInfo(id: id, title: title, cwd: "/", size: .default, createdAt: now, agent: "claude", state: state)
+    /// WIDGET-5: each session is listed once, by its name and what it does:
+    /// those that wait, those that work, those that are done and not seen.
+    func testTheSessionsItLists() {
+        func session(_ id: UInt32, _ state: AgentState?, unseen: Bool? = nil) -> SessionInfo {
+            var info = SessionInfo(id: id, title: "s\(id)", cwd: "/", size: .default, createdAt: now, agent: "claude", state: state)
+            info.unseen = unseen
+            return info
         }
-        XCTAssertEqual(WidgetSnapshot.workingNames(of: [session(1, "one", .working(since: now)), session(2, "two", .done(said: nil)), session(3, "three", nil)]), ["one"])
+        let sessions = [
+            session(1, .done(said: nil), unseen: true), session(2, .working(since: now)), session(3, .done(said: nil)), session(4, nil),
+            session(5, .waitingForAnswer(AgentQuestion(text: "Which?"))), session(6, .working(since: now)),
+        ]
+        let rows = WidgetSnapshot.rows(of: sessions)
+        XCTAssertEqual(rows, [.init(5, "s5", .asking), .init(2, "s2", .working), .init(6, "s6", .working), .init(1, "s1", .done)])
+        XCTAssertEqual(rows.map(\.doing), ["asks", "working", "working", "done"])
+        let agents = AgentsStatus.of(sessions: sessions, failures: [])
+        XCTAssertEqual(rows.count, agents.permission + agents.asking + agents.working + agents.done, "the list and the counts differ")
     }
 
-    /// One kept by an earlier release has no such names, and is still read.
+    /// WIDGET-5: where not all fit, each kind keeps a row.
+    func testTheRowsThatFit() {
+        let rows: [WidgetSnapshot.Row] = [
+            .init(1, "w1", .permission), .init(2, "w2", .asking), .init(3, "r1", .working), .init(4, "r2", .working), .init(5, "r3", .working), .init(6, "d1", .done),
+            .init(7, "d2", .done),
+        ]
+        let snapshot = WidgetSnapshot(macID: "a", mac: "Studio", agents: AgentsStatus(), accounts: [], sessions: rows, at: now)
+        XCTAssertEqual(snapshot.rows(most: 9), rows)
+        XCTAssertEqual(snapshot.rows(most: 5).map(\.name), ["w1", "w2", "r1", "r2", "d1"])
+        XCTAssertEqual(snapshot.rows(most: 3).map(\.name), ["w1", "r1", "d1"])
+        XCTAssertEqual(snapshot.rows(most: 1).map(\.name), ["w1"])
+        XCTAssertEqual(snapshot.rows(most: 0), [])
+        var renamed = snapshot
+        renamed.sessions?[2].name = "another"
+        XCTAssertFalse(renamed.says(theSameAs: snapshot), "a new title is not drawn")
+    }
+
+    /// One kept by an earlier release has no such list, and is still read.
     func testASnapshotOfAnEarlierReleaseIsRead() throws {
         var kept = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot())) as? [String: Any])
-        kept["workingNames"] = nil
+        kept["sessions"] = nil
+        kept["workingNames"] = ["one"]
         let read = try JSONDecoder().decode(WidgetSnapshot.self, from: JSONSerialization.data(withJSONObject: kept))
-        XCTAssertEqual(read.names(most: 5), [])
+        XCTAssertEqual(read.rows(most: 5), [])
+        XCTAssertEqual(read.agents.summary, "1 working")
     }
 }
