@@ -79,7 +79,11 @@ final class TerminalContainerView: NSView {
     /// from where its layer is drawn, not from where it was meant to be.
     override func accessibilityHelp() -> String? {
         guard let terminal = controller?.view, terminal.superview === self, let drawn = terminal.layer?.frame else { return nil }
-        return bounds.insetBy(dx: -1, dy: -1).contains(drawn) ? "whole grid in sight" : "grid cut off"
+        guard bounds.insetBy(dx: -1, dy: -1).contains(drawn) else { return "grid cut off" }
+        // Another device's screen has its frame, and room around that.
+        let margin = foreignSize == nil ? 0 : FramedGrid.margin
+        let room = bounds.insetBy(dx: margin - 1, dy: margin - 1)
+        return room.contains(drawn) ? "whole grid in sight" : "grid on the edge"
     }
 
     /// How many lines the terminal has above its screen, for the tests (PERF-15).
@@ -189,16 +193,10 @@ final class TerminalContainerView: NSView {
         // middle. What would fit this pane is worked out by the controller.
         controller.containerResized(to: bounds.size)
         let grid = controller.gridPixelSize
-        // A grid larger than this pane, an iPad's in a short part of the
-        // window, is scaled down to fit, as the iPhone shows the Mac's:
-        // placed at its own size, its last rows, where the prompt is, were
-        // cut off under the pane (SIZE-9).
-        let scale = grid.width > 0 && grid.height > 0 ? min(1, bounds.width / grid.width, bounds.height / grid.height) : 1
-        let shown = CGSize(width: grid.width * scale, height: grid.height * scale)
-        let x = max(0, ((bounds.width - shown.width) / 2).rounded(.down))
-        let y = max(0, ((bounds.height - shown.height) / 2).rounded(.down))
+        let framed = FramedGrid(grid: grid, in: bounds.size)
+        let scale = framed.scale
         // Where it is seen. A little slack so rounding never costs the last column or row.
-        let gridRect = NSRect(x: x, y: bounds.height - y - shown.height, width: shown.width + 0.5, height: shown.height + 0.5)
+        let gridRect = NSRect(origin: framed.rect.origin, size: CGSize(width: framed.rect.width + 0.5, height: framed.rect.height + 0.5))
         // The view keeps the grid's own size, which the emulator works its
         // rows and columns out from, and its layer is scaled about its
         // corner, where the frame's origin is.
@@ -206,8 +204,7 @@ final class TerminalContainerView: NSView {
         terminal.frame = NSRect(origin: gridRect.origin, size: CGSize(width: grid.width + 0.5, height: grid.height + 0.5))
         if scale < 1 { terminal.layer?.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale)) }
 
-        let card = gridRect.insetBy(dx: -10, dy: -10).intersection(bounds.insetBy(dx: 1, dy: 1))
-        let outline = CGPath(roundedRect: card, cornerWidth: 10, cornerHeight: 10, transform: nil)
+        let outline = CGPath(roundedRect: framed.frame, cornerWidth: 10, cornerHeight: 10, transform: nil)
         let surround = CGMutablePath()
         surround.addRect(bounds)
         surround.addPath(outline)
