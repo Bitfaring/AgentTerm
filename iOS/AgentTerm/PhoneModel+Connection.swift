@@ -158,7 +158,9 @@ extension PhoneModel {
                 if !pairingFailureCounted { Telemetry.shared.record(.pairingFailed(reason: .unreachable)) }
                 pairingFailureCounted = false
                 if message == nil {
-                    message = "Could not reach the Mac. \(way.advice(device: "this \(ThisDevice.name)", mac: "the Mac"))"
+                    message =
+                        reason == AgentTermConnection.localNetworkNotAllowed
+                        ? reason : "Could not reach the Mac. \(way.advice(device: "this \(ThisDevice.name)", mac: "the Mac"))"
                 }
                 // Back to the Mac that was on screen before, if there was one.
                 if pairing != nil { connect() }
