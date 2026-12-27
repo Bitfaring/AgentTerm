@@ -71,7 +71,10 @@ Who gets the build: the internal testers always. `TESTFLIGHT_GROUPS=External`
 (any group names, separated by commas) also gives it to those groups; for a
 group of outside testers the lane submits the build to Apple's beta review,
 and they get it when that passes. The release workflow does this for the
-`External` group unless its `testflight_groups` input is emptied.
+`External` group unless its `testflight_groups` input is `none`
+(`-f testflight_groups=none`; an empty one is taken for the default). Apple
+reviews one build of a version at a time: while one waits, the next goes to
+the internal testers only, or the lane fails after the upload.
 `scripts/release.sh ios groups` lists the groups, and
 `TESTFLIGHT_GROUPS=External scripts/release.sh ios distribute` gives a build
 that is already uploaded to them without building again.

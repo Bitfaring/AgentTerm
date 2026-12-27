@@ -95,7 +95,9 @@ end
 
 # The TestFlight groups named in TESTFLIGHT_GROUPS.
 def testflight_groups
-  ENV["TESTFLIGHT_GROUPS"].to_s.split(",").map(&:strip).reject(&:empty?)
+  # "none" is how the release workflow is told so: GitHub puts an input's
+  # default in the place of an empty one.
+  ENV["TESTFLIGHT_GROUPS"].to_s.split(",").map(&:strip).reject { |name| name.empty? || name.casecmp?("none") }
 end
 
 platform :ios do

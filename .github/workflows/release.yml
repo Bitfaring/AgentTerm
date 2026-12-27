@@ -39,7 +39,7 @@ on:
         type: boolean
         default: true
       testflight_groups:
-        description: "TestFlight groups that get the build, besides the internal testers (e.g. External); empty for none"
+        description: "TestFlight groups that get the build, besides the internal testers (e.g. External); none for the internal testers only"
         default: "External"
       announce:
         description: "Announce the release on Discord; off when it was announced already"
