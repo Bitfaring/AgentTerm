@@ -33,6 +33,8 @@ esac
 # macOS keeps an app's preferences under its bundle identifier, wherever
 # the app is and whatever home folder it is given: a copy that must not
 # share the development app's preferences needs an identifier of its own.
+# The channel's, which the iPhone app's matches, whatever the identifier.
+ACTIVITY_TYPE="$BUNDLE_ID.session"
 BUNDLE_ID="${IDENTIFIER:-$BUNDLE_ID}"
 APP="${OUT:-dist}/$NAME.app"
 
@@ -116,6 +118,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSInputMonitoringUsageDescription</key><string>A program running in ${NAME} wants to watch the keyboard.</string>
     <key>NSSystemAdministrationUsageDescription</key><string>A program running in ${NAME} wants to administer this Mac.</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <!-- Handoff of the session in front (SessionHandoff.activityType). -->
+    <key>NSUserActivityTypes</key><array><string>${ACTIVITY_TYPE}</string></array>
 </dict>
 </plist>
 PLIST

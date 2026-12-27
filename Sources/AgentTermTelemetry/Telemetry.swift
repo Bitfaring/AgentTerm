@@ -28,6 +28,18 @@ public enum TelemetryEvent: Equatable, Sendable {
     case tailscaleOpened
     /// The host and the app were of different versions.
     case versionMismatch(hostIsOlder: Bool)
+    /// AgentTerm Pro was offered on the phone, and what was reached for.
+    case proOffered(from: ProPlace)
+
+    /// What brought up the offer of Pro.
+    public enum ProPlace: String, Sendable, CaseIterable {
+        case settings
+        /// The button over the sessions.
+        case header
+        case secondMac = "second_mac"
+        /// A widget, or the button of Control Center.
+        case outside
+    }
 
     /// Whether a Mac could be reached over Tailscale as Pair a Device opened.
     public enum TailscaleReadiness: String, Sendable, CaseIterable {
@@ -85,6 +97,7 @@ public enum TelemetryEvent: Equatable, Sendable {
         case .macLinkShared: return "mac_link_shared"
         case .tailscaleOpened: return "tailscale_opened"
         case .versionMismatch: return "version_mismatch"
+        case .proOffered: return "pro_offered"
         }
     }
 
@@ -96,6 +109,7 @@ public enum TelemetryEvent: Equatable, Sendable {
         case .pairingFailed(let reason): return ["reason": reason.rawValue]
         case .sessionStart(let agent): return ["agent": agent.rawValue]
         case .versionMismatch(let hostIsOlder): return ["host": hostIsOlder ? "older" : "newer"]
+        case .proOffered(let place): return ["from": place.rawValue]
         }
     }
 }

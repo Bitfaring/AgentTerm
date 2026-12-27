@@ -183,11 +183,18 @@ final class MacTerminalViewTests: XCTestCase {
         renderer.capture(view.engine)
         renderer.update(from: view.engine)
         let width = 40 * renderer.atlas.metrics.width, height = 10 * renderer.atlas.metrics.height
-        let surface = try XCTUnwrap(renderer.draw(width: width, height: height, composing: composing, shift: shift))
-        surface.lock(options: .readOnly, seed: nil)
-        defer { surface.unlock(options: .readOnly, seed: nil) }
-        let stride = surface.bytesPerRow / 4
-        let pixels = Array(UnsafeBufferPointer(start: surface.baseAddress.assumingMemoryBound(to: UInt32.self), count: stride * height))
+        let picture = try XCTUnwrap(renderer.draw(width: width, height: height, composing: composing, shift: shift))
+        let stride = width
+        var pixels = [UInt32](repeating: 0xFF00_0000 | renderer.background, count: stride * height)
+        for strip in picture {
+            let surface = strip.surface
+            surface.lock(options: .readOnly, seed: nil)
+            defer { surface.unlock(options: .readOnly, seed: nil) }
+            let from = surface.baseAddress.assumingMemoryBound(to: UInt32.self)
+            for y in 0..<surface.height where (0..<height).contains(strip.y + y) {
+                for x in 0..<min(width, surface.width) { pixels[(strip.y + y) * stride + x] = from[y * surface.bytesPerRow / 4 + x] }
+            }
+        }
         if let folder = ProcessInfo.processInfo.environment["AGENTTERM_PICTURES"] {
             var copy = pixels
             let context = CGContext(
@@ -210,6 +217,21 @@ final class MacTerminalViewTests: XCTestCase {
         XCTAssertEqual(picture.pixel(cell.width * 7 / 2, 1), 0x131419, "the upper half of a lower half block")
         XCTAssertEqual(picture.pixel(cell.width * 7 / 2, cell.height - 1), 0x00FF00)
         XCTAssertEqual(picture.pixel(cell.width * 9 / 2, cell.height / 2), 0x131419)
+    }
+
+    /// The sixteen colors programs name are those of the Mac's Terminal, as
+    /// the iPhone has them: another table was taken once, whose blue could
+    /// hardly be read on the terminal's background.
+    func testTheSixteenColorsAreTheTerminalsOwn() throws {
+        feed("\u{1b}[?25l" + (0..<16).map { "\u{1b}[\($0 < 8 ? 30 + $0 : 82 + $0)m█" }.joined())
+        let picture = try picture(), cell = drawnCell
+        let expected: [UInt32] = [
+            0x000000, 0xC23621, 0x25BC24, 0xADAD27, 0x492EE1, 0xD338D3, 0x33BBC8, 0xCBCCCD, 0x818383, 0xFC391F, 0x31E722, 0xEAEC23, 0x5833FF, 0xF935F8,
+            0x14F0F0, 0xE9EBEB,
+        ]
+        for (index, color) in expected.enumerated() {
+            XCTAssertEqual(picture.pixel(cell.width * index + cell.width / 2, cell.height / 2), color, "color \(index)")
+        }
     }
 
     /// Letters with marks, full-width characters, emoji, box lines and each
@@ -260,6 +282,76 @@ final class MacTerminalViewTests: XCTestCase {
                 for x in 0..<whole.width where partly.pixel(x, y) != whole.pixel(x, y) { return XCTFail("other pixels at \(x), \(y) after \(step.debugDescription)") }
             }
         }
+    }
+
+    /// PERF-19: scrolled by whole rows and by parts of one, up and down, the
+    /// strips that only moved and those drawn for it make the same picture
+    /// as all of it drawn at once.
+    func testScrollingMovesWhatIsDrawnAlready() throws {
+        let renderer = TerminalRenderer(font: view.font, scale: Self.scale)
+        feed((0..<60).map { "\u{1b}[3\($0 % 7 + 1)mline \($0) ẤỘgjpqy\u{1b}[0m" + ($0 % 5 == 0 ? "\r\n\r\n\r\n\r\n\r\n" : "\r\n") }.joined())
+        for (row, shift) in [(90, 0), (90, 9), (89, 0), (88, 30), (70, 3), (71, 0), (20, 17), (21, 0), (0, 0), (1, 5), (1, 0), (95, 1)] {
+            view.engine.scroll(toRow: row)
+            let moved = try picture(shift: shift, by: renderer), whole = try picture(shift: shift)
+            for y in 0..<whole.height {
+                for x in 0..<whole.width where moved.pixel(x, y) != whole.pixel(x, y) { return XCTFail("other pixels at \(x), \(y) of row \(row), \(shift) lower") }
+            }
+        }
+    }
+
+    /// PERF-19: another picture is made a few times as a line grows, not every
+    /// few letters: making one takes longer than drawing a key's echo.
+    func testALineBeingTypedIsSeldomGivenAWiderPicture() throws {
+        view.resize(to: TermSize(cols: 120, rows: 10))
+        let renderer = TerminalRenderer(font: view.font, scale: Self.scale), cell = drawnCell
+        feed("")
+        var widths: [Int] = []
+        for _ in 0..<100 {
+            feed("a")
+            renderer.capture(view.engine)
+            renderer.update(from: view.engine)
+            let strip = try XCTUnwrap(renderer.draw(width: 4000, height: 10 * cell.height, composing: "", shift: 0)?.first)
+            if widths.last != strip.surface.width { widths.append(strip.surface.width) }
+        }
+        XCTAssertGreaterThanOrEqual(widths.last ?? 0, 99 * cell.width, "the end of the line is cut off")
+        XCTAssertLessThanOrEqual(widths.count, 4, "\(widths)")
+
+        // Quiet, it is as wide as the line only.
+        XCTAssertTrue(renderer.rest(), "\(widths)")
+        let quiet = try XCTUnwrap(renderer.draw(width: 4000, height: 10 * cell.height, composing: "", shift: 0)?.first).surface.width
+        XCTAssertLessThan(quiet, widths.last ?? 0)
+        XCTAssertGreaterThanOrEqual(quiet, 99 * cell.width, "the end of the line is cut off")
+        XCTAssertFalse(renderer.rest(), "it would be drawn again and again")
+    }
+
+    /// PERF-19: what is empty takes no memory, what is short little of it,
+    /// and what did not change is not drawn again.
+    func testOnlyWhatIsWrittenAndWhatChangesIsDrawn() throws {
+        let renderer = TerminalRenderer(font: view.font, scale: Self.scale), cell = drawnCell
+        func strips(shift: Int = 0) throws -> [TerminalRenderer.Placed] {
+            renderer.capture(view.engine)
+            renderer.update(from: view.engine)
+            return try XCTUnwrap(renderer.draw(width: 4000, height: 10 * cell.height, composing: "", shift: shift))
+        }
+        // The view draws its first frame by itself, and would take what is new
+        // from the renderer here.
+        feed("")
+        XCTAssertTrue(try strips().isEmpty, "an empty screen has a picture")
+        feed("$ \r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n$ ")
+        let first = try strips()
+        XCTAssertEqual(first.map(\.y), [0, 8 * cell.height], "not only the rows with something in them")
+        XCTAssertLessThan(first[0].surface.width, 40 * cell.width, "a prompt is as wide as the terminal")
+        feed("a")
+        let second = try strips()
+        XCTAssertTrue(second[0].surface === first[0].surface, "drawn again though nothing of it changed")
+        XCTAssertFalse(second[1].surface === first[1].surface)
+        feed("\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6")
+        view.engine.scroll(toRow: 0)
+        let third = try strips()
+        XCTAssertTrue(third[0].surface === first[0].surface, "drawn again though it was only scrolled")
+        view.engine.scrollToBottom()
+        feed("\u{1b}[2J")
+        XCTAssertTrue(try strips().isEmpty)
     }
 
     /// What is being composed is drawn at the cursor and is gone after.

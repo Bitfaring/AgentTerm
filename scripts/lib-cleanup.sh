@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced by the test scripts: stops what they started, and removes their
 # folders once it is gone (#98).
 #

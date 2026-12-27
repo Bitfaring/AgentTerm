@@ -31,7 +31,7 @@ struct MacsScreen: View {
                         }
                     }
                     Button {
-                        model.showPairSheet = true
+                        model.pairAnother()
                     } label: {
                         Label("Pair Another Mac…", systemImage: "plus")
                             .font(.subheadline.weight(.medium))

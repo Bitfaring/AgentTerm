@@ -161,7 +161,7 @@ final class ShellSplitTests: XCTestCase {
     /// is on show: the right's moves to the left, rather than be in both.
     func testTheLeftTakesTheRightsShellWhenItsOwnEnded() {
         var split = ShellSplit(right: "b", below: "c")
-        var picked: String? = nil
+        var picked: String?
         split.tidy(picked: &picked, members: ["b", "c"])
         XCTAssertEqual(shown(split, picked, ["b", "c"]), [.main: "b", .below: "c"])
         assertNoneTwice(split, picked, ["b", "c"])

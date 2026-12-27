@@ -24,6 +24,7 @@ final class CrossTests: XCTestCase {
         try XCTSkipUnless(environment["AGENTTERM_WITH_MAC"] != nil, "run this test through scripts/test-both.sh")
         let link = try XCTUnwrap(environment["AGENTTERM_PAIR_URL"])
         let app = XCUIApplication()
+        app.launchEnvironment["AGENTTERM_PRO"] = "1"
         app.launch()
         passNotificationAsk(app)
         let enterLink = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Enter a pairing link'")).firstMatch
@@ -43,7 +44,7 @@ final class CrossTests: XCTestCase {
         XCTAssertEqual(keepAwake.value as? String, "1", "Keep Mac Awake was switched on on the Mac and is off here")
         let display = app.switches["Keep the display on too"]
         XCTAssertTrue(display.waitForExistence(timeout: 5))
-        display.switches.firstMatch.exists ? display.switches.firstMatch.tap() : display.tap()
+        (display.switches.firstMatch.exists ? display.switches.firstMatch : display).tap()
         capture("2-settings")
         app.tab("Sessions").tap()
 

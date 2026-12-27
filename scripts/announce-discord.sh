@@ -5,7 +5,8 @@
 #   DRY_RUN=1 scripts/announce-discord.sh 0.3.0-beta.3     # print what would be posted
 #
 # The message is the version's release notes (packaging/release-notes), with
-# links to the GitHub release and to the App Store. The webhook's address is a
+# links to the GitHub release and to the App Store, or to TestFlight for a
+# pre-release, whose iPhone app is only there. The webhook's address is a
 # secret: whoever has it can post in the channel. The release workflow gets
 # it from the DISCORD_WEBHOOK_URL secret and skips this when it is not set.
 set -euo pipefail
@@ -25,6 +26,8 @@ text = open(notes, encoding="utf-8").read().strip()
 text = re.sub(r"^#{1,6}\s*(.+)$", r"**\1**", text, flags=re.M)
 if len(text) > 3800:
     text = text[:3800].rsplit("\n", 1)[0] + "\n…"
+iphone = "[TestFlight](https://testflight.apple.com/join/Ny2JKHUp)" if "-" in version else \
+    "[App Store](https://apps.apple.com/us/app/agentterm-ai-coding-anywhere/id6833452372)"
 print(json.dumps({
     "username": "AgentTerm",
     "embeds": [{
@@ -34,7 +37,7 @@ print(json.dumps({
         "color": 0x5C8DF6,
         "fields": [
             {"name": "Mac", "value": f"[Download]({repo}/releases/tag/v{version}) · `brew upgrade --cask agentterm`", "inline": True},
-            {"name": "iPhone", "value": "[App Store](https://apps.apple.com/us/app/agentterm-ai-coding-anywhere/id6833452372)", "inline": True},
+            {"name": "iPhone", "value": iphone, "inline": True},
         ],
     }],
     # Nobody is pinged, whatever the notes contain.

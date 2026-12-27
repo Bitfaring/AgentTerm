@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced by the test scripts first (#207): takes every AGENTTERM_ variable
 # out of their environment but the settings named, which the person running
 # them may give.

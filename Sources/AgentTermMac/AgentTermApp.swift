@@ -56,15 +56,15 @@ struct AgentTermApp: App {
                 GroupItemCommands(model: model, front: model.front)
             }
             CommandGroup(after: .sidebar) {
-                Button("Bigger Text") { model.changeFontSize(by: 1) }
+                Button("Bigger Text") { model.looks.changeFontSize(by: 1) }
                     .keyboardShortcut("+")
-                    .disabled(model.terminalFontSize >= AppModel.fontSizes.upperBound)
-                Button("Smaller Text") { model.changeFontSize(by: -1) }
+                    .disabled(model.looks.fontSize >= TerminalLooks.fontSizes.upperBound)
+                Button("Smaller Text") { model.looks.changeFontSize(by: -1) }
                     .keyboardShortcut("-")
-                    .disabled(model.terminalFontSize <= AppModel.fontSizes.lowerBound)
-                Button("Actual Size") { model.changeFontSize(by: nil) }
+                    .disabled(model.looks.fontSize <= TerminalLooks.fontSizes.lowerBound)
+                Button("Actual Size") { model.looks.changeFontSize(by: nil) }
                     .keyboardShortcut("0")
-                    .disabled(model.terminalFontSize == AppModel.defaultFontSize)
+                    .disabled(model.looks.fontSize == TerminalLooks.defaultFontSize)
                 Divider()
                 Button(model.showSidebar ? "Hide Folders" : "Show Folders") { model.showSidebar.toggle() }
                     .keyboardShortcut("s", modifiers: [.command, .control])
@@ -437,6 +437,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         // With the window closed and the app living in the menu bar, the
         // Dock icon goes too, as it does for other menu bar apps.
+        // swiftlint:disable:next discarded_notification_center_observer - for as long as the app runs
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { notification in
             guard MenuBarMode.isOn, let closing = notification.object as? NSWindow, closing.canBecomeMain else { return }
             DispatchQueue.main.async {

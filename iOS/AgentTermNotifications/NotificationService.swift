@@ -13,14 +13,6 @@ final class NotificationService: UNNotificationServiceExtension {
         self.handler = handler
         fallback = request.content
         let info = request.content.userInfo
-        // A notification handled on another device, taken back (#66): sent
-        // this way only once the app has the filtering entitlement, which
-        // lets an empty content show nothing.
-        if let gone = info["g"] as? String {
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [gone])
-            fallback = UNNotificationContent()
-            return finish(UNNotificationContent())
-        }
         // The relay puts the identifier in the payload too: iOS gives the
         // request APNs' collapse identifier, which is the same.
         let identifier = info["i"] as? String ?? request.identifier

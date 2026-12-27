@@ -37,10 +37,6 @@
 //   REGISTER_LIMIT optional: a rate limiting binding for /v1/register, keyed
 //                  by the caller's address, so that tickets are not handed
 //                  out in bulk
-//   FILTERING      "on" once the app has Apple's filtering entitlement: a
-//                  notification is then taken back by an alert push its
-//                  extension removes it with and shows nothing for; until
-//                  then by a background push that wakes the app.
 
 const TICKET_DAYS = 30;
 const JWT_SECONDS = 50 * 60; // Apple takes a token for an hour at most, and refuses one renewed more often than every 20 minutes.
@@ -121,16 +117,16 @@ async function push(body, env, caller) {
   return send(token, env, "alert", "10", collapse, collapse ? { aps, e: payload, i: collapse } : { aps, e: payload });
 }
 
-// A notification handled on another device, taken back from this one.
+// A notification handled on another device, taken back from this one by a
+// background push, which wakes the app. An alert that shows nothing would do
+// it at once, but takes an entitlement Apple declined (#237).
 async function takeBack(token, gone, env) {
   if (!/^[A-Za-z0-9-]{1,64}$/.test(gone)) return reply(400, { error: "gone", reason: "not a notification's name" });
   if (env.PUSH_LIMIT) {
     const { success } = await env.PUSH_LIMIT.limit({ key: token });
     if (!success) return reply(429, { error: "limit", reason: "too many pushes to this device" });
   }
-  const filtering = env.FILTERING === "on";
-  const aps = filtering ? { alert: { title: "AgentTerm", body: "" }, "mutable-content": 1 } : { "content-available": 1 };
-  return send(token, env, filtering ? "alert" : "background", filtering ? "10" : "5", undefined, { aps, g: gone });
+  return send(token, env, "background", "5", undefined, { aps: { "content-available": 1 }, g: gone });
 }
 
 // The Live Activity of the agents on a Mac (#168): what it shows is in the

@@ -155,6 +155,21 @@ public struct AccountUsage: Codable, Equatable, Identifiable, Sendable {
         self.problem = problem
     }
 
+    /// An account by what its sessions recorded of its limits: of the
+    /// session whose limits end last, the newest that is known. Nil when
+    /// none recorded any.
+    init?(agent: String, recordedBy sessions: [SessionInfo]) {
+        func end(_ limits: [UsageLimit]) -> Date { limits.compactMap(\.resetsAt).min() ?? .distantPast }
+        let recorded = sessions.compactMap(\.usage?.limits).filter { !$0.isEmpty }
+        guard let limits = recorded.max(by: { end($0) < end($1) }) else { return nil }
+        self.init(
+            agent: agent,
+            groups: [
+                AccountUsageGroup(
+                    limits: limits.map { AccountLimit(id: "recorded-\($0.windowMinutes)", title: $0.label, shortTitle: $0.label, usedPercent: $0.usedPercent, resetsAt: $0.resetsAt) })
+            ], fetchedAt: .distantPast)
+    }
+
     public var limits: [AccountLimit] { groups.flatMap(\.limits) }
 
     /// "55% used" or "45% left", the way the agent says it.

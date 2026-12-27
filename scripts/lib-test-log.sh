@@ -11,7 +11,7 @@
 # Prints why nothing in the log was checked and returns 0, or returns 1 when
 # something was. $1: the log.
 nothing_checked() {
-    local log="$1" total executed skipped
+    local log="$1" executed skipped
     if grep -q "Test skipped - allow this terminal under System Settings > Privacy & Security > Accessibility" "$log"; then
         echo "this terminal may not use Accessibility, so the UI tests skipped themselves: allow it under System Settings > Privacy & Security > Accessibility"
         return 0

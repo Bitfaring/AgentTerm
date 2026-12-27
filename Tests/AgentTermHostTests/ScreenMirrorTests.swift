@@ -48,6 +48,7 @@ final class ScreenMirrorTests: XCTestCase {
 
     private struct Cell: Equatable {
         let text: String
+        // periphery:ignore - two cells are compared with it
         /// Nil for a cell with nothing in it, where only the background shows.
         let attribute: Attribute?
         let background: Attribute.Color
@@ -365,6 +366,7 @@ final class ScreenMirrorTests: XCTestCase {
     /// SES-33. The system has the memory back too, with a session started
     /// meanwhile: what a fork shared with its child was not given back.
     func testPackedLinesGiveTheirMemoryBackWithSessionsStarted() throws {
+        try XCTSkipIf(Sanitizer.isOn, "a sanitizer keeps memory of its own for what is freed")
         func footprint() -> Int {
             var usage = rusage_info_v4()
             _ = withUnsafeMutablePointer(to: &usage) {

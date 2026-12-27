@@ -19,7 +19,12 @@ final class SlowLinkTests: XCTestCase {
         private let pause: TimeInterval
         /// Set to let nothing more through, as when the link is gone
         /// without either end being told.
-        var stalled = false
+        var stalled: Bool {
+            get { queue.sync { isStalled } }
+            set { queue.sync { isStalled = newValue } }
+        }
+        /// Read and changed on `queue` only.
+        private var isStalled = false
 
         init(to target: UInt16, bytesPerSecond: Int) throws {
             self.target = target
@@ -57,7 +62,7 @@ final class SlowLinkTests: XCTestCase {
                     if complete || error != nil { to.cancel() }
                     return
                 }
-                guard !self.stalled else { return }
+                guard !self.isStalled else { return }
                 to.send(
                     content: data,
                     completion: .contentProcessed { _ in
@@ -110,6 +115,33 @@ final class SlowLinkTests: XCTestCase {
         }
         XCTAssertTrue(welcomed, "the host closed the connection: \(state)")
         XCTAssertTrue(listed)
+    }
+
+    /// PERF-20: an app that is putting its window together takes what came
+    /// meanwhile before it draws, though its main queue has not had a turn:
+    /// all of it, in the order it was sent, and none of it twice.
+    func testWhatCameIsThereForAnAppThatIsStillStarting() {
+        let client = AgentTermConnection(host: "127.0.0.1", port: port, token: token, clientName: "starting")
+        var welcomes = 0
+        var output = Data()
+        client.onMessage = { if case .welcome = $0 { welcomes += 1 } }
+        client.onOutput = { output += $1 }
+        client.connect()
+        // In many pieces, each of which has to come after the one before.
+        client.send(.create(CreateRequest(command: "sh -c 'for i in $(seq 1 300); do echo line $i; sleep 0.002; done; echo over; sleep 60'")))
+        defer { client.close() }
+        // Three hundred programs one after the other: slow on a busy machine.
+        let deadline = Date().addingTimeInterval(60)
+        while output.range(of: Data("over".utf8)) == nil, Date() < deadline {
+            usleep(20_000)
+            client.deliverWaiting()
+        }
+        let expected = (1...300).map { "line \($0)\r\n" }.joined() + "over"
+        XCTAssertTrue(String(decoding: output, as: UTF8.self).contains(expected), "something is missing, twice there or out of its order")
+        let count = output.count
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertLessThan(output.count - count, 10, "delivered again when the main queue had its turn")
+        XCTAssertEqual(welcomes, 1)
     }
 
     func testAReplayThatArrivesSlowlyDoesNotCloseTheConnection() throws {

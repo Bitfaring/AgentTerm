@@ -1,4 +1,3 @@
-import AgentTermClient
 import AgentTermProtocol
 import Darwin
 import XCTest

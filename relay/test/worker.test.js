@@ -156,17 +156,13 @@ test("RELAY-8 a relay without its key says so", async () => {
   assert.match((await answer.json()).reason, /APNs key is not set up/);
 });
 
-test("RELAY-9 a notification handled elsewhere is taken back by a background push, or with filtering by an alert the extension hides", async () => {
+test("RELAY-9 a notification handled elsewhere is taken back by a background push", async () => {
   const { ticket: t, expires } = await ticket();
   const answer = await call("/v1/push", { token: TOKEN, ticket: t, expires, gone: "mac-7" });
   assert.equal(answer.status, 200);
   assert.equal(sent[0].headers["apns-push-type"], "background");
   assert.equal(sent[0].headers["apns-priority"], "5");
   assert.deepEqual(JSON.parse(sent[0].body), { aps: { "content-available": 1 }, g: "mac-7" });
-  env.FILTERING = "on";
-  await call("/v1/push", { token: TOKEN, ticket: t, expires, gone: "mac-7" });
-  assert.equal(sent[1].headers["apns-push-type"], "alert");
-  assert.equal(JSON.parse(sent[1].body).aps["mutable-content"], 1);
   assert.equal((await call("/v1/push", { token: TOKEN, ticket: t, expires, gone: "not a name!" })).status, 400);
   assert.equal((await call("/v1/push", { token: TOKEN, ticket: "x", expires, gone: "mac-7" })).status, 401);
 });

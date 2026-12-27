@@ -24,7 +24,7 @@ struct Canvas {
     let pixels: UnsafeMutablePointer<UInt32>
     /// Pixels from one row to the next.
     let stride: Int
-    let width: Int, height: Int
+    let width: Int
     var top = 0, bottom: Int
 
     func fill(_ color: Pixel, x: Int, y: Int, width: Int, height: Int) {
@@ -70,10 +70,13 @@ struct Canvas {
     }
 }
 
-/// Draws one terminal, on the processor and only the rows that changed: a
-/// typed letter is one row of some sixty. What a graphics processor saves
-/// is little of that, and its driver and pictures took more memory than the
-/// rest of the app.
+/// Draws one terminal, on the processor and only what changed: a typed letter
+/// is a few rows of some sixty. What a graphics processor saves is little of
+/// that, and its driver and pictures took more memory than the rest of the app.
+///
+/// The picture is in strips of a few rows each. One without anything in it is
+/// not there at all, the others are as wide as what is written in them, and
+/// scrolling moves them: only the strips that come into sight are drawn.
 @MainActor
 final class TerminalRenderer {
     private struct Row {
@@ -82,14 +85,50 @@ final class TerminalRenderer {
         var lines: [Box] = []
         /// Something in it reaches out of the row, a mark over a capital.
         var reachesUp = false, reachesDown = false
+        /// Says what is in it: the same for two rows that look the same,
+        /// nothing for one without anything in it.
+        var mark: UInt64 = 0
+        /// How far to the right it goes, in pixels.
+        var right = 0
+
+        mutating func finish() {
+            guard !(backgrounds.isEmpty && glyphs.isEmpty && lines.isEmpty) else { return }
+            var mark = Mark()
+            for boxes in [backgrounds, lines] {
+                mark.add(UInt64(boxes.count))
+                for box in boxes {
+                    mark.add(box.x, box.y)
+                    mark.add(box.width, box.height)
+                    mark.add(UInt64(box.color))
+                    right = max(right, Int(box.x + box.width))
+                }
+            }
+            for glyph in glyphs {
+                mark.add(glyph.x, glyph.y)
+                mark.add(UInt64(glyph.offset) << 32 | UInt64(glyph.color))
+                right = max(right, Int(glyph.x) + Int(glyph.width))
+            }
+            self.mark = max(1, mark.value)
+        }
 
         mutating func clear() {
+            mark = 0
+            right = 0
             backgrounds.removeAll(keepingCapacity: true)
             glyphs.removeAll(keepingCapacity: true)
             lines.removeAll(keepingCapacity: true)
             reachesUp = false
             reachesDown = false
         }
+    }
+
+    private struct Mark {
+        private(set) var value: UInt64 = 0xCBF2_9CE4_8422_2325
+        mutating func add(_ part: UInt64) {
+            value = (value ^ part) &* 0x9E37_79B9_7F4A_7C15
+            value ^= value >> 32
+        }
+        mutating func add(_ first: Int32, _ second: Int32) { add(UInt64(UInt32(bitPattern: first)) << 32 | UInt64(UInt32(bitPattern: second))) }
     }
 
     struct Cursor: Equatable {
@@ -112,42 +151,34 @@ final class TerminalRenderer {
     var background: UInt32 { Self.value(colors.background) }
     private var foreground: UInt32 { Self.value(colors.foreground) }
     var selectionColor: UInt32 = 0x3A4A6B
-    /// Counted up for each row whenever it is to be drawn again: a picture
-    /// says of each row which count it was drawn at.
-    private var counts: [UInt32] = []
-    private var count: UInt32 = 1
     private var shift = 0
-    private var composing = ""
-    private var composingRow = -1
+    private var isComposing = false
+    /// The first row in sight, counted from the first line there is.
+    private var top = 0
 
-    /// One picture of the terminal, shown by the system from its own memory.
-    private final class Picture {
-        let surface: IOSurface
-        let width: Int, height: Int
-        var counts: [UInt32] = []
-        /// What is below and right of the rows.
-        var background: Pixel = 0
-
-        init?(width: Int, height: Int) {
-            let rowBytes = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * 4)
-            guard
-                let surface = IOSurface(properties: [
-                    .width: width, .height: height, .bytesPerElement: 4, .bytesPerRow: rowBytes, .pixelFormat: 0x4247_5241 as UInt32,  // "BGRA"
-                ])
-            else { return nil }
-            if let space = CGColorSpace(name: CGColorSpace.sRGB)?.copyPropertyList() {
-                IOSurfaceSetValue(surface, kIOSurfaceColorSpace, space)
-            }
-            self.surface = surface
-            self.width = width
-            self.height = height
-        }
+    /// A few rows of the picture, in memory the system shows them from.
+    private struct Strip {
+        var surface: IOSurface
+        /// What its rows look like; nil for one that was not known.
+        var marks: [UInt64?]
+        /// As wide as what is in it asks for.
+        var needed: Int
     }
+    private static let rowsOfAStrip = 4
+    /// As wide as is needed, but not another width with every letter typed.
+    private static let widthStep = 256
 
-    /// The one that is shown, and the one drawn next. At rest there is only
-    /// the first.
-    private var front: Picture?
-    private var back: Picture?
+    /// Those on show, by where they are in all the lines.
+    private var strips: [Int: Strip] = [:]
+    /// No longer on show, to be drawn into next. At rest there are none.
+    private var spare: [IOSurface] = []
+    private var stripBackground: UInt32 = 0
+
+    /// Where a strip goes: its top, in pixels from the terminal's.
+    struct Placed {
+        let id: Int, y: Int
+        let surface: IOSurface
+    }
 
     init(font: NSFont, scale: CGFloat) {
         atlas = GlyphAtlas.shared(font: font, scale: scale)
@@ -157,21 +188,37 @@ final class TerminalRenderer {
     func setFont(_ font: NSFont, scale: CGFloat) {
         atlas = GlyphAtlas.shared(font: font, scale: scale)
         drawnGeneration = -1
+        forgetStrips()
     }
 
-    /// For a terminal that is quiet: keeps only the picture that is shown.
-    func rest() { back = nil }
+    /// For a terminal that is quiet: keeps only what is shown. True when
+    /// some of that is wider than it need be, which the next drawing mends.
+    func rest() -> Bool {
+        spare = []
+        isNarrowing = strips.values.contains { $0.surface.width > $0.needed }
+        return isNarrowing
+    }
+    private var isNarrowing = false
+
+    private func forgetStrips() {
+        spare += strips.values.map(\.surface)
+        strips = [:]
+    }
+
+    private static func surface(width: Int, height: Int) -> IOSurface? {
+        let rowBytes = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * 4)
+        guard
+            let surface = IOSurface(properties: [
+                .width: width, .height: height, .bytesPerElement: 4, .bytesPerRow: rowBytes, .pixelFormat: 0x4247_5241 as UInt32,  // "BGRA"
+            ])
+        else { return nil }
+        if let space = CGColorSpace(name: CGColorSpace.sRGB)?.copyPropertyList() { IOSurfaceSetValue(surface, kIOSurfaceColorSpace, space) }
+        return surface
+    }
 
     private static func value(_ color: GhosttyColorRgb) -> UInt32 { UInt32(color.r) << 16 | UInt32(color.g) << 8 | UInt32(color.b) }
 
     private static func pixel(_ color: UInt32) -> Pixel { 0xFF00_0000 | color }
-
-    /// The row, and those beside it that it reaches into, are drawn again.
-    private func changed(_ index: Int, _ row: Row) {
-        counts[index] = count
-        if row.reachesUp, index > 0 { counts[index - 1] = count }
-        if row.reachesDown, index + 1 < counts.count { counts[index + 1] = count }
-    }
 
     // MARK: Taking in what changed
 
@@ -181,6 +228,7 @@ final class TerminalRenderer {
         var overscan = GhosttyRenderStateOverscan(above: 1, below: 0)
         if rows.isEmpty { ghostty_render_state_set(engine.renderState, GHOSTTY_RENDER_STATE_OPT_OVERSCAN, &overscan) }
         ghostty_render_state_update(engine.renderState, engine.terminal)
+        top = engine.scrollbar.offset
     }
 
     /// Makes again what changed in the screen last taken.
@@ -193,13 +241,11 @@ final class TerminalRenderer {
         ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_ROWS, &rowCount)
         let isAll =
             dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL || Int(columnCount) != columns || Int(rowCount) + 1 != rows.count || atlas.generation != drawnGeneration
-        count &+= 1
         guard isAll || dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE else { return takeCursor(engine) }
         if isAll {
             columns = Int(columnCount)
             if rows.count != Int(rowCount) + 1 { rows = Array(repeating: Row(), count: Int(rowCount) + 1) }
-            counts = Array(repeating: count, count: rows.count)
-            drawnGeneration = atlas.generation
+            beginAtlas()
             ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors)
             withUnsafeBytes(of: colors.palette) { bytes in
                 let all = bytes.bindMemory(to: GhosttyColorRgb.self)
@@ -215,11 +261,18 @@ final class TerminalRenderer {
         // Drawing a character may have begun the texture anew: then what the
         // rows point to is gone.
         if atlas.generation != drawnGeneration {
-            drawnGeneration = atlas.generation
+            beginAtlas()
             takeRows(engine, all: true)
         }
         ghostty_render_state_clean(state)
         takeCursor(engine)
+    }
+
+    /// A mark says where in the atlas a letter is: of another, it says nothing.
+    private func beginAtlas() {
+        guard drawnGeneration != atlas.generation else { return }
+        drawnGeneration = atlas.generation
+        forgetStrips()
     }
 
     private func takeRows(_ engine: TerminalEngine, all: Bool) {
@@ -231,9 +284,8 @@ final class TerminalRenderer {
             ghostty_render_state_row_get(iterator, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &y)
             let index = Int(y) + 1
             guard rows.indices.contains(index) else { continue }
-            changed(index, rows[index])
             make(&rows[index], iterator, engine.rowCells)
-            changed(index, rows[index])
+            rows[index].finish()
         }
     }
 
@@ -427,77 +479,130 @@ final class TerminalRenderer {
     /// How many characters are drawn, for the tests.
     var glyphCount: Int { rows.dropFirst().reduce(0) { $0 + $1.glyphs.count } }
 
-    /// Draws what changed and gives back the picture to show; nil while the
-    /// one to draw into is still on screen.
+    /// Draws what changed and gives back all there is to show, over the
+    /// background; nil while what is to be drawn into is still on screen.
     /// - Parameters:
     ///   - composing: What an input method is composing, shown at the cursor.
     ///   - shift: How far the rows are moved down: less than a row.
-    func draw(width: Int, height: Int, composing: String, shift: Int) -> IOSurface? {
-        if shift != self.shift {
-            self.shift = shift
-            count &+= 1
-            for index in counts.indices { counts[index] = count }
-        }
-        if composing != self.composing || !composing.isEmpty && cursor.row != composingRow {
-            count &+= 1
-            for row in [composingRow, cursor.row] where counts.indices.contains(row + 1) { counts[row + 1] = count }
-            self.composing = composing
-            composingRow = composing.isEmpty ? -1 : cursor.row
-        }
-        if let front, front.width == width, front.height == height, front.counts == counts, front.background == Self.pixel(background) {
-            return front.surface
-        }
-        if back?.width != width || back?.height != height { back = Picture(width: width, height: height) }
-        guard let picture = back, !picture.surface.isInUse else { return nil }
+    func draw(width: Int, height: Int, composing: String, shift: Int) -> [Placed]? {
+        self.shift = shift
         // Made first: it may add characters to those that are kept.
-        let overlay = makeComposing()
+        let overlay = makeComposing(composing)
         // Then what the rows are made of may be gone: made again next time.
         guard atlas.generation == drawnGeneration else { return nil }
-        picture.surface.lock(options: [], seed: nil)
-        defer { picture.surface.unlock(options: [], seed: nil) }
-        let stride = picture.surface.bytesPerRow / 4
-        let pixels = picture.surface.baseAddress.bindMemory(to: UInt32.self, capacity: stride * height)
-        draw(into: Canvas(pixels: pixels, stride: stride, width: width, height: height, bottom: height), &picture.counts, &picture.background, overlay)
-        back = front
-        front = picture
-        return picture.surface
+        if stripBackground != background {
+            stripBackground = background
+            forgetStrips()
+        }
+        let rowHeight = atlas.metrics.height, perStrip = Self.rowsOfAStrip, overlaid = overlay == nil ? -1 : cursor.row + 1
+        // The rows any of which is in sight; `rows` begins with one above.
+        let first = shift > 0 ? 0 : 1, last = min(rows.count - 1, (height - shift + rowHeight - 1) / rowHeight)
+        guard first <= last else { return [] }
+        func strip(of index: Int) -> Int { Int((Double(top - 1 + index) / Double(perStrip)).rounded(.down)) }
+
+        struct Change {
+            var id: Int, indices: Range<Int>, marks: [UInt64?], needed: Int, surface: IOSurface
+        }
+        var changes: [Change] = [], empty: [Int] = []
+        let ids = strip(of: first)...strip(of: last)
+        for id in ids {
+            // Of the strip's rows, in `rows`: not all of them may be known.
+            let start = id * perStrip - (top - 1), indices = start..<start + perStrip
+            let marks = indices.map { rows.indices.contains($0) ? mark(of: $0, overlay: $0 == overlaid ? overlay : nil) : nil }
+            guard zip(indices, marks).contains(where: { $0 >= first && $0 <= last && $1 != 0 }) else {
+                empty.append(id)
+                continue
+            }
+            var right = overlay.map { indices.contains(overlaid) ? $0.right : 0 } ?? 0
+            for index in max(0, start - 1)..<max(0, min(rows.count, indices.upperBound + 1)) { right = max(right, rows[index].right) }
+            let step = Self.widthStep
+            var wide = max(step, (right + step - 1) / step * step)
+            // One that is on show stays as wide as it is, and becomes twice as
+            // wide when that is too little: making one takes longer than
+            // drawing in it, and a line that is typed grows with every key.
+            let needed = min(width, wide)
+            if !isNarrowing, let shown = strips[id]?.surface.width { wide = wide <= shown ? shown : max(wide, 2 * shown) }
+            wide = min(width, wide)
+            // The one on show will do, unless it was cut off by a narrower view.
+            if let shown = strips[id], isNarrowing ? shown.surface.width == wide : shown.surface.width >= wide,
+                zip(indices, zip(marks, shown.marks)).allSatisfy({ $0 < first || $0 > last || $1.0 == $1.1 })
+            {
+                continue
+            }
+            guard let surface = room(width: wide, height: perStrip * rowHeight, atMost: ids.count + 2) else {
+                spare += changes.map(\.surface)
+                return nil
+            }
+            changes.append(Change(id: id, indices: indices, marks: marks, needed: needed, surface: surface))
+        }
+        for change in changes { draw(change.indices, into: change.surface, overlay, at: overlaid) }
+        for (id, strip) in strips where !ids.contains(id) || empty.contains(id) {
+            spare.append(strip.surface)
+            strips[id] = nil
+        }
+        for change in changes {
+            if let old = strips[change.id] { spare.append(old.surface) }
+            strips[change.id] = Strip(surface: change.surface, marks: change.marks, needed: change.needed)
+        }
+        isNarrowing = false
+        return ids.compactMap { id in strips[id].map { Placed(id: id, y: (id * perStrip - top) * rowHeight + shift, surface: $0.surface) } }
     }
 
-    private func draw(into whole: Canvas, _ drawn: inout [UInt32], _ drawnBackground: inout Pixel, _ overlay: Row?) {
-        let rowHeight = atlas.metrics.height, ground = Self.pixel(background)
-        if drawn.count != counts.count || drawnBackground != ground {
-            drawn = Array(repeating: 0, count: counts.count)
-            drawnBackground = ground
+    /// Memory to draw a strip into that is not on screen any more, or new.
+    private func room(width: Int, height: Int, atMost most: Int) -> IOSurface? {
+        if let index = spare.firstIndex(where: { $0.width == width && $0.height == height && !$0.isInUse }) { return spare.remove(at: index) }
+        if spare.count >= most {
+            // Of a size that is no longer asked for.
+            guard let index = spare.firstIndex(where: { $0.width != width || $0.height != height }) else { return nil }
+            spare.remove(at: index)
         }
+        return Self.surface(width: width, height: height)
+    }
+
+    /// What a row looks like, with what reaches into it from those beside it.
+    private func mark(of index: Int, overlay: Row?) -> UInt64 {
+        let above = index > 0 && rows[index - 1].reachesDown ? rows[index - 1].mark : 0
+        let below = index + 1 < rows.count && rows[index + 1].reachesUp ? rows[index + 1].mark : 0
+        let own = rows[index].mark, over = overlay?.mark ?? 0
+        if above | below | over == 0 { return own }
+        var mark = Mark()
+        for part in [own, above, below, over] { mark.add(part) }
+        return max(1, mark.value)
+    }
+
+    private func draw(_ indices: Range<Int>, into surface: IOSurface, _ overlay: Row?, at overlaid: Int) {
+        let rowHeight = atlas.metrics.height
+        surface.lock(options: [], seed: nil)
+        defer { surface.unlock(options: [], seed: nil) }
+        let stride = surface.bytesPerRow / 4, height = surface.height
+        let pixels = surface.baseAddress.bindMemory(to: UInt32.self, capacity: stride * height)
+        var canvas = Canvas(pixels: pixels, stride: stride, width: surface.width, bottom: height)
+        canvas.fill(Self.pixel(background), x: 0, y: 0, width: canvas.width, height: height)
         atlas.pixels.withUnsafeBufferPointer { ink in
-            guard let ink = ink.baseAddress else { return whole.fill(ground, x: 0, y: 0, width: whole.width, height: whole.height) }
-            for index in rows.indices where drawn[index] != counts[index] {
-                drawn[index] = counts[index]
-                let y = (index - 1) * rowHeight + shift
-                var canvas = whole
-                canvas.top = max(0, y)
-                // The last has what is left below it.
-                canvas.bottom = index == rows.count - 1 ? whole.height : min(whole.height, y + rowHeight)
-                guard canvas.top < canvas.bottom else { continue }
-                canvas.fill(ground, x: 0, y: canvas.top, width: whole.width, height: canvas.bottom - canvas.top)
-                let row = rows[index]
+            for (place, index) in indices.enumerated() where rows.indices.contains(index) {
+                let y = place * rowHeight, row = rows[index]
+                canvas.top = y
+                canvas.bottom = y + rowHeight
                 for box in row.backgrounds { canvas.draw(box, dy: y) }
-                for glyph in row.glyphs { canvas.draw(glyph, dy: y, from: ink) }
-                if index > 0, rows[index - 1].reachesDown { for glyph in rows[index - 1].glyphs { canvas.draw(glyph, dy: y - rowHeight, from: ink) } }
-                if index + 1 < rows.count, rows[index + 1].reachesUp {
-                    for glyph in rows[index + 1].glyphs { canvas.draw(glyph, dy: y + rowHeight, from: ink) }
+                if let ink = ink.baseAddress {
+                    for glyph in row.glyphs { canvas.draw(glyph, dy: y, from: ink) }
+                    if index > 0, rows[index - 1].reachesDown { for glyph in rows[index - 1].glyphs { canvas.draw(glyph, dy: y - rowHeight, from: ink) } }
+                    if index + 1 < rows.count, rows[index + 1].reachesUp {
+                        for glyph in rows[index + 1].glyphs { canvas.draw(glyph, dy: y + rowHeight, from: ink) }
+                    }
                 }
                 for line in row.lines { canvas.draw(line, dy: y) }
-                guard let overlay, index == composingRow + 1 else { continue }
+                guard let overlay, index == overlaid else { continue }
                 for box in overlay.backgrounds { canvas.draw(box, dy: y) }
-                for glyph in overlay.glyphs { canvas.draw(glyph, dy: y, from: ink) }
+                if let ink = ink.baseAddress { for glyph in overlay.glyphs { canvas.draw(glyph, dy: y, from: ink) } }
                 for line in overlay.lines { canvas.draw(line, dy: y) }
             }
         }
     }
 
     /// What is being composed, over the row the cursor is in.
-    private func makeComposing() -> Row? {
+    private func makeComposing(_ composing: String) -> Row? {
+        isComposing = !composing.isEmpty
         guard !composing.isEmpty else { return nil }
         let metrics = atlas.metrics, width = Int32(metrics.width), height = Int32(metrics.height), line = Int32(max(metrics.line, Int(atlas.scale)))
         var row = Row()
@@ -513,13 +618,14 @@ final class TerminalRenderer {
             Box(x: start, y: Int32(metrics.underline), width: x - start, height: line, color: Self.pixel(foreground)),
             Box(x: x, y: 0, width: line, height: height, color: Self.pixel(cursor.color)),
         ]
+        row.finish()
         return row
     }
 
     /// The cursor's own picture, laid over the terminal's: it blinks and
     /// moves without a row being drawn. Nil where none is shown.
     func cursorPicture(isFocused: Bool) -> CGImage? {
-        guard cursor.isShown, composing.isEmpty else { return nil }
+        guard cursor.isShown, !isComposing else { return nil }
         let metrics = atlas.metrics, line = max(metrics.line, Int(atlas.scale)), width = metrics.width * cursor.columns, height = metrics.height
         let ink = Self.pixel(cursor.color)
         var letter = Row()
@@ -528,7 +634,7 @@ final class TerminalRenderer {
         }
         var pixels = [UInt32](repeating: 0, count: width * height)
         return pixels.withUnsafeMutableBufferPointer { buffer -> CGImage? in
-            let canvas = Canvas(pixels: buffer.baseAddress!, stride: width, width: width, height: height, bottom: height)
+            let canvas = Canvas(pixels: buffer.baseAddress!, stride: width, width: width, bottom: height)
             switch cursor.style {
             case _ where !isFocused || cursor.style == GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW:
                 canvas.fill(ink, x: 0, y: 0, width: width, height: line)
@@ -552,7 +658,7 @@ final class TerminalRenderer {
     /// terminal itself says it of what is written.
     private static func columns(of character: Character) -> Int {
         guard let scalar = character.unicodeScalars.first else { return 1 }
-        if WideGlyphs.shared.placementPolicy(for: scalar) != nil { return 2 }
+        if WideGlyphs.shared.isWide(scalar) { return 2 }
         return scalar.properties.isEmojiPresentation ? 2 : 1
     }
 

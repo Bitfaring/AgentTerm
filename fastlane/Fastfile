@@ -18,12 +18,25 @@ require "fileutils"
 require "tmpdir"
 
 APP_ID = "com.manhpham.agentterm".freeze
-# The Live Activity's widget extension (#24), signed with a profile of its own.
-LIVE_ACTIVITY_ID = "#{APP_ID}.LiveActivity".freeze
-# The notification service extension that opens pushes from the Mac (#66).
-NOTIFICATIONS_ID = "#{APP_ID}.NotificationService".freeze
+# What the iPhone app is made of, by identifier, each signed with a profile
+# of its own.
+TARGETS = {
+  APP_ID => "AgentTerm",
+  # The Live Activity (#24) and the widgets.
+  "#{APP_ID}.LiveActivity" => "AgentTermLiveActivity",
+  # Opens the pushes from the Mac (#66).
+  "#{APP_ID}.NotificationService" => "AgentTermNotifications",
+  # The Apple Watch's app and its complications.
+  "#{APP_ID}.watchkitapp" => "AgentTermWatch",
+  "#{APP_ID}.watchkitapp.widgets" => "AgentTermWatchWidgets"
+}.freeze
 ROOT = File.expand_path("..", __dir__).freeze
-DIST = File.join(ROOT, "dist").freeze
+# OUT builds somewhere else, as for scripts/bundle-mac.sh: the app in dist
+# may be running.
+DIST = File.expand_path(ENV["OUT"].to_s.empty? ? "dist" : ENV["OUT"], ROOT).freeze
+# What lets the Mac app carry its identifier (see `identified`). It holds no
+# secret, and is inside every released app.
+MAC_PROFILE = File.join(ROOT, "assets/AgentTerm.provisionprofile").freeze
 
 def asc_key
   app_store_connect_api_key(
@@ -62,6 +75,24 @@ def release_notes(testflight: false)
   names.map { |name| File.join(ROOT, "packaging/release-notes", name) }.find { |file| File.size?(file) }
 end
 
+# The Mac app's entitlements with its identifier and team, which macOS only
+# lets an app have whose profile grants them. Without them macOS leaves the
+# team out of the name of what the app offers over Handoff, and the iPhone's
+# app, whose name has it, is never found for it.
+def identified(entitlements, into:)
+  profile = File.join(into, "profile.plist")
+  sh("security", "cms", "-D", "-i", MAC_PROFILE, "-o", profile, log: false)
+  file = File.join(into, "AgentTerm.entitlements")
+  FileUtils.cp(entitlements, file)
+  %w[com.apple.application-identifier com.apple.developer.team-identifier].each do |key|
+    path = key.gsub(".", "\\.")
+    value = sh("plutil", "-extract", "Entitlements.#{path}", "raw", "-o", "-", profile, log: false).strip
+    UI.user_error!("#{MAC_PROFILE} is of #{value}") if key.end_with?("application-identifier") && !value.end_with?(".#{APP_ID}")
+    sh("plutil", "-insert", path, "-string", value, file, log: false)
+  end
+  file
+end
+
 # The TestFlight groups named in TESTFLIGHT_GROUPS.
 def testflight_groups
   ENV["TESTFLIGHT_GROUPS"].to_s.split(",").map(&:strip).reject(&:empty?)
@@ -85,42 +116,26 @@ platform :ios do
     # Otherwise it only reads what the match repository already holds.
     match(
       type: "appstore",
-      app_identifier: [APP_ID, LIVE_ACTIVITY_ID, NOTIFICATIONS_ID],
+      app_identifier: TARGETS.keys,
       api_key: key,
       team_id: team,
       git_url: ENV.fetch("MATCH_GIT_URL"),
       readonly: !options[:create]
     )
-    profile = ENV.fetch("sigh_#{APP_ID}_appstore_profile-name")
-    extension_profile = ENV.fetch("sigh_#{LIVE_ACTIVITY_ID}_appstore_profile-name")
-    notifications_profile = ENV.fetch("sigh_#{NOTIFICATIONS_ID}_appstore_profile-name")
+    profiles = TARGETS.keys.to_h { |id| [id, ENV.fetch("sigh_#{id}_appstore_profile-name")] }
 
-    # The project is generated, so signing is set on it here, on the app and
-    # its extensions alone: the Swift packages it builds must not get a profile.
-    update_code_signing_settings(
-      path: File.join(ROOT, "iOS/AgentTerm.xcodeproj"),
-      targets: ["AgentTerm"],
-      use_automatic_signing: false,
-      team_id: team,
-      code_sign_identity: "Apple Distribution",
-      profile_name: profile
-    )
-    update_code_signing_settings(
-      path: File.join(ROOT, "iOS/AgentTerm.xcodeproj"),
-      targets: ["AgentTermLiveActivity"],
-      use_automatic_signing: false,
-      team_id: team,
-      code_sign_identity: "Apple Distribution",
-      profile_name: extension_profile
-    )
-    update_code_signing_settings(
-      path: File.join(ROOT, "iOS/AgentTerm.xcodeproj"),
-      targets: ["AgentTermNotifications"],
-      use_automatic_signing: false,
-      team_id: team,
-      code_sign_identity: "Apple Distribution",
-      profile_name: notifications_profile
-    )
+    # The project is generated, so signing is set on it here, on the apps and
+    # their extensions alone: the Swift packages it builds must not get a profile.
+    TARGETS.each do |id, target|
+      update_code_signing_settings(
+        path: File.join(ROOT, "iOS/AgentTerm.xcodeproj"),
+        targets: [target],
+        use_automatic_signing: false,
+        team_id: team,
+        code_sign_identity: "Apple Distribution",
+        profile_name: profiles[id]
+      )
+    end
 
     number = options[:build_number] ||
              latest_testflight_build_number(api_key: key, app_identifier: APP_ID, version: app_version, initial_build_number: 0) + 1
@@ -129,7 +144,7 @@ platform :ios do
       scheme: "AgentTerm",
       configuration: "Release",
       export_method: "app-store",
-      export_options: { provisioningProfiles: { APP_ID => profile, LIVE_ACTIVITY_ID => extension_profile, NOTIFICATIONS_ID => notifications_profile } },
+      export_options: { provisioningProfiles: profiles },
       xcargs: "MARKETING_VERSION=#{app_version} CURRENT_PROJECT_VERSION=#{number} -skipPackagePluginValidation",
       output_directory: DIST,
       output_name: "AgentTerm.ipa"
@@ -262,10 +277,18 @@ platform :mac do
       # The entitlements are what lets a program in a session ask for
       # things such as scripting another app; see the file.
       entitlements = File.join(ROOT, "assets/AgentTerm.entitlements")
-      flags = ["--force", "--options", "runtime", "--timestamp", "--entitlements", entitlements, "--keychain", path, "--sign", identity]
-      sh("codesign", *flags, File.join(app, "Contents/MacOS/agenttermd"))
-      sh("codesign", *flags, app)
+      flags = ["--force", "--options", "runtime", "--timestamp", "--keychain", path, "--sign", identity]
+      sh("codesign", *flags, "--entitlements", entitlements, File.join(app, "Contents/MacOS/agenttermd"))
+      FileUtils.cp(MAC_PROFILE, File.join(app, "Contents/embedded.provisionprofile"))
+      Dir.mktmpdir("agentterm-sign") do |folder|
+        sh("codesign", *flags, "--entitlements", identified(entitlements, into: folder), app)
+      end
       sh("codesign", "--verify", "--deep", "--strict", "--verbose=2", app)
+      # macOS does not start an app whose profile does not fit it or the
+      # certificate, and codesign finds nothing wrong with one. This check
+      # does. That it is not notarized yet, its "Notary Error", is no fault.
+      report = sh("syspolicy_check", "notary-submission", app, log: false, error_callback: ->(_) {})
+      UI.user_error!("macOS would not start the app: #{report}") if report.include?("Distribution Error")
 
       # The disk image holds the app and a shortcut to Applications, so
       # installing is dragging one onto the other.

@@ -35,6 +35,28 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(snapshot.tightest(at: later)?.title, "Week")
     }
 
+    /// WIDGET-4: an account whose service has not answered, or could not be
+    /// asked, is shown by what its sessions recorded, as the band under
+    /// their terminals shows it.
+    func testLimitsTheServiceDidNotTellComeFromTheSessions() {
+        func session(_ id: UInt32, _ agent: String?, _ limits: [UsageLimit]) -> SessionInfo {
+            SessionInfo(id: id, title: "", cwd: "/", size: .default, createdAt: now, agent: agent, usage: SessionUsage(limits: limits))
+        }
+        let sessions = [
+            session(1, "claude", [UsageLimit(windowMinutes: 300, usedPercent: 90, resetsAt: now.addingTimeInterval(-60))]),
+            session(2, "claude", [UsageLimit(windowMinutes: 300, usedPercent: 12, resetsAt: now.addingTimeInterval(600)), UsageLimit(windowMinutes: 10080, usedPercent: 38, resetsAt: nil)]),
+            session(3, "codex", [UsageLimit(windowMinutes: 300, usedPercent: 1, resetsAt: nil)]), session(4, nil, []), session(5, "agy", []),
+        ]
+        let codex = AccountUsage(
+            agent: "codex", groups: [AccountUsageGroup(limits: [AccountLimit(id: "5h", title: "5h limit", shortTitle: "5h", usedPercent: 25)])], fetchedAt: now)
+        let known = ["codex": codex, "claude": AccountUsage(agent: "claude", fetchedAt: now, problem: "Not signed in")]
+        let accounts = WidgetSnapshot.accounts(known: known, sessions: sessions) { $0.uppercased() }
+        let limits = WidgetSnapshot(macID: "a", mac: "Studio", agents: AgentsStatus(), accounts: accounts, at: now).limits(at: now)
+        XCTAssertEqual(limits.map(\.agent), ["CLAUDE", "CLAUDE", "CODEX"])
+        XCTAssertEqual(limits.map(\.title), ["5h", "Week", "5h"])
+        XCTAssertEqual(limits.map(\.text), ["88% left", "62% left", "75% left"], "the session whose limits are the newest, and the service where it answered")
+    }
+
     /// WIDGET-2: it is drawn again as each limit starts over, and given anew
     /// only when it says something else.
     func testWhenItChanges() throws {

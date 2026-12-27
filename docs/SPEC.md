@@ -35,6 +35,7 @@ trading off scope:
 | macOS | Runs the sessions and shows them | macOS 14 |
 | iPhone | Remote control for sessions on the Mac | iOS 17 |
 | iPad | The iPhone app, laid out for the iPad's screen (#88) | iPadOS 17 |
+| Apple Watch | Which agent waits, and its answer, through the iPhone | watchOS 10 |
 
 iOS does not allow apps to start processes, so the iPhone never runs an agent
 itself.
@@ -181,7 +182,7 @@ sessions; there is no list of past notices (the Inbox went in 0.16.0).
   notification handled elsewhere while the app is asleep is taken back by
   a background push, which iOS limits and does not deliver to an app the
   user closed; what is left goes once the app is opened. (Removing it at
-  once needs Apple's filtering entitlement, asked for on 2026-11-19.) The
+  once needs an entitlement of Apple's, which it declined: #237.) The
   switch's footnote says when it does not work and why: a development
   build has none, the Mac has no relay, notifications are not allowed,
   the relay could not be reached. At its first launch, once the question
@@ -273,6 +274,74 @@ They show the Mac the app was last connected to. A widget reaches no Mac by
 itself: it shows what the app last had, and always says from when. A limit
 that started over since is said to be reset, not guessed. Forgetting the Mac
 empties them.
+
+### AgentTerm Pro
+
+Bought in the iPhone's app (the owner's decision, 2026-12-26; what it holds
+was settled again on 2026-12-27, after the relay and other parts went):
+$4.99 a month, $29.99 a year, or $59.99 once.
+
+- **Pro**: the Apple Watch, the widgets, Siri and Shortcuts with the button
+  of Control Center, and more than one Mac.
+- **Free**: one Mac, its terminals and folders, every way to connect, what
+  the agents are doing, notifications with Allow and Deny, the Live
+  Activity, Handoff, the filter of a Focus. The Mac's app is free, a second
+  Mac in it included.
+
+A Mac paired before Pro existed, or while it was on, stays paired and
+usable, and can be paired again; only another one takes Pro. The offer comes
+up when something of Pro is reached for, and in Settings, never by itself. It
+says what is in Pro, what stays free, each price and how it renews, and
+restores a purchase. Without Pro a widget says so and opens the offer, and
+Siri and the watch say it in words.
+
+### Siri, Shortcuts and Control Center
+
+Without opening the iPhone's app (the owner's decision, 2026-12-27):
+
+- **Which agents are waiting**: Siri says which wait and what each wants, or
+  that none does and how many work. In Shortcuts it gives the list.
+- **Send to an agent**: an answer, or the next instruction for one that is
+  done. The iPhone is unlocked first. A permission takes Allow or Deny and
+  nothing else, and only where the whole command can be read; an agent at
+  work takes nothing. What the agent has moved on from is not sent, and
+  that is said.
+- **Open an agent**, and **Open the waiting agent**: also a button for
+  Control Center, the Lock Screen and the Action button (iOS 18). With none
+  waiting it opens the list.
+
+They ask the Mac the app was last connected to, over the way it was paired,
+and say plainly when it cannot be reached.
+
+### The Apple Watch
+
+The iPhone's app brings an app for the watch (the owner's decision,
+2026-12-27). It lists the agents, first those that wait, with what each is
+doing; one opens to what it asks, with Allow and Deny or its choices, or a
+message spoken or written. There is no terminal. Everything goes through the
+iPhone, which has to be in reach: watchOS gives an app no connection of the
+kind the Mac's host speaks. When the iPhone or the Mac is not reached, the
+watch says which.
+
+A complication, for the watch face and the Smart Stack, shows how many
+agents wait, or work. It shows what the iPhone last said: the iPhone tells
+the watch while its app runs, and asks nothing while it sleeps. The Live
+Activity has a layout of its own in the watch's Smart Stack.
+
+### Handoff
+
+The session on screen in one app is offered by the other, in the Mac's Dock
+and in the iPhone's app switcher, when both devices are signed in to the
+same iCloud account with Handoff on. Only which session it is passes between
+them, never what it shows. The device it goes on to has to be paired with
+that Mac, and says so when it is not.
+
+### Notifications during a Focus
+
+In the iPhone's Settings, each Focus can have AgentTerm's filter: about
+everything, or only when an agent needs the user (a permission, a question,
+or something that stopped). iOS holds the others back itself, those that
+come while the app is closed too.
 
 ### The Live Activity
 
@@ -788,7 +857,6 @@ one appears on the other), sessions (start, end), the terminal with a text size
 setting, and keeping the Mac awake with its options.
 
 They differ where the device does:
-
 
 - The iPhone starts an agent in any folder through its folder picker. The Mac
   adds the folder to its list first.

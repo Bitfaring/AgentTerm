@@ -23,17 +23,24 @@ when the window is closed. Your iPhone reaches the same sessions on your own net
 - **Every agent, one click**, in a project folder, with what each one is doing at a glance: working, asking, waiting
   for permission or done, and what its account has left.
 - **Sessions that keep running** with the app closed, in tabs and split panes on the Mac.
+- **Light**: the Mac app draws its own terminals, only what changed in them, and does nothing while nothing happens
+  ([figures](docs/PERFORMANCE.md)).
 - **iPhone remote**: pair with a QR code for the same sessions and folders, with a key bar made for prompts.
 - **Three ways to connect, yours to choose**: directly over your own network, over Tailscale, or over Cloudflare
   Mesh. No account with us, and encrypted from one device to the other.
 - **Told when an agent is done or needs you**, on the Mac and the iPhone at once, with Allow and Deny in the
   notification, widgets and a Live Activity.
+- **AgentTerm Pro**, bought in the iPhone app, adds the Apple Watch, widgets, Siri and Shortcuts, and more than one
+  Mac. Everything else is free.
+- **Without opening the app**: ask Siri which agents are waiting and answer them, on the iPhone or the Apple Watch, and
+  carry a session from one device to the other with Handoff.
 - **A second Mac**, one click away.
 
 <p>
 <img src="fastlane/screenshots/en-US/01-sessions.png" alt="Sessions on iPhone" width="190">
 <img src="fastlane/screenshots/en-US/02-terminal.png" alt="Terminal on iPhone" width="190">
 <img src="fastlane/screenshots/en-US/03-usage.png" alt="What each account has left, on iPhone" width="190">
+<img src="fastlane/screenshots/en-US/04-widgets.png" alt="Widgets on the iPhone's home screen" width="190">
 </p>
 
 ## Install
@@ -68,6 +75,7 @@ Use the Mac app and the iPhone app from the same row, and restart the host when 
 
 | Mac app | iPhone app | Protocol |
 |---|---|---|
+| 0.16.0 | 0.16.0 | 46 |
 | 0.15.2 | 0.15.2 | 45 |
 | 0.15.1 | 0.15.1 | 45 |
 | 0.15.0 | 0.15.0 | 40 |

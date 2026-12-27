@@ -1,6 +1,8 @@
 name: CI
 
-# Checks the code's formatting, builds the package and runs its tests on every push and pull request.
+# What has to hold before a change is merged. Everything here is a gate: the
+# last job, "Quality gate", passes only when all of them did.
+# docs/DEVELOPMENT.md says how to run each on a Mac.
 
 on:
   push:
@@ -12,31 +14,90 @@ permissions:
   contents: read
 
 env:
-  XCODE_VERSION: "27.0"  # keep in sync with release.yml
+  XCODE_VERSION: "27.0"  # keep in sync with lint.yml and release.yml
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  lint:
+    name: Lint
+    uses: ./.github/workflows/lint.yml
+
   test:
     name: Build and test
     # The same Xcode as local development, on the `xcode-27` runner.
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
           xcode-version: ${{ env.XCODE_VERSION }}
-      # Formatting and style, with the swift-format that comes with Xcode and
-      # the settings in .swift-format. `make format` fixes what it reports.
-      - name: Lint
-        run: make lint
-      - name: Build
-        run: swift build --build-tests
-      - name: Test
-        run: swift test
+      # The tests, and how much of the code they reach.
+      - name: Test, and check the coverage
+        run: scripts/check-coverage.sh
       # The push relay (#66), with Node's own test runner: no dependencies.
       - name: Test the push relay
         run: node --test relay/test/*.test.js
+
+  # What only shows in a build that is released: the optimizer's findings,
+  # and code left out of a debug build.
+  release-build:
+    name: Release build
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: ${{ env.XCODE_VERSION }}
+      - name: Build
+        run: swift build -c release
+
+  sanitizers:
+    name: Tests, ${{ matrix.sanitizer }} sanitizer
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address, thread]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: ${{ env.XCODE_VERSION }}
+      - name: Test
+        run: scripts/test-sanitized.sh ${{ matrix.sanitizer }}
+
+  # The rest of the iPhone app's tests drive the app against a host, and are
+  # run before a release (docs/TESTING.md).
+  iphone:
+    name: iPhone app
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: ${{ env.XCODE_VERSION }}
+      - name: Install xcodegen
+        run: command -v xcodegen >/dev/null || brew install xcodegen
+      - name: Build the app, and test its terminal in a simulator
+        run: scripts/test-phone-terminal.sh --with-app
+
+  gate:
+    name: Quality gate
+    if: always()
+    needs: [lint, test, release-build, sanitizers, iphone]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check that every job passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null

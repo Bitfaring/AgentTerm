@@ -47,7 +47,7 @@ final class HostDeathTests: XCTestCase {
         // Only the hosts this test started.
         for host in hosts where host.isRunning {
             host.terminate()
-            host.waitUntilExit()
+            waitForEnd(of: host)
         }
         hosts = []
         if let root { try? FileManager.default.removeItem(at: root) }
@@ -71,13 +71,27 @@ final class HostDeathTests: XCTestCase {
 
     private var executable: URL { Bundle(for: HostDeathTests.self).bundleURL.deletingLastPathComponent().appendingPathComponent("agenttermd") }
 
-    /// Starts a host on the test's port and state folder, and waits until it answers.
+    /// Waits for a host to end, but not for ever: one that does not end
+    /// fails its test, where it would hold up all the tests after it.
+    private func waitForEnd(of host: Process, timeout: TimeInterval = 30) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while host.isRunning, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        guard host.isRunning else { return }
+        XCTFail("the host did not end")
+        kill(host.processIdentifier, SIGKILL)
+        host.waitUntilExit()
+    }
+
+    /// Starts a host on the test's port and state folder, and waits until it
+    /// answers and has noted that it runs. It listens first: killed before
+    /// the note is there, its death is one the next host cannot know of.
     @discardableResult
     private func startHost() throws -> Process {
         let process = try launchHost()
-        let deadline = Date().addingTimeInterval(10)
+        let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
-            if (try? token()) != nil, Self.answers(port: port) { return process }
+            let noted = HostMarker.read(HostMarker.file(in: state, port: port))?.marker.pid == process.processIdentifier
+            if noted, (try? token()) != nil, Self.answers(port: port) { return process }
             usleep(100_000)
         }
         XCTFail("the host did not start")
@@ -149,7 +163,7 @@ final class HostDeathTests: XCTestCase {
         try startTwoSessions()
         let killedAt = Date()
         kill(first.processIdentifier, SIGKILL)
-        first.waitUntilExit()
+        waitForEnd(of: first)
 
         try startHost()
         let mac = try connect("mac")
@@ -172,7 +186,7 @@ final class HostDeathTests: XCTestCase {
 
         // Also after the host is restarted on purpose, while nobody has seen it.
         hosts.last?.terminate()
-        hosts.last?.waitUntilExit()
+        waitForEnd(of: try XCTUnwrap(hosts.last))
         try startHost()
         let again = try connect("mac again")
         XCTAssertEqual(again.failures, [report], "a restart that was asked for is not a death, and keeps what was not seen")
@@ -191,7 +205,7 @@ final class HostDeathTests: XCTestCase {
         let first = try startHost()
         try startTwoSessions()
         first.terminate()
-        first.waitUntilExit()
+        waitForEnd(of: first)
 
         try startHost()
         let mac = try connect("mac")
@@ -208,10 +222,10 @@ final class HostDeathTests: XCTestCase {
         for _ in 0..<3 {
             let host = try startHost()
             kill(host.processIdentifier, SIGKILL)
-            host.waitUntilExit()
+            waitForEnd(of: host)
         }
         let fourth = try XCTUnwrap(launchHost())
-        fourth.waitUntilExit()
+        waitForEnd(of: fourth)
         XCTAssertEqual(fourth.terminationReason, .exit)
         XCTAssertEqual(fourth.terminationStatus, 0, "launchd starts again only a host that did not exit cleanly")
         XCTAssertFalse(Self.answers(port: port))
@@ -229,7 +243,7 @@ final class HostDeathTests: XCTestCase {
 
         // And it counts again from nothing: one more death does not break it.
         kill(hosts.last!.processIdentifier, SIGKILL)
-        hosts.last!.waitUntilExit()
+        waitForEnd(of: hosts.last!)
         try startHost()
         let again = try connect("mac again")
         waitUntil("the reports") { (again.failures?.count ?? 0) == 4 }

@@ -162,10 +162,10 @@ final class TelemetryTests: XCTestCase {
                 .macLinkShared, .tailscaleOpened,
                 .pairingShown, .scannerOpened,
             ] + TelemetryEvent.TailscaleReadiness.allCases.map(TelemetryEvent.pairDeviceOpened) + TelemetryEvent.PairingWay.allCases.map(TelemetryEvent.pairingStarted)
-            + TelemetryEvent.PairingFailure.allCases.map(TelemetryEvent.pairingFailed)
+            + TelemetryEvent.PairingFailure.allCases.map(TelemetryEvent.pairingFailed) + TelemetryEvent.ProPlace.allCases.map(TelemetryEvent.proOffered)
         let allowed = Set(
             TelemetryEvent.Agent.allCases.map(\.rawValue) + TelemetryEvent.PairingWay.allCases.map(\.rawValue)
-                + TelemetryEvent.PairingFailure.allCases.map(\.rawValue) + TelemetryEvent.TailscaleReadiness.allCases.map(\.rawValue)
+                + TelemetryEvent.PairingFailure.allCases.map(\.rawValue) + TelemetryEvent.TailscaleReadiness.allCases.map(\.rawValue) + TelemetryEvent.ProPlace.allCases.map(\.rawValue)
                 + ["yes", "no", "older", "newer"]
         )
         for event in all {

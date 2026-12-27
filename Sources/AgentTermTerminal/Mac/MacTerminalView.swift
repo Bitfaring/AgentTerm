@@ -25,9 +25,11 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
     public final var onTop: (() -> Void)?
 
     let engine: TerminalEngine
-    private var renderer: TerminalRenderer?
+    var renderer: TerminalRenderer?
     /// Over one another: the text, the cursor and the scroll bar's knob.
-    private let pictureLayer = CALayer(), cursorLayer = CALayer(), knobLayer = CALayer()
+    let textLayer = CALayer(), cursorLayer = CALayer(), knobLayer = CALayer()
+    /// The strips of the text that are on show, in `textLayer`.
+    var strips: [Int: CALayer] = [:]
     private var link: CADisplayLink?
     private var occlusion: NSObjectProtocol?
     private var keyWindow: [NSObjectProtocol] = []
@@ -38,7 +40,7 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
             measure()
         }
     }
-    private var scale: CGFloat = 2
+    var scale: CGFloat = 2
     private(set) var metrics: CellMetrics
     /// The grid it was told to have; until then, the one that fits.
     public private(set) final var grid: TermSize
@@ -54,13 +56,11 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
         layerContentsRedrawPolicy = .never
         layer?.masksToBounds = true
         layer?.backgroundColor = TerminalStyle.background.cgColor
-        for part in [pictureLayer, cursorLayer, knobLayer] {
+        for part in [textLayer, cursorLayer, knobLayer] {
             part.anchorPoint = .zero
-            // Nothing of it fades or slides by itself.
-            part.actions = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "hidden": NSNull()]
+            part.actions = Self.still
             layer?.addSublayer(part)
         }
-        pictureLayer.isOpaque = true
         cursorLayer.isHidden = true
         knobLayer.opacity = 0
         knobLayer.backgroundColor = NSColor(white: 1, alpha: 0.35).cgColor
@@ -74,6 +74,12 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
             self.renderer?.capture(self.engine)
         }
     }
+
+    /// Nothing of it fades or slides by itself.
+    static let still: [String: CAAction] = [
+        "contents": NSNull(), "position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "hidden": NSNull(), "sublayers": NSNull(),
+        "backgroundColor": NSNull(),
+    ]
 
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("not used") }
@@ -178,7 +184,7 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
     }
 
     /// Once the terminal is quiet: packs the lines above the screen and
-    /// lets go of the picture that is not shown.
+    /// lets go of the strips that are not shown.
     private var isWaitingForQuiet = false
     private var lastUsed: CFTimeInterval = 0
     private func quietLater() {
@@ -194,7 +200,7 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
             if self.lastUsed > CACurrentMediaTime() - 1.5 { return self.lookForQuiet() }
             self.isWaitingForQuiet = false
             self.engine.compress()
-            self.renderer?.rest()
+            if self.renderer?.rest() == true { self.redraw() }
         }
     }
 
@@ -265,7 +271,8 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
     /// while it is seen.
     private func forgetPictures() {
         renderer = nil
-        pictureLayer.contents = nil
+        for strip in strips.values { strip.removeFromSuperlayer() }
+        strips = [:]
         cursorLayer.contents = nil
         cursorShown = nil
         needsFrame = true
@@ -289,9 +296,7 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
         needsFrame = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        pictureLayer.contentsScale = scale
-        pictureLayer.frame = CGRect(x: 0, y: 0, width: CGFloat(width) / scale, height: CGFloat(height) / scale)
-        pictureLayer.contents = picture
+        place(picture, on: renderer.background)
         placeCursor(renderer)
         placeKnob()
         CATransaction.commit()
@@ -301,6 +306,8 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
         quietLater()
         return true
     }
+
+    var backgroundShown: UInt32?
 
     // MARK: The keyboard's focus and the cursor
 
@@ -329,12 +336,13 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
     private struct CursorLook: Equatable {
         var cursor: TerminalRenderer.Cursor
         var isFocused: Bool
+        // periphery:ignore - another value has the cursor drawn again
         var isComposing: Bool
     }
     /// What the cursor's own picture is of.
     private var cursorShown: CursorLook?
     /// Something was typed: it is seen from that moment.
-    private var startsBlinkingAnew = false
+    var startsBlinkingAnew = false
     /// It blinks for so long and then stays: a terminal left alone does
     /// nothing at all, nor does the system for it.
     private static let blinkTime = 1.2, blinks: Float = 250
@@ -370,482 +378,31 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
     // MARK: Scrolling
 
     /// How much of the row above the first is in sight, in pixels.
-    private var shift = 0
-    private var scrollRemainder = 0.0
-    private var barShownUntil: CFTimeInterval = 0
-
-    public final var isScrolledUp: Bool {
-        let bar = engine.scrollbar
-        return bar.offset + bar.length < bar.total || shift > 0
-    }
-
-    /// The first row in sight, counted from the first line there is.
-    final func topRow(of loaded: Int) -> Int { engine.scrollbar.offset }
-
-    final var linesAbove: Int? { engine.linesOnMain }
-    final var isOnOtherScreen: Bool { engine.isAlternate }
-
-    public final func scroll(toRow row: Int) {
-        engine.scroll(toRow: row)
-        shift = 0
-        scrolled()
-    }
-
-    public final func scrollToBottom() {
-        guard isScrolledUp else { return }
-        engine.scrollToBottom()
-        shift = 0
-        redraw()
-    }
-
-    private func scrollPage(up: Bool) {
-        engine.scroll(by: up ? -(grid.rows - 1) : grid.rows - 1)
-        shift = 0
-        scrolled()
-    }
-
-    /// Moves the lines by pixels: down, to earlier ones, for more than zero.
-    private func scroll(byPixels pixels: Int) {
-        let height = metrics.height, bar = engine.scrollbar
-        // From the first line's top, as if all lines were in one long picture.
-        let last = (bar.total - bar.length) * height
-        let place = min(max(0, bar.offset * height - shift - pixels), last)
-        let row = (place + height - 1) / height
-        if row != bar.offset { engine.scroll(toRow: row) }
-        shift = row * height - place
-        scrolled()
-        if place == 0 { onTop?() }
-    }
-
-    private func scrolled() {
-        barShownUntil = CACurrentMediaTime() + Self.knobTime
-        knobMoved = true
-        redraw()
-    }
-
-    /// How long the knob is seen after the last scrolling.
-    private static let knobTime = 1.25
-    private var knobMoved = false
-
-    private func placeKnob() {
-        guard knobMoved || isDraggingKnob, let knob = knobFrame else { return }
-        knobMoved = false
-        let width: CGFloat = 6
-        knobLayer.cornerRadius = width / 2
-        knobLayer.frame = CGRect(x: bounds.width - width - 2, y: knob.top / scale, width: width, height: knob.height / scale)
-        let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = [1, 1, 0]
-        fade.keyTimes = [0, 0.8, 1]
-        fade.duration = Self.knobTime
-        knobLayer.add(fade, forKey: "fade")
-    }
-
-    private var knobFrame: (top: Double, height: Double)? {
-        let bar = engine.scrollbar
-        guard bar.total > bar.length, bar.length > 0 else { return nil }
-        let all = Double(bounds.height * scale)
-        let height = max(Double(24 * scale), all * Double(bar.length) / Double(bar.total))
-        let place = (Double(bar.offset) - Double(shift) / Double(metrics.height)) / Double(bar.total - bar.length)
-        return (place * (all - height), height)
-    }
-
-    public override func scrollWheel(with event: NSEvent) {
-        let isPrecise = event.hasPreciseScrollingDeltas
-        // A wheel that clicks gives lines, a trackpad points.
-        let pixels = event.scrollingDeltaY * (isPrecise ? scale : CGFloat(metrics.height) * 3)
-        guard pixels != 0 else { return }
-        let mods = modifiers(event.modifierFlags)
-        let toProgram = engine.tracksMouse && !event.modifierFlags.contains(.shift)
-        guard toProgram || engine.isAlternate else { return scroll(byPixels: Int(pixels.rounded())) }
-        // A program takes whole rows.
-        scrollRemainder += Double(pixels) / Double(metrics.height)
-        let rows = Int(scrollRemainder)
-        scrollRemainder -= Double(rows)
-        guard rows != 0 else { return }
-        var bytes = Data()
-        for _ in 0..<min(abs(rows), 100) {
-            if toProgram {
-                bytes += engine.encodeMouse(GHOSTTY_MOUSE_ACTION_PRESS, rows > 0 ? .wheelUp : .wheelDown, isHeld: false, mods: mods, at: place(of: event))
-            } else if engine.isOn(1007) {
-                bytes += engine.encode(TerminalEngine.Key(code: rows > 0 ? GHOSTTY_KEY_ARROW_UP : GHOSTTY_KEY_ARROW_DOWN))
-            }
-        }
-        if !bytes.isEmpty { onType?(bytes) }
-    }
+    var shift = 0
+    var scrollRemainder = 0.0
+    var barShownUntil: CFTimeInterval = 0
+    var knobMoved = false
 
     // MARK: Keys
 
-    private func modifiers(_ flags: NSEvent.ModifierFlags) -> GhosttyMods {
-        var mods = 0
-        if flags.contains(.shift) { mods |= Int(GHOSTTY_MODS_SHIFT) }
-        if flags.contains(.control) { mods |= Int(GHOSTTY_MODS_CTRL) }
-        if flags.contains(.option) { mods |= Int(GHOSTTY_MODS_ALT) }
-        if flags.contains(.command) { mods |= Int(GHOSTTY_MODS_SUPER) }
-        if flags.contains(.capsLock) { mods |= Int(GHOSTTY_MODS_CAPS_LOCK) }
-        return GhosttyMods(mods)
-    }
-
-    /// Sent on, with the terminal back at its last lines.
-    final func sendTyped(_ bytes: Data) {
-        guard !bytes.isEmpty else { return }
-        scrollToBottom()
-        if engine.hasSelection {
-            engine.selectNothing()
-            redraw()
-        }
-        startsBlinkingAnew = true
-        onType?(bytes)
-    }
-
-    private func press(_ event: NSEvent, text: String) {
-        var key = TerminalEngine.Key(code: MacKeys.key(for: event.keyCode))
-        key.action = event.isARepeat ? GHOSTTY_KEY_ACTION_REPEAT : GHOSTTY_KEY_ACTION_PRESS
-        key.mods = modifiers(event.modifierFlags)
-        key.unshifted = event.characters(byApplyingModifiers: [])?.unicodeScalars.first?.value ?? 0
-        key.text = text
-        if !text.isEmpty, event.modifierFlags.contains(.shift) { key.consumed = GhosttyMods(GHOSTTY_MODS_SHIFT) }
-        sendTyped(engine.encode(key))
-    }
-
-    /// What a key types, but for control characters and the ones AppKit
-    /// makes up for keys without any: those the emulator knows by the key.
-    private static func typed(_ characters: String?) -> String {
-        guard let characters, let first = characters.unicodeScalars.first, first.value >= 0x20, first.value != 0x7F,
-            !(0xF700...0xF8FF).contains(first.value)
-        else { return "" }
-        return characters
-    }
-
     /// While a key is given to the input method: the text it made of it, and
     /// whether it left the key itself to the terminal.
-    private var made: [String]?
-    private var isLeft = false
-
-    public override func keyDown(with event: NSEvent) {
-        TerminalTiming.pressed()
-        let flags = event.modifierFlags
-        if flags.contains(.command) {
-            if NSApp.mainMenu?.performKeyEquivalent(with: event) != true { super.keyDown(with: event) }
-            return
-        }
-        if !hasMarkedText() {
-            // Page Up and Down look through the lines, unless a program has
-            // the whole screen; so do Shift with them, Home and End.
-            let plain = flags.intersection([.shift, .control, .option])
-            if !engine.isAlternate, plain.isEmpty || plain == .shift {
-                switch Int(event.keyCode) {
-                case kVK_PageUp: return scrollPage(up: true)
-                case kVK_PageDown: return scrollPage(up: false)
-                case kVK_Home where plain == .shift: return scroll(toRow: 0)
-                case kVK_End where plain == .shift: return scrollToBottom()
-                default: break
-                }
-            }
-            // Option and an arrow go by words, as in the Mac's own terminal.
-            if plain == .option, engine.usesPlainKeys {
-                if event.keyCode == UInt16(kVK_LeftArrow) { return sendTyped(Data("\u{1b}b".utf8)) }
-                if event.keyCode == UInt16(kVK_RightArrow) { return sendTyped(Data("\u{1b}f".utf8)) }
-            }
-            // Control and Option (Meta) are the terminal's, not the input method's.
-            if flags.contains(.control) { return press(event, text: "") }
-            if flags.contains(.option) { return press(event, text: Self.typed(event.characters(byApplyingModifiers: flags.intersection(.shift)))) }
-        }
-        let wasComposing = hasMarkedText()
-        made = []
-        isLeft = false
-        interpretKeyEvents([event])
-        let texts = made ?? []
-        made = nil
-        if texts.count == 1, !wasComposing, !hasMarkedText(), !isLeft {
-            // One key, its text: given as a key, for programs that ask for keys.
-            return texts[0] == event.characters ? press(event, text: texts[0]) : sendTyped(Data(texts[0].utf8))
-        }
-        // A word an input method finished, and then the key if it did not
-        // use it: Return after "việt" both ends the word and runs the line.
-        for text in texts { sendTyped(Data(text.utf8)) }
-        if hasMarkedText() { return }
-        if isLeft || (texts.isEmpty && !wasComposing) { press(event, text: Self.typed(event.characters)) }
-    }
-
-    public override func keyUp(with event: NSEvent) {
-        guard !engine.usesPlainKeys, !event.modifierFlags.contains(.command), !hasMarkedText() else { return }
-        var key = TerminalEngine.Key(code: MacKeys.key(for: event.keyCode))
-        key.action = GHOSTTY_KEY_ACTION_RELEASE
-        key.mods = modifiers(event.modifierFlags)
-        key.unshifted = event.characters(byApplyingModifiers: [])?.unicodeScalars.first?.value ?? 0
-        let bytes = engine.encode(key)
-        if !bytes.isEmpty { onType?(bytes) }
-    }
-
-    public override func doCommand(by selector: Selector) {
-        // Return, Delete, the arrows: the terminal makes its own of the key.
-        isLeft = true
-    }
+    var made: [String]?
+    var isLeft = false
 
     // MARK: Input methods
 
-    private var composing = ""
-
-    public func insertText(_ string: Any, replacementRange: NSRange) {
-        let text = (string as? NSAttributedString)?.string ?? string as? String ?? ""
-        if !composing.isEmpty {
-            composing = ""
-            redraw()
-        }
-        guard !text.isEmpty else { return }
-        if made != nil { made?.append(text) } else { sendTyped(Data(text.utf8)) }
-    }
-
-    public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
-        composing = (string as? NSAttributedString)?.string ?? string as? String ?? ""
-        if !composing.isEmpty { scrollToBottom() }
-        redraw()
-    }
-
-    public func unmarkText() {
-        guard !composing.isEmpty else { return }
-        composing = ""
-        redraw()
-    }
-
-    public func hasMarkedText() -> Bool { !composing.isEmpty }
-    public func markedRange() -> NSRange { composing.isEmpty ? NSRange(location: NSNotFound, length: 0) : NSRange(location: 0, length: composing.utf16.count) }
-    public func selectedRange() -> NSRange { NSRange(location: composing.utf16.count, length: 0) }
-    public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? { nil }
-    public func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
-    public func characterIndex(for point: NSPoint) -> Int { NSNotFound }
-
-    /// Where the input method's own window goes: at the cursor.
-    public func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
-        guard let window, let place = renderer?.cursorFrame else { return .zero }
-        let rect = NSRect(x: place.minX / scale, y: place.minY / scale, width: place.width / scale, height: place.height / scale)
-        return window.convertToScreen(convert(rect, to: nil))
-    }
+    var composing = ""
 
     // MARK: The mouse
 
-    /// In pixels from the top left of the grid.
-    private func place(of event: NSEvent) -> CGPoint {
-        let point = convert(event.locationInWindow, from: nil)
-        return CGPoint(x: point.x * scale, y: point.y * scale - CGFloat(shift))
-    }
-
-    private func isForProgram(_ event: NSEvent) -> Bool { engine.tracksMouse && !event.modifierFlags.contains(.shift) }
-
-    private func send(_ event: NSEvent, _ action: GhosttyMouseAction, _ button: TerminalEngine.Button?, isHeld: Bool) {
-        let bytes = engine.encodeMouse(action, button, isHeld: isHeld, mods: modifiers(event.modifierFlags), at: place(of: event))
-        if !bytes.isEmpty { onType?(bytes) }
-    }
-
-    private enum Drag { case selecting, program, knob(from: Double) }
-    private var dragging: Drag?
-    private var isDraggingKnob: Bool { if case .knob = dragging { true } else { false } }
-    private var autoscroll: Timer?
-    private var dragPlace = CGPoint.zero, dragsBlock = false
-
-    public override func mouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
-        let point = place(of: event)
-        if event.modifierFlags.contains(.command), let url = engine.link(at: point) {
-            onLink?(url)
-            return
-        }
-        if let bar = knobFrame, CACurrentMediaTime() < barShownUntil, point.x > (bounds.width - 12) * scale {
-            let y = point.y + CGFloat(shift)
-            if y >= bar.top, y <= bar.top + bar.height {
-                dragging = .knob(from: y - bar.top)
-                return
-            }
-        }
-        if isForProgram(event) {
-            dragging = .program
-            return send(event, GHOSTTY_MOUSE_ACTION_PRESS, .left, isHeld: true)
-        }
-        dragging = .selecting
-        engine.beginSelecting(at: point, time: event.timestamp, repeatWithin: NSEvent.doubleClickInterval, distance: 4 * scale)
-        redraw()
-    }
-
-    public override func mouseDragged(with event: NSEvent) {
-        switch dragging {
-        case .program: send(event, GHOSTTY_MOUSE_ACTION_MOTION, .left, isHeld: true)
-        case .knob(let from):
-            guard let bar = knobFrame else { return }
-            let room = Double(bounds.height * scale) - bar.height
-            guard room > 0 else { return }
-            let lines = engine.scrollbar
-            let share = min(max(0, (place(of: event).y + CGFloat(shift) - from) / room), 1)
-            scroll(toRow: Int((share * Double(lines.total - lines.length)).rounded()))
-        case .selecting:
-            dragPlace = place(of: event)
-            dragsBlock = event.modifierFlags.contains(.option)
-            engine.dragSelection(to: dragPlace, isBlock: dragsBlock)
-            updateAutoscroll()
-            redraw()
-        case nil: break
-        }
-    }
-
-    public override func mouseUp(with event: NSEvent) {
-        autoscroll?.invalidate()
-        autoscroll = nil
-        switch dragging {
-        case .program: send(event, GHOSTTY_MOUSE_ACTION_RELEASE, .left, isHeld: false)
-        case .selecting: engine.endSelecting(at: place(of: event))
-        case .knob, nil: break
-        }
-        dragging = nil
-        redraw()
-    }
-
-    /// Goes on while a drag is held past the top or the bottom.
-    private func updateAutoscroll() {
-        guard engine.isDraggedPastAnEdge else {
-            autoscroll?.invalidate()
-            autoscroll = nil
-            return
-        }
-        guard autoscroll == nil else { return }
-        let timer = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.engine.scrollOn(at: self.dragPlace, isBlock: self.dragsBlock)
-                self.updateAutoscroll()
-                self.scrolled()
-            }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        autoscroll = timer
-    }
-
-    public override func rightMouseDown(with event: NSEvent) {
-        if isForProgram(event) { send(event, GHOSTTY_MOUSE_ACTION_PRESS, .right, isHeld: true) } else { super.rightMouseDown(with: event) }
-    }
-
-    public override func rightMouseUp(with event: NSEvent) {
-        if isForProgram(event) { send(event, GHOSTTY_MOUSE_ACTION_RELEASE, .right, isHeld: false) } else { super.rightMouseUp(with: event) }
-    }
-
-    public override func otherMouseDown(with event: NSEvent) {
-        if isForProgram(event) { send(event, GHOSTTY_MOUSE_ACTION_PRESS, .middle, isHeld: true) }
-    }
-
-    public override func otherMouseUp(with event: NSEvent) {
-        if isForProgram(event) { send(event, GHOSTTY_MOUSE_ACTION_RELEASE, .middle, isHeld: false) }
-    }
-
-    public override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved, .cursorUpdate], owner: self))
-    }
-
-    public override func mouseMoved(with event: NSEvent) {
-        updatePointer(event)
-        // Only a program that follows every move (mode 1003).
-        if engine.isOn(1003), isForProgram(event) { send(event, GHOSTTY_MOUSE_ACTION_MOTION, nil, isHeld: false) }
-    }
-
-    public override func flagsChanged(with event: NSEvent) {
-        super.flagsChanged(with: event)
-        updatePointer(event)
-    }
-
-    public override func cursorUpdate(with event: NSEvent) { updatePointer(event) }
-
-    /// A hand over what ⌘-click opens.
-    private func updatePointer(_ event: NSEvent) {
-        guard let window else { return }
-        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        guard bounds.contains(point) else { return }
-        let place = CGPoint(x: point.x * scale, y: point.y * scale - CGFloat(shift))
-        if event.modifierFlags.contains(.command), engine.link(at: place) != nil {
-            NSCursor.pointingHand.set()
-        } else if engine.tracksMouse {
-            NSCursor.arrow.set()
-        } else {
-            NSCursor.iBeam.set()
-        }
-    }
+    var dragging: Drag?
+    var autoscroll: Timer?
+    var dragPlace = CGPoint.zero, dragsBlock = false
 
     // MARK: Copy, paste, find
 
-    @objc public func copy(_ sender: Any?) {
-        guard let text = engine.selectedText, !text.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-    }
-
-    @objc public func paste(_ sender: Any?) {
-        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
-        sendTyped(Data(SentText.text(text, bracketedPaste: engine.pastesInBrackets).utf8))
-    }
-
-    @objc public override func selectAll(_ sender: Any?) {
-        engine.selectAll()
-        redraw()
-    }
-
-    public final var selectedText: String? { engine.selectedText }
-    public final var pastesInBrackets: Bool { engine.pastesInBrackets }
-
-    public func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        switch item.action {
-        case #selector(copy(_:)): engine.hasSelection
-        case #selector(paste(_:)): NSPasteboard.general.availableType(from: [.string, .fileURL, .png, .tiff]) != nil
-        default: true
-        }
-    }
-
-    private var findBar: TerminalFindBar?
-
-    @objc public func performFindPanelAction(_ sender: Any?) { performTextFinderAction(sender) }
-
-    public override func performTextFinderAction(_ sender: Any?) {
-        switch NSTextFinder.Action(rawValue: (sender as? NSValidatedUserInterfaceItem)?.tag ?? 1) {
-        case .nextMatch: findNext(older: true)
-        case .previousMatch: findNext(older: false)
-        case .hideFindInterface: endFinding()
-        default: showFindBar()
-        }
-    }
-
-    private func showFindBar() {
-        let bar = findBar ?? TerminalFindBar()
-        if findBar == nil {
-            bar.onFind = { [weak self] text in
-                guard let self else { return }
-                self.show(self.engine.find(text))
-            }
-            bar.onNext = { [weak self] older in self?.findNext(older: older) }
-            bar.onClose = { [weak self] in self?.endFinding() }
-            bar.setFrameOrigin(NSPoint(x: bounds.width - bar.frame.width - 12, y: 8))
-            bar.autoresizingMask = [.minXMargin, .maxYMargin]
-            addSubview(bar)
-            findBar = bar
-        }
-        bar.takeKeyboard()
-    }
-
-    private func findNext(older: Bool) {
-        guard findBar != nil else { return showFindBar() }
-        show(engine.findNext(older: older))
-    }
-
-    private func show(_ found: (total: Int, index: Int?)) {
-        shift = 0
-        findBar?.show(total: found.total, index: found.index)
-        redraw()
-    }
-
-    private func endFinding() {
-        engine.endFinding()
-        guard let findBar else { return }
-        findBar.removeFromSuperview()
-        self.findBar = nil
-        window?.makeFirstResponder(self)
-        redraw()
-    }
+    var findBar: TerminalFindBar?
 }
 
 extension TerminalEngine {

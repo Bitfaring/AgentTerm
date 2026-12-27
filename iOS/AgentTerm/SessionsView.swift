@@ -5,7 +5,16 @@ import UniformTypeIdentifiers
 
 /// The paired Mac's folders and the sessions running in them.
 struct SessionsView: View {
+    /// The store's pictures are taken of a development build, which names
+    /// itself as one under the list.
+    #if DEBUG
+    private static let isPictured = ProcessInfo.processInfo.environment["AGENTTERM_PICTURED"] != nil
+    #else
+    private static let isPictured = false
+    #endif
+
     @EnvironmentObject private var model: PhoneModel
+    @ObservedObject private var pro = ProStore.shared
 
     var body: some View {
         NavigationStack(path: $model.path) {
@@ -53,6 +62,7 @@ struct SessionsView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, 4)
                         .accessibilityIdentifier("app-version")
+                        .opacity(Self.isPictured ? 0 : 1)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -62,6 +72,19 @@ struct SessionsView: View {
             .background(Palette.canvas.ignoresSafeArea())
             .navigationTitle(model.pairing?.name ?? "AgentTerm")
             .toolbar {
+                // Across from the Macs, until it is bought; Settings keeps
+                // it too, with the subscription to manage.
+                if !pro.isPro {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            pro.offer(from: .header)
+                        } label: {
+                            Image(systemName: "sparkles")
+                        }
+                        .accessibilityLabel(ProPlan.name)
+                        .accessibilityIdentifier("pro-header")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     // Back to the list of Macs, to look at another one.
                     Button {

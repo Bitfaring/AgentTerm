@@ -1,6 +1,9 @@
 import CoreText
 import Foundation
+
+#if os(iOS)
 import SwiftTerm
+#endif
 
 /// Draws Japanese, Chinese, Korean and other full-width characters at the
 /// size their two cells call for.
@@ -13,7 +16,7 @@ import SwiftTerm
 /// font sized so that one em is exactly two cells, which is how text in
 /// these scripts is meant to sit: each character in its square, the
 /// squares touching.
-final class WideGlyphs: TerminalGlyphFallbackProvider, @unchecked Sendable {
+final class WideGlyphs: @unchecked Sendable {
     static let shared = WideGlyphs()
 
     let generation: UInt64 = 1
@@ -53,13 +56,7 @@ final class WideGlyphs: TerminalGlyphFallbackProvider, @unchecked Sendable {
         0xF900...0xFAFF, 0xFE30...0xFE4F, 0xFF01...0xFF60, 0xFFE0...0xFFE6, 0x20000...0x2FFFD, 0x30000...0x3FFFD,
     ]
 
-    func placementPolicy(for scalar: Unicode.Scalar) -> TerminalGlyphPlacementPolicy? {
-        guard scalar.value >= 0x1100, Self.ranges.contains(where: { $0.contains(scalar.value) }) else { return nil }
-        // Centered in its two cells at its natural size, which is the size
-        // chosen below; never stretched to its own outline, or a long
-        // vowel mark would come out larger than a kanji.
-        return TerminalGlyphPlacementPolicy(placement: .icon)
-    }
+    func isWide(_ scalar: Unicode.Scalar) -> Bool { scalar.value >= 0x1100 && Self.ranges.contains { $0.contains(scalar.value) } }
 
     func fallbackFont(forPointSize size: CGFloat) -> CTFont? {
         lock.lock()
@@ -83,3 +80,14 @@ final class WideGlyphs: TerminalGlyphFallbackProvider, @unchecked Sendable {
         return font
     }
 }
+
+#if os(iOS)
+extension WideGlyphs: TerminalGlyphFallbackProvider {
+    func placementPolicy(for scalar: Unicode.Scalar) -> TerminalGlyphPlacementPolicy? {
+        // Centered in its two cells at its natural size, which is the size
+        // chosen above; never stretched to its own outline, or a long
+        // vowel mark would come out larger than a kanji.
+        isWide(scalar) ? TerminalGlyphPlacementPolicy(placement: .icon) : nil
+    }
+}
+#endif

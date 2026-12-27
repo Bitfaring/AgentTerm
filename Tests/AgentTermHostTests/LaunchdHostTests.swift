@@ -133,8 +133,9 @@ final class LaunchdHostTests: XCTestCase {
         // Once it stops, the app starts its own, and launchd has no job left
         // to start a second one with.
         kill(second, SIGTERM)
-        waitFor("the host to stop", timeout: 10) { host == nil ? true : nil }
-        guard case .spawned(let pid) = startHost().start else { return XCTFail("the app starts its own host") }
+        waitFor("the host to stop", timeout: 10) { host == nil && item.jobState()?.pid == nil ? true : nil }
+        let start = startHost().start
+        guard case .spawned(let pid) = start else { return XCTFail("the app starts its own host, not: \(start)") }
         XCTAssertNil(item.jobState(), "launchd no longer has the job")
         XCTAssertEqual(waitFor("the app's host", timeout: 15) { host }, pid)
     }

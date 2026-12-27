@@ -59,6 +59,13 @@ public final class AgentTermConnection: @unchecked Sendable {
     /// How long a host has to answer the greeting before it is taken for one
     /// of an earlier release (`whenKnown`), which does not. Tests shorten it.
     var answerTimeout: TimeInterval = 3
+    /// Held back by the system until the user lets the app use the local
+    /// network. On `queue`.
+    private var isHeldBack = false
+    /// How long the user has to answer, and whether they are being asked.
+    /// Set before `connect`, and only by tests.
+    var permissionTimeout: TimeInterval = 45
+    var asksForLocalNetwork: (NWConnection) -> Bool = { $0.currentPath?.unsatisfiedReason == .localNetworkDenied }
     private let queue = DispatchQueue(label: "agentterm.client")
     /// Touched on the main queue only.
     private var closed = false
@@ -150,10 +157,12 @@ public final class AgentTermConnection: @unchecked Sendable {
             guard let self else { return }
             switch state {
             case .ready:
+                self.isHeldBack = false
                 if self.security == .none { self.introduce() } else { self.greet() }
                 self.receive()
                 self.startHeartbeat()
             case .waiting(let error), .failed(let error):
+                if case .waiting = state, self.asksForLocalNetwork(self.connection) { return self.waitForPermission() }
                 // `.waiting` covers "connection refused" and "no route". The
                 // caller decides when to retry, so do not linger here.
                 self.finish(reason: error.localizedDescription)
@@ -165,6 +174,29 @@ public final class AgentTermConnection: @unchecked Sendable {
         }
         connection.start(queue: queue)
     }
+
+    /// The first time an app reaches for the local network the system asks
+    /// the user, and holds the connection back until they have answered.
+    /// Closed then, pairing over the local network failed the first time
+    /// while the question was still on screen. It is tried again until it is
+    /// let through, or for `permissionTimeout`: a refusal is not told apart
+    /// from a question that was not answered yet.
+    private func waitForPermission() {
+        if !isHeldBack {
+            isHeldBack = true
+            queue.asyncAfter(deadline: .now() + permissionTimeout) { [weak self] in
+                guard let self, self.isHeldBack else { return }
+                self.finish(reason: Self.localNetworkNotAllowed)
+            }
+        }
+        queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, self.isHeldBack, case .waiting = self.connection.state else { return }
+            self.connection.restart()
+        }
+    }
+
+    public static let localNetworkNotAllowed =
+        "AgentTerm may not use the local network on this device. Allow it in Settings, under Privacy & Security > Local Network, then try again."
 
     /// Asks the host for a channel. What says who this is, the token or the
     /// code, waits until there is one.
@@ -444,7 +476,32 @@ public final class AgentTermConnection: @unchecked Sendable {
         }
     }
 
+    /// What waits for the main thread, in order.
+    private var undelivered: [() -> Void] = []
+    private let undeliveredLock = NSLock()
+
     private func deliver(_ block: @escaping () -> Void) {
-        DispatchQueue.main.async(execute: block)
+        let isFirst = undeliveredLock.withLock {
+            undelivered.append(block)
+            return undelivered.count == 1
+        }
+        if isFirst { DispatchQueue.main.async { self.deliverWaiting() } }
     }
+
+    /// Delivers now what came already and waits for its turn on the main
+    /// queue. Called on the main thread by an app that is about to draw its
+    /// first window: what the window is to show may be here. What comes
+    /// meanwhile has its own turn, so that a flood holds nothing up.
+    public func deliverWaiting() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        // One that delivers from within another's turn goes on where it is.
+        if turn.isEmpty {
+            turn = undeliveredLock.withLock {
+                defer { undelivered = [] }
+                return undelivered[...]
+            }
+        }
+        while let next = turn.popFirst() { next() }
+    }
+    private var turn: ArraySlice<() -> Void> = []
 }

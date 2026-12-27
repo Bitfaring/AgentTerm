@@ -36,7 +36,7 @@ struct SessionTabs: View {
                 SessionTab(session: session, number: number)
             }
         }
-        .modifier(TabChrome(id: id, pane: pane.id, dropTarget: $dropTarget))
+        .modifier(TabChrome(id: id, dropTarget: $dropTarget))
     }
 
     var body: some View {
@@ -52,7 +52,7 @@ struct SessionTabs: View {
                             // Room after the last tab to drop one at the end.
                             Color.clear.frame(width: 28, height: 24)
                                 .overlay(alignment: .leading) { if dropTarget == "end" { InsertionMark() } }
-                                .onDrop(of: [TabDrag.type], delegate: TabDropDelegate(place: .end, pane: pane.id, model: model, dropTarget: $dropTarget))
+                                .onDrop(of: [TabDrag.type], delegate: TabDropDelegate(place: .end, model: model, dropTarget: $dropTarget))
                         }
                         .padding(.horizontal, 8)
                         // One fixed height for the row and for the strip:
@@ -158,6 +158,7 @@ private struct SessionTab: View {
 /// ends all of them (#145): asked first only when one runs a command
 /// (`AppModel.asksToClose`).
 private struct ShellsTabLabel: View {
+    // periphery:ignore - drawn again when it changes; read through the model
     /// What is in front, which it shows (#178).
     @EnvironmentObject private var front: FrontState
     @EnvironmentObject private var model: AppModel
@@ -225,11 +226,11 @@ struct TabStripMenu: View {
     @Environment(\.paneID) private var paneID
 
     /// The tabs of the pane the menu is in (#69): what it closes.
-    private var count: Int { paneID.flatMap { model.paneLayout.pane($0)?.tabs.count } ?? model.tabCount }
+    private var hasNoTabs: Bool { paneID.flatMap { model.paneLayout.pane($0)?.tabs.isEmpty } ?? (model.tabCount < 1) }
 
     var body: some View {
         Button(model.asksToClose(.init(pane: paneID)) ? "Close All Tabs…" : "Close All Tabs") { model.closeTabs(.init(pane: paneID)) }
-            .disabled(count == 0)
+            .disabled(hasNoTabs)
             .help("Close every tab of this pane, ending its sessions. Pinned tabs stay.")
     }
 }
@@ -303,7 +304,6 @@ private struct InsertionMark: View {
 private struct TabChrome: ViewModifier {
     @EnvironmentObject private var model: AppModel
     let id: String
-    let pane: String
     @Binding var dropTarget: String?
 
     func body(content: Content) -> some View {
@@ -319,7 +319,7 @@ private struct TabChrome: ViewModifier {
                 }
                 return provider
             }
-            .onDrop(of: [TabDrag.type], delegate: TabDropDelegate(place: .before(id), pane: pane, model: model, dropTarget: $dropTarget))
+            .onDrop(of: [TabDrag.type], delegate: TabDropDelegate(place: .before(id), model: model, dropTarget: $dropTarget))
     }
 }
 
@@ -336,8 +336,6 @@ private struct TabDropDelegate: DropDelegate {
     }
 
     let place: Place
-    /// The pane whose strip it is: a tab dropped there moves into it (#69).
-    let pane: String
     let model: AppModel
     @Binding var dropTarget: String?
 

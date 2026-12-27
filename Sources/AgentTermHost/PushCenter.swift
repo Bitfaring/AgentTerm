@@ -38,16 +38,15 @@ public final class PushCenter {
     private let file: URL?
     private let transport: Transport
     private(set) var targets: [String: Target] = [:]
-    /// The queue it is used on, which the relay's answers are brought to.
-    private let queue: DispatchQueue?
     /// The registration asked of the relay for each device and not answered
     /// yet: an answer for one taken off since keeps nothing (#267).
     private var asked: [String: UUID] = [:]
 
+    /// - Parameter queue: The one it is used on, which the relay's answers are
+    ///   brought to.
     init(relay: URL?, file: URL?, transport: Transport? = nil, queue: DispatchQueue? = nil) {
         self.relay = relay
         self.file = file
-        self.queue = queue
         let transport = transport ?? Self.urlSession
         self.transport = { url, body, done in
             transport(url, body) { status, data in
@@ -78,6 +77,8 @@ public final class PushCenter {
         guard registration.key.count == 32, !registration.mac.isEmpty else {
             return done(.unavailable(reason: PushWords.registrationFailed("the iPhone's key is not one")))
         }
+        // A name and a string can always be written as JSON.
+        // swiftlint:disable:next force_try
         let body = try! JSONSerialization.data(withJSONObject: ["token": registration.token])
         let request = UUID()
         asked[device] = request

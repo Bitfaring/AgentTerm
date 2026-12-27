@@ -70,7 +70,9 @@ private struct AgentsWidgetView: View {
     let entry: SnapshotEntry
 
     var body: some View {
-        if let snapshot = entry.snapshot {
+        if entry.snapshot?.needsPro == true {
+            Locked()
+        } else if let snapshot = entry.snapshot {
             content(snapshot, snapshot.agents).widgetURL(AgentsLook.link(snapshot.agents))
         } else {
             NothingYet()
@@ -140,7 +142,9 @@ private struct UsageWidgetView: View {
     let entry: SnapshotEntry
 
     var body: some View {
-        if let snapshot = entry.snapshot {
+        if entry.snapshot?.needsPro == true {
+            Locked()
+        } else if let snapshot = entry.snapshot {
             content(snapshot).widgetURL(AgentsLook.link(AgentsStatus()))
         } else {
             NothingYet()
@@ -204,6 +208,22 @@ private struct UsageWidgetView: View {
                 .accessibilityHidden(true)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Without Pro: says so, and opens the offer.
+private struct Locked: View {
+    @Environment(\.widgetFamily) private var family
+
+    var body: some View {
+        Group {
+            if family == .accessoryCircular {
+                Image(systemName: "lock.fill").accessibilityLabel(ProPlan.locked)
+            } else {
+                Label(ProPlan.locked, systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .widgetURL(AgentsLook.proLink)
     }
 }
 

@@ -53,12 +53,10 @@ enum ReviewCore {
     final class Client {
         let connection: AgentTermConnection
         var messages: [ServerMessage] = []
-        var state: AgentTermConnection.State = .connecting
 
         init(port: UInt16, credential: AgentTermConnection.Credential = .token(ReviewCore.token), name: String, kind: DeviceKind? = nil) {
             connection = AgentTermConnection(host: "127.0.0.1", port: port, credential: credential, clientName: name, kind: kind)
             connection.onMessage = { [weak self] in self?.messages.append($0) }
-            connection.onState = { [weak self] in self?.state = $0 }
             connection.connect()
         }
 
@@ -142,6 +140,13 @@ enum ReviewCore {
         process.arguments = ["xctest", "-XCTest", "AgentTermHostTests.\(String(describing: `case`))/\(test)", bundle]
         var environment = OwnEnvironment.withoutAgentTerms
         environment[trapsVariable] = "1"
+        if let library = Sanitizer.library {
+            // It has to be there before the bundle is, and nothing that
+            // comes with macOS, as `xcrun`, hands it on.
+            process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+            process.arguments?.removeFirst()
+            environment["DYLD_INSERT_LIBRARIES"] = library
+        }
         process.environment = environment
         let pipe = Pipe()
         process.standardOutput = pipe

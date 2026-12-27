@@ -27,6 +27,15 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public var accounts: [Account]
     /// When the app last had it from the Mac.
     public var at: Date
+    /// Nothing but the Mac's name is in it: the widgets are part of Pro.
+    public var needsPro: Bool?
+
+    /// What is kept without Pro.
+    public static func locked(macID: String, mac: String, at: Date) -> WidgetSnapshot {
+        var snapshot = WidgetSnapshot(macID: macID, mac: mac, agents: AgentsStatus(), accounts: [], at: at)
+        snapshot.needsPro = true
+        return snapshot
+    }
 
     public init(macID: String, mac: String, agents: AgentsStatus, accounts: [Account], at: Date) {
         self.macID = macID
@@ -34,6 +43,18 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         self.agents = agents
         self.accounts = accounts
         self.at = at
+    }
+
+    /// The accounts a widget shows: each as its service reported it, or,
+    /// until the service has answered and when it cannot be asked, by the
+    /// limits its sessions recorded, as in the band under a terminal.
+    public static func accounts(known: [String: AccountUsage], sessions: [SessionInfo], name: (String) -> String) -> [Account] {
+        var accounts = known
+        for (agent, own) in Dictionary(grouping: sessions, by: { $0.agent ?? "" }) where !agent.isEmpty {
+            guard accounts[agent]?.groups.first?.limits.isEmpty ?? true, let recorded = AccountUsage(agent: agent, recordedBy: own) else { continue }
+            accounts[agent] = recorded
+        }
+        return accounts.values.sorted { $0.agent < $1.agent }.map { Account(name: name($0.agent), usage: $0) }
     }
 
     /// Whether it says the same as another, whenever each was taken.

@@ -40,9 +40,8 @@ final class GlyphAtlas {
     }
 
     struct Style: OptionSet, Hashable {
+        /// 1 for bold, 2 for italic, 3 for both.
         let rawValue: UInt8
-        static let bold = Style(rawValue: 1)
-        static let italic = Style(rawValue: 2)
     }
 
     let metrics: CellMetrics
@@ -55,7 +54,8 @@ final class GlyphAtlas {
     private(set) var pixels: [UInt8] = []
 
     private let fonts: [CTFont]
-    private let wideFont: CTFont?
+    /// Looked for when a character first needs it: that takes some time.
+    private lazy var wideFont = WideGlyphs.shared.fallbackFont(forPointSize: CTFontGetSize(fonts[0]))
     /// Room around the cell for what reaches out of it: the marks over a
     /// Vietnamese capital, a slanted letter's end.
     private let margin: Int
@@ -87,7 +87,6 @@ final class GlyphAtlas {
         let bold = CTFontCreateCopyWithSymbolicTraits(regular, size, nil, .traitBold, .traitBold) ?? regular
         let italic = CTFontCreateCopyWithSymbolicTraits(regular, size, nil, .traitItalic, .traitItalic) ?? regular
         fonts = [regular, bold, italic, CTFontCreateCopyWithSymbolicTraits(bold, size, nil, .traitItalic, .traitItalic) ?? bold]
-        wideFont = WideGlyphs.shared.fallbackFont(forPointSize: size)
         metrics = CellMetrics(font: regular)
         margin = max(2, metrics.height / 3)
     }
@@ -148,7 +147,7 @@ final class GlyphAtlas {
         var font = fonts[Int(style.rawValue & 3)]
         var isSquare = false
         // Japanese, Chinese and Korean at the size of their two cells.
-        if columns == 2, let first = text.unicodeScalars.first, let wideFont, WideGlyphs.shared.placementPolicy(for: first) != nil {
+        if columns == 2, let first = text.unicodeScalars.first, WideGlyphs.shared.isWide(first), let wideFont {
             font = wideFont
             isSquare = true
         }

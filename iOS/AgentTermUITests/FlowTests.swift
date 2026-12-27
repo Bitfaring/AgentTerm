@@ -1,3 +1,4 @@
+import StoreKitTest
 import XCTest
 
 /// Walks through the app against a real host: pair, start a session, type in
@@ -202,7 +203,7 @@ final class FlowTests: XCTestCase {
     /// around a session's menu. XCUITest waits for that before every step,
     /// up to a minute; a step that takes about that long found the app
     /// busy all the while. Printed as `MEASURE`, and nothing fails on it.
-    private func measureIdle(_ app: XCUIApplication, launchButton: String, compose: XCUIElement) {
+    private func measureIdle(_ app: XCUIApplication, compose: XCUIElement) {
         // Two agents' sessions in the list: an agent's menu has Pin, a
         // shell's only End Session (#127).
         app.navigationBars.buttons.firstMatch.tap()
@@ -351,7 +352,7 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(pushAlso.waitForExistence(timeout: 5), "Settings has no switch for notifications while the app is closed")
         XCTAssertEqual(pushAlso.value as? String, "0", "Also While the App Is Closed shows on while the app's notifications are off")
         capture("NN-1-notifications-off")
-        notify.switches.firstMatch.exists ? notify.switches.firstMatch.tap() : notify.tap()
+        (notify.switches.firstMatch.exists ? notify.switches.firstMatch : notify).tap()
         XCTAssertTrue(springboard.alerts.buttons["Allow"].firstMatch.waitForExistence(timeout: 10), "iOS was not asked once they were turned on")
         allowNotifications(timeout: 1)
         XCTAssertEqual(notify.value as? String, "1")
@@ -369,6 +370,8 @@ final class FlowTests: XCTestCase {
         // NOTIFY-1 (#180): the first screen asks only whether the app may
         // notify, whatever iOS was told before on this simulator.
         app.launchEnvironment["AGENTTERM_ASK_NOTIFICATIONS"] = "1"
+        // Everything but the test that buys Pro has it from the start.
+        app.launchEnvironment["AGENTTERM_PRO"] = environment["AGENTTERM_ONLY_PRO"] == nil ? "1" : "0"
         app.launch()
         XCTAssertTrue(app.otherElements["notifications-ask"].firstMatch.waitForExistence(timeout: 10) || app.buttons["notifications-allow"].waitForExistence(timeout: 1))
         XCTAssertTrue(app.staticTexts["Know When an Agent Needs You"].exists)
@@ -418,6 +421,7 @@ final class FlowTests: XCTestCase {
         // The second Mac is paired now, while its link is fresh: a link
         // lives five minutes, and its part of the test comes later. Paired,
         // it is the one on screen; the first comes back from the menu.
+        if environment["AGENTTERM_ONLY_PRO"] != nil { return try buyPro(app) }
         if let second = environment["AGENTTERM_SECOND_PAIR_URL"] {
             app.openPairingLink(try XCTUnwrap(URL(string: second)))
             XCTAssertTrue(app.staticTexts["Second Mac"].waitForExistence(timeout: 15), "the second Mac did not pair")
@@ -461,7 +465,7 @@ final class FlowTests: XCTestCase {
             return
         }
         if environment["AGENTTERM_ONLY_IDLE"] != nil {
-            measureIdle(app, launchButton: launchButton, compose: compose)
+            measureIdle(app, compose: compose)
             return
         }
         if environment["AGENTTERM_ONLY_MENU"] != nil {
@@ -482,12 +486,20 @@ final class FlowTests: XCTestCase {
             answerWhileWritingAPrompt(app, compose: compose)
             return
         }
+        if environment["AGENTTERM_ONLY_SIRI"] != nil {
+            app.navigationBars.buttons.firstMatch.tap()
+            return try askSiri(app)
+        }
+        if environment["AGENTTERM_ONLY_WATCH"] != nil {
+            app.navigationBars.buttons.firstMatch.tap()
+            return leaveAnAgentThatAsks(app)
+        }
         if environment["AGENTTERM_ONLY_BADLINK"] != nil {
             app.navigationBars.buttons.firstMatch.tap()
             try pairWithACodeThatIsRefused(app, launchButton: launchButton)
             return
         }
-        if environment["AGENTTERM_ONLY_WIDGET"] != nil { return addTheWidgets(app) }
+        if environment["AGENTTERM_ONLY_WIDGET"] != nil { return addTheWidgets() }
         if environment["AGENTTERM_ONLY_BADSTATE"] != nil {
             // HOST-16 (#273): the host started on a settings file it could
             // not read, and the phone's banner says so.
@@ -639,7 +651,10 @@ final class FlowTests: XCTestCase {
         // Put away without answering: Cancel where the question has one,
         // a tap beside it where it has none.
         let cancel = app.buttons["Cancel"].firstMatch
-        if cancel.exists { cancel.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap() }
+        // In the half of the screen the question is not in: it points at the
+        // folder it is of, which on an iPad can be at the very top.
+        let beside = confirm.frame.midY < app.frame.midY ? 0.8 : 0.12
+        if cancel.exists { cancel.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: beside)).tap() }
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: confirm)
         waitForExpectations(timeout: 10)
         XCTAssertTrue(session.waitForExistence(timeout: 5), "the session ended though it was not confirmed")
@@ -740,7 +755,7 @@ final class FlowTests: XCTestCase {
         app.tab("Settings").tap()
         let awake = app.switches["keep-awake"].firstMatch
         XCTAssertTrue(awake.waitForExistence(timeout: 10), "the second Mac's settings are not shown")
-        awake.switches.firstMatch.exists ? awake.switches.firstMatch.tap() : awake.tap()
+        (awake.switches.firstMatch.exists ? awake.switches.firstMatch : awake).tap()
         let gone = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Not connected to Second Mac'")).firstMatch
         XCTAssertTrue(gone.waitForExistence(timeout: 20), "nothing says the Mac is out of reach")
         XCTAssertFalse(awake.isEnabled, "the setting of a Mac out of reach can still be changed")
@@ -817,34 +832,12 @@ final class FlowTests: XCTestCase {
 
     /// WIDGET-3: both widgets are in the home screen's gallery, and one put
     /// on the home screen says what the paired Mac's agents do.
-    private func addTheWidgets(_ app: XCUIApplication) {
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    private func addTheWidgets() {
         XCUIDevice.shared.press(.home)
-        let screen = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
         for name in ["Agents", "Usage Limits"] {
-            screen.press(forDuration: 2)
-            let edit = springboard.buttons["Edit"].firstMatch
-            XCTAssertTrue(edit.waitForExistence(timeout: 10), "the home screen is not being edited")
-            edit.tap()
-            springboard.buttons["Add Widget"].firstMatch.tap()
-            let search = springboard.searchFields.firstMatch
-            XCTAssertTrue(search.waitForExistence(timeout: 10), "no gallery of widgets")
-            search.tap()
-            search.typeText("AgentTerm")
-            let found = springboard.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'AgentTerm'"))
-                .matching(NSPredicate(format: "elementType == %d OR elementType == %d", XCUIElement.ElementType.cell.rawValue, XCUIElement.ElementType.button.rawValue)).firstMatch
-            XCTAssertTrue(found.waitForExistence(timeout: 10), "AgentTerm has no widgets in the gallery")
-            found.tap()
-            let title = springboard.staticTexts[name].firstMatch
-            for _ in 0..<8 where !(title.waitForExistence(timeout: 1) && title.isHittable) { springboard.swipeLeft() }
-            XCTAssertTrue(title.isHittable, "no \(name) widget")
-            capture("widget-gallery-\(name)")
-            springboard.buttons.matching(NSPredicate(format: "label CONTAINS 'Add Widget'")).firstMatch.tap()
-            let done = springboard.buttons["Done"].firstMatch
-            if done.waitForExistence(timeout: 5) { done.tap() }
+            HomeScreenWidgets.add(name) { self.capture("widget-gallery-\(name)") }
         }
-        let shown = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'First Mac'")).firstMatch
-        XCTAssertTrue(shown.waitForExistence(timeout: 15), "the widget does not name the Mac")
+        XCTAssertTrue(HomeScreenWidgets.naming("First Mac").waitForExistence(timeout: 15), "the widget does not name the Mac")
         capture("widgets")
     }
 
@@ -910,6 +903,68 @@ final class FlowTests: XCTestCase {
     /// once the agent no longer asks, the prompt is sent. Where each went
     /// is what the stand-in received, which scripts/test-ios.sh checks.
     /// Before the fix the prompt went in as the answer.
+    /// PRO-2: a second Mac brings up the offer, with the store's prices; a
+    /// purchase turns Pro on, and the second Mac pairs.
+    private func buyPro(_ app: XCUIApplication) throws {
+        // PRO-4: the button over the sessions, across from the Macs'.
+        let header = app.buttons["pro-header"]
+        XCTAssertTrue(header.waitForExistence(timeout: 10), "no way to Pro over the sessions")
+        XCTAssertLessThan(header.frame.maxX, app.buttons["mac-menu"].frame.minX)
+        capture("pro-header")
+        // The app knows this store once it is started again, as the link does.
+        let store = try SKTestSession(configurationFileNamed: "Pro")
+        store.resetToDefaultState()
+        store.clearTransactions()
+        store.disableDialogs = true
+        let second = try XCTUnwrap(environment["AGENTTERM_SECOND_PAIR_URL"].flatMap(URL.init(string:)))
+        app.openPairingLink(second)
+        let buy = app.buttons["pro-buy"]
+        XCTAssertTrue(buy.waitForExistence(timeout: 20), "a second Mac did not bring up the offer of Pro, or it has no prices")
+        XCTAssertTrue(buy.label.contains("29.99"), buy.label)
+        capture("pro-offer")
+        app.buttons["pro-close"].tap()
+        XCTAssertTrue(buy.waitForNonExistence(timeout: 10))
+        if !header.waitForExistence(timeout: 3) { app.buttons["mac-row"].firstMatch.tap() }
+        XCTAssertTrue(header.waitForExistence(timeout: 10))
+        header.tap()
+        XCTAssertTrue(buy.waitForExistence(timeout: 20), "the button over the sessions did not bring up the offer")
+        app.buttons["pro-lifetime"].tap()
+        XCTAssertTrue(buy.label.contains("59.99 once"), buy.label)
+        app.buttons["pro-yearly"].tap()
+        buy.tap()
+        XCTAssertTrue(buy.waitForNonExistence(timeout: 20), "the offer stayed after the purchase")
+        app.openPairingLink(second)
+        XCTAssertTrue(app.staticTexts["Second Mac"].waitForExistence(timeout: 15), "the second Mac did not pair with Pro")
+        XCTAssertFalse(header.exists, "Pro is still offered over the sessions once it is bought")
+        app.tabBars.buttons["Settings"].tap()
+        let isOn = app.descendants(matching: .any)["pro-on"].firstMatch
+        for _ in 0..<6 where !isOn.exists { app.swipeUp() }
+        XCTAssertTrue(isOn.exists, "Settings does not say that Pro is on")
+        capture("pro-on")
+    }
+
+    /// SIRI-3, once the stand-in Claude Code asks (scripts/test-ios.sh).
+    /// A stand-in Claude Code that asks its question, and the app not running.
+    private func leaveAnAgentThatAsks(_ app: XCUIApplication) {
+        let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start Claude Code")).firstMatch
+        XCTAssertTrue(claude.waitForExistence(timeout: 10), "no Claude Code to start")
+        claude.tap()
+        XCTAssertTrue(app.buttons["compose-answer-button"].waitForExistence(timeout: 40), "the stand-in asked nothing")
+        app.terminate()
+    }
+
+    private func askSiri(_ app: XCUIApplication) throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("the intents are run by a framework of iOS 27") }
+        leaveAnAgentThatAsks(app)
+        let done = expectation(description: "the intents ran")
+        Task {
+            do { try await SiriTests.answerTheAgentThatAsks(app) } catch { XCTFail("\(error)") }
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 120)
+        capture("siri-opened")
+    }
+
     private func answerWhileWritingAPrompt(_ app: XCUIApplication, compose: XCUIElement) {
         let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start Claude Code")).firstMatch
         XCTAssertTrue(claude.waitForExistence(timeout: 10), "no Claude Code to start")

@@ -131,7 +131,9 @@ final class PushTests: XCTestCase {
     /// A stand-in for Claude Code that tells its hooks, one step for each
     /// line on its input: working, asking permission, working, done.
     /// How long a notice waits to be a notification in these tests.
-    private static let alertDelay: TimeInterval = 0.5
+    /// Longer than an agent's hook takes, which is two seconds with the
+    /// thread sanitizer.
+    private static let alertDelay: TimeInterval = Sanitizer.isOn ? 5 : 0.5
 
     private func standIn() throws -> URL {
         let script = root.appendingPathComponent("claude")
@@ -264,10 +266,10 @@ final class PushTests: XCTestCase {
         // Done, and nobody acts: a notification once the wait is over.
         let done = Date()
         mac.connection.sendInput(Data("\n".utf8), to: agent)
-        waitUntil("pushed after its wait", timeout: 5) { payloads() == 1 }
+        waitUntil("pushed after its wait", timeout: Self.alertDelay + 5) { payloads() == 1 }
         XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(done), Self.alertDelay, "pushed before its wait")
         // Over the Mac's connection, which may come after the relay heard.
-        waitUntil("a notification on the Mac too", timeout: 5) { mac.alerts.count == 1 }
+        waitUntil("a notification on the Mac too", timeout: Self.alertDelay + 5) { mac.alerts.count == 1 }
         XCTAssertEqual(try opened(try XCTUnwrap(relay.sent.first { $0["payload"] != nil })).state, .done(said: "All tests pass."))
     }
 
@@ -282,7 +284,7 @@ final class PushTests: XCTestCase {
         waitUntil("the Mac's app told") { mac.notices.count == 1 }
         // Someone at the Mac: pushed all the same, once its wait is over
         // (#234, #322).
-        waitUntil("pushed after its wait", timeout: 3) { relay.sent.count == 1 }
+        waitUntil("pushed after its wait", timeout: Self.alertDelay + 2.5) { relay.sent.count == 1 }
 
         let phone = Client(port: port, credential: .token(phoneToken), name: "iPhone")
         waitUntil("the phone back") { phone.isWelcome }

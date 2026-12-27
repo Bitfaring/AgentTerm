@@ -107,7 +107,14 @@ app with the Developer ID certificate, with the hardened runtime and a
 timestamp, and puts the app in `dist/AgentTerm-<version>.dmg`, next to a
 shortcut to Applications to drag it onto. The
 certificate is imported into a keychain of its own for the run and that
-keychain is deleted afterwards.
+keychain is deleted afterwards. `OUT=<folder>` builds somewhere else than in
+`dist`, whose app may be running.
+
+`assets/AgentTerm.provisionprofile` goes into the app. It lets the app carry
+its identifier and team, without which Handoff to the iPhone does not work.
+It is the profile "AgentTerm Developer ID" of the developer account, for the
+Developer ID certificate that expires on 2031-07-27: a new certificate needs
+a new profile (type `MAC_APP_DIRECT`) in its place. It holds nothing secret.
 
 `mac release` then sends the disk image to Apple's notary service, waits
 for the verdict, staples the ticket to it and checks it with `spctl`.
@@ -164,8 +171,9 @@ show addresses, not function names.
 ## Discord
 
 After a release the workflow posts the version's release notes in a Discord
-channel, with links to the GitHub release and TestFlight, through a webhook
-of that channel. The webhook's address is the `DISCORD_WEBHOOK_URL` secret,
+channel, with links to the GitHub release and to the iPhone app (the App
+Store, or TestFlight for a pre-release, whose iPhone app is only there),
+through a webhook of that channel. The webhook's address is the `DISCORD_WEBHOOK_URL` secret,
 kept in the dotfiles repo's `projects/agentterm/release.env`; without it
 nothing is posted. `scripts/announce-discord.sh <version>` does the same by
 hand, and `DRY_RUN=1` prints the message without sending it. To have the
@@ -191,7 +199,9 @@ the one `brew` checks the download against, and pushes it to the tap; a
 refused, never hashed in its place (#316). The release workflow
 runs it after publishing the disk image, when the `HOMEBREW_TAP_TOKEN` secret
 is set. By hand it uses git's sign-in on your machine; `DRY_RUN=1` prints the
-cask and pushes nothing. Beta versions are published to the tap too.
+cask and pushes nothing. Beta versions are published to the tap too,
+so `brew upgrade` brings them to everyone: when the protocol's number went up,
+the beta's notes have to say that the iPhone app must be the beta as well.
 
 ## From GitHub Actions
 
@@ -221,5 +231,5 @@ scripts/ci-secrets/agentterm.sh   # in ~/Project/workspace (workspace repo): dry
 scripts/ci-secrets/agentterm.sh --apply
 ```
 
-`.github/workflows/ci.yml` builds the package and runs its tests on every
-push and pull request.
+`.github/workflows/ci.yml` holds every pull request, and `main`, to the gates
+listed in [DEVELOPMENT.md](DEVELOPMENT.md#what-ci-holds-a-change-to).

@@ -14,12 +14,14 @@ final class ReviewCorePTYTests: XCTestCase {
     private func start(_ script: String, output: @escaping (Data) -> Void = { _ in }, exit: @escaping () -> Void = {}) throws -> PTYProcess {
         var environment = OwnEnvironment.withoutAgentTerms
         environment["LC_ALL"] = "en_US.UTF-8"
-        let process = try PTYProcess(executable: "/bin/sh", arguments: ["sh", "-c", script], environment: environment, cwd: "/tmp", size: .default, queue: queue)
-        queue.sync {
+        // Started on its queue, as the host does it: a shell that ends at
+        // once is not told of before `onExit` is there to hear it.
+        return try queue.sync {
+            let process = try PTYProcess(executable: "/bin/sh", arguments: ["sh", "-c", script], environment: environment, cwd: "/tmp", size: .default, queue: queue)
             process.onOutput = output
             process.onExit = { _ in exit() }
+            return process
         }
-        return process
     }
 
     private func wait(_ timeout: TimeInterval = 5, until condition: () -> Bool) -> Bool {

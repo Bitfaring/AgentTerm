@@ -12,6 +12,7 @@ struct AgentTermLiveActivities: WidgetBundle {
         AgentsLiveActivity()
         AgentsWidget()
         UsageWidget()
+        if #available(iOS 18.0, *) { WaitingAgentControl() }
     }
 }
 
@@ -21,9 +22,12 @@ enum AgentsLook {
     static func mark(_ state: AgentsStatus) -> String { waits(state) ? "hand.raised.fill" : state.failed > 0 ? "exclamationmark.octagon.fill" : "circle.dotted" }
     static func tint(_ state: AgentsStatus) -> Color { waits(state) ? .orange : state.failed > 0 ? .red : .blue }
 
+    private static var scheme: String { Bundle.main.object(forInfoDictionaryKey: "AppLinkScheme") as? String ?? "agentterm" }
+    /// Opens the app on the offer of Pro.
+    static var proLink: URL? { URL(string: "\(scheme)://pro") }
+
     /// Opens the app, on the session that waits when one does.
     static func link(_ state: AgentsStatus) -> URL? {
-        let scheme = Bundle.main.object(forInfoDictionaryKey: "AppLinkScheme") as? String ?? "agentterm"
         return URL(string: "\(scheme)://session" + (state.firstWaiting.map { "?id=\($0)" } ?? ""))
     }
 }
@@ -32,26 +36,28 @@ struct AgentsLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: AgentsActivityAttributes.self) { context in
             let state = context.state
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: mark(state)).foregroundStyle(tint(state))
-                    Text("\(AgentsStatus.title) \(context.attributes.mac)").font(.headline)
-                    Spacer(minLength: 0)
-                    if context.isStale { Text("Not up to date").font(.caption).foregroundStyle(.secondary) }
+            AgentsActivityView(state: state, mac: context.attributes.mac, isStale: context.isStale) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: mark(state)).foregroundStyle(tint(state))
+                        Text("\(AgentsStatus.title) \(context.attributes.mac)").font(.headline)
+                        Spacer(minLength: 0)
+                        if context.isStale { Text("Not up to date").font(.caption).foregroundStyle(.secondary) }
+                    }
+                    HStack(spacing: 14) {
+                        Count(value: state.working, label: "working", symbol: "circle.dotted", tint: .blue)
+                        Count(value: state.permission, label: "permission", symbol: "lock.fill", tint: .orange)
+                        Count(value: state.asking, label: "asking", symbol: "questionmark.bubble.fill", tint: .orange)
+                        Count(value: state.done, label: "done", symbol: "checkmark.circle.fill", tint: .green)
+                        if state.failed > 0 { Count(value: state.failed, label: "stopped", symbol: "exclamationmark.octagon.fill", tint: .red) }
+                    }
+                    if let first = state.waiting.first {
+                        Text(state.waiting.count == 1 ? "\(first) waits" : "\(first) and \(state.waiting.count - 1) more wait")
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
-                HStack(spacing: 14) {
-                    Count(value: state.working, label: "working", symbol: "circle.dotted", tint: .blue)
-                    Count(value: state.permission, label: "permission", symbol: "lock.fill", tint: .orange)
-                    Count(value: state.asking, label: "asking", symbol: "questionmark.bubble.fill", tint: .orange)
-                    Count(value: state.done, label: "done", symbol: "checkmark.circle.fill", tint: .green)
-                    if state.failed > 0 { Count(value: state.failed, label: "stopped", symbol: "exclamationmark.octagon.fill", tint: .red) }
-                }
-                if let first = state.waiting.first {
-                    Text(state.waiting.count == 1 ? "\(first) waits" : "\(first) and \(state.waiting.count - 1) more wait")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
+                .padding()
             }
-            .padding()
             .widgetURL(link(state))
         } dynamicIsland: { context in
             let state = context.state
@@ -79,11 +85,61 @@ struct AgentsLiveActivity: Widget {
             }
             .widgetURL(link(state))
         }
+        .withWatchLayout()
     }
 
     private func mark(_ state: AgentsStatus) -> String { AgentsLook.mark(state) }
     private func tint(_ state: AgentsStatus) -> Color { AgentsLook.tint(state) }
     private func link(_ state: AgentsStatus) -> URL? { AgentsLook.link(state) }
+}
+
+extension WidgetConfiguration {
+    /// A layout of its own in the watch's Smart Stack, where the system
+    /// knows of one.
+    fileprivate func withWatchLayout() -> some WidgetConfiguration {
+        if #available(iOS 18.0, *) { return supplementalActivityFamilies([.small]) } else { return self }
+    }
+}
+
+/// The Live Activity as the iPhone has it, or a few words of it on a watch.
+private struct AgentsActivityView<Full: View>: View {
+    let state: AgentsStatus
+    let mac: String
+    let isStale: Bool
+    @ViewBuilder let full: Full
+
+    var body: some View {
+        if #available(iOS 18.0, *) {
+            BySize(state: state, mac: mac, isStale: isStale, full: full)
+        } else {
+            full
+        }
+    }
+
+    @available(iOS 18.0, *)
+    private struct BySize: View {
+        @Environment(\.activityFamily) private var family
+        let state: AgentsStatus
+        let mac: String
+        let isStale: Bool
+        let full: Full
+
+        var body: some View {
+            if family == .small {
+                HStack(spacing: 8) {
+                    Image(systemName: AgentsLook.mark(state)).foregroundStyle(AgentsLook.tint(state))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(state.summary).font(.headline).lineLimit(2)
+                        Text(isStale ? "Not up to date" : mac).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(8)
+            } else {
+                full
+            }
+        }
+    }
 }
 
 /// One kind's count, with its mark; nothing for none.

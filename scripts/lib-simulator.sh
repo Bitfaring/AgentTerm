@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced by the iOS scripts to decide which simulator to use.
 #
 #   choose_simulator "<name or UDID, may be empty>" "<fallback name>"
@@ -17,6 +18,16 @@ list_simulators() {
             state = ($0 ~ /\(Booted\)/) ? "Booted" : "Shutdown"
             print udid "|" name "|" state "|" runtime
         }'
+}
+
+# The watch simulator of the active pair an iPhone's simulator is in, if any.
+#
+#   watch_paired_with "<the iPhone's UDID>"
+watch_paired_with() {
+    xcrun simctl list pairs -j | /usr/bin/python3 -c '
+import json, sys
+pairs = json.load(sys.stdin)["pairs"].values()
+print(next((p["watch"]["udid"] for p in pairs if p["phone"]["udid"] == sys.argv[1] and p["state"].startswith("(active")), ""))' "$1"
 }
 
 print_simulators() {
