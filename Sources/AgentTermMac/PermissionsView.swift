@@ -19,10 +19,15 @@ enum Permission: String, CaseIterable, Identifiable {
     case screenRecording
     case automation
     case fullDiskAccess
+    /// Single protected folders, which macOS lists app by app since 27.3.
+    case filesAndFolders
     case microphone
     case camera
 
     var id: String { rawValue }
+
+    /// Those this macOS has.
+    static var listed: [Permission] { allCases.filter { $0 != .filesAndFolders || AppControl.isPerApp } }
 
     var title: String {
         switch self {
@@ -30,6 +35,7 @@ enum Permission: String, CaseIterable, Identifiable {
         case .screenRecording: return "Screen & System Audio Recording"
         case .automation: return "Automation"
         case .fullDiskAccess: return "Full Disk Access"
+        case .filesAndFolders: return "Files & Folders"
         case .microphone: return "Microphone"
         case .camera: return "Camera"
         case .notifications: return "Notifications"
@@ -38,10 +44,12 @@ enum Permission: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .accessibility: return "accessibility"
+        // The accessibility figure is another pane's since 27.3.
+        case .accessibility: return AppControl.isPerApp ? "macwindow.and.cursorarrow" : "accessibility"
         case .screenRecording: return "rectangle.dashed.badge.record"
         case .automation: return "gearshape.2"
         case .fullDiskAccess: return "internaldrive"
+        case .filesAndFolders: return "folder"
         case .microphone: return "mic"
         case .camera: return "camera"
         case .notifications: return "bell.badge"
@@ -53,19 +61,20 @@ enum Permission: String, CaseIterable, Identifiable {
         switch self {
         case .accessibility:
             return "Lets an agent click, type and read what is on screen in other apps: computer use in Claude Code and Codex, the browser agent in Antigravity."
-                + (AppControl.isPerApp ? " macOS lets you allow every app, or only the ones you choose." : "")
+                + (AppControl.isPerApp ? " Let it control your entire Mac, or add single apps and choose Always or Ask First for each." : "")
         case .screenRecording: return "Lets an agent take screenshots, which is how it sees an app or a web page it is working on."
         case .automation: return "Lets an agent script another app, such as Chrome, Safari, Finder or Xcode. macOS asks once for each app the first time."
         case .fullDiskAccess:
             return "Lets agents read folders macOS protects, such as Mail, Messages and other apps' data. Most projects do not need it: Desktop, Documents and Downloads are asked about on their own."
-                + (AppControl.isPerApp ? " You can also allow single folders, under Files & Folders." : "")
+        case .filesAndFolders:
+            return "Lets agents read and change the protected folders you choose, such as Desktop and Documents, without the rest of the disk. macOS asks the first time a folder is used."
         case .microphone: return "Voice dictation in Claude Code and Antigravity."
         case .camera: return "Only when a program in a session uses the camera."
         case .notifications: return NoticeWords.permissionPurpose
         }
     }
 
-    enum Status { case granted, someApps, notGranted, unknown, notKnown }
+    enum Status { case granted, someApps, notGranted, perApp, perFolder, notKnown }
 
     var status: Status {
         switch self {
@@ -75,7 +84,10 @@ enum Permission: String, CaseIterable, Identifiable {
             return CGPreflightScreenCaptureAccess() ? .granted : .notGranted
         case .automation:
             // Given per app that is scripted; there is no single answer.
-            return .unknown
+            return .perApp
+        case .filesAndFolders:
+            // With the whole disk come its folders.
+            return Permission.fullDiskAccess.status == .granted ? .granted : .perFolder
         case .fullDiskAccess:
             // There is no API for this one. A file only it opens tells.
             let probe = NSHomeDirectory() + "/Library/Application Support/com.apple.TCC/TCC.db"
@@ -101,6 +113,7 @@ enum Permission: String, CaseIterable, Identifiable {
         case .screenRecording: pane = "Privacy_ScreenCapture"
         case .automation: pane = "Privacy_Automation"
         case .fullDiskAccess: pane = "Privacy_AllFiles"
+        case .filesAndFolders: pane = "Privacy_FilesAndFolders"
         case .microphone: pane = "Privacy_Microphone"
         case .camera: pane = "Privacy_Camera"
         case .notifications:
@@ -126,7 +139,7 @@ enum Permission: String, CaseIterable, Identifiable {
             // Asks the first time; later it only answers, so the pane is opened too.
             if !CGRequestScreenCaptureAccess() { openSettings() }
             done()
-        case .automation, .fullDiskAccess:
+        case .automation, .fullDiskAccess, .filesAndFolders:
             openSettings()
             done()
         case .microphone, .camera:
@@ -195,6 +208,7 @@ extension Permission {
         case .screenRecording: return .red
         case .automation: return .gray
         case .fullDiskAccess: return .indigo
+        case .filesAndFolders: return .cyan
         case .microphone: return .orange
         case .camera: return .green
         case .notifications: return .red
@@ -214,10 +228,10 @@ struct PermissionsView: View {
                 subtitle: "macOS treats what an agent does as done by \(AppChannel.current.appName). Allow what your agents need."
             )
             SettingsCard {
-                ForEach(Permission.allCases) { permission in
+                ForEach(Permission.listed) { permission in
                     PermissionRow(permission: permission, refresh: refresh) { refresh += 1 }
                         .padding(.vertical, 9)
-                    if permission != Permission.allCases.last { Divider() }
+                    if permission != Permission.listed.last { Divider() }
                 }
             }
             Label("\(AppControl.name), Screen Recording and Full Disk Access apply to sessions started after the app is reopened.", systemImage: "info.circle")
@@ -267,7 +281,7 @@ private struct PermissionRow: View {
                 Button("Allow") { permission.request(then: changed) }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.regular)
-            case .someApps, .unknown, .notKnown:
+            case .someApps, .perApp, .perFolder, .notKnown:
                 Button("Settings") { status == .someApps ? permission.openSettings() : permission.request(then: changed) }
                     .controlSize(.regular)
             }
@@ -285,7 +299,8 @@ private struct StatusPill: View {
             case .granted: return ("Allowed", .green)
             case .someApps: return ("Some apps", .orange)
             case .notGranted: return ("Not allowed", .secondary)
-            case .unknown: return ("Asked per app", .secondary)
+            case .perApp: return ("Asked per app", .secondary)
+            case .perFolder: return ("Asked per folder", .secondary)
             case .notKnown: return ("Not known", .secondary)
             }
         }()
