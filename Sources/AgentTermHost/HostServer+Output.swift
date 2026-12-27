@@ -108,7 +108,8 @@ extension HostServer {
         // The emulator is slower than a program that prints without end:
         // past the bound the program waits for it, as a terminal that cannot
         // keep up makes it wait, rather than the host keeping all (#327).
-        if session.mirrorBacklog > Self.mirrorMostBehind { session.process.pauseReading() }
+        // Paused before the bound: what was read ahead still comes.
+        if session.mirrorBacklog > Self.mirrorMostBehind - PTYProcess.mostReadAhead { session.process.pauseReading() }
         session.mirrorQueue.async { [weak self, weak session] in
             mirror.feed(data)
             session?.packLinesLater()

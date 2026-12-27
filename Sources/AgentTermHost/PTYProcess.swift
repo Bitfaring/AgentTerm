@@ -60,7 +60,11 @@ public final class PTYProcess {
     private let stopsReading = OSAllocatedUnfairLock(initialState: false)
     private static let pieceSize = 64 * 1024
     /// Pieces read and not yet delivered: past 1 MB of them reading waits.
-    private let undelivered = DispatchSemaphore(value: 16)
+    private let undelivered = DispatchSemaphore(value: piecesAhead)
+    private static let piecesAhead = 16
+    /// What may still be delivered once reading is paused: the pieces read
+    /// ahead, and the one that waits to be.
+    static let mostReadAhead = (piecesAhead + 1) * pieceSize
     private var exitSource: DispatchSourceProcess?
     private var finished = false
 

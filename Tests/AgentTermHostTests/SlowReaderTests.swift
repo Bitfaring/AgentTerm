@@ -96,7 +96,7 @@ final class FastPrinterTests: XCTestCase {
         // Read once the host is done with it.
         server.stop()
         XCTAssertLessThanOrEqual(
-            server.largestMirrorBacklog, HostServer.mirrorMostBehind + 64 * 1024,
+            server.largestMirrorBacklog, HostServer.mirrorMostBehind,
             "\(server.largestMirrorBacklog / 1024 / 1024) MB waited for the screen's emulator")
     }
 }
