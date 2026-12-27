@@ -459,6 +459,7 @@ final class PhoneModel: ObservableObject {
     /// Whether iOS lets the app show Live Activities, as it last said: the
     /// switch shows off while it does not (#212).
     @Published private(set) var liveActivitiesAllowed = ActivityAuthorizationInfo().areActivitiesEnabled
+    // periphery:ignore - kept with the other watches of the app
     private var activityAllowedWatch: Task<Void, Never>?
     private var liveActivity: Activity<AgentsActivityAttributes>? = PhoneModel.shownActivity
     /// Its push token, and the one that starts one, as iOS gave them: sent
@@ -600,7 +601,7 @@ final class PhoneModel: ObservableObject {
     /// and as the app is left, so that their time is the last one known.
     private func updateWidgets(leaving: Bool = false) {
         guard status == .connected, sessionsKnown, let pairing else { return }
-        let accounts = accountUsage.values.sorted { $0.agent < $1.agent }.map { WidgetSnapshot.Account(name: agentName($0.agent), usage: $0) }
+        let accounts = WidgetSnapshot.accounts(known: accountUsage, sessions: sessions, name: agentName)
         let snapshot = WidgetSnapshot(
             macID: pairing.id, mac: pairing.name, agents: AgentsStatus.of(sessions: sessions, failures: failures), accounts: accounts, at: Date())
         guard leaving || !snapshot.says(theSameAs: widgetSnapshot) else { return }

@@ -36,6 +36,18 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         self.at = at
     }
 
+    /// The accounts a widget shows: each as its service reported it, or,
+    /// until the service has answered and when it cannot be asked, by the
+    /// limits its sessions recorded, as in the band under a terminal.
+    public static func accounts(known: [String: AccountUsage], sessions: [SessionInfo], name: (String) -> String) -> [Account] {
+        var accounts = known
+        for (agent, own) in Dictionary(grouping: sessions, by: { $0.agent ?? "" }) where !agent.isEmpty {
+            guard accounts[agent]?.groups.first?.limits.isEmpty ?? true, let recorded = AccountUsage(agent: agent, recordedBy: own) else { continue }
+            accounts[agent] = recorded
+        }
+        return accounts.values.sorted { $0.agent < $1.agent }.map { Account(name: name($0.agent), usage: $0) }
+    }
+
     /// Whether it says the same as another, whenever each was taken.
     public func says(theSameAs other: WidgetSnapshot?) -> Bool {
         guard var other else { return false }
