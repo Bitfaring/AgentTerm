@@ -12,8 +12,26 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BUILD=.build/coverage
-[ "${1:-}" = --no-run ] || swift test --enable-code-coverage --scratch-path "$BUILD" --skip AgentTermMacUITests
-REPORT="$(swift test --show-codecov-path --scratch-path "$BUILD")"
+PROFILES=$BUILD/profiles
+REPORT=$BUILD/coverage.json
+if [ "${1:-}" != --no-run ]; then
+    swift build --build-tests --enable-code-coverage --scratch-path "$BUILD"
+    PRODUCTS="$(swift build --show-bin-path --scratch-path "$BUILD")"
+    rm -rf "$PROFILES"
+    mkdir -p "$PROFILES"
+    objects=()
+    for bundle in "$PRODUCTS"/*Tests.xctest; do
+        name="$(basename "$bundle" .xctest)"
+        [ "$name" != AgentTermMacUITests ] || continue
+        LLVM_PROFILE_FILE="$PWD/$PROFILES/%p-%m.profraw" xcrun xctest "$bundle"
+        objects+=(-object "$bundle/Contents/MacOS/$name")
+    done
+    [ ${#objects[@]} -gt 0 ] || { echo "check-coverage.sh: no tests in $PRODUCTS" >&2; exit 1; }
+    # Merged here and not by `swift test`, which gives up over one file that
+    # is cut short: the tests kill hosts on purpose, some as they write theirs.
+    xcrun llvm-profdata merge -sparse --failure-mode=all "$PROFILES"/*.profraw -o "$BUILD/coverage.profdata"
+    xcrun llvm-cov export -summary-only -instr-profile "$BUILD/coverage.profdata" "${objects[@]}" > "$REPORT"
+fi
 [ -s "$REPORT" ] || { echo "check-coverage.sh: no figures at $REPORT" >&2; exit 1; }
 
 python3 - "$REPORT" "$PWD/Sources/" <<'PYTHON'
