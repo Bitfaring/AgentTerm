@@ -85,7 +85,7 @@ if [ "${NOTNOW:-}" = only ]; then DONE_AFTER=8; fi
 # ASK=only has it ask a question with choices a while after it starts, time
 # enough for the test to write a prompt first (IOS-12, #232).
 ASK_AFTER=""
-if [ "${ASK:-}" = only ] || [ "${SIRI:-}" = only ] || [ "${WATCH:-}" = only ]; then ASK_AFTER=15; fi
+if [ "${ASK:-}" = only ] || [ "${SIRI:-}" = only ] || [ "${WATCH:-}" = only ] || [ "${WIDGET:-}" = only ]; then ASK_AFTER=15; fi
 HOME="$FAKE_HOME" ZDOTDIR="$FAKE_HOME" CFFIXED_USER_HOME="$FAKE_HOME" AGENTTERM_STATE_DIR="$STATE" AGENTTERM_DEMO_DONE_AFTER="$DONE_AFTER" AGENTTERM_DEMO_ASK_AFTER="$ASK_AFTER" AGENTTERM_DEMO_TOOL="$AGENTTERMD" AGENTTERM_TAILSCALE_ADDRESS="$TAILSCALE_STANDIN" "$AGENTTERMD" --port "$PORT" --local-only --no-account-usage --home "$FAKE_HOME" --agents "$AGENTS" > "$STATE/daemon.log" 2>&1 &
 DAEMON=$!
 # The second one says it is of an older release, to see the phone's warning.
@@ -203,8 +203,8 @@ fi
 # BADLINK=only opens a pairing link whose code the first host refuses, with
 # the first Mac on screen (PAIR-12, #279), and nothing else.
 if [ "${BADLINK:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_BADLINK=1; fi
-# WIDGET=only puts both widgets on the home screen (WIDGET-3), and nothing
-# else.
+# WIDGET=only puts both widgets on the home screen (WIDGET-3), touches a
+# session in one with the app not running (WIDGET-6), and nothing else.
 if [ "${WIDGET:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_WIDGET=1; fi
 # BADSTATE=only starts the first host on a settings file it cannot read
 # (HOST-16, #273), for the phone's banner to be seen, and nothing else.

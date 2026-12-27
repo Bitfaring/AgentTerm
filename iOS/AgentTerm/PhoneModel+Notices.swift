@@ -163,16 +163,21 @@ extension PhoneModel {
         widgets.give(snapshot, sessions: sessions, isPro: ProStore.shared.isPro, again: leaving)
     }
 
-    /// The Live Activity was touched: the session that waits, or the list.
+    /// A widget or the Live Activity was touched: the session it names, or
+    /// the list, on the widget's Mac. When iOS had ended the app, the session
+    /// opens once the Mac has said its sessions.
     func openFromLink(_ url: URL) -> Bool {
         if url.host == "pro" {
             ProStore.shared.offer(from: .outside)
             return true
         }
         guard url.host == "session" else { return false }
-        let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "id" }?.value.flatMap(UInt32.init)
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        let id = query?.first { $0.name == "id" }?.value.flatMap(SessionID.init)
+        guard let mac = query?.first(where: { $0.name == "mac" })?.value ?? pairing?.id, show(mac: mac) else { return true }
         tab = "sessions"
-        if let id, sessions.contains(where: { $0.id == id }) { path = [.session(id)] }
+        guard let id else { return true }
+        if sessions.contains(where: { $0.id == id }) { openNotified(id) } else { open(session: id, onMac: mac) }
         return true
     }
 

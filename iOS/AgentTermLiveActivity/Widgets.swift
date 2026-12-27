@@ -73,7 +73,7 @@ private struct AgentsWidgetView: View {
         if entry.snapshot?.needsPro == true {
             Locked()
         } else if let snapshot = entry.snapshot {
-            content(snapshot, snapshot.agents).widgetURL(AgentsLook.link(snapshot.agents))
+            content(snapshot, snapshot.agents).widgetURL(AgentsLook.link(snapshot.agents, mac: snapshot.macID))
         } else {
             NothingYet()
         }
@@ -152,7 +152,7 @@ private struct SessionList: View {
             ForEach(snapshot.rows(most: most)) { row in
                 // Only the wide one has places to touch; the small one is
                 // one place, which opens the session that waits.
-                if isWide, let link = AgentsLook.link(session: row.session) {
+                if isWide, let link = AgentsLook.link(session: row.session, mac: snapshot.macID) {
                     Link(destination: link) { SessionRow(row: row, showsState: true, inTwoLines: false) }
                 } else {
                     SessionRow(row: row, showsState: inTwoLines, inTwoLines: inTwoLines)
@@ -202,7 +202,7 @@ private struct UsageWidgetView: View {
         if entry.snapshot?.needsPro == true {
             Locked()
         } else if let snapshot = entry.snapshot {
-            content(snapshot).widgetURL(AgentsLook.link(AgentsStatus()))
+            content(snapshot).widgetURL(AgentsLook.link(AgentsStatus(), mac: snapshot.macID))
         } else {
             NothingYet()
         }
