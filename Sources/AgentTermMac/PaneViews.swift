@@ -7,26 +7,15 @@ private struct PaneIDKey: EnvironmentKey {
     static let defaultValue: String? = nil
 }
 
-/// The tab in front of the pane a tab is shown in.
-private struct PaneFrontKey: EnvironmentKey {
-    static let defaultValue: String? = nil
-}
-
 extension EnvironmentValues {
     var paneID: String? {
         get { self[PaneIDKey.self] }
         set { self[PaneIDKey.self] = newValue }
     }
-
-    var paneFront: String? {
-        get { self[PaneFrontKey.self] }
-        set { self[PaneFrontKey.self] = newValue }
-    }
 }
 
 /// The middle of the window in Sessions: the project on show's one pane.
-/// The user does not split it; an agent's shell is shown under it, in
-/// its area.
+/// What it shows of the project's tabs is split by `TabSplitView`.
 struct WorkspaceView: View {
     @EnvironmentObject private var model: AppModel
 
@@ -36,11 +25,11 @@ struct WorkspaceView: View {
 }
 
 /// Two views side by side or one above the other, with a divider between
-/// them that is dragged to give one more room: an agent's area.
+/// them that is dragged to give one more room.
 struct SplitContainer<First: View, Second: View>: View {
     let axis: PaneLayout.Axis
     let fraction: Double
-    /// For an agent's area, which keeps its own shares: called as it is dragged.
+    /// Called once it is dragged.
     var setFraction: ((Double) -> Void)?
     @ViewBuilder let first: () -> First
     @ViewBuilder let second: () -> Second
@@ -116,7 +105,7 @@ private enum SplitSpace {
     static let name = "split"
 }
 
-/// One pane: its strip of tabs, and the tab in front.
+/// One pane: its strip of tabs, and those on show.
 struct PaneView: View {
     // periphery:ignore - drawn again when it changes; read through the model
     /// What is in front, which it shows (#178).
@@ -134,31 +123,21 @@ struct PaneView: View {
         }
         .background(PaneFrameReader(place: .pane(pane.id)))
         .environment(\.paneID, pane.id)
-        .environment(\.paneFront, pane.front)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pane-\(pane.id)")
     }
 
     @ViewBuilder
     private var content: some View {
-        if let front = pane.front, let item = model.shownMember(of: front) {
-            VStack(spacing: 0) {
-                GroupRow(group: front)
-                if TabID.shellsProject(of: front) == nil, model.hasArea(front), let agent = model.session(forTab: front) {
-                    AgentAreaView(agent: agent, paneFocused: focused)
-                } else if model.isShellsSplit(front) {
-                    ShellsSplitView(group: front, paneFocused: focused)
-                } else {
-                    MemberContent(item: item, focused: focused)
-                }
-            }
+        if pane.front != nil {
+            TabSplitView(paneFocused: focused)
         } else {
             EmptyPaneView()
         }
     }
 }
 
-/// Tells the model where a pane, or a part of an agent's area, is in the
+/// Tells the model where a pane, or a part of it, is in the
 /// window, for a click to find it.
 struct PaneFrameReader: View {
     @EnvironmentObject private var model: AppModel
@@ -190,8 +169,6 @@ struct SessionContent: View {
     let session: SessionInfo
     /// Whether the keyboard is to be in it: its pane's, and its part's.
     let focused: Bool
-    /// Its usage under it: not for a shell in an agent's area.
-    var showsUsage = true
 
     var body: some View {
         if let controller = model.controller(for: session.id) {
@@ -224,10 +201,8 @@ struct SessionContent: View {
                     .padding(.bottom, foreign == nil ? TerminalInsets.bottom : 0)
                     .background(Theme.canvas)
                     .background(TerminalAreaReader(insets: foreign == nil ? TerminalInsets.total : CGSize(width: 10, height: 12), reports: focused))
-                if showsUsage {
-                    // What the agent's session has used, under its terminal.
-                    SessionUsageBar(session: session)
-                }
+                // What an agent's session has used, under its terminal.
+                SessionUsageBar(session: session)
             }
         } else {
             LoadingView("Loading the session…", cover: Theme.canvas)
@@ -235,9 +210,8 @@ struct SessionContent: View {
     }
 }
 
-/// What an agent's session has used, at the bottom of what shows it: under
-/// its terminal, or under its whole area, its shells included.
-struct SessionUsageBar: View {
+/// What an agent's session has used, under its terminal.
+private struct SessionUsageBar: View {
     @EnvironmentObject private var model: AppModel
     let session: SessionInfo
     @State private var showingUsage = false
@@ -280,174 +254,5 @@ private struct EmptyPaneView: View {
             // Where a terminal would go, less its padding, and less the
             // strip of tabs it will have then.
             .background(TerminalAreaReader(insets: TerminalInsets.total, stripShown: false, reports: true))
-    }
-}
-
-/// What one of the user's groups shows (#127): the item picked in its row,
-/// the whole pane for it. An agent with nothing of its own beside it is
-/// shown so too.
-struct MemberContent: View {
-    @EnvironmentObject private var model: AppModel
-    let item: String
-    let focused: Bool
-
-    var body: some View {
-        content
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        if let session = model.session(forTab: item) {
-            SessionContent(session: session, focused: focused, showsUsage: session.agent != nil || session.typedAgent != nil).id(session.id)
-        } else {
-            Theme.canvas
-        }
-    }
-}
-
-/// An agent with its own shell under it (#69). Which shell, and whether it
-/// is shown, is picked in the row under the strip (#127), where the part's
-/// own strip was.
-struct AgentAreaView: View {
-    @EnvironmentObject private var model: AppModel
-    let agent: SessionInfo
-    let paneFocused: Bool
-
-    private var agentTab: String { TabID.session(agent) }
-    private var area: AgentArea { model.agentAreas[agentTab] ?? AgentArea() }
-    private var shells: [String] { model.companions.shells[agentTab] ?? [] }
-    private var focus: AgentAreaPart { model.agentAreaFocus[agentTab] ?? .agent }
-
-    var body: some View {
-        let showShells = !shells.isEmpty && !area.shellsHidden
-        let alone = model.agentAreaAlone[agentTab].flatMap { part in model.shownParts(of: agentTab).contains(part) ? part : nil }
-        VStack(spacing: 0) {
-            if let alone {
-                // One part for a while, filling the area (#69).
-                switch alone {
-                case .agent: agentPart
-                case .shells: shellsPart
-                }
-                AloneBar(part: alone)
-            } else if showShells {
-                SplitContainer(axis: .stacked, fraction: area.down, setFraction: { model.setAgentArea(agentTab, down: $0) }) {
-                    agentPart
-                } second: {
-                    shellsPart
-                }
-            } else {
-                agentPart
-            }
-            // What the agent has used, at the very bottom, under its shell.
-            SessionUsageBar(session: agent)
-        }
-    }
-
-    private var shellsPart: some View {
-        ShellsPart(agentTab: agentTab, shown: area.shownShell(among: shells), focused: paneFocused && focus == .shells, ringed: severalShown)
-    }
-
-    private var agentPart: some View {
-        SessionContent(session: agent, focused: paneFocused && focus == .agent, showsUsage: false)
-            .id(agent.id)
-            .modifier(PartRing(on: paneFocused && focus == .agent && severalShown))
-            .background(PaneFrameReader(place: .part(agent: agentTab, .agent)))
-    }
-
-    /// More than the agent on show: the part the keyboard is in is then framed.
-    private var severalShown: Bool {
-        model.agentAreaAlone[agentTab] == nil && !shells.isEmpty && !area.shellsHidden
-    }
-}
-
-/// The frame of the part of an agent's area the keyboard is in, when the
-/// area shows more than one (owner's request, 2026-11-21): a line at its
-/// top was hard to see, and the agent had none.
-struct PartRing: ViewModifier {
-    let on: Bool
-
-    func body(content: Content) -> some View {
-        content.overlay {
-            if on {
-                Rectangle()
-                    .strokeBorder(Color.accentColor.opacity(0.85), lineWidth: 2)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-    }
-}
-
-/// The agent's shell picked, under it. The part the keyboard is in is
-/// framed (`PartRing`).
-private struct ShellsPart: View {
-    @EnvironmentObject private var model: AppModel
-    let agentTab: String
-    let shown: String?
-    let focused: Bool
-    /// Framed when it has the keyboard: not when it is shown alone.
-    let ringed: Bool
-
-    var body: some View {
-        ZStack {
-            Theme.canvas
-            if let shown, let session = model.session(forTab: shown) {
-                SessionContent(session: session, focused: focused, showsUsage: false).id(session.id)
-            }
-        }
-        .modifier(PartRing(on: focused && ringed))
-        .background(PaneFrameReader(place: .part(agent: agentTab, .shells)))
-        .background(PartName(label: "Its shells", identifier: "agent-shells"))
-    }
-}
-
-/// The name of a part of an agent's area for assistive tools, "Its
-/// shells", as an element of its own behind the part, the part's
-/// size. A container about the part cannot have it: with the part's strip
-/// gone (#127) it holds one container only, what the part shows, and
-/// SwiftUI makes one element of the two, with the outer one's name; the
-/// terminal's own was lost (seen in the accessibility tree).
-private struct PartName: View {
-    let label: String
-    let identifier: String
-
-    var body: some View {
-        Color.clear
-            .accessibilityElement()
-            .accessibilityLabel(label)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier(identifier)
-    }
-}
-
-/// Says that one part of an agent's area is shown alone, and gives the
-/// others back (#69).
-private struct AloneBar: View {
-    @EnvironmentObject private var model: AppModel
-    let part: AgentAreaPart
-
-    private var words: String {
-        switch part {
-        case .agent: return "Only the agent is shown."
-        case .shells: return "Only its shells are shown."
-        }
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(words).foregroundStyle(.secondary)
-            Button("Show All") { model.toggleAlone() }
-                .help("Shows the agent and its shells again (⇧⌘Return)")
-            Spacer()
-        }
-        .controlSize(.small)
-        .font(.system(size: 11))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .background(Theme.panel)
-        .overlay(alignment: .top) { Theme.hairline.frame(height: 1) }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("agent-alone")
     }
 }

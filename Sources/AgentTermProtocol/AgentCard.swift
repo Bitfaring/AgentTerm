@@ -10,6 +10,21 @@ public struct AgentCard: Codable, Equatable, Identifiable, Sendable {
         case unknown
 
         public var isWaiting: Bool { self == .permission || self == .asking }
+
+        /// Its mark, the same in both apps, the widgets and on the watch. No
+        /// padlock for a permission: that says what needs Pro.
+        public var symbol: String {
+            switch self {
+            case .permission: return Self.waitingSymbol
+            case .asking: return "questionmark.bubble.fill"
+            case .done: return "checkmark.circle.fill"
+            case .working: return "circle.dotted"
+            case .unknown: return "terminal"
+            }
+        }
+
+        /// That some agent waits for the user, whatever for.
+        public static let waitingSymbol = "exclamationmark.bubble.fill"
     }
 
     public var session: SessionID
@@ -110,7 +125,7 @@ public enum AgentErrand {
             switch self {
             case .notPaired: return "Open AgentTerm on your iPhone and pair it with your Mac first."
             case .needsPro: return ProPlan.needed
-            case .unreachable(let mac): return "\(mac) could not be reached. Check that it is awake and that this iPhone is on its network, Tailscale or Cloudflare Mesh."
+            case .unreachable(let mac): return "\(mac) could not be reached. Check that it is awake and that this iPhone is on its network or on Tailscale."
             case .movedOn: return PushWords.movedOn
             case .ended: return PushWords.sessionEnded
             case .nothingToSend: return "There is nothing to send."

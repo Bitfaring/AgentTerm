@@ -74,9 +74,6 @@ struct CenterView: View {
                     Text(model.host.isBroken && !model.isRemote ? model.host.brokenReason : reason)
                         .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .frame(maxWidth: 520)
-                    if let remote = model.remote {
-                        Text(StateWords.reachAdvice(remote.name, way: remote.way)).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
-                    }
                     Button(StateWords.tryAgain) { model.reconnect() }
                     if model.isRemote { Button("Use This Mac") { model.switchTo(nil) } }
                 }
@@ -121,11 +118,11 @@ private struct MiddleColumn: View {
             // An agent finished, or waits for you: over the content, not
             // above it, so that the terminal keeps its size (#225). What
             // stopped stays a banner above, in the flow.
-            // Under the strip of tabs and the row of a tab's items, not on
-            // them: what is clicked there stays reachable (#225).
+            // Under the strip of tabs, not on
+            // it: what is clicked there stays reachable (#225).
             .overlay(alignment: .top) {
                 FloatingNoticeStack(notices: model.notices)
-                    .padding(.top, model.place == .sessions && model.selectedSession != nil ? model.tabStripHeight + GroupRow.height : 0)
+                    .padding(.top, model.place == .sessions && model.selectedSession != nil ? model.tabStripHeight : 0)
             }
         }
     }
@@ -188,7 +185,7 @@ struct TerminalAreaReader: View {
 
     private func report(_ size: CGSize) {
         guard reports else { return }
-        let strip = stripShown ? 0 : model.tabStripHeight + GroupRow.height
+        let strip = stripShown ? 0 : model.tabStripHeight
         model.terminalArea = CGSize(width: size.width - insets.width, height: size.height - insets.height - strip)
     }
 }

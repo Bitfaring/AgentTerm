@@ -47,8 +47,8 @@ final class CrossTests: XCTestCase {
         app.press(.id("keep-awake"))
         wait("the switch to be on") { self.app.first(.id("keep-awake"))?.value == "1" }
 
-        // An agent with a shell of its own, opened as the apps open one, for
-        // the phone to find under it.
+        // An agent, and a shell shown below it, narrower than neither, for
+        // the phone to find beside it in the list.
         app.press(.id("place-sessions"))
         app.press(.button("Claude Code"))
         app.wait(for: .id("session-2"), timeout: 15)
@@ -61,10 +61,12 @@ final class CrossTests: XCTestCase {
         client.connect()
         wait("the agent") { sessions.contains { $0.agent == "claude" } }
         let agent = try XCTUnwrap(sessions.first { $0.agent == "claude" })
-        client.send(.create(CreateRequest(cwd: agent.cwd, title: "agent-shell", openedBy: agent.id)))
-        wait("the agent's shell") { sessions.contains { $0.openedBy == agent.id } }
-        let shell = try XCTUnwrap(sessions.first { $0.openedBy == agent.id })
-        app.wait(for: .id("agent-shells"), timeout: 15)
+        client.send(.create(CreateRequest(cwd: agent.cwd, title: "wide-shell")))
+        wait("the shell") { sessions.contains { $0.title == "wide-shell" } }
+        let shell = try XCTUnwrap(sessions.first { $0.title == "wide-shell" })
+        app.wait(for: .id("tab-\(shell.id)"), timeout: 15)
+        app.perform(TabSplitWords.below, on: .id("tab-\(shell.id)"))
+        app.wait(for: .id("terminal-\(shell.id)"), timeout: 15)
         // #108: lines written while the shell has the Mac's width, longer
         // than the phone's, for the phone to show all of.
         client.send(.attach(session: shell.id, size: shell.size))
@@ -80,7 +82,7 @@ final class CrossTests: XCTestCase {
         XCTAssertEqual(app.first(.id("keep-awake"))?.value, "1")
 
         // SES-6: the session the phone started is listed here too, in
-        // Sessions: after the Mac's shell, its agent and the agent's shell.
+        // Sessions: after the Mac's two shells and its agent.
         app.press(.id("place-sessions"))
         wait("the phone's own session beside the Mac's") { self.app.exists(.id("session-1")) && self.app.exists(.id("session-4")) }
 

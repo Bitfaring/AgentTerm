@@ -115,7 +115,7 @@ struct PairMacSheet: View {
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Both Macs have to reach each other the way chosen on the other one: the same local network, Tailscale or Cloudflare Mesh.")
+            Text("Both Macs have to be on the same network, or both on Tailscale.")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
             HStack {

@@ -32,15 +32,16 @@ extension AppModel {
     }
 
     func connect() {
-        let connection: AgentTermConnection
+        let connection: RoutedConnection
         if let remote {
-            connection = AgentTermConnection(host: remote.host, port: remote.port, credential: .token(remote.token), clientName: Self.ownName, kind: .mac, security: .init(way: remote.way))
+            connection = RoutedConnection(
+                routes: remote.waysToReach, paired: remote.way, port: remote.port, credential: .token(remote.token), clientName: Self.ownName, kind: .mac)
         } else {
             guard let token = try? HostEnvironment.loadOrCreateToken() else {
                 status = .failed("Could not read the pairing token.")
                 return
             }
-            connection = AgentTermConnection(host: "127.0.0.1", port: host.port, token: token, clientName: "Mac", kind: .mac)
+            connection = RoutedConnection(AgentTermConnection(host: "127.0.0.1", port: host.port, token: token, clientName: "Mac", kind: .mac))
         }
         self.connection = connection
         connection.onState = { [weak self, weak connection] state in
@@ -83,7 +84,7 @@ extension AppModel {
         notices.empty()
         tabLayoutKnown = false
         sessions = []
-        stopShellPartWaits()
+        stopPartWaits()
         foreignSizes = [:]
         attachedInFull = []
         selectedSession = nil
@@ -118,12 +119,12 @@ extension AppModel {
             connectAttempts += 1
             guard connectAttempts <= 5 else {
                 status = .failed(
-                    "\(remote.name) cannot be reached\(reason.map { ": \($0)" } ?? ".") \((remote.way ?? .tailscale).advice(device: "this Mac", mac: remote.name)) AgentTerm has to be open there.")
+                    "\(remote.name) cannot be reached\(reason.map { ": \($0)" } ?? ".") \(StateWords.reachAdvice(remote.name, ways: remote.waysToReach.map(\.way), device: "this Mac"))")
                 return
             }
             status = .connecting
             DispatchQueue.main.asyncAfter(deadline: .now() + (connectAttempts == 1 ? 0.5 : 2)) { [weak self] in
-                guard let self, self.connection == nil, self.remote == remote else { return }
+                guard let self, self.connection == nil, self.remote?.id == remote.id else { return }
                 self.connect()
             }
             return

@@ -1,3 +1,4 @@
+import AgentTermProtocol
 import AppIntents
 import SwiftUI
 import WidgetKit
@@ -9,7 +10,7 @@ struct WaitingAgentControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "WaitingAgent") {
             ControlWidgetButton(action: OpenWaitingAgentIntent()) {
-                Label("Waiting Agent", systemImage: "hand.raised.fill")
+                Label("Waiting Agent", systemImage: AgentCard.Kind.waitingSymbol)
             }
         }
         .displayName("Waiting Agent")

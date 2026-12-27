@@ -98,14 +98,4 @@ extension SessionInfo {
     /// with every host, so the moment it was started is part of the name: a
     /// pin never lands on another session that gets the same number.
     public var layoutID: String { "s:\(id):\(Int(createdAt.timeIntervalSince1970))" }
-
-    /// The sessions that have a tab of their own in the Mac's strip (#127):
-    /// the agents'. A shell has none: one an agent opened is in its agent's
-    /// tab while that agent runs, and the user's are in the Shells tab of
-    /// their folder. The Mac and the phones keep the same ones in the
-    /// arrangement, or each would take out what the other put in.
-    public static func withTabs(_ sessions: [SessionInfo]) -> [SessionInfo] {
-        let agents = Set(sessions.filter { $0.agent != nil }.map(\.id))
-        return sessions.filter { $0.agent != nil && !($0.openedBy.map(agents.contains) ?? false) }
-    }
 }

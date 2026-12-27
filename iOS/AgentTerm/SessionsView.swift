@@ -100,8 +100,6 @@ struct SessionsView: View {
                 switch route {
                 case .session(let id):
                     TerminalScreen(session: id)
-                case .companion(let agent, let shell):
-                    TerminalScreen(session: agent, initialShell: shell)
                 }
             }
             .sheet(isPresented: $model.showsFolderPicker) {
@@ -156,7 +154,7 @@ private struct StatusCard: View {
                     .font(.subheadline.weight(.semibold))
                 if case .offline(let reason) = model.status {
                     // Why, as the Mac says it, and what to do.
-                    Text([reason, StateWords.reachAdvice(mac, way: model.pairing?.way)].compactMap { $0 }.joined(separator: " "))
+                    Text([reason, StateWords.reachAdvice(mac, ways: model.pairing?.waysToReach.map(\.way) ?? [])].compactMap { $0 }.joined(separator: " "))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -229,75 +227,28 @@ private struct FolderSection: View {
             .modifier(FolderArranging(path: group.path, dropTarget: $folderDropTarget))
 
             VStack(spacing: 0) {
-                ForEach(model.items(for: group)) { item in
-                    switch item {
-                    case .session(let session):
-                        SessionRowLink(session: session)
-                            .overlay(alignment: .top) {
-                                // Where a dragged session will land.
-                                if dropTarget == session.layoutID { Palette.tint.frame(height: 2.5) }
-                            }
-                            .onDrag {
-                                model.draggedFolder = nil
-                                model.draggedSession = session.layoutID
-                                return NSItemProvider(object: session.layoutID as NSString)
-                            }
-                            .onDrop(of: [.text], delegate: SessionDropDelegate(before: session.layoutID, model: model, dropTarget: $dropTarget))
-                            .contextMenu {
-                                arrangeMenu(session)
-                                Divider()
-                                Button(role: .destructive) {
-                                    ending = session
-                                } label: {
-                                    Label("End Session…", systemImage: "xmark.circle")
-                                }
-                            }
-                        Palette.hairline.frame(height: 1).padding(.leading, 38)
-                    case .part(_, let title):
-                        // The agent's own shells, under it.
-                        Text(title.uppercased())
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.leading, 50)
-                            .padding(.top, 8)
-                            .padding(.bottom, 2)
-                            .accessibilityAddTraits(.isHeader)
-                    case .heading(_, let count):
-                        // The user's own shells, under one heading,
-                        // as the Mac's strip holds them in one tab (#127).
-                        HStack(spacing: 12) {
-                            Image(systemName: ShellsTab.symbol)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 18)
-                            Text(ShellsTab.label(count)).font(.body.weight(.medium))
-                            Spacer(minLength: 0)
+                ForEach(model.sessions(in: group)) { session in
+                    SessionRowLink(session: session)
+                        .overlay(alignment: .top) {
+                            // Where a dragged session will land.
+                            if dropTarget == session.layoutID { Palette.tint.frame(height: 2.5) }
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.top, 12)
-                        .padding(.bottom, 4)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(ShellsTab.spoken(count))
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("heading-\(ShellsTab.title)")
-                    case .shell(let shell):
-                        NavigationLink(value: Route.companion(agent: shell.openedBy ?? shell.id, shell: shell.id)) {
-                            SessionRow(session: shell, nested: true)
+                        .onDrag {
+                            model.draggedFolder = nil
+                            model.draggedSession = session.layoutID
+                            return NSItemProvider(object: session.layoutID as NSString)
                         }
-                        .buttonStyle(.plain)
-                        Palette.hairline.frame(height: 1).padding(.leading, 64)
-                    case .userShell(let shell):
-                        SessionRowLink(session: shell, nested: true)
-                            .contextMenu {
-                                Button(role: .destructive) {
-                                    ending = shell
-                                } label: {
-                                    Label("End Session…", systemImage: "xmark.circle")
-                                }
+                        .onDrop(of: [.text], delegate: SessionDropDelegate(before: session.layoutID, model: model, dropTarget: $dropTarget))
+                        .contextMenu {
+                            arrangeMenu(session)
+                            Divider()
+                            Button(role: .destructive) {
+                                ending = session
+                            } label: {
+                                Label("End Session…", systemImage: "xmark.circle")
                             }
-                        Palette.hairline.frame(height: 1).padding(.leading, 64)
-                    }
+                        }
+                    Palette.hairline.frame(height: 1).padding(.leading, 38)
                 }
                 LaunchGrid(folder: group.path)
                     .padding(.horizontal, 6)
@@ -309,8 +260,7 @@ private struct FolderSection: View {
                     ) { session in
                         Button(CloseWords.endButton, role: .destructive) { model.end(session.id) }
                     } message: { session in
-                        // An agent's shells end with it (#145).
-                        Text(CloseWords.endMessage(shells: model.shells(of: session.id).count))
+                        Text(CloseWords.endMessage)
                     }
             }
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.panel))
@@ -327,15 +277,14 @@ private struct StateMark: View {
 
     var body: some View {
         if let state = session.state {
-            let (symbol, color): (String, Color) = {
+            let color: Color = {
                 switch state {
-                case .working: return ("circle.dotted", .blue)
-                case .waitingForPermission: return ("hand.raised.fill", .orange)
-                case .waitingForAnswer: return ("questionmark.bubble.fill", .orange)
-                case .done: return ("checkmark.circle.fill", .green)
+                case .working: return .blue
+                case .waitingForPermission, .waitingForAnswer: return .orange
+                case .done: return .green
                 }
             }()
-            Image(systemName: symbol)
+            Image(systemName: state.symbol)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(color)
                 .accessibilityLabel(state.name)
@@ -353,22 +302,20 @@ private struct StateMark: View {
 /// inside it, on the iPad also one laid over it; tried 2026-11-15, #87, #88).
 private struct SessionRowLink: View {
     let session: SessionInfo
-    /// Set in under a heading: a shell of the user's (#127).
-    var nested = false
 
     var body: some View {
         if let note = session.stateNote, session.state == nil {
             HStack(spacing: 12) {
-                NavigationLink(value: Route.session(session.id)) { SessionRow(session: session, part: .main, nested: nested) }
+                NavigationLink(value: Route.session(session.id)) { SessionRow(session: session, part: .main) }
                 NoteMark(note: note, session: session.id)
                 // The same link again, for the rest of the row; said once
                 // to assistive tools.
-                NavigationLink(value: Route.session(session.id)) { SessionRow(session: session, part: .end, nested: nested) }
+                NavigationLink(value: Route.session(session.id)) { SessionRow(session: session, part: .end) }
                     .accessibilityHidden(true)
             }
             .buttonStyle(.plain)
         } else {
-            NavigationLink(value: Route.session(session.id)) { SessionRow(session: session, part: .whole, nested: nested) }
+            NavigationLink(value: Route.session(session.id)) { SessionRow(session: session, part: .whole) }
                 .buttonStyle(.plain)
         }
     }
@@ -413,8 +360,6 @@ private struct SessionRow: View {
     /// The whole row, or one of the two parts it has on each side of a
     /// note's mark (`SessionRowLink`).
     var part = Part.whole
-    /// Set in under its agent, which it is shown under: it is not named.
-    var nested = false
 
     enum Part { case whole, main, end }
 
@@ -423,7 +368,7 @@ private struct SessionRow: View {
             if part != .end { main }
             if part != .main { end }
         }
-        .padding(.leading, part == .end ? 0 : (nested ? 38 : 12))
+        .padding(.leading, part == .end ? 0 : 12)
         .padding(.trailing, part == .main ? 0 : 12)
         .padding(.vertical, 14)
         .contentShape(Rectangle())
@@ -453,19 +398,9 @@ private struct SessionRow: View {
         }
         // The conversation's title once the agent has saved one, the
         // agent's name until then.
-        VStack(alignment: .leading, spacing: 1) {
-            Text(session.displayName)
-                .font(.body)
-                .lineLimit(1)
-            if !nested, let owner = session.openedByName(among: model.sessions) {
-                // A shell an agent opened: whose it is (#61).
-                Label(owner, systemImage: "sparkles")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .accessibilityLabel("Opened by \(owner)")
-            }
-        }
+        Text(session.displayName)
+            .font(.body)
+            .lineLimit(1)
         Spacer(minLength: 8)
         StateMark(session: session)
     }

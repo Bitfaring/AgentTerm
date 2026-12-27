@@ -22,12 +22,17 @@ public struct PairingInfo: Equatable, Sendable {
     public var code: String
     /// Human readable name of the Mac.
     public var name: String
-    /// The way the user chose. The address does not tell: Tailscale's range
-    /// holds Cloudflare Mesh's.
+    /// The way that name belongs to.
     public var way: RemoteWay
+    /// The other ways the Mac is reached by: one code holds them all, and
+    /// the device takes the one that works where it is.
+    public var others: [MacRoute]
 
-    public init(host: String, port: UInt16, code: String, name: String, way: RemoteWay = .tailscale) {
+    public var routes: [MacRoute] { [MacRoute(way: way, host: host)] + others }
+
+    public init(host: String, port: UInt16, code: String, name: String, way: RemoteWay = .tailscale, others: [MacRoute] = []) {
         self.way = way
+        self.others = others
         self.host = host
         self.port = port
         self.code = code
@@ -46,6 +51,7 @@ public struct PairingInfo: Equatable, Sendable {
         ]
         // Left out for Tailscale: a link of an earlier release says none.
         if way != .tailscale { c.queryItems?.append(URLQueryItem(name: "way", value: way.rawValue)) }
+        c.queryItems? += others.map { URLQueryItem(name: "also", value: "\($0.way.rawValue):\($0.host)") }
         return c.url!
     }
 
@@ -62,6 +68,12 @@ public struct PairingInfo: Equatable, Sendable {
         else { return nil }
         // A way this release does not know is not taken for another.
         guard let way = value("way").map(RemoteWay.init(rawValue:)) ?? .tailscale else { return nil }
-        self.init(host: host, port: port, code: code, name: value("name") ?? host, way: way)
+        // One this release does not know is left out: there are others.
+        let others = items.filter { $0.name == "also" }.compactMap { item -> MacRoute? in
+            let parts = (item.value ?? "").split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let way = RemoteWay(rawValue: parts[0]) else { return nil }
+            return MacRoute(way: way, host: parts[1])
+        }
+        self.init(host: host, port: port, code: code, name: value("name") ?? host, way: way, others: others)
     }
 }

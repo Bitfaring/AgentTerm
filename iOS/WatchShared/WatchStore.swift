@@ -38,16 +38,3 @@ enum WatchStore {
         if status != errSecSuccess { NSLog("AgentTerm: the watch's agents were not kept (\(status))") }
     }
 }
-
-/// How a kind of agent looks, in the app and the complications alike.
-extension AgentCard.Kind {
-    var symbol: String {
-        switch self {
-        case .permission: return "lock.fill"
-        case .asking: return "questionmark.bubble.fill"
-        case .done: return "checkmark.circle.fill"
-        case .working: return "circle.dotted"
-        case .unknown: return "terminal"
-        }
-    }
-}

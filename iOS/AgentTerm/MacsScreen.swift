@@ -93,7 +93,9 @@ private struct MacRow: View {
         switch model.status {
         case .connected:
             let count = model.sessions.count
-            return count == 0 ? "Connected" : (count == 1 ? "Connected · 1 session" : "Connected · \(count) sessions")
+            // Which way it took, as the app chose it by itself.
+            let connected = (model.connection?.route).map { "Connected over \($0.way.name)" } ?? "Connected"
+            return count == 0 ? connected : (count == 1 ? "\(connected) · 1 session" : "\(connected) · \(count) sessions")
         case .connecting: return "Connecting…"
         case .offline: return "Not reachable right now"
         }

@@ -8,39 +8,27 @@ import SwiftUI
 /// Pairs an iPhone with this Mac and lists the devices already paired.
 ///
 /// The code on show works once and for a few minutes. It stops working when
-/// this sheet closes. The user chooses the way the devices reach each other;
-/// while that way is not on or not ready on this Mac, the sheet shows what to
-/// do about that instead of a code.
+/// this sheet closes. It holds every way this Mac is reached by now, and the
+/// device takes the one that works where it is; which those are, and what the
+/// others need, is under it.
 struct PairingView: View {
     @EnvironmentObject private var model: AppModel
     let port: UInt16
     @Environment(\.dismiss) private var dismiss
-    /// The way last chosen here; empty until there was one.
-    @AppStorage("pairingWay") private var chosenWay = ""
     @State private var counted = false
     /// The device whose removal waits to be confirmed (#308).
     @State private var removing: DeviceInfo?
     @State private var copied = false
     @State private var now = Date()
+    /// How tall what is between the title and Done is.
+    @State private var contentHeight: CGFloat = 300
     /// Re-checks while the sheet is open, so the code appears by itself once
-    /// the way chosen is ready.
+    /// there is a way.
     private let recheck = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
     private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    /// The way on show: the one chosen, else one that is ready to be used
-    /// from anywhere, else the one that needs nothing installed.
-    private var way: RemoteWay {
-        if let way = RemoteWay(rawValue: chosenWay) { return way }
-        return model.remoteWays.first { $0.way != .local && $0.readiness == .ready }?.way ?? .local
-    }
-
-    private var state: RemoteWayState? { model.remoteWays.first { $0.way == way } }
-
-    /// Where a device reaches this Mac: only when the way is on and ready.
-    private var host: String? {
-        guard let state, state.on, state.readiness == .ready else { return nil }
-        return state.host
-    }
+    /// Where a device reaches this Mac now, in the order it tries them.
+    private var routes: [MacRoute] { MacRoute.inOrder(model.remoteWays.compactMap(\.route)) }
 
     /// A host of an earlier release is not asked, and never answers.
     private var hostIsOlder: Bool { model.hostVersion > 0 && !ClientMessage.checkRemoteWays.isKnown(toHostAt: model.hostVersion) }
@@ -50,6 +38,52 @@ struct PairingView: View {
             Text("Pair a Device")
                 .font(.system(size: 18, weight: .semibold))
 
+            // A code, the steps and the devices together are taller than some
+            // screens: then they scroll, and the title and Done stay.
+            ScrollView {
+                content
+                    .padding(.horizontal, Self.margin)
+                    .background(GeometryReader { Color.clear.preference(key: ContentHeight.self, value: $0.size.height) })
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .onPreferenceChange(ContentHeight.self) { contentHeight = $0 }
+            .frame(height: min(contentHeight, Self.roomForContent()))
+            .accessibilityIdentifier("pairing-content")
+
+            Button("Done") { dismiss() }
+                .keyboardShortcut(.defaultAction)
+        }
+        .padding(.vertical, Self.margin)
+        .frame(width: 620)
+        .onAppear(perform: check)
+        .onDisappear { model.cancelPairingCode() }
+        .onReceive(recheck) { _ in check() }
+        .onReceive(clock) { now = $0 }
+        .onChange(of: routes) { _, _ in renewCodeIfNeeded() }
+        .onChange(of: now) { _, _ in renewCodeIfNeeded() }
+        .onChange(of: model.remoteWays) { _, ways in count(ways) }
+    }
+
+    private static let margin: CGFloat = 28
+    /// The title, Done and the room around them.
+    private static let chromeHeight: CGFloat = 146
+
+    private struct ContentHeight: PreferenceKey {
+        static let defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+    }
+
+    /// How tall the content may be for the sheet to end on the screen: it
+    /// hangs from under the window's toolbar. Read with each tick of the
+    /// clock, so it follows a window that is moved.
+    private static func roomForContent() -> CGFloat {
+        guard let window = NSApp.windows.first(where: { $0.attachedSheet != nil }) ?? NSApp.mainWindow, let screen = window.screen ?? NSScreen.main else { return 480 }
+        let top = window.frame.minY + window.contentLayoutRect.maxY
+        return max(200, top - screen.visibleFrame.minY - chromeHeight - 12)
+    }
+
+    private var content: some View {
+        VStack(spacing: 18) {
             // The host cannot be reached on its Tailscale address (#274):
             // a code shown now would pair nothing.
             if let failure = model.failures.first(where: { $0.part == .listener }) {
@@ -72,101 +106,121 @@ struct PairingView: View {
             } else if model.remoteWays.isEmpty {
                 ProgressView().controlSize(.small).frame(height: 248)
             } else {
-                wayPicker
-                chosen
+                if routes.isEmpty {
+                    noWay
+                } else if let code = model.pairingCode, code.expiresAt > now, let link = link(code), let image = Self.qrCode(for: link) {
+                    ready(link: link, code: code, image: image)
+                } else {
+                    ProgressView().controlSize(.small).frame(height: 248)
+                }
+                ways
             }
 
             if !model.devices.isEmpty {
                 devices
             }
-
-            Button("Done") { dismiss() }
-                .keyboardShortcut(.defaultAction)
         }
-        .padding(28)
-        .frame(width: 440)
-        .onAppear(perform: check)
-        .onDisappear { model.cancelPairingCode() }
-        .onReceive(recheck) { _ in check() }
-        .onReceive(clock) { now = $0 }
-        .onChange(of: host) { _, _ in renewCodeIfNeeded() }
-        .onChange(of: now) { _, _ in renewCodeIfNeeded() }
-        .onChange(of: model.remoteWays) { _, ways in count(ways) }
+        .frame(maxWidth: .infinity)
     }
 
-    // MARK: The way
+    // MARK: The ways
 
-    private var wayPicker: some View {
-        VStack(spacing: 8) {
-            Picker("How the devices connect", selection: Binding(get: { way }, set: { chosenWay = $0.rawValue })) {
-                ForEach(RemoteWay.allCases, id: \.self) { Text($0.name).tag($0) }
+    /// Each way with whether it is ready here, what it needs when it is not,
+    /// and its switch.
+    private var ways: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("WAYS TO THIS MAC")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                ForEach(model.remoteWays, id: \.way) { state in
+                    row(state)
+                    if state.way != model.remoteWays.last?.way {
+                        Theme.hairline.frame(height: 1).padding(.leading, 34)
+                    }
+                }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityIdentifier("pairing-way")
-            Text(way.summary)
-                .font(.system(size: 12))
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.black.opacity(0.22)))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func row(_ state: RemoteWayState) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: state.way == .local ? "wifi" : "network")
+                .foregroundStyle(state.route == nil ? .secondary : Theme.added)
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(state.way.name).font(.system(size: 12.5))
+                Text(detail(of: state))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("pairing-way-\(state.way.rawValue)-state")
+            }
+            Spacer(minLength: 6)
+            if state.way == .tailscale, state.on, state.readiness != .ready {
+                Button(state.readiness == .notInstalled ? "Get" : "Open") { openTailscale() }
+                    .controlSize(.small)
+                    .accessibilityLabel("\(state.readiness == .notInstalled ? "Get" : "Open") \(state.way.name)")
+            }
+            Toggle(state.way.name, isOn: Binding(get: { state.on }, set: { model.setRemoteWay(state.way, on: $0) }))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .labelsHidden()
+                .help("Whether devices reach this Mac over \(state.way.name). Only paired ones get an answer, and all of it is encrypted. Turned off, those connected that way are disconnected.")
+                .accessibilityIdentifier("pairing-way-\(state.way.rawValue)")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+    }
+
+    private func detail(of state: RemoteWayState) -> String {
+        guard state.on else { return "Off" }
+        let reach = state.way == .local ? "On the same Wi-Fi or wired network" : "From anywhere"
+        switch (state.way, state.readiness) {
+        case (_, .ready): return "\(reach) · \(state.host ?? "")"
+        case (.local, _): return "This Mac is not on a local network"
+        case (.tailscale, .notInstalled): return "\(reach). Install Tailscale on both devices and sign in to the same account."
+        case (_, .needsLogin): return "Sign in to it on this Mac"
+        default: return "Not connected on this Mac"
+        }
+    }
+
+    private func openTailscale() {
+        // Not installed, no app is found and its page opens.
+        let app = ["io.tailscale.ipn.macos", "io.tailscale.ipn.macsys"].lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
+        NSWorkspace.shared.open(app ?? Self.tailscaleDownload)
+    }
+
+    /// Nothing reaches this Mac now, so a code would pair nothing.
+    private var noWay: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "network.slash")
+                .font(.system(size: 34))
+                .foregroundStyle(.secondary)
+            Text("No device can reach this Mac now")
+                .font(.headline)
+                .accessibilityIdentifier("pairing-no-way")
+            Text("Connect this Mac to a network, or turn on a way below. The pairing code appears here by itself.")
+                .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(.vertical, 8)
     }
 
-    @ViewBuilder
-    private var chosen: some View {
-        if let state {
-            if state.readiness != .ready {
-                setup(for: state)
-            } else if !state.on {
-                turnOn
-            } else if let host {
-                if let code = model.pairingCode, code.expiresAt > now,
-                    let image = Self.qrCode(for: link(host: host, code: code))
-                {
-                    ready(host: host, code: code, image: image)
-                } else {
-                    ProgressView().controlSize(.small).frame(height: 248)
-                }
-                Button("Stop Using \(way.name)") { model.setRemoteWay(way, on: false) }
-                    .buttonStyle(.link)
-                    .font(.system(size: 11.5))
-                    .help("Devices paired this way are disconnected, and cannot reach this Mac until it is turned on again.")
-                    .accessibilityIdentifier("pairing-way-off")
-            }
-        }
+    private func link(_ code: PairingCode) -> String? {
+        guard let first = routes.first else { return nil }
+        return PairingInfo(host: first.host, port: port, code: code.code, name: Host.current().localizedName ?? "Mac", way: first.way, others: Array(routes.dropFirst())).url.absoluteString
     }
 
-    /// This Mac answers a way only once the user said so.
-    @ViewBuilder
-    private var turnOn: some View {
-        Image(systemName: way == .local ? "wifi" : "network")
-            .font(.system(size: 34))
-            .foregroundStyle(.secondary)
-            .padding(.top, 4)
-        Text("\(way.name) is off")
-            .font(.headline)
-        Text(
-            way == .local
-                ? "Turned on, this Mac can be reached by devices on the network it is on, at home or elsewhere. Only a paired device gets an answer, and everything is encrypted between it and this Mac."
-                : "Turned on, this Mac can be reached by the devices of your \(way == .mesh ? "Cloudflare organization" : "Tailscale network"). Only a paired device gets an answer, and everything is encrypted between it and this Mac."
-        )
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .multilineTextAlignment(.center)
-        .fixedSize(horizontal: false, vertical: true)
-        Button("Turn On \(way.name)") { model.setRemoteWay(way, on: true) }
-            .buttonStyle(.borderedProminent)
-            .accessibilityIdentifier("pairing-way-on")
-    }
-
-    private func link(host: String, code: PairingCode) -> String {
-        PairingInfo(host: host, port: port, code: code.code, name: Host.current().localizedName ?? "Mac", way: way).url.absoluteString
-    }
-
-    /// Keeps a working code on show: asks for one when the way chosen
-    /// becomes ready, and for a new one when the old one runs out.
+    /// Keeps a working code on show: asks for one when there is a way
+    /// to this Mac, and for a new one when the old one runs out.
     private func renewCodeIfNeeded() {
-        guard host != nil, model.justPaired == nil else { return }
+        guard !routes.isEmpty, model.justPaired == nil else { return }
         if let code = model.pairingCode, code.expiresAt > now { return }
         guard !requesting else { return }
         requesting = true
@@ -179,43 +233,42 @@ struct PairingView: View {
     // MARK: Ready
 
     @ViewBuilder
-    private func ready(host: String, code: PairingCode, image: NSImage) -> some View {
-        Image(nsImage: image)
-            .interpolation(.none)
-            .resizable()
-            .frame(width: 220, height: 220)
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white))
-
-        Text("This code works once and expires in \(remaining(until: code.expiresAt)).")
-            .font(.system(size: 12, weight: .medium))
-            .monospacedDigit()
-
-        VStack(alignment: .leading, spacing: 10) {
-            Step(number: 1, text: otherDeviceStep)
-            Step(number: 2, text: "On an iPhone, open AgentTerm and scan this code. On another Mac, copy the link below and paste it under Pair with Another Mac.")
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-
-        Text("\(host):\(String(port))")
-            .font(.system(size: 11.5, design: .monospaced))
-            .foregroundStyle(.secondary)
-            .textSelection(.enabled)
-
-        HStack(spacing: 10) {
-            // The iPhone app can also take the link as text, for when
-            // scanning is not possible.
-            Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(link(host: host, code: code), forType: .string)
-                copied = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
-            } label: {
-                Label(copied ? "Copied" : "Copy Pairing Link", systemImage: copied ? "checkmark" : "doc.on.doc")
+    private func ready(link: String, code: PairingCode, image: NSImage) -> some View {
+        // Beside each other: under each other they left no room for the
+        // devices already paired.
+        HStack(alignment: .top, spacing: 24) {
+            VStack(spacing: 10) {
+                Image(nsImage: image)
+                    .interpolation(.none)
+                    .resizable()
+                    .frame(width: 220, height: 220)
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white))
+                Text("This code works once and expires in \(remaining(until: code.expiresAt)).")
+                    .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
+                    .fixedSize()
             }
-            .help("Copy the link to paste into \"Enter a pairing link\" on the iPhone, or \"Pair with Another Mac\" on a Mac")
-            Button("New Code") { model.requestPairingCode() }
-                .help("Replace this code. The old one stops working at once.")
+            VStack(alignment: .leading, spacing: 12) {
+                Step(number: 1, text: "On an iPhone, open AgentTerm and scan this code. On another Mac, copy the link and paste it under Pair with Another Mac.")
+                Step(number: 2, text: otherDeviceStep)
+                HStack(spacing: 10) {
+                    // The iPhone app can also take the link as text, for when
+                    // scanning is not possible.
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(link, forType: .string)
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
+                    } label: {
+                        Label(copied ? "Copied" : "Copy Pairing Link", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    }
+                    .help("Copy the link to paste into \"Enter a pairing link\" on the iPhone, or \"Pair with Another Mac\" on a Mac")
+                    Button("New Code") { model.requestPairingCode() }
+                        .help("Replace this code. The old one stops working at once.")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
 
         Label("The code stops working when this window closes. Until then, whoever has it can pair a device with this Mac.", systemImage: "lock.fill")
@@ -254,55 +307,46 @@ struct PairingView: View {
             Text("PAIRED DEVICES (\(model.devices.count))")
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(.secondary)
-            // A long list scrolls in place, so the sheet never grows past the
-            // screen and hides what is under it.
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(model.devices) { device in
-                        HStack(spacing: 9) {
-                            // Its own icon; a Mac's, and one not known, none,
-                            // in the same room so that the names line up (#157).
-                            Image(systemName: device.kind?.symbol ?? "iphone")
-                                .foregroundStyle(device.isConnected ? Theme.added : .secondary)
-                                .opacity(device.kind?.symbol == nil ? 0 : 1)
-                                .accessibilityHidden(device.kind?.symbol == nil)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(device.name).font(.system(size: 12.5))
-                                Text(subtitle(for: device))
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                ForEach(model.devices) { device in
+                    HStack(spacing: 9) {
+                        // Its own icon; a Mac's, and one not known, none,
+                        // in the same room so that the names line up (#157).
+                        Image(systemName: device.kind?.symbol ?? "iphone")
+                            .foregroundStyle(device.isConnected ? Theme.added : .secondary)
+                            .opacity(device.kind?.symbol == nil ? 0 : 1)
+                            .accessibilityHidden(device.kind?.symbol == nil)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(device.name).font(.system(size: 12.5))
+                            Text(subtitle(for: device))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 6)
+                        Button("Remove…", role: .destructive) { removing = device }
+                            .controlSize(.small)
+                            .help("Take this device's access away. It has to be paired again to come back.")
+                            .confirmationDialog(
+                                DeleteWords.deviceTitle(device.name),
+                                isPresented: Binding(get: { removing?.id == device.id }, set: { if !$0 { removing = nil } }), titleVisibility: .visible
+                            ) {
+                                Button(DeleteWords.removeDevice, role: .destructive) { model.revoke(device) }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text(DeleteWords.deviceMessage)
                             }
-                            Spacer(minLength: 6)
-                            Button("Remove…", role: .destructive) { removing = device }
-                                .controlSize(.small)
-                                .help("Take this device's access away. It has to be paired again to come back.")
-                                .confirmationDialog(
-                                    DeleteWords.deviceTitle(device.name),
-                                    isPresented: Binding(get: { removing?.id == device.id }, set: { if !$0 { removing = nil } }), titleVisibility: .visible
-                                ) {
-                                    Button(DeleteWords.removeDevice, role: .destructive) { model.revoke(device) }
-                                    Button("Cancel", role: .cancel) {}
-                                } message: {
-                                    Text(DeleteWords.deviceMessage)
-                                }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        if device.id != model.devices.last?.id {
-                            Theme.hairline.frame(height: 1).padding(.leading, 34)
-                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    if device.id != model.devices.last?.id {
+                        Theme.hairline.frame(height: 1).padding(.leading, 34)
                     }
                 }
             }
-            .defaultScrollAnchor(.top)
-            .frame(height: min(CGFloat(model.devices.count) * Self.deviceRowHeight, Self.deviceRowHeight * 3.4))
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.black.opacity(0.22)))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
-
-    /// Height of one device in the list, its separator included.
-    private static let deviceRowHeight: CGFloat = 43
 
     private static let relative: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
@@ -316,92 +360,16 @@ struct PairingView: View {
         return seen.timeIntervalSince(now) > -60 ? "Last connected just now" : "Last connected \(Self.relative.localizedString(for: seen, relativeTo: now))"
     }
 
-    /// What the device to pair needs for this way.
+    /// What the device to pair needs for the ways there are.
     private var otherDeviceStep: String {
-        switch way {
-        case .local: return "Connect the iPhone or the other Mac to the same network as this Mac. The first time, let AgentTerm there use the local network."
-        case .tailscale: return "Install Tailscale on the iPhone or the other Mac and sign in to the same account as this Mac."
-        case .mesh: return "Install Cloudflare One Agent on the iPhone, or the Cloudflare One Client on the other Mac, and sign in to the same organization as this Mac."
-        }
-    }
-
-    // MARK: Not ready
-
-    @ViewBuilder
-    private func setup(for state: RemoteWayState) -> some View {
-        Image(systemName: state.readiness == .notInstalled ? "arrow.down.circle" : "network.slash")
-            .font(.system(size: 34))
-            .foregroundStyle(.secondary)
-            .padding(.top, 4)
-
-        Text(title(for: state))
-            .font(.headline)
-            .accessibilityIdentifier("pairing-way-missing")
-        Text("The pairing code appears here once this Mac is ready.")
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(steps(for: state).enumerated()), id: \.offset) { index, text in
-                Step(number: index + 1, text: text)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-
-        HStack(spacing: 10) {
-            switch (state.way, state.readiness) {
-            case (.local, _):
-                EmptyView()
-            case (.tailscale, .notInstalled):
-                Button("Get Tailscale") { NSWorkspace.shared.open(Self.tailscaleDownload) }
-                    .buttonStyle(.borderedProminent)
-            case (.tailscale, _):
-                Button("Open Tailscale") { open(["io.tailscale.ipn.macos", "io.tailscale.ipn.macsys"], else: Self.tailscaleDownload) }
-                    .buttonStyle(.borderedProminent)
-            case (.mesh, .notInstalled):
-                Button("Get Cloudflare One Client") { NSWorkspace.shared.open(CloudflareMesh.downloadPage) }
-                    .buttonStyle(.borderedProminent)
-            case (.mesh, _):
-                Button("Open Cloudflare One Client") { open(["com.cloudflare.1dot1dot1dot1.macos"], else: CloudflareMesh.downloadPage) }
-                    .buttonStyle(.borderedProminent)
-            }
-            Button("Check Again", action: check)
-        }
-    }
-
-    private func title(for state: RemoteWayState) -> String {
-        switch (state.way, state.readiness) {
-        case (.local, _): return "This Mac is not on a local network"
-        case (_, .notInstalled): return "\(state.way == .mesh ? "The Cloudflare One Client" : "Tailscale") is not installed on this Mac"
-        case (_, .needsLogin): return "Sign in to \(state.way.name) on this Mac"
-        default: return "\(state.way.name) is not connected on this Mac"
-        }
-    }
-
-    private func steps(for state: RemoteWayState) -> [String] {
-        switch (state.way, state.readiness) {
-        case (.local, _):
-            return ["Connect this Mac to Wi-Fi or a wired network.", otherDeviceStep]
-        case (.tailscale, .notInstalled):
-            return ["Install Tailscale on this Mac.", "Open it and sign in.", otherDeviceStep]
-        case (.tailscale, .needsLogin):
-            return ["Open Tailscale on this Mac and sign in.", otherDeviceStep]
-        case (.tailscale, _):
-            return ["Open Tailscale on this Mac and choose Connect.", otherDeviceStep]
-        case (.mesh, .notInstalled):
-            return ["In the Cloudflare dashboard, set up Mesh; the free plan is enough.", "Install the Cloudflare One Client on this Mac and sign in to your organization.", otherDeviceStep]
-        case (.mesh, _):
-            return ["Open the Cloudflare One Client on this Mac, sign in to your organization and connect.", otherDeviceStep]
-        }
+        let ways = routes.map(\.way)
+        guard ways.contains(.local) else { return "That device needs Tailscale, signed in to the same account." }
+        return "On the same network nothing else is needed. The first time, let AgentTerm there use the local network. "
+            + (ways.contains(.tailscale)
+                ? "Anywhere else, that device needs Tailscale signed in to the same account; AgentTerm switches by itself." : "To connect from anywhere, see Tailscale below.")
     }
 
     private static let tailscaleDownload = URL(string: "https://tailscale.com/download/mac")!
-
-    private func open(_ identifiers: [String], else page: URL) {
-        NSWorkspace.shared.open(identifiers.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first ?? page)
-    }
 
     // MARK: Checking
 

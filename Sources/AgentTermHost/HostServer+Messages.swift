@@ -31,6 +31,11 @@ extension HostServer {
         case .checkRemoteWays:
             guard client.isAdmin else { return send(.error("not allowed"), to: client) }
             remote.tell()
+        case .routes:
+            guard client.isDevice else { return send(.error("not allowed"), to: client) }
+            client.asksForRoutes = true
+            client.routesTold = nil
+            remote.tell()
         case .createPairingCode:
             guard client.isAdmin else { return send(.error("not allowed"), to: client) }
             let created = registry.createCode()
@@ -49,7 +54,7 @@ extension HostServer {
         case .agents(let refresh):
             requestAgents(for: client, refresh: refresh)
         case .create(let request):
-            create(as: request, for: client)
+            create(request, for: client)
         case .setShellSettings(let settings):
             setShellSettings(settings, for: client)
         case .noticeSeen(let id, let state):
@@ -95,7 +100,7 @@ extension HostServer {
             used(by: client)
         case .kill(let id):
             guard let session = sessions[id] else { return }
-            endWithWhatItOpened(session)
+            end(session)
         case .setStartAtLogin(let wanted):
             setStartAtLogin(wanted, for: client)
         case .setKeepAwake(let wanted):

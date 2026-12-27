@@ -82,8 +82,8 @@ final class HostThatCannotStartTests: MacUITestCase {
     /// LAUNCH-8 (#202): a shell asked for while the app is not connected to
     /// its host is not started, and the user is told at once why, and what
     /// to do. Before the fix nothing happened and nothing was said beyond
-    /// the window's "could not be started". A Shells tab's part, turned on
-    /// with no shell free, takes the same way, but cannot be pressed while
+    /// the window's "could not be started". A part of the split, turned on
+    /// with no tab free, takes the same way, but cannot be pressed while
     /// not connected: the window shows why instead of the tabs.
     func testANewShellWhileNotConnectedSaysWhyNothingStarted() throws {
         app.wait(for: .containing("could not be started"), timeout: 30)

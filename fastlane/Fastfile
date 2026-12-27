@@ -95,7 +95,9 @@ end
 
 # The TestFlight groups named in TESTFLIGHT_GROUPS.
 def testflight_groups
-  ENV["TESTFLIGHT_GROUPS"].to_s.split(",").map(&:strip).reject(&:empty?)
+  # "none" is how the release workflow is told so: GitHub puts an input's
+  # default in the place of an empty one.
+  ENV["TESTFLIGHT_GROUPS"].to_s.split(",").map(&:strip).reject { |name| name.empty? || name.casecmp?("none") }
 end
 
 platform :ios do
@@ -285,10 +287,8 @@ platform :mac do
       end
       sh("codesign", "--verify", "--deep", "--strict", "--verbose=2", app)
       # macOS does not start an app whose profile does not fit it or the
-      # certificate, and codesign finds nothing wrong with one. This check
-      # does. That it is not notarized yet, its "Notary Error", is no fault.
-      report = sh("syspolicy_check", "notary-submission", app, log: false, error_callback: ->(_) {})
-      UI.user_error!("macOS would not start the app: #{report}") if report.include?("Distribution Error")
+      # certificate, and codesign finds nothing wrong with one.
+      sh(File.join(ROOT, "scripts/check-mac-signature.sh"), app)
 
       # The disk image holds the app and a shortcut to Applications, so
       # installing is dragging one onto the other.

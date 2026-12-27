@@ -163,8 +163,13 @@ final class EndToEndTests: XCTestCase {
         XCTAssertNil(requests(mac).last?.1)
         XCTAssertFalse(requests(phone).contains { $0.1 == 41 }, "another client was given the Mac's request")
 
-        // Refused: a shell for an agent that does not run.
-        mac.connection.send(.create(CreateRequest(openedBy: mine.0, requestID: 42)))
+        // Refused: the shell picked cannot be started, what runs it gone.
+        let broken = FileManager.default.temporaryDirectory.appendingPathComponent("broken-shell-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: broken) }
+        try "#!/nowhere/interpreter\n".write(to: broken, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: broken.path)
+        mac.connection.send(.setShellSettings(ShellSettings(program: broken.path)))
+        mac.connection.send(.create(CreateRequest(requestID: 42)))
         waitUntil("refused") { refusals(mac).contains(42) }
         XCTAssertTrue(refusals(phone).allSatisfy { $0 == nil }, "the iPhone was told of the Mac's refusals")
         for id in [mine.0, elsewhere.0] { mac.connection.send(.kill(session: id)) }

@@ -218,6 +218,24 @@ final class MacDriver {
         }
     }
 
+    /// Picks an item of a button's menu, until `done` says it worked. An open
+    /// menu closes when another app comes to the front, which happens while
+    /// the Mac is in use (#135): it is then opened again.
+    func choose(_ item: String, from menu: Query, file: StaticString = #filePath, line: UInt = #line, until done: () -> Bool) {
+        for _ in 0..<6 {
+            press(menu, file: file, line: line)
+            let opened = Date().addingTimeInterval(2)
+            while Date() < opened, !(first(.button(item), menus: true)?.enabled ?? false) { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+            if let node = first(.button(item), menus: true) { AXUIElementPerformAction(node.element, kAXPressAction as CFString) }
+            let acted = Date().addingTimeInterval(3)
+            while Date() < acted {
+                if done() { return }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            }
+        }
+        XCTFail("\"\(item)\" of \(menu) did nothing. On screen:\n\(screen())", file: file, line: line)
+    }
+
     /// Does one of an element's own named actions, as VoiceOver's actions
     /// menu would: "Resume" on a conversation, say.
     func perform(_ action: String, on query: Query, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) {

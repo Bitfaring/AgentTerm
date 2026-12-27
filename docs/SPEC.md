@@ -262,10 +262,13 @@ sessions; there is no list of past notices (the Inbox went in 0.16.0).
 Two widgets of the iPhone's home screen and lock screen (the owner's
 decision, 2026-12-26):
 
-- **Agents**: how many need permission, ask, work, are done and not seen, or
-  stopped, and in the wider one the names of the sessions that wait or are
-  done; never what an agent said. Touching it opens the app on the session
-  that waits.
+- **Agents**: on the home screen a list (the owner's ask, 2026-12-27): each
+  session that waits, works, or is done and not seen has one row, with its
+  mark, its name and what it does, those that wait first; the small one leaves
+  the words out where they do not fit. Where not all fit, the last line says
+  how many more there are. On the lock screen, how many do what. Never what an
+  agent said. Touching a row of the wide one opens that session; elsewhere it
+  opens the session that waits.
 - **Usage Limits**: each agent's main limits, in the words and with the bar
   of the band under its terminal, and when they reset. On the lock screen's
   round place, the limit nearest its end.
@@ -463,12 +466,11 @@ nothing (decided by the owner on 2026-11-17).
   session, a shell's too, has what they need to reach the host in its
   environment. When the shell is in front again, it is a shell again.
 
-### An agent's own shells, and the shells' settings
+### Shells, and their settings
 
-- A shell can be opened beside an agent (+ Shell in its row on the Mac): it
-  starts in the agent's folder, is shown under the agent and in its row, not
-  among the user's shells, and is ended with the agent's session. The agent
-  itself does not open, read or type into it.
+- A shell belongs to no agent: it is a session of its own, started in the
+  folder picked, and goes on when any agent ends (the owner's decision,
+  2026-12-27). An agent does not open, read or type into it.
 - **Settings > Shell**, on the Mac and in the iPhone's Settings. Which program
   a new shell is (the login shell by default, or one of the Mac's shells, or
   any other program); a session that runs a command, an agent's, still starts
@@ -600,83 +602,63 @@ filled so it stands out.
   panes; the pane picked takes the middle of the window, over the terminals,
   which keep running and come back as they were when Sessions is picked.
   Settings opens on General each time. Settings is not a window of its own.
-- **The folders.** Project folders the user added, each with what its strip
-  holds underneath (#127): each running agent, with the shells it has right
-  under it, set in; then the user's Shells, a row that says how many there
-  are, with them set in under it. A session shows its agent's icon and a
+- **The folders.** Project folders the user added, each with its sessions
+  underneath, agents and shells at one level, in the order of their tabs. A
+  session shows its agent's icon, or a shell's, and a
   name. The list belongs to the host, so the iPhone shows the same folders.
   Sessions started elsewhere are listed under "Other". A folder is dragged
   onto another to go before it, or moved up and down from its menu; a folder
-  dragged in from the Finder is added. A folder's agents are in the order of
-  their tabs and can be dragged the same way.
-- **Middle: terminal.** What the tab in front shows, under two rows (#127).
-  With nothing open, a launch screen for the selected folder. The strip holds
-  a tab for each running agent of the project on show, and one, **Shells**,
-  for the shells the user opened there, saying how many it holds. The row
-  under the strip holds what the tab in front holds: an agent first, then the
-  shells it has; or the user's shells. It is where they are picked, opened
-  and closed; both have a + for one more.
-  - **A Shells tab splits** (the owner's request, 2026-11-21): the two
-    buttons at the end of its row show a shell on the right and one below,
-    the first not on show, or a new one when none is left; the shell picked
-    stays on the left. A part waiting for its new shell takes that one only,
-    once it is in the row: not a shell the tab already had, nor one started
-    elsewhere meanwhile (File > New Shell, the iPhone); the right and below
-    can both wait, each for its own (#189). A launch the host refuses ends
-    that part's wait alone, and the refusal is said. A shell picked that is
-    not on show is shown in the part the keyboard is in; a shell's menu in
-    the row shows it on the left, on the right or below, and a shell dragged
-    from the row and dropped on a part is shown there; either turns that part
-    on, and one already shown in another part changes places with it. A shell
-    is never shown in two parts (#188): the left's shell moved to a part that
-    was off leaves the left the first shell not on show, and with none the
-    move is refused, the app saying why at once ("The left always shows a
-    shell, and this tab has none free to take this one's place. Open another
-    shell first."); a shell moved from the right or below to a part that was
-    off leaves the part it was in turned off; the left's shell ended with
-    every other one on show, the right's (else the one below's) moves to the
-    left. Turned off, a part's shell keeps running and stays in the row. The
-    split is not kept when the app quits.
+  dragged in from the Finder is added. A session can be dragged the same way,
+  which moves its tab.
+- **Middle: terminal.** The tabs on show, under one strip. With nothing
+  open, a launch screen for the selected folder. The strip holds a tab for
+  each session of the project on show, **agents and shells alike, all at one
+  level**: no tab holds others (the owner's decision, 2026-12-27).
+  - **The tabs split** (the owner's request, 2026-11-21): the two buttons at
+    the end of the strip show a tab on the right and one below the full
+    width, the first not on show, or a new shell when none is left; the tab
+    picked stays on the left. Any tab can be in any part, an agent or a
+    shell. A part waiting for its new shell takes that one only, once it is
+    in the strip: not one started elsewhere meanwhile (File > New Shell, the
+    iPhone); the right and below can both wait, each for its own (#189). A
+    launch the host refuses ends that part's wait alone, and the refusal is
+    said. A tab picked that is not on show is shown in the part the keyboard
+    is in; a tab's menu shows it on the left, on the right or below, and,
+    while the window is split, a tab dragged onto a part is shown there; one
+    already shown in another part changes places with it. A tab is never
+    shown in two parts (#188): the left's moved to a part that was off leaves
+    the left the first tab not on show, and with none the move is refused,
+    the app saying why at once ("The left always shows a tab, and this
+    project has none free to take this one's place. Open another agent or
+    shell first."); one moved from the right or below to a part that was off
+    leaves the part it was in turned off; the left's session ended with every
+    other one on show, the right's (else the one below's) moves to the left.
+    Turned off, a part's session keeps running and stays in the strip. Each
+    project has its own split, kept when the app quits.
+  - The parts are parted by a gutter lighter than them, with a grip in its
+    middle, which is dragged. While more than one is shown, the part the
+    keyboard is in is framed in the accent colour, its tab has a line under
+    it, and a click in a part puts the keyboard there. An agent's usage is
+    under its own terminal.
   - **Keys.** Command and a number (⌘1 to ⌘9) shows the tab in that place of
-    the strip, ⌘⇧] and ⌘⇧[ the next and previous tab. ⌥⌘→ and ⌥⌘← (View >
-    Next and Previous Item in Group) show the next and previous shell of the
-    Shells tab, with the keyboard in it; ⌥⌘ and a number (⌥⌘1 to ⌥⌘9) picks
-    that item of the row of the tab in front, left to right (#171). Each of
-    the first nine items shows the keys that pick it at its end, always, as
-    each tab of the strip shows its own, its × taking their place under the
-    pointer (the owner's decision, 2026-11-21). ⌘W ends the session shown.
-  - **A tab's × closes all it holds** (#145): the Shells tab ends its shells
-    ("End 2 shells?"), an agent's tab ends the agent with its shells ("Its 2
-    shells are ended with it."). Whatever would end a session at work asks
-    first; a shell at its prompt and an agent that is done close at once
-    (TABS-7). The tab's menu does the same, and closes the other tabs, or
-    every tab, of its pane.
-- **Panes** (#69). The user does not split the middle: it has one strip of
-  tabs and shows the tab in front. What is shown side by side is an agent's
-  own shells beside it, and the parts of a Shells tab. A session is shown in
+    the strip, ⌘⇧] and ⌘⇧[ the next and previous tab. ⌥⌘←, ⌥⌘→ and ⌥⌘↓
+    (the View menu) put the keyboard on the left, on the right or below,
+    where the window is split. ⌘W ends the session shown.
+  - **A tab's × ends its session, and that one alone.** Whatever would end a
+    session at work asks first; a shell at its prompt and an agent that is
+    done close at once (TABS-7). The tab's menu does the same, and closes the
+    other tabs, or every tab, of its project.
+- **Panes** (#69). The middle has one strip of tabs. A session is shown in
   one place only: the window is one device to the host, with one size for
   each session.
   - **Each project has its own**: the middle shows the project on show, with
     its tabs only. Picking a folder in the list shows its tabs as they were
-    left, and the folder's row is the one marked, not the item in front
+    left, and the folder's row is the one marked, not the tab in front
     (#152). Picking a session there, or a notice, shows that session's
     project, with the session in front. Sessions started in no listed folder
     have their own too. What is in front is kept by the app on the Mac, for
     each Mac it shows and each project, and comes back when the window opens
     again; a tab that ended meanwhile is simply gone.
-  - **An agent's shells are laid out under it**: the agent on top, the shell
-    picked under it, the agent's usage under both. They are not tabs of their
-    own. A shell picked in the row or in the list is shown in its part, with
-    the keyboard in it; the row marks what is on show and which has the
-    keyboard. The parts are parted by a gutter lighter than them, with a grip
-    in its middle, which is dragged; the part the keyboard is in is framed in
-    the accent colour while more than one is shown, and a click in a part
-    puts the keyboard there. The button at the end of the agent's row hides
-    its shells and shows them again: hidden, they keep running and stay in
-    the row. The View menu puts the keyboard in the agent (⌥⌘←) or its shells
-    (⌥⌘↓), and Show This Part Alone (⇧⌘Return) has the part the keyboard is
-    in fill the area for a while, a bar under it saying so; it is not kept
-    when the app quits.
   - Tabs are arranged by hand: dragged onto another to go before it, or moved
     from the menu. A **pinned** tab stays first and is left open by the
     commands that close many tabs.
@@ -774,15 +756,16 @@ asking as AgentTerm, so AgentTerm has to be able to ask.
 
 | Permission | Used for |
 |---|---|
-| Accessibility | Clicking, typing and reading the screen in other apps: computer use in Claude Code and Codex, Antigravity's browser agent |
+| System & App Protection Override (Accessibility before macOS 27, Device Control and Data Access until 27.3) | Clicking, typing and reading the screen in other apps: computer use in Claude Code and Codex, Antigravity's browser agent. macOS 27.3 gives it for the entire Mac or for single apps, each Always or Ask First, and the pane says "Some apps" for the second |
 | Screen & System Audio Recording | Screenshots, which is how an agent sees an app or a page |
 | Automation | Scripting another app, Chrome for one. Asked once per app |
 | Full Disk Access | Folders macOS protects, such as Mail or other apps' data. Rarely needed |
+| Files & Folders (listed since macOS 27.3) | Single protected folders, such as Desktop or Documents, without the rest of the disk. Asked once per folder |
 | Microphone | Voice dictation in Claude Code and Antigravity |
 | Camera | Only for a program that uses it |
 
-Changes to Accessibility and Screen Recording apply to sessions started
-after the app is reopened. A development build is a different app to macOS
+Each is named as the macOS in use names it. Changes to the first two and to
+Full Disk Access apply to sessions started after the app is reopened. A development build is a different app to macOS
 and is asked separately.
 
 ### A host from another copy of the app
@@ -869,8 +852,8 @@ They differ where the device does:
 
 ### Pairing and remote access
 
-- The Mac shows a QR code containing the name or address it is reached by,
-  the way (below), the port and a pairing code. The iPhone scans it and is paired. The same information can
+- The Mac shows one QR code containing every name or address it is reached by
+  now, with the way each belongs to (below), the port and a pairing code. The iPhone scans it and is paired. The same information can
   be copied from the Mac as a link and pasted into the iPhone app, or opened
   on the iPhone, for when scanning is not possible.
 - A pairing code works once and for five minutes, and stops working when the
@@ -881,44 +864,56 @@ They differ where the device does:
   lists the paired devices, with when each last connected, and can remove
   one, asked first; the iPhone removes none. A removed device is
   disconnected at once and has to pair again.
-- The user chooses how the devices reach each other, on the Mac's pairing
-  screen, and may use more than one way:
+- Nobody chooses how the devices reach each other (the owner's decision,
+  2026-12-27): AgentTerm finds the way. There are two:
 
   | Way | Reaches | Needs |
   |---|---|---|
   | **Local Network** | On the same Wi-Fi or wired network | Nothing else |
   | **Tailscale** | From anywhere | Tailscale on both, signed in to the same account |
-  | **Cloudflare Mesh** | From anywhere | The Cloudflare One Client on both, signed in to the same organization |
 
-- A way is listened on only while it is on. Tailscale is on from the start,
-  as it was before there was a choice; the local network and Mesh are off
-  until the user turns them on there. Turning a way off disconnects the
-  devices that came by it at once.
-- A device keeps the way it was paired by. To use another, it is paired again
-  with a code for that way.
+- Both are on from the start (the owner's decision, 2026-12-27), so that
+  pairing needs no setting up; Tailscale is listened on once its
+  app is on the Mac. Only a device with a code, or a paired one, gets an
+  answer. Each has a switch on the Mac's pairing screen; turning one off stops
+  listening there and disconnects the devices that came by it at once, and it
+  stays off.
+- A device tries the ways in the order above and takes the first that proves
+  to be the paired Mac: the local network at home, Tailscale when that
+  does not answer. The first has a second's head start. A connection
+  that works is kept; when it is lost, the ways are tried again. While it is
+  connected the Mac tells it where else it is reached, now and whenever that
+  changes, so a device paired at home knows the way from elsewhere. The
+  iPhone's list of Macs says which way is in use.
+- Only the way that is taken is told who the device is. Another machine at
+  the Mac's name on some network gets a greeting it cannot answer, and does
+  not keep the device from the Mac.
 - What goes between a device and the Mac is encrypted from one to the other
-  by AgentTerm itself, whatever the way. On the local network and on Mesh
+  by AgentTerm itself, whatever the way. On the local network
   nothing is said without it; over Tailscale, which encrypts by itself, a
   device and a Mac of an earlier release still work together. There is no
   server of AgentTerm's between them: the one relay is that of the iPhone's
   notifications through Apple, which passes on what it cannot read (When an
   agent is done or needs you).
-- The code is shown only when the way chosen is on and ready. Otherwise the
-  screen shows what is missing (not installed, not signed in, not connected,
-  no network) and the steps to fix it, and switches to the code by itself
-  once it is ready. Next to the code it says what the other device needs.
-- When a Mac does not answer, both apps say what to look at for the way it
-  was paired by.
-- A Mac reached over the local network or Mesh that does not know the device
+- The code is there as soon as the screen opens, with nothing to choose.
+  Next to it is what the other device needs; under it each way, with where it
+  reaches this Mac or what is missing (not installed, not signed in, not
+  connected, no network), a button that gets or opens its app, and its switch.
+  With no way on and ready there is no code, and it says so; the code comes
+  by itself once there is one.
+- What does not fit on the Mac's screen scrolls, between the title and Done.
+- When a Mac does not answer, both apps say by which ways it was tried and
+  what to look at for each.
+- A Mac reached over the local network that does not know the device
   is said to, and is not forgotten by itself: on a network with others,
   another device could have answered in its place.
 - The iPhone's pairing screen, the one it opens on while no Mac is paired,
   says first what is needed: a Mac with macOS 14 or later, and nothing else
   on the same network. Then three steps, each with what helps do it: install
   AgentTerm on the Mac (the project page's link, sent through the share sheet
-  or copied, so it can be opened on the Mac); choose Pair Device on the Mac
-  and the way (Tailscale's and Cloudflare's apps in the App Store); scan the
-  code.
+  or copied, so it can be opened on the Mac); choose Pair Device on the Mac,
+  with Tailscale in the App Store to reach it from
+  elsewhere too; scan the code.
 
 ### iPhone app
 
@@ -938,10 +933,9 @@ of Macs.
   and pairs another one. It shows one Mac at a time, the one picked there.
   Forgetting a Mac leaves the others paired.
 - List of sessions on the Mac on screen, by the folder each runs in, as
-  the Mac lists them (#127): each agent with its own shells set in
-  under it, then the user's shells under a Shells heading that says how
-  many there are. An agent's session is
-  pinned and moved up or down from its menu, or dragged onto another.
+  the Mac lists them: agents and shells at one level, in the order of the
+  Mac's tabs. A session is pinned and moved up or down from its menu, or
+  dragged onto another.
 - Full terminal for a session, sized to the screen.
 - A key bar above the keyboard for keys a phone keyboard lacks: Esc, Tab,
   Shift+Tab, Ctrl, arrows, and Enter.
@@ -978,7 +972,9 @@ of Macs.
 - The host forces a UTF-8 locale for every session.
 - Input bytes travel unchanged from the client to the PTY.
 - macOS: composition with the built-in Telex and VNI input methods shows the
-  text being composed at the cursor and commits the final text only.
+  text being composed at the cursor and commits the final text only. A
+  Vietnamese word has no line under it while it is composed, as it has no
+  choice of what it becomes; Japanese and Chinese keep theirs.
   Third-party tools that retype text with backspaces (EVKey, OpenKey,
   GoTiengViet) must also give the right result.
 - iPhone: the compose field is the default way to type prose, so composition

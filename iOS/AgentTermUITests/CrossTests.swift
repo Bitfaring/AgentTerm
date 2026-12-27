@@ -67,27 +67,28 @@ final class CrossTests: XCTestCase {
         capture("5-in-the-macs-session")
         app.navigationBars.buttons.firstMatch.tap()
 
-        try agentsShell(app)
+        try wideShell(app)
     }
 
-    /// The agent's shell, under it, opened here at the phone's size.
-    private func agentsShell(_ app: XCUIApplication) throws {
-        XCTAssertTrue(app.staticTexts["SHELLS"].waitForExistence(timeout: 15), "the agent's shell is not under it")
-        // #108: the agent's shell, opened here, takes the phone's size, not
-        // the Mac's agent's area's, so that none of its characters are cut
+    /// The Mac's wide shell, a session like any other, opened here at the
+    /// phone's size.
+    private func wideShell(_ app: XCUIApplication) throws {
+        // #108: the shell, opened here, takes the phone's size, not
+        // the Mac's part's, so that none of its characters are cut
         // off. Its row says its size.
         func size(_ row: XCUIElement) -> (cols: Int, rows: Int)? {
             guard let range = row.label.range(of: #"\d+×\d+"#, options: .regularExpression) else { return nil }
             let parts = row.label[range].split(separator: "×").compactMap { Int($0) }
             return parts.count == 2 ? (parts[0], parts[1]) : nil
         }
-        let shellRow = app.buttons.matching(NSPredicate(format: "label CONTAINS 'agent-shell'")).firstMatch
-        XCTAssertTrue(shellRow.waitForExistence(timeout: 10), "the agent's shell has no row")
+        let shellRow = app.buttons.matching(NSPredicate(format: "label CONTAINS 'wide-shell'")).firstMatch
+        XCTAssertTrue(shellRow.waitForExistence(timeout: 10), "the shell has no row")
         let macs = try XCTUnwrap(size(shellRow), shellRow.label)
         shellRow.tap()
-        XCTAssertTrue(app.segmentedControls["agent-parts"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["terminal"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.segmentedControls["agent-parts"].exists, "the screen still holds an agent and its shells")
         sleep(3)
-        capture("6a-agents-shell")
+        capture("6a-wide-shell")
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(shellRow.waitForExistence(timeout: 10))
         sleep(2)
@@ -100,6 +101,6 @@ final class CrossTests: XCTestCase {
         XCTAssertFalse(phoneWidths.isEmpty, "no shell the phone opened is listed with its size")
         XCTAssertTrue(
             phones.cols < macs.cols && phoneWidths.contains(phones.cols),
-            "the agent's shell is \(phones.cols) × \(phones.rows) after the phone showed it, the Mac's \(macs.cols) × \(macs.rows), the phone's shells \(phoneWidths.sorted()) wide")
+            "the shell is \(phones.cols) × \(phones.rows) after the phone showed it, the Mac's \(macs.cols) × \(macs.rows), the phone's shells \(phoneWidths.sorted()) wide")
     }
 }

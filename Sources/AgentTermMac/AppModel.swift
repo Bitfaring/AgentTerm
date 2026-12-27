@@ -32,7 +32,7 @@ final class AppModel: ObservableObject {
     @Published var agents: [AgentInfo] = []
     @Published var agentsLoaded = false
     @Published var selectedFolder: String?
-    /// What is in front, the session and the item each group shows (`groupShown`), is told by `front` only, not by the
+    /// What is in front, the session and the tabs on show (`splits`), is told by `front` only, not by the
     /// whole model: opening or picking a tab updated every view of the
     /// window, 20 to 45 ms of the main thread, and only what shows the tab
     /// in front need be (#178, the owner's decision, 2026-11-21).
@@ -97,36 +97,19 @@ final class AppModel: ObservableObject {
     }
     /// The project whose panes are on show.
     @Published var shownProject = ""
-    /// How each agent's own shells are laid out beside it in its tab, by the
-    /// tab id of its session.
-    @Published var agentAreas: [String: AgentArea] = AppModel.savedAgentAreas(for: nil) {
-        didSet { if agentAreas != oldValue { saveAgentAreas() } }
+    /// Which of each project's tabs are on show, and where, by the
+    /// project's folder as `workspaces` is. Kept by this app, for each Mac
+    /// it shows. Told by `front` only, as what is in front is (#178).
+    var splits: [String: TabSplit] = AppModel.savedSplits(for: nil) {
+        willSet { if newValue != splits { front.objectWillChange.send() } }
+        didSet { if splits != oldValue { saveSplits() } }
     }
-    /// The part of an agent's area the keyboard is in, by the agent's tab.
-    @Published var agentAreaFocus: [String: AgentAreaPart] = [:]
-    /// The part of an agent's area shown alone for a while, filling it
-    /// (#69); not kept when the app quits.
-    @Published var agentAreaAlone: [String: AgentAreaPart] = [:]
-    /// The user's Shells tabs split as an agent's area is, by the group's
-    /// tab: a shell on the right and one below (the owner's request,
-    /// 2026-11-21), and the parts waiting for a new shell; not kept when
-    /// the app quits.
-    @Published var shellSplits: [String: ShellSplit] = [:]
-    /// The part of a split Shells tab the keyboard is in.
-    @Published var shellSplitFocus: [String: ShellPart] = [:]
-    /// The number of the last shell launched for a part of a Shells tab
+    /// The number of the last shell launched for a part
     /// (`CreateRequest.requestID`, #189): the host gives it back with the
     /// session it made, or with its refusal.
-    var lastShellPartLaunch = 0
-    /// A shell of a Shells tab's row being dragged to a part of it.
-    @Published var draggedShell: String?
+    var lastPartLaunch = 0
 
-    /// The item each of the user's groups of the strip shows, by the
-    /// group's id (#127): a shell. What an agent's tab
-    /// shows is its area's (`agentAreas`).
-    /// Told by `front` only, as what is in front is (#178).
-    var groupShown: [String: String] = [:] { willSet { if newValue != groupShown { front.objectWillChange.send() } } }
-    /// Where each pane, and each part of an agent's area, is in the window,
+    /// Where the pane, and each part of it, is in the window,
     /// in its coordinates from the top left: a click finds its place here.
     var paneFrames: [PanePlace: CGRect] = [:]
     /// The reader that wrote each frame (`PaneFrameReader`).
@@ -147,12 +130,8 @@ final class AppModel: ObservableObject {
             try? paneFrames.keys.map { "\($0)" }.sorted().joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
         }
     }
-    /// The user's Shells tab whose closing, with all it holds, waits for the user's answer (#145).
-    @Published var pendingGroupClose: String?
-    /// The row picked in the list itself (#152): a folder, by its path, or a
-    /// folder's Shells, by its id;
-    /// until something else is picked. That row is marked, not the item
-    /// the panes show in front.
+    /// The folder picked in the list itself (#152), by its path, until
+    /// something else is picked. Its row is marked, not the tab in front.
     @Published var listPicked: String?
     /// How the host starts shells (Settings > Shell), its login shell and
     /// the shells it has. Nil until the host has said.
@@ -273,7 +252,7 @@ final class AppModel: ObservableObject {
     /// The device that used the code on show, to confirm it in the sheet.
     @Published var justPaired: DeviceInfo?
     /// The connection to the host of the Mac on screen.
-    var connection: AgentTermConnection?
+    var connection: RoutedConnection?
     var controllers: [SessionID: TerminalController] = [:]
     var connectAttempts = 0
     var selectNextAttached = false
@@ -348,7 +327,7 @@ final class AppModel: ObservableObject {
     @Published var showPairMac = false
     @Published var isPairingMac = false
     @Published var pairMacError: String?
-    var pairingConnection: AgentTermConnection?
+    var pairingConnection: RoutedConnection?
     var saidKeysDropped = false
 
     // MARK: Terminals out of sight (PERF-15)

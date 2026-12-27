@@ -2,8 +2,51 @@ import AgentTermProtocol
 import Foundation
 import Security
 
+/// A paired Mac, as either app keeps it.
+public protocol PairedMac {
+    var host: String { get }
+    var port: UInt16 { get }
+    /// How it was paired; nil before there was a choice, over Tailscale.
+    var way: RemoteWay? { get }
+    /// Where the Mac last said it is reached.
+    var routes: [MacRoute]? { get set }
+}
+
+extension PairedMac {
+    /// Everywhere to look for it, in order. Where it was paired is kept also
+    /// when the Mac no longer says it, as it may be the only one.
+    public var waysToReach: [MacRoute] {
+        let told = routes ?? []
+        let paired = MacRoute(way: way ?? .tailscale, host: host)
+        return MacRoute.inOrder(told.contains { $0.way == paired.way } ? told : told + [paired])
+    }
+
+    /// Whether this is the same Mac paired again, maybe by another way: one
+    /// of its names is the same and none is another. Two Macs on two networks
+    /// can both be `mac.local`.
+    public func isSame(as other: some PairedMac) -> Bool {
+        guard port == other.port else { return false }
+        let both = waysToReach.compactMap { mine in other.waysToReach.first { $0.way == mine.way }.map { $0.host == mine.host } }
+        return !both.isEmpty && both.allSatisfy { $0 }
+    }
+}
+
+/// Reads a list of paired Macs. One that cannot be read, paired by a way this
+/// release does not have (Cloudflare Mesh, in 0.16.0's betas), is left out and
+/// has to be paired again; it does not take the others with it.
+public enum PairedMacList {
+    private struct Entry<Mac: Decodable>: Decodable {
+        let mac: Mac?
+        init(from decoder: Decoder) { mac = try? Mac(from: decoder) }
+    }
+
+    public static func decode<Mac: Decodable>(_ type: Mac.Type, from data: Data) -> [Mac]? {
+        (try? JSONDecoder().decode([Entry<Mac>].self, from: data))?.compactMap(\.mac)
+    }
+}
+
 /// A Mac this iPhone is paired with, and the token it connects to it with.
-public struct SavedHost: Codable, Equatable, Identifiable, Sendable {
+public struct SavedHost: PairedMac, Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var host: String
     public var port: UInt16
@@ -14,8 +57,10 @@ public struct SavedHost: Codable, Equatable, Identifiable, Sendable {
     /// How it is reached; nil when it was paired before there was a choice,
     /// over Tailscale.
     public var way: RemoteWay?
+    public var routes: [MacRoute]?
 
-    public init(id: String, host: String, port: UInt16, name: String, token: String, way: RemoteWay? = nil) {
+    public init(id: String, host: String, port: UInt16, name: String, token: String, way: RemoteWay? = nil, routes: [MacRoute]? = nil) {
+        self.routes = routes
         self.way = way
         self.id = id
         self.host = host
@@ -110,7 +155,7 @@ public final class PairingStore: @unchecked Sendable {
         lock.lock()
         couldNotRead = false
         lock.unlock()
-        if let data = read(account: "hosts"), let hosts = try? JSONDecoder().decode([SavedHost].self, from: data) {
+        if let data = read(account: "hosts"), let hosts = PairedMacList.decode(SavedHost.self, from: data) {
             return hosts
         }
         if unreadable { return [] }

@@ -600,6 +600,12 @@ final class TerminalRenderer {
         }
     }
 
+    /// Whether what is being composed is underlined: where an input method
+    /// offers a choice of what the text becomes, as for Japanese and Chinese.
+    /// Vietnamese has none, and a line under each word as it is typed only
+    /// disturbs (the owner's report, 2026-12-27).
+    var underlinesComposing = true
+
     /// What is being composed, over the row the cursor is in.
     private func makeComposing(_ composing: String) -> Row? {
         isComposing = !composing.isEmpty
@@ -614,10 +620,10 @@ final class TerminalRenderer {
             add(atlas.entry(for: String(character), style: [], columns: span), x: x, Self.pixel(foreground), to: &row)
             x += width * Int32(span)
         }
-        row.lines = [
-            Box(x: start, y: Int32(metrics.underline), width: x - start, height: line, color: Self.pixel(foreground)),
-            Box(x: x, y: 0, width: line, height: height, color: Self.pixel(cursor.color)),
-        ]
+        row.lines = [Box(x: x, y: 0, width: line, height: height, color: Self.pixel(cursor.color))]
+        if underlinesComposing {
+            row.lines.append(Box(x: start, y: Int32(metrics.underline), width: x - start, height: line, color: Self.pixel(foreground)))
+        }
         row.finish()
         return row
     }

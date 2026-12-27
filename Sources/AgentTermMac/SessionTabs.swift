@@ -2,10 +2,13 @@ import AgentTermProtocol
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The tabs of one pane (#69, #127): each agent, and one of the user's
-/// shells, to switch between them with one click, or Command and a number in the pane the keyboard is in. What a
-/// tab holds is in the row under the strip (`GroupRow`).
+/// The tabs of a project (#69): each agent and each shell, at one level, to
+/// switch between them with one click, or Command and a number. At its end,
+/// what splits the window to show several of them.
 struct SessionTabs: View {
+    // periphery:ignore - drawn again when it changes; read through the model
+    /// What is in front, which it shows (#178).
+    @EnvironmentObject private var front: FrontState
     @EnvironmentObject private var model: AppModel
     let pane: PaneLayout.Pane
 
@@ -29,14 +32,15 @@ struct SessionTabs: View {
         // The shortcuts are the pane the keyboard is in's: with several
         // panes, only its strip shows them.
         let number = focused || !model.paneLayout.isSplit ? (visible.firstIndex(of: id) ?? 99) + 1 : 99
-        Group {
-            if TabID.shellsProject(of: id) != nil {
-                ShellsTabLabel(id: id, number: number)
-            } else if let session = model.session(forTab: id) {
-                SessionTab(session: session, number: number)
-            }
+        if let session = model.session(forTab: id) {
+            let members = model.tabs(in: model.shownProject)
+            let split = model.tabSplit
+            SessionTab(
+                session: session, number: number, selected: split.onShow(members: members).contains(id),
+                keyboard: split.parts(in: members).count > 1 && split.focusedTab(members: members) == id
+            )
+            .modifier(TabChrome(id: id, dropTarget: $dropTarget))
         }
-        .modifier(TabChrome(id: id, dropTarget: $dropTarget))
     }
 
     var body: some View {
@@ -67,9 +71,9 @@ struct SessionTabs: View {
                         if let front { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(front) } }
                     }
                 }
-                // No button of its own to start or split: sessions start
-                // from the header, and one more of what a tab
-                // holds from the row under it.
+                // No button of its own to start a session: they start from
+                // the header.
+                SplitToggles()
             }
             .background(Theme.panel)
             .overlay(alignment: .bottom) { Theme.hairline.frame(height: 1) }
@@ -85,19 +89,14 @@ private struct SessionTab: View {
     let session: SessionInfo
     /// Place in the strip, counted from 1. The first nine have a shortcut.
     let number: Int
+    /// On show: the one tab shown, or one of several.
+    let selected: Bool
+    /// The one the keyboard is in, of several on show: a line under it.
+    let keyboard: Bool
     @State private var hovering = false
-    @Environment(\.paneFront) private var paneFront
     @Environment(\.paneID) private var paneID
 
-    /// The tab in front of its pane (#69).
-    private var selected: Bool { paneFront == TabID.session(session) }
     private var agentID: String { session.agent ?? session.typedAgent ?? "shell" }
-
-    /// What its × does: an agent's shells end with it (#145).
-    private var endHelp: String {
-        let own = model.companions.shells[TabID.session(session)]
-        return own == nil ? "End this session" : "End this session, with its shells"
-    }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -118,7 +117,7 @@ private struct SessionTab: View {
             }
             // The close button takes the shortcut's place under the pointer,
             // so the tab does not change width.
-            TabTrailing(id: TabID.session(session), number: number, hovering: hovering, closeHelp: endHelp) { model.requestEnd(session.id) }
+            TabTrailing(id: TabID.session(session), number: number, hovering: hovering, closeHelp: "End this session") { model.requestEnd(session.id) }
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
@@ -127,94 +126,57 @@ private struct SessionTab: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(selected ? Color.white.opacity(0.12) : (hovering ? Color.white.opacity(0.05) : .clear))
         )
+        .overlay(alignment: .bottom) { if keyboard { Color.accentColor.opacity(0.7).frame(height: 1.5).padding(.horizontal, 6) } }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        // The agent's tab shows what it showed: the agent, or one of its
-        // shells (#127).
-        .onTapGesture { model.selectStripTab(TabID.session(session)) }
+        .onTapGesture { model.selectTab(id: TabID.session(session)) }
         .help("\(session.summary.map { "\(session.title): \($0)" } ?? session.title)\n\((session.cwd as NSString).abbreviatingWithTildeInPath)")
         .contextMenu {
             TabArrangeMenu(id: TabID.session(session))
             Divider()
+            ShowInPartMenu(id: TabID.session(session))
+            Divider()
             Button("End Session") { model.requestEnd(session.id) }
-            CloseOthersButton(request: .init(keepGroup: TabID.session(session), pane: paneID))
+            CloseOthersButton(request: .init(keepTab: TabID.session(session), pane: paneID))
             TabStripMenu()
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(AgentStateMark.label(session.displayName, session))
+        .accessibilityValue(keyboard ? "has the keyboard" : "")
         .accessibilityIdentifier("tab-\(session.id)")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         // The tab's menu opens under the pointer only: what it holds is
         // offered as the tab's own actions too.
-        .accessibilityAction { model.selectStripTab(TabID.session(session)) }
+        .accessibilityAction { model.selectTab(id: TabID.session(session)) }
+        .modifier(ShowInPartActions(id: TabID.session(session)))
         .accessibilityAction(named: "End Session") { model.requestEnd(session.id) }
-        .accessibilityAction(named: "Close Other Tabs") { model.closeTabs(.init(keepGroup: TabID.session(session), pane: paneID)) }
+        .accessibilityAction(named: "Close Other Tabs") { model.closeTabs(.init(keepTab: TabID.session(session), pane: paneID)) }
         .accessibilityAction(named: "Close All Tabs") { model.closeTabs(.init(pane: paneID)) }
     }
 }
 
-/// The tab of a project's shells of the user's (#127), with how many it
-/// holds. The row under the strip has them, each with its own ×. The tab's ×
-/// ends all of them (#145): asked first only when one runs a command
-/// (`AppModel.asksToClose`).
-private struct ShellsTabLabel: View {
-    // periphery:ignore - drawn again when it changes; read through the model
-    /// What is in front, which it shows (#178).
-    @EnvironmentObject private var front: FrontState
+/// Where a tab may be shown when the window is split, in its menu.
+private struct ShowInPartMenu: View {
     @EnvironmentObject private var model: AppModel
     let id: String
-    let number: Int
-    @State private var hovering = false
-    @Environment(\.paneFront) private var paneFront
-    @Environment(\.paneID) private var paneID
-
-    private var selected: Bool { paneFront == id }
-
-    private func close() { model.requestCloseGroup(id) }
-
-    /// What its × and its menu say: "End Shells…".
-    private var closing: String { CloseWords.shellsAction + (model.asksToClose(id) ? "…" : "") }
 
     var body: some View {
-        let count = model.members(of: id).count
-        HStack(spacing: 6) {
-            Image(systemName: ShellsTab.symbol)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(.secondary)
-            Text(ShellsTab.label(count))
-                .font(.system(size: 12, weight: selected ? .medium : .regular))
-                .foregroundStyle(selected ? .primary : .secondary)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-            TabTrailing(id: id, number: number, hovering: hovering, closeHelp: closing, close: close)
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 6)
-        .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(selected ? Color.white.opacity(0.12) : (hovering ? Color.white.opacity(0.05) : .clear))
-        )
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .onTapGesture { model.selectStripTab(id) }
-        .help(model.shownMember(of: id).map(model.tabName) ?? ShellsTab.title)
-        .contextMenu {
-            TabArrangeMenu(id: id)
-            Divider()
-            Button("New Shell") { model.launch(nil) }
-            Button(closing, action: close)
-            CloseOthersButton(request: .init(keepGroup: id, pane: paneID))
-            TabStripMenu()
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(ShellsTab.spoken(count))
-        .accessibilityIdentifier("strip-shells")
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { model.selectStripTab(id) }
-        .accessibilityAction(named: CloseWords.shellsAction, close)
-        .accessibilityAction(named: "Close Other Tabs") { model.closeTabs(.init(keepGroup: id, pane: paneID)) }
-        .accessibilityAction(named: "Close All Tabs") { model.closeTabs(.init(pane: paneID)) }
+        Button(TabSplitWords.left) { model.showTab(id, in: .main) }
+        Button(TabSplitWords.right) { model.showTab(id, in: .right) }
+        Button(TabSplitWords.below) { model.showTab(id, in: .below) }
+    }
+}
+
+/// The same as actions of the tab, for VoiceOver and the tests.
+private struct ShowInPartActions: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+    let id: String
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityAction(named: TabSplitWords.left) { model.showTab(id, in: .main) }
+            .accessibilityAction(named: TabSplitWords.right) { model.showTab(id, in: .right) }
+            .accessibilityAction(named: TabSplitWords.below) { model.showTab(id, in: .below) }
     }
 }
 
@@ -309,16 +271,7 @@ private struct TabChrome: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .leading) { if dropTarget == id { InsertionMark() } }
-            .onDrag {
-                model.draggedFolder = nil
-                model.draggedTab = id
-                let provider = NSItemProvider()
-                provider.registerDataRepresentation(forTypeIdentifier: TabDrag.type.identifier, visibility: .ownProcess) { done in
-                    done(Data(id.utf8), nil)
-                    return nil
-                }
-                return provider
-            }
+            .onDrag { model.startTabDrag(id) }
             .onDrop(of: [TabDrag.type], delegate: TabDropDelegate(place: .before(id), model: model, dropTarget: $dropTarget))
     }
 }

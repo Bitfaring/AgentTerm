@@ -75,9 +75,7 @@ extension AppModel {
         applyingHostLayout = false
         // Each Mac's panes are kept here, apart (#69).
         workspaces = Self.savedWorkspaces(for: mac?.id)
-        agentAreas = Self.savedAgentAreas(for: mac?.id)
-        agentAreaFocus = [:]
-        agentAreaAlone = [:]
+        splits = Self.savedSplits(for: mac?.id)
         shownProject = ""
         folders = []
         selectedFolder = nil
@@ -105,7 +103,8 @@ extension AppModel {
         }
         pairMacError = nil
         isPairingMac = true
-        let connection = AgentTermConnection(host: info.host, port: info.port, credential: .pairingCode(info.code), clientName: Self.ownName, kind: .mac, security: .init(way: info.way))
+        let connection = RoutedConnection(
+            routes: MacRoute.inOrder(info.routes), paired: info.way, port: info.port, credential: .pairingCode(info.code), clientName: Self.ownName, kind: .mac)
         pairingConnection = connection
         connection.onMessage = { [weak self, weak connection] message in
             MainActor.assumeIsolated {
@@ -115,9 +114,9 @@ extension AppModel {
                     self.pairingConnection = nil
                     connection.close()
                     self.isPairingMac = false
-                    let mac = RemoteMac(id: UUID().uuidString, name: info.name, host: info.host, port: info.port, token: token, way: info.way)
+                    let mac = RemoteMac(id: UUID().uuidString, name: info.name, host: info.host, port: info.port, token: token, way: info.way, routes: info.routes)
                     // Pairing again with a Mac replaces what was kept for it.
-                    self.remoteMacs.removeAll { $0.host == mac.host && $0.port == mac.port }
+                    self.remoteMacs.removeAll { $0.isSame(as: mac) }
                     self.remoteMacs.append(mac)
                     RemoteMacStore.save(self.remoteMacs)
                     self.showPairMac = false
@@ -136,11 +135,20 @@ extension AppModel {
                 self.pairingConnection = nil
                 self.isPairingMac = false
                 if self.pairMacError == nil {
-                    self.pairMacError = "Could not reach \(info.name). \(info.way.advice(device: "this Mac", mac: info.name))"
+                    self.pairMacError = "Could not reach \(info.name). \(RemoteWay.advice(info.routes.map(\.way), device: "this Mac", mac: info.name))"
                 }
             }
         }
         connection.connect()
+    }
+
+    /// Where the other Mac on screen says it is reached, kept for when one
+    /// of the ways does not work.
+    func reached(by routes: [MacRoute]) {
+        guard !routes.isEmpty, let id = remote?.id, let index = remoteMacs.firstIndex(where: { $0.id == id }), remoteMacs[index].routes != routes else { return }
+        remoteMacs[index].routes = routes
+        remote?.routes = routes
+        RemoteMacStore.save(remoteMacs)
     }
 
     func cancelPairingMac() {

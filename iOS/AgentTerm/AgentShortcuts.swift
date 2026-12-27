@@ -43,7 +43,7 @@ struct AgentEntityQuery: EntityStringQuery {
 struct WaitingAgentsIntent: AppIntent {
     static let title: LocalizedStringResource = "Get Waiting Agents"
     // periphery:ignore - read by the system
-    static let description = IntentDescription("Says which agents on your Mac wait for you.")
+    static let description = IntentDescription("Says which agents wait for you.")
 
     @MainActor func perform() async throws -> some IntentResult & ReturnsValue<[AgentEntity]> & ProvidesDialog {
         let cards = try await PhoneModel.shared.agentsNow()
@@ -55,7 +55,7 @@ struct WaitingAgentsIntent: AppIntent {
 struct SendToAgentIntent: AppIntent {
     static let title: LocalizedStringResource = "Send to Agent"
     // periphery:ignore - read by the system
-    static let description = IntentDescription("Answers an agent on your Mac, or gives one that is done its next instruction.")
+    static let description = IntentDescription("Answers an agent, or gives one that is done its next instruction.")
     /// It runs something on the Mac: the iPhone is unlocked first, as for a
     /// reply to a notification.
     static let authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
@@ -94,7 +94,7 @@ struct AgentTermShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: WaitingAgentsIntent(),
             phrases: ["Which agents are waiting in \(.applicationName)", "What is waiting in \(.applicationName)", "Check my agents in \(.applicationName)"],
-            shortTitle: "Waiting Agents", systemImageName: "hand.raised.fill")
+            shortTitle: "Waiting Agents", systemImageName: "exclamationmark.bubble.fill")
         AppShortcut(
             intent: SendToAgentIntent(), phrases: ["Send to an agent in \(.applicationName)", "Answer an agent in \(.applicationName)"], shortTitle: "Send to Agent",
             systemImageName: "arrow.up.message.fill")

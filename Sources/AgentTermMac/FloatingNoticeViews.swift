@@ -72,7 +72,7 @@ private struct FloatingNoticeCard: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: AgentStateMark.symbol(for: notice.state)).foregroundStyle(AgentStateMark.color(for: notice.state))
+            Image(systemName: notice.state.symbol).foregroundStyle(AgentStateMark.color(for: notice.state))
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(notice.name) \(notice.why)")

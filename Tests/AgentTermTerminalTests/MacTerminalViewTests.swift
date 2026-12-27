@@ -370,6 +370,22 @@ final class MacTerminalViewTests: XCTestCase {
         XCTAssertEqual(ink(after), 0)
     }
 
+    /// VN-4: a Vietnamese word being composed looks as it will once typed,
+    /// with no line under it; Japanese keeps the line.
+    func testAVietnameseWordBeingComposedIsNotUnderlined() throws {
+        let renderer = TerminalRenderer(font: view.font, scale: Self.scale)
+        feed("$ ")
+        let cell = drawnCell
+        func underlined() throws -> Bool {
+            let picture = try picture(composing: "viet", by: renderer)
+            return (2 * cell.width..<6 * cell.width).allSatisfy { picture.pixel($0, renderer.atlas.metrics.underline) != 0x131419 }
+        }
+        renderer.underlinesComposing = MacTerminalView.underlinesComposing(in: ["ja"])
+        XCTAssertTrue(try underlined())
+        renderer.underlinesComposing = MacTerminalView.underlinesComposing(in: ["vi"])
+        XCTAssertFalse(try underlined())
+    }
+
     /// Lines of a frame meet from one cell to the next.
     func testLinesMeetBetweenCells() throws {
         feed("\u{1b}[?25l╭──╮\r\n│  │\r\n├──┤\r\n╰──╯ ╔══╗ ┏━━┓\r\n     ╚══╝ ┗━━┛")

@@ -9,8 +9,8 @@ import SwiftUI
 extension AppModel {
     /// Closing every tab but the one named. Nothing named closes them all.
     struct CloseRequest: Identifiable {
-        /// The tab of the strip that stays, with all it holds (#127).
-        var keepGroup: String?
+        /// The tab of the strip that stays.
+        var keepTab: String?
         /// The pane whose strip it was asked from: only its tabs are closed
         /// (#69), what the user sees there. Nil for every tab of every pane.
         var pane: String?
@@ -45,7 +45,7 @@ extension AppModel {
     /// connected to the host it cannot: the user is told at once why, and
     /// nothing waits for a session that will not come (#202, principle 3).
     /// Every way of starting one asks this first: File > New Shell and New
-    /// <agent>, the menu bar's, a Shells tab's part.
+    /// <agent>, the menu bar's, a part of the split.
     func canStartSessions() -> Bool {
         guard status == .connected else {
             notice = StateWords.notStarted(macName)
@@ -55,7 +55,7 @@ extension AppModel {
     }
 
     /// Starts an agent, or a plain shell when `agent` is nil, in the selected
-    /// folder. `request`, for a shell launched for a part of a Shells tab,
+    /// folder. `request`, for a shell launched for a part of the split,
     /// comes back with the session or the host's refusal (#189).
     func launch(_ agent: AgentInfo?, request: Int? = nil) {
         guard canStartSessions() else { return }
@@ -64,16 +64,6 @@ extension AppModel {
         let size = startingSize
         Telemetry.shared.record(.sessionStart(agent: .init(id: agent?.id)))
         connection?.send(.create(CreateRequest(command: agent?.id, cwd: startingDirectory, title: agent?.name, size: size, requestID: request)))
-    }
-
-    /// Starts a shell for an agent (#127), from its group's row: in its
-    /// folder, under it.
-    func newShell(besideAgent agentTab: String) {
-        guard canStartSessions(), let agent = session(forTab: agentTab), agent.agent != nil else { return }
-        lastError = nil
-        selectNextAttached = true
-        Telemetry.shared.record(.sessionStart(agent: .init(id: nil)))
-        connection?.send(.create(CreateRequest(cwd: agent.cwd, size: startingSize, openedBy: agent.id)))
     }
 
     func showInstallGuide(for agent: AgentInfo) {
@@ -127,28 +117,27 @@ extension AppModel {
     /// Shows the tab in the given place of the strip, counted from 1.
     func selectTab(number: Int) {
         let tabs = visibleTabs
-        if tabs.indices.contains(number - 1) { selectStripTab(tabs[number - 1]) }
+        if tabs.indices.contains(number - 1) { selectTab(id: tabs[number - 1]) }
     }
 
     /// Shows the tab `offset` places after the one in front, wrapping.
     func selectTab(offset: Int) {
         let tabs = visibleTabs
         guard !tabs.isEmpty else { return }
-        let current = frontStripTab.flatMap { tabs.firstIndex(of: $0) } ?? (offset > 0 ? -1 : 0)
-        selectStripTab(tabs[(current + offset + tabs.count) % tabs.count])
+        let current = frontTabID.flatMap { tabs.firstIndex(of: $0) } ?? (offset > 0 ? -1 : 0)
+        selectTab(id: tabs[(current + offset + tabs.count) % tabs.count])
     }
 
     /// Whether a request closes a tab of the strip: one it does not keep,
     /// not pinned, in its pane.
-    private func closes(_ group: String, by request: CloseRequest) -> Bool {
+    private func closes(_ tab: String, by request: CloseRequest) -> Bool {
         let inPane = request.pane.flatMap { paneLayout.pane($0) }.map { Set($0.tabs) }
-        return group != request.keepGroup && !tabLayout.isPinned(group) && (inPane?.contains(group) ?? true)
+        return tab != request.keepTab && !tabLayout.isPinned(tab) && (inPane?.contains(tab) ?? true)
     }
 
-    /// The sessions a request would end: what the tabs it closes hold, an
-    /// agent with its shells.
+    /// The sessions a request would end: those of the tabs it closes.
     func sessionsEnded(by request: CloseRequest) -> [SessionInfo] {
-        sessions.filter { closes(stripTab(of: TabID.session($0)), by: request) }
+        sessions.filter { closes(TabID.session($0), by: request) }
     }
 
     /// Closes every tab but the one the request keeps. Ending a session at
@@ -166,7 +155,7 @@ extension AppModel {
     func closeTabsConfirmed(_ request: CloseRequest) {
         for session in sessionsEnded(by: request) { close(session.id) }
         // What was kept comes to the front.
-        if let kept = request.keepGroup { selectStripTab(kept) }
+        if let kept = request.keepTab { selectTab(id: kept) }
     }
 
     /// Ends the session in front.

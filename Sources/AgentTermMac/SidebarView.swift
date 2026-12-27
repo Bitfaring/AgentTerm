@@ -47,7 +47,7 @@ struct SidebarView: View {
                                 return provider
                             }
                             .onDrop(of: [.data, .fileURL], delegate: FolderDropDelegate(before: folder.path, model: model, dropTarget: $dropTarget))
-                        rows(sessions: model.sessions(in: folder), project: folder.path, loose: false)
+                        rows(sessions: model.sessions(in: folder), loose: false)
                     }
                     if !model.folders.isEmpty {
                         // Room under the last folder to drop one at the end.
@@ -65,7 +65,7 @@ struct SidebarView: View {
                             .padding(.horizontal, 6)
                             .padding(.top, 14)
                             .padding(.bottom, 4)
-                        rows(sessions: model.inTabOrder(model.looseSessions), project: "", loose: true)
+                        rows(sessions: model.inTabOrder(model.looseSessions), loose: true)
                     }
                     if model.folders.isEmpty && model.looseSessions.isEmpty {
                         Text("No folders yet.\nAdd one to keep its agents together.")
@@ -86,92 +86,17 @@ struct SidebarView: View {
         }
     }
 
-    /// A folder's rows, or those of no folder, as its strip holds them
-    /// (#127): each agent, its own shells right under it, set in; then the
-    /// user's shells under one row.
-    @ViewBuilder
-    private func rows(sessions: [SessionInfo], project: String, loose: Bool) -> some View {
-        let companions = model.companions
-        let inner: CGFloat = (loose ? 8 : 24) + 16
-        ForEach(sessions.filter { $0.agent != nil && companions.owner[TabID.session($0)] == nil }) { session in
+    /// A folder's rows, or those of no folder: its tabs, in their order,
+    /// agents and shells at one level.
+    private func rows(sessions: [SessionInfo], loose: Bool) -> some View {
+        ForEach(sessions) { session in
             SessionRow(session: session, showsPath: loose)
                 .modifier(SessionArranging(session: session, dropTarget: $dropTarget))
-            let tab = TabID.session(session)
-            ForEach((companions.shells[tab] ?? []).compactMap { model.session(forTab: $0) }) { shell in
-                SessionRow(session: shell, leading: inner)
-            }
-        }
-        // The user's shells, one Shells row a project with them under it.
-        let shells = sessions.filter { $0.agent == nil && companions.owner[TabID.session($0)] == nil }
-        if !shells.isEmpty {
-            ShellsListRow(project: loose ? (shells.first.map { model.project(ofTab: TabID.session($0)) } ?? "") : project, count: shells.count, loose: loose)
-            ForEach(shells) { shell in
-                SessionRow(session: shell, leading: inner)
-                    .contextMenu { Button("End Session") { model.requestEnd(shell.id) } }
-            }
         }
     }
 }
 
-/// The row of a project's shells of the user's in the list (#127), as its
-/// strip holds them: they are under it. Picking it shows the shell that tab
-/// shows.
-private struct ShellsListRow: View {
-    @EnvironmentObject private var model: AppModel
-    let project: String
-    let count: Int
-    var loose = false
-    @State private var hovering = false
-
-    private var id: String { TabID.shells(project) }
-
-    /// Marked when it is the one picked in the list (#152).
-    private var selected: Bool { model.listPicked == id }
-
-    /// Its group in front, its row the one picked, not the item it shows.
-    private func pick() {
-        model.selectStripTab(id)
-        model.listPicked = id
-    }
-
-    /// Closing it from its menu, as from its tab of the strip (#145).
-    private var closing: String { CloseWords.shellsAction + (model.asksToClose(id) ? "…" : "") }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: ShellsTab.symbol)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 14)
-            Text(ShellsTab.label(count))
-                .font(.system(size: 12.5))
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            if hovering {
-                CloseButton(help: closing) { model.requestCloseGroup(id) }
-            }
-        }
-        .padding(.leading, loose ? 8 : 24)
-        .padding(.trailing, 8)
-        .padding(.vertical, 5)
-        .modifier(RowBackground(selected: selected, hovering: hovering))
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .onTapGesture { pick() }
-        .contextMenu {
-            Button("New Shell") { model.launch(nil) }
-            Button(closing) { model.requestCloseGroup(id) }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(ShellsTab.spoken(count))
-        .accessibilityIdentifier("sidebar-shells")
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { pick() }
-        .accessibilityAction(named: CloseWords.shellsAction) { model.requestCloseGroup(id) }
-    }
-}
-
-/// An agent's session in the list can be dragged onto another to go before
+/// A session in the list can be dragged onto another to go before
 /// it. That is the same move as dragging its tab in the strip: it takes on
 /// the place it lands in, pinned or not, and the phones see the new order.
 private struct SessionArranging: ViewModifier {
@@ -186,20 +111,11 @@ private struct SessionArranging: ViewModifier {
             .overlay(alignment: .top) {
                 if dropTarget == id { Capsule().fill(Color.accentColor).frame(height: 2.5).padding(.leading, 22).padding(.trailing, 2) }
             }
-            .onDrag {
-                model.draggedFolder = nil
-                model.draggedTab = id
-                let provider = NSItemProvider()
-                provider.registerDataRepresentation(forTypeIdentifier: UTType.data.identifier, visibility: .ownProcess) { done in
-                    done(Data(id.utf8), nil)
-                    return nil
-                }
-                return provider
-            }
+            .onDrag { model.startTabDrag(id) }
             .onDrop(of: [.data], delegate: SessionRowDropDelegate(target: id, model: model, dropTarget: $dropTarget))
             .contextMenu {
-                // Among the agents beside it, the tabs of the strip (#127).
-                let shown = model.inTabOrder(model.sessions.filter { $0.cwd == session.cwd && $0.agent != nil && $0.openedBy == nil }).map(TabID.session)
+                // Among the tabs of its strip.
+                let shown = model.tabs(in: model.project(ofTab: id))
                 let index = shown.firstIndex(of: id)
                 Button("Move Up") { if let index, index > 0 { model.moveTab(id, before: shown[index - 1]) } }
                     .disabled(index == nil || index == 0)
@@ -330,7 +246,7 @@ struct FolderRow: View {
                 .truncationMode(.middle)
             Spacer(minLength: 0)
             if waiting > 0 {
-                Image(systemName: "hand.raised.fill")
+                Image(systemName: AgentCard.Kind.waitingSymbol)
                     .font(.system(size: 10))
                     .foregroundStyle(.orange)
                     .help(waiting == 1 ? "A session waits for you" : "\(waiting) sessions wait for you")
@@ -377,8 +293,6 @@ struct SessionRow: View {
     @EnvironmentObject private var model: AppModel
     let session: SessionInfo
     var showsPath = false
-    /// Set in under its agent, which it is shown under: it is not named.
-    var leading: CGFloat?
     @State private var hovering = false
 
     private var agentID: String { session.agent ?? session.typedAgent ?? "shell" }
@@ -397,15 +311,6 @@ struct SessionRow: View {
                     .font(.system(size: 12.5))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                if leading == nil, let owner = session.openedByName(among: model.sessions) {
-                    // A shell beside an agent: whose it is (#61).
-                    Label(owner, systemImage: "sparkles")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .help("Beside \(owner)")
-                }
                 if showsPath {
                     Text((session.cwd as NSString).abbreviatingWithTildeInPath)
                         .font(.system(size: 10.5))
@@ -428,7 +333,7 @@ struct SessionRow: View {
                 CloseButton(help: "End this session") { model.requestEnd(session.id) }
             }
         }
-        .padding(.leading, leading ?? (showsPath ? 8 : 24))
+        .padding(.leading, showsPath ? 8 : 24)
         .padding(.trailing, 8)
         .padding(.vertical, 5)
         .modifier(RowBackground(selected: selected, hovering: hovering))
@@ -437,11 +342,7 @@ struct SessionRow: View {
         .onTapGesture { model.select(session: session) }
         .help(session.summary.map { "\(session.title): \($0)" } ?? session.title)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            AgentStateMark.label(
-                "\(session.displayName), session" + (session.openedByName(among: model.sessions).map { ", opened by \($0)" } ?? ""),
-                session)
-        )
+        .accessibilityLabel(AgentStateMark.label("\(session.displayName), session", session))
         .accessibilityIdentifier("session-\(session.id)")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { model.select(session: session) }

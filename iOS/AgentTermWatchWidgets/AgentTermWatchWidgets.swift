@@ -36,7 +36,7 @@ private struct AgentsComplicationView: View {
 
     private var waiting: Int { agents?.waiting ?? 0 }
     private var working: Int { agents?.working ?? 0 }
-    private var symbol: String { waiting > 0 ? "hand.raised.fill" : working > 0 ? "circle.dotted" : "terminal" }
+    private var symbol: String { (waiting > 0 ? AgentCard.Kind.permission : working > 0 ? .working : .unknown).symbol }
     private var summary: String { waiting > 0 ? "\(waiting) waiting" : working > 0 ? "\(working) working" : "No agent waits" }
 
     var body: some View {

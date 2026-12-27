@@ -134,7 +134,7 @@ if arguments.first == "pairing-link" {
     while let argument = arguments.popFirst() {
         switch argument {
         case "--way":
-            guard let value = arguments.popFirst().flatMap(RemoteWay.init(rawValue:)) else { fail("--way needs local, tailscale or mesh", status: 2) }
+            guard let value = arguments.popFirst().flatMap(RemoteWay.init(rawValue:)) else { fail("--way needs local or tailscale", status: 2) }
             way = value
         case "--name":
             guard let value = arguments.popFirst() else { fail("--name needs a name", status: 2) }
@@ -239,7 +239,7 @@ while let argument = arguments.popFirst() {
             daemon. It works once and for five minutes. --host sets the name the
             device should connect to (default: this Mac's Tailscale name, or
             127.0.0.1 when Tailscale is not connected). --way says how that is
-            reached: local, tailscale (default) or mesh. --name sets what the device
+            reached: local or tailscale (default). --name sets what the device
             calls this Mac (default: the Mac's name).
             """)
         exit(0)
@@ -377,7 +377,6 @@ func printPairingLink(port: UInt16, host: String?, name: String?, way: RemoteWay
     switch way {
     case .local: target = target ?? LocalNetwork.hostName()
     case .tailscale: if target == nil, case .ready(let name) = Tailscale.status() { target = name }
-    case .mesh: target = target ?? CloudflareMesh.address(tailscaleOwn: Tailscale.ownAddresses())
     }
     if target == nil, way != .tailscale { fail("\(way.name) is not ready on this Mac") }
     let connection = AgentTermConnection(host: "127.0.0.1", port: port, token: token, clientName: "agenttermd")

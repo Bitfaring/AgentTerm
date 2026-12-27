@@ -4,7 +4,7 @@ import XCTest
 
 @testable import AgentTermHost
 
-/// What an agent is started with, and the shells the user opens beside it.
+/// What an agent is started with, and what goes on when it ends.
 final class AgentShellsTests: XCTestCase {
     private var root: URL!
     private var server: HostServer!
@@ -73,20 +73,15 @@ final class AgentShellsTests: XCTestCase {
         XCTAssertEqual(sessions.first?.link, AgentLink())
     }
 
-    /// SHELLS-1 (#145): ending an agent's session ends the shells opened
-    /// beside it; another agent's shell, and the user's own, go on.
-    func testEndingAnAgentEndsItsShells() throws {
+    /// SHELLS-1: ending an agent's session ends it alone: every shell, in
+    /// its folder or not, goes on (the owner's decision, 2026-12-27).
+    func testEndingAnAgentEndsItAlone() throws {
         let first = try start(CreateRequest(command: "claude", cwd: root.path))
         let second = try start(CreateRequest(command: "codex", cwd: root.path))
-        let its = try start(CreateRequest(cwd: root.path, openedBy: first))
-        let other = try start(CreateRequest(cwd: root.path, openedBy: second))
-        let mine = try start(CreateRequest(cwd: root.path))
-        XCTAssertEqual(sessions.first { $0.id == its }?.openedBy, first)
-        XCTAssertNil(sessions.first { $0.id == mine }?.openedBy)
-
+        let shell = try start(CreateRequest(cwd: root.path))
         client.send(.kill(session: first))
-        wait("the agent and its shell ended") { !sessions.contains { $0.id == first || $0.id == its } }
+        wait("the agent ended") { !sessions.contains { $0.id == first } }
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        XCTAssertEqual(Set(sessions.map(\.id)), [second, other, mine])
+        XCTAssertEqual(Set(sessions.map(\.id)), [second, shell])
     }
 }

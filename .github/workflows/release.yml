@@ -39,8 +39,12 @@ on:
         type: boolean
         default: true
       testflight_groups:
-        description: "TestFlight groups that get the build, besides the internal testers (e.g. External); empty for none"
+        description: "TestFlight groups that get the build, besides the internal testers (e.g. External); none for the internal testers only"
         default: "External"
+      announce:
+        description: "Announce the release on Discord; off when it was announced already"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -245,10 +249,11 @@ jobs:
   announce:
     name: Announce on Discord
     needs: [mac, ios]
-    # Also when only one of the two was released; not when one of them failed.
+    # Also when only one of the two was released; not when one of them failed,
+    # or was cancelled, as GitHub does to a job it finds no runner for.
     # Started by hand with both apps switched off, the run only announces:
     # for a release whose announcement did not go out.
-    if: ${{ !cancelled() && !failure() && (needs.mac.result == 'success' || needs.ios.result == 'success' || (github.event_name == 'workflow_dispatch' && !inputs.mac && !inputs.ios)) }}
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && (github.event_name == 'push' || inputs.announce) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

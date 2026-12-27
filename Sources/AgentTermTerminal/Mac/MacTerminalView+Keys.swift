@@ -119,9 +119,24 @@ extension MacTerminalView {
         if made != nil { made?.append(text) } else { sendTyped(Data(text.utf8)) }
     }
 
+    /// Whether text composed in an input source of these languages, its own
+    /// first, is underlined (`TerminalRenderer.underlinesComposing`).
+    static func underlinesComposing(in languages: [String]) -> Bool { languages.first != "vi" }
+
+    /// The languages of the input source in use, its own first.
+    private static var inputLanguages: [String] {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+            let languages = TISGetInputSourceProperty(source, kTISPropertyInputSourceLanguages)
+        else { return [] }
+        return Unmanaged<CFArray>.fromOpaque(languages).takeUnretainedValue() as? [String] ?? []
+    }
+
     public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         composing = (string as? NSAttributedString)?.string ?? string as? String ?? ""
-        if !composing.isEmpty { scrollToBottom() }
+        if !composing.isEmpty {
+            renderer?.underlinesComposing = Self.underlinesComposing(in: Self.inputLanguages)
+            scrollToBottom()
+        }
         redraw()
     }
 

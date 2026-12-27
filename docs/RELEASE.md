@@ -71,7 +71,10 @@ Who gets the build: the internal testers always. `TESTFLIGHT_GROUPS=External`
 (any group names, separated by commas) also gives it to those groups; for a
 group of outside testers the lane submits the build to Apple's beta review,
 and they get it when that passes. The release workflow does this for the
-`External` group unless its `testflight_groups` input is emptied.
+`External` group unless its `testflight_groups` input is `none`
+(`-f testflight_groups=none`; an empty one is taken for the default). Apple
+reviews one build of a version at a time: while one waits, the next goes to
+the internal testers only, or the lane fails after the upload.
 `scripts/release.sh ios groups` lists the groups, and
 `TESTFLIGHT_GROUPS=External scripts/release.sh ios distribute` gives a build
 that is already uploaded to them without building again.
@@ -115,6 +118,9 @@ its identifier and team, without which Handoff to the iPhone does not work.
 It is the profile "AgentTerm Developer ID" of the developer account, for the
 Developer ID certificate that expires on 2031-07-27: a new certificate needs
 a new profile (type `MAC_APP_DIRECT`) in its place. It holds nothing secret.
+`scripts/check-mac-signature.sh` stops the lane when the profile does not fit
+the app or the certificate. On GitHub's runner it warns of an "Internal
+Xprotect Error": that is the runner's, not the app's.
 
 `mac release` then sends the disk image to Apple's notary service, waits
 for the verdict, staples the ticket to it and checks it with `spctl`.

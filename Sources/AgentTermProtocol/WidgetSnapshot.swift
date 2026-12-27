@@ -25,6 +25,10 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public var mac: String
     public var agents: AgentsStatus
     public var accounts: [Account]
+    /// The sessions the widget of the agents lists. Here and not in
+    /// `AgentsStatus`, which the host also pushes through Apple in the clear.
+    /// Nil in one kept by a release before 0.16.0-beta.3.
+    public var sessions: [Row]?
     /// When the app last had it from the Mac.
     public var at: Date
     /// Nothing but the Mac's name is in it: the widgets are part of Pro.
@@ -37,12 +41,72 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         return snapshot
     }
 
-    public init(macID: String, mac: String, agents: AgentsStatus, accounts: [Account], at: Date) {
+    public init(macID: String, mac: String, agents: AgentsStatus, accounts: [Account], sessions: [Row] = [], at: Date) {
         self.macID = macID
         self.mac = mac
         self.agents = agents
         self.accounts = accounts
+        self.sessions = sessions
         self.at = at
+    }
+
+    /// A session by its name, and what it does.
+    public struct Row: Codable, Equatable, Identifiable, Sendable {
+        public var session: SessionID
+        public var name: String
+        public var kind: AgentCard.Kind
+
+        public init(_ session: SessionID, _ name: String, _ kind: AgentCard.Kind) {
+            self.session = session
+            self.name = name
+            self.kind = kind
+        }
+
+        public var id: SessionID { session }
+
+        /// What it does, in the words of `AgentsStatus.summary`.
+        public var doing: String {
+            switch kind {
+            case .permission: return "needs permission"
+            case .asking: return "asks"
+            case .working: return "working"
+            case .done: return "done"
+            case .unknown: return "open"
+            }
+        }
+    }
+
+    /// The sessions of a Mac a widget lists, the ones `AgentsStatus` counts:
+    /// those that wait first, then those that work, then those that are done
+    /// and not seen, each in the Mac's order.
+    public static func rows(of sessions: [SessionInfo]) -> [Row] {
+        let rows = sessions.compactMap { session -> Row? in
+            switch session.state {
+            case .waitingForPermission: return Row(session.id, session.displayName, .permission)
+            case .waitingForAnswer: return Row(session.id, session.displayName, .asking)
+            case .working: return Row(session.id, session.displayName, .working)
+            case .done: return session.unseen == true ? Row(session.id, session.displayName, .done) : nil
+            case nil: return nil
+            }
+        }
+        return byKind(rows).flatMap { $0 }
+    }
+
+    /// Those that wait, those that work and those that are done; no empty one.
+    private static func byKind(_ rows: [Row]) -> [[Row]] {
+        [rows.filter(\.kind.isWaiting), rows.filter { $0.kind == .working }, rows.filter { $0.kind == .done }].filter { !$0.isEmpty }
+    }
+
+    /// The rows of a widget with room for `most`; where not all fit, each
+    /// kind there is keeps one.
+    public func rows(most: Int) -> [Row] {
+        let kinds = Self.byKind(sessions ?? [])
+        var rows: [Row] = []
+        for (index, kind) in kinds.enumerated() {
+            let after = kinds.count - index - 1
+            rows += kind.prefix(max(1, most - rows.count - after))
+        }
+        return Array(rows.prefix(most))
     }
 
     /// The accounts a widget shows: each as its service reported it, or,
@@ -115,6 +179,9 @@ public enum WidgetWords {
     public static let usageAbout = "How much of your agents' limits is used, and when they reset."
     public static let nothingYet = "Open AgentTerm to fill this in."
     public static let noUsage = "No usage limits known yet."
+
+    /// Under a list that has no room for all.
+    public static func more(_ count: Int) -> String { "+\(count) more" }
 
     /// From when the figures are: the time today, the day before that.
     public static func asOf(_ date: Date, now: Date, calendar: Calendar = .current) -> String {

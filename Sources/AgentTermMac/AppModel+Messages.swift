@@ -12,6 +12,9 @@ extension AppModel {
         switch message {
         case .welcome(let version, _, let release, let revision):
             welcomed(by: version, release: release, revision: revision)
+            if isRemote { connection?.send(.routes) }
+        case .routes(let routes):
+            reached(by: routes)
         case .sessions(let list):
             listed(list)
         case .agents(let list):
@@ -99,7 +102,7 @@ extension AppModel {
         sessions = list
         notices.change { $0.keep { shown in list.contains { $0.id == shown.session && $0.state == shown.state } } }
         // Pick up sessions that were already running before this window opened.
-        let first = selectedSession ?? list.first?.id
+        let first = selectedSession ?? leftInFront(among: list)
         for info in list where controllers[info.id] == nil {
             // Its last lines only, until it is looked at (PERF-15). The
             // one that is put on show has all of them at once.
@@ -107,6 +110,17 @@ extension AppModel {
             connection?.send(.attach(session: info.id, size: info.size, history: info.id == first ? nil : TerminalController.linesOutOfSight))
         }
         openPendingHandoff()
+    }
+
+    /// The session to show first as the window opens: in the project of the
+    /// first one, the tab the keyboard was in when the app was quit.
+    private func leftInFront(among list: [SessionInfo]) -> SessionID? {
+        guard let first = list.first else { return nil }
+        // Its folder may not be one of the list: then it is among the others.
+        let split = splits[first.cwd] ?? splits[""]
+        let tab = split?.focusedTab(members: list.map(TabID.session))
+        guard let left = list.first(where: { TabID.session($0) == tab }), left.cwd == first.cwd || splits[first.cwd] == nil else { return first.id }
+        return left.id
     }
 
     /// The host said how the tabs are arranged.
@@ -133,9 +147,9 @@ extension AppModel {
         controllers[info.id]?.beginReplay(size: info.size)
         replaying.insert(info.id)
         if !sessions.contains(where: { $0.id == info.id }) { sessions.append(info) }
-        // The shell launched for a part of a Shells tab, known by its
+        // The shell launched for a part of the split, known by its
         // request, before it is put in front below (#189).
-        if let request { shellPartLaunched(request: request, session: info) }
+        if let request { partLaunched(request: request, session: info) }
         if selectNextAttached || selectedSession == nil {
             // Started from the header or a menu: the session is looked at
             // in Sessions, wherever the window was.
@@ -176,7 +190,7 @@ extension AppModel {
         selectNextAttached = false
         // The part waiting for the launch this refuses waits no more, and
         // what failed is said below; the other parts still wait (#189).
-        if let request { stopShellPartWait(request: request) }
+        if let request { stopPartWait(request: request) }
         if isRemote, text == "invalid token", let mac = remote {
             // The other Mac took this one off its paired devices.
             forget(mac)

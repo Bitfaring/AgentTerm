@@ -76,12 +76,11 @@ final class ScreenshotTests: XCTestCase {
         wait("the host's sessions") { self.messages.contains { if case .sessions = $0 { return true } else { return false } } }
     }
 
-    /// A shell the agent has beside it, under it in the sessions' lists and
-    /// in its row, with the folder's changes said in it.
-    private func openAShell(of agent: SessionInfo) throws {
-        client.send(.create(CreateRequest(cwd: agent.cwd, title: "tests", size: agent.size, openedBy: agent.id)))
-        wait("the agent's shell") { self.sessions.contains { $0.openedBy == agent.id } }
-        let shell = try XCTUnwrap(sessions.first { $0.openedBy == agent.id })
+    /// A shell in the agent's folder, with the folder's changes said in it.
+    private func openAShell(beside agent: SessionInfo) throws {
+        client.send(.create(CreateRequest(cwd: agent.cwd, title: "tests", size: agent.size)))
+        wait("the shell") { self.sessions.contains { $0.title == "tests" } }
+        let shell = try XCTUnwrap(sessions.first { $0.title == "tests" })
         client.send(.attach(session: shell.id, size: shell.size))
         pause(1)
         client.sendInput(Data("clear; git --no-pager diff --stat --cached\n".utf8), to: shell.id)
@@ -129,13 +128,15 @@ final class ScreenshotTests: XCTestCase {
         app.wait(for: .id("session-1"), timeout: 20)
         app.wait(for: .containing("Fable 5.2"), timeout: 60)
 
-        // The agent's tab: the agent and the shell beside it (#127).
+        // The agent, and a shell below it.
         try connect()
         let agent = try XCTUnwrap(sessions.first { $0.agent == "claude" })
-        try openAShell(of: agent)
+        try openAShell(beside: agent)
         app.press(.id("tab-1"), timeout: 15)
-        app.wait(for: .id("agent-shells"), timeout: 30)
-        wait("the agent's shell in its row", timeout: 30) { self.app.nodes().filter { $0.identifier.hasPrefix("item-") }.count == 2 }
+        let shell = try XCTUnwrap(sessions.first { $0.title == "tests" })
+        app.perform(TabSplitWords.below, on: .id("tab-\(shell.id)"), timeout: 30)
+        app.wait(for: .id("terminal-\(shell.id)"), timeout: 30)
+        app.press(.id("tab-1"))
         // What the terminals draw cannot be read from here: time for the
         // agent to draw its screen for its narrower room.
         pause(5)
@@ -151,7 +152,7 @@ final class ScreenshotTests: XCTestCase {
         // shell its agent would have opened (#163): the same sessions
         // whichever pictures are taken.
         if environment["AGENTTERM_SHOTS_FIRST"] != nil, sessions.isEmpty {
-            try openAShell(of: try start("claude", name: "Claude Code", in: project))
+            try openAShell(beside: try start("claude", name: "Claude Code", in: project))
         }
         let first = try XCTUnwrap(sessions.first, "the Mac's part left no session")
         // It was the Mac's size: a phone's, as the others, until the phone opens it.
@@ -173,7 +174,7 @@ final class ScreenshotTests: XCTestCase {
         // The host keeps the arrangement its clients give it: this one
         // lists the agents' sessions, as an app does for the tabs it shows.
         var layout = messages.compactMap { message -> TabLayout? in if case .tabLayout(let layout) = message { return layout } else { return nil } }.last ?? TabLayout()
-        layout.sync(with: SessionInfo.withTabs(sessions).map(\.layoutID))
+        layout.sync(with: sessions.map(\.layoutID))
         layout.setPinned(first.layoutID, true)
         layout.move(upload.layoutID, before: codex.layoutID)
         layout.move(copilot.layoutID, before: codex.layoutID)

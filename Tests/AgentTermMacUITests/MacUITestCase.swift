@@ -561,12 +561,15 @@ class MacUITestCase: XCTestCase {
         return device
     }
 
-    /// A shell that belongs to an agent's session, shown under it, as the
-    /// apps open one.
-    func openShell(of agent: SessionInfo, title: String? = nil, on device: Device) throws -> SessionInfo {
-        device.send(.create(CreateRequest(cwd: agent.cwd, title: title, openedBy: agent.id)))
-        wait("the agent's shell") { device.sessions.contains { $0.openedBy == agent.id } }
-        return try XCTUnwrap(device.sessions.first { $0.openedBy == agent.id })
+    /// A new shell in the part below an agent that is the only tab: turned
+    /// on with nothing left to show, the part gets a shell of its own.
+    func shellBelow(_ agent: SessionInfo, on device: Device) throws -> SessionInfo {
+        app.wait(for: .id("terminal-\(agent.id)"), timeout: 15)
+        app.press(.id("split-below"))
+        wait("the shell below") { device.sessions.contains { $0.agent == nil } }
+        let shell = try XCTUnwrap(device.sessions.first { $0.agent == nil })
+        app.wait(for: .id("terminal-\(shell.id)"), timeout: 15)
+        return shell
     }
 
     /// Waits for something to hold, with the run loop turning: answers

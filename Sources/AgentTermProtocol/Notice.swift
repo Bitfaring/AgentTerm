@@ -179,9 +179,9 @@ public enum HostErrorWords {
 public enum StateWords {
     public static func connecting(to mac: String) -> String { "Connecting to \(mac)…" }
     public static func cantReach(_ mac: String) -> String { "Can't reach \(mac)" }
-    /// `way`: how the Mac was paired; nil from before there was a choice.
-    public static func reachAdvice(_ mac: String, way: RemoteWay?) -> String {
-        (way ?? .tailscale).advice(device: "this device", mac: mac) + " AgentTerm has to be open there."
+    /// `ways`: those the Mac was tried by.
+    public static func reachAdvice(_ mac: String, ways: [RemoteWay], device: String = "this device") -> String {
+        RemoteWay.advice(ways, device: device, mac: mac) + " AgentTerm has to be open there."
     }
     public static let tryAgain = "Try Again"
     /// A shell, an agent or anything else that starts a session asked for

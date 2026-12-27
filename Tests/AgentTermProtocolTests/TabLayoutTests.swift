@@ -66,21 +66,6 @@ final class TabLayoutTests: XCTestCase {
         XCTAssertTrue(tabs.isPinned("h:files:/p"))
     }
 
-    /// TABS-1 (#127): only the agents have tabs of their own; a shell is in
-    /// its agent's tab while the agent runs, or in the user's Shells tab.
-    func testOnlyTheAgentsSessionsHaveTabsOfTheirOwn() {
-        func session(_ id: SessionID, agent: String?, openedBy: SessionID? = nil) -> SessionInfo {
-            var info = SessionInfo(id: id, title: "t", cwd: "/p", size: .default, createdAt: Date(timeIntervalSince1970: 10), agent: agent)
-            info.openedBy = openedBy
-            return info
-        }
-        let agent = session(1, agent: "claude")
-        let itsShell = session(2, agent: nil, openedBy: 1)
-        let usersShell = session(3, agent: nil)
-        let orphan = session(4, agent: nil, openedBy: 99)
-        XCTAssertEqual(SessionInfo.withTabs([agent, itsShell, usersShell, orphan]).map(\.id), [1])
-    }
-
     func testTheLayoutSurvivesBeingSaved() throws {
         var tabs = layout("a", "b", "c")
         tabs.setPinned("c", true)

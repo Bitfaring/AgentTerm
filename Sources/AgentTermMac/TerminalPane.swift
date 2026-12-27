@@ -32,6 +32,11 @@ struct TerminalPane: NSViewRepresentable {
 final class TerminalContainerView: NSView {
     private var controller: TerminalController?
     private var foreignSize: TermSize?
+    /// Holds the terminal where it is seen, and scales it. What scales it is
+    /// how this view shows the layers in it, not the terminal's own layer:
+    /// AppKit sets that one's geometry itself, and took the scale away again
+    /// from a terminal that was laid out before it was in a window (SIZE-20).
+    private let stage = NSView()
     private let dim = CAShapeLayer()
     private let frameLine = CAShapeLayer()
 
@@ -40,6 +45,9 @@ final class TerminalContainerView: NSView {
         wantsLayer = true
         layer?.backgroundColor = TerminalStyle.background.cgColor
         layer?.masksToBounds = true
+
+        stage.wantsLayer = true
+        addSubview(stage)
 
         dim.fillRule = .evenOdd
         dim.fillColor = NSColor.black.withAlphaComponent(0.42).cgColor
@@ -74,12 +82,17 @@ final class TerminalContainerView: NSView {
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
     override func accessibilityLabel() -> String? { "Terminal" }
     override func accessibilityIdentifier() -> String { "terminal-view" }
-    override func accessibilityValue() -> Any? { controller.map { $0.view.superview === self } == true ? "shown" : "empty" }
+    override func accessibilityValue() -> Any? { controller.map { $0.view.superview === stage } == true ? "shown" : "empty" }
     /// How much of the terminal is in sight, for the tests (SIZE-9): read
     /// from where its layer is drawn, not from where it was meant to be.
     override func accessibilityHelp() -> String? {
-        guard let terminal = controller?.view, terminal.superview === self, let drawn = terminal.layer?.frame else { return nil }
-        return bounds.insetBy(dx: -1, dy: -1).contains(drawn) ? "whole grid in sight" : "grid cut off"
+        guard let terminal = controller?.view, terminal.superview === stage, let own = terminal.layer?.frame, let shows = stage.layer?.sublayerTransform else { return nil }
+        let drawn = own.applying(CATransform3DGetAffineTransform(shows)).offsetBy(dx: stage.frame.minX, dy: stage.frame.minY)
+        guard bounds.insetBy(dx: -1, dy: -1).contains(drawn) else { return "grid cut off" }
+        // Another device's screen has its frame, and room around that.
+        let margin = foreignSize == nil ? 0 : FramedGrid.margin
+        let room = bounds.insetBy(dx: margin - 1, dy: margin - 1)
+        return room.contains(drawn) ? "whole grid in sight" : "grid on the edge"
     }
 
     /// How many lines the terminal has above its screen, for the tests (PERF-15).
@@ -92,7 +105,7 @@ final class TerminalContainerView: NSView {
         }
         guard Self.owners.object(forKey: controller) === self else { return }
         let terminal = controller.view
-        if terminal.superview !== self {
+        if terminal.superview !== stage {
             // A terminal moved to another pane, or into an agent's area,
             // keeps the keyboard it had (#69): an agent opening a shell
             // does not take it from where the user types.
@@ -100,11 +113,11 @@ final class TerminalContainerView: NSView {
                 terminal.window.map { window in
                     (window.firstResponder as? NSView).map { $0 === terminal || $0.isDescendant(of: terminal) } ?? false
                 } ?? false
-            subviews.forEach { $0.removeFromSuperview() }
+            stage.subviews.forEach { $0.removeFromSuperview() }
             // Positioned in `layout`, not by autoresizing: its origin moves
             // while another device's grid is shown.
             terminal.autoresizingMask = []
-            addSubview(terminal)
+            stage.addSubview(terminal)
             self.controller = controller
             controller.onShown?()
             // Looking at a session is not using it: the Mac app shows every
@@ -114,7 +127,7 @@ final class TerminalContainerView: NSView {
                 giveKeyboard()
             } else if hadKeyboard {
                 // Kept only if no terminal that is to have it waits for it:
-                // a split Shells tab's part turned on gives its new shell
+                // a part of the split turned on gives its new shell
                 // the keyboard, which the shell beside it, made again as
                 // the layout changed, took back otherwise.
                 giveKeyboard(onlyIfNoneWaits: true)
@@ -154,7 +167,7 @@ final class TerminalContainerView: NSView {
             keyboardWanted = false
             return
         }
-        guard let terminal = controller?.view, terminal.superview === self, let window else { return }
+        guard let terminal = controller?.view, terminal.superview === stage, let window else { return }
         keyboardWanted = false
         Self.waiting.remove(self)
         // Kept only while no other terminal has it since: one that took it
@@ -178,8 +191,9 @@ final class TerminalContainerView: NSView {
         defer { CATransaction.commit() }
 
         guard foreignSize != nil else {
-            terminal.layer?.setAffineTransform(.identity)
-            terminal.frame = bounds
+            stage.layer?.sublayerTransform = CATransform3DIdentity
+            stage.frame = bounds
+            terminal.frame = stage.bounds
             dim.isHidden = true
             frameLine.isHidden = true
             return
@@ -189,25 +203,15 @@ final class TerminalContainerView: NSView {
         // middle. What would fit this pane is worked out by the controller.
         controller.containerResized(to: bounds.size)
         let grid = controller.gridPixelSize
-        // A grid larger than this pane, an iPad's in a short part of the
-        // window, is scaled down to fit, as the iPhone shows the Mac's:
-        // placed at its own size, its last rows, where the prompt is, were
-        // cut off under the pane (SIZE-9).
-        let scale = grid.width > 0 && grid.height > 0 ? min(1, bounds.width / grid.width, bounds.height / grid.height) : 1
-        let shown = CGSize(width: grid.width * scale, height: grid.height * scale)
-        let x = max(0, ((bounds.width - shown.width) / 2).rounded(.down))
-        let y = max(0, ((bounds.height - shown.height) / 2).rounded(.down))
-        // Where it is seen. A little slack so rounding never costs the last column or row.
-        let gridRect = NSRect(x: x, y: bounds.height - y - shown.height, width: shown.width + 0.5, height: shown.height + 0.5)
+        let framed = FramedGrid(grid: grid, in: bounds.size)
+        stage.frame = framed.rect
         // The view keeps the grid's own size, which the emulator works its
-        // rows and columns out from, and its layer is scaled about its
-        // corner, where the frame's origin is.
-        terminal.layer?.setAffineTransform(.identity)
-        terminal.frame = NSRect(origin: gridRect.origin, size: CGSize(width: grid.width + 0.5, height: grid.height + 0.5))
-        if scale < 1 { terminal.layer?.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale)) }
+        // rows and columns out from. A little slack so rounding never costs
+        // the last column or row.
+        terminal.frame = NSRect(origin: .zero, size: CGSize(width: grid.width + 0.5, height: grid.height + 0.5))
+        stage.layer?.sublayerTransform = CATransform3DMakeScale(framed.scale, framed.scale, 1)
 
-        let card = gridRect.insetBy(dx: -10, dy: -10).intersection(bounds.insetBy(dx: 1, dy: 1))
-        let outline = CGPath(roundedRect: card, cornerWidth: 10, cornerHeight: 10, transform: nil)
+        let outline = CGPath(roundedRect: framed.frame, cornerWidth: 10, cornerHeight: 10, transform: nil)
         let surround = CGMutablePath()
         surround.addRect(bounds)
         surround.addPath(outline)

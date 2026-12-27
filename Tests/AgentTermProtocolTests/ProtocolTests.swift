@@ -169,6 +169,21 @@ final class ProtocolTests: XCTestCase {
             XCTAssertEqual(PairingInfo(url: chosen.url), chosen)
         }
         XCTAssertNil(PairingInfo(url: URL(string: "agentterm://pair?host=mac&port=7717&code=c0de&way=pigeon")!))
+        // One code for every way; a way not known yet is left out of the others.
+        let all = PairingInfo(
+            host: "mac.local", port: 7717, code: "c0de", name: "Mac", way: .local,
+            others: [MacRoute(way: .tailscale, host: "mac.tail1.ts.net")])
+        XCTAssertEqual(PairingInfo(url: all.url), all)
+        XCTAssertEqual(all.routes.map(\.way), RemoteWay.allCases)
+        let later = PairingInfo(url: URL(string: "agentterm://pair?host=mac&port=7717&code=c0de&also=pigeon:loft&also=tailscale:fd7a::1&also=tailscale")!)
+        XCTAssertEqual(later?.others, [MacRoute(way: .tailscale, host: "fd7a::1")])
+    }
+
+    func testWhatIsSaidOfAMacNoWayReaches() {
+        XCTAssertEqual(StateWords.reachAdvice("Mac", ways: [.tailscale]), "Check that Tailscale is connected on this device and on Mac. AgentTerm has to be open there.")
+        XCTAssertEqual(
+            StateWords.reachAdvice("Mac", ways: [.local, .tailscale]),
+            "Mac was tried over Local Network and Tailscale. Check that both are on the same network, or that Tailscale is connected on both. One is enough. AgentTerm has to be open there.")
     }
 
     func testPairingURLRejectsIncompleteLinks() {
@@ -438,16 +453,10 @@ final class ProtocolTests: XCTestCase {
         XCTAssertTrue(codex.needsSetup)
     }
 
-    /// TABS-2 (#145): what is asked before a tab and all it holds is
-    /// closed, and before an agent is ended with its shells.
-    func testWhatIsAskedBeforeATabAndAllItHoldsIsClosed() {
+    /// TABS-2: what is asked before a session is ended.
+    func testWhatIsAskedBeforeASessionIsEnded() {
         XCTAssertEqual(CloseWords.endQuestion("Fix login"), "End Fix login?")
-        XCTAssertEqual(CloseWords.endMessage(shells: 0), "The program running in it is stopped.")
-        XCTAssertEqual(CloseWords.endMessage(shells: 1), "The program running in it is stopped. Its 1 shell is closed with it.")
-        XCTAssertEqual(CloseWords.endMessage(shells: 2), "The program running in it is stopped. Its 2 shells are closed with it.")
-        XCTAssertEqual(CloseWords.shellsQuestion(count: 1), "End 1 shell?")
-        XCTAssertEqual(CloseWords.shellsQuestion(count: 3), "End 3 shells?")
-        XCTAssertEqual(CloseWords.shellsButton(count: 3), "End 3 Shells")
+        XCTAssertEqual(CloseWords.endMessage, "The program running in it is stopped.")
     }
 
     /// TABS-7: ending a session is asked first only while it is at work.

@@ -16,6 +16,16 @@ public enum AgentState: Codable, Equatable, Hashable, Sendable {
     /// end of what it said when the agent tells it.
     case done(said: String?)
 
+    /// Its mark, as `AgentCard.Kind` has it.
+    public var symbol: String {
+        switch self {
+        case .working: return AgentCard.Kind.working.symbol
+        case .waitingForPermission: return AgentCard.Kind.permission.symbol
+        case .waitingForAnswer: return AgentCard.Kind.asking.symbol
+        case .done: return AgentCard.Kind.done.symbol
+        }
+    }
+
     /// In words, for VoiceOver and for a tooltip.
     public var name: String {
         switch self {
