@@ -26,7 +26,7 @@ struct SnapshotProvider: TimelineProvider {
             .init(
                 name: "Codex",
                 usage: AccountUsage(agent: "codex", groups: [AccountUsageGroup(limits: [AccountLimit(id: "5h", title: "5h limit", shortTitle: "5h", usedPercent: 25)])])),
-        ], at: Date())
+        ], workingNames: ["mobile app", "docs"], at: Date())
 
     func placeholder(in context: Context) -> SnapshotEntry { SnapshotEntry(date: Date(), snapshot: Self.example) }
 
@@ -105,23 +105,20 @@ private struct AgentsWidgetView: View {
             HStack(alignment: .top, spacing: 16) {
                 counts(snapshot, agents)
                 VStack(alignment: .leading, spacing: 5) {
-                    ForEach(Array(agents.waiting.prefix(3).enumerated()), id: \.offset) { _, name in
-                        Label(name, systemImage: "hand.raised.fill").foregroundStyle(.orange)
-                    }
-                    ForEach(Array(agents.doneNames.prefix(max(1, 5 - min(3, agents.waiting.count))).enumerated()), id: \.offset) { _, name in
-                        Label(name, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    }
+                    ForEach(Array(snapshot.names(most: 5).enumerated()), id: \.offset) { _, name in NameRow(name: name) }
                 }
                 .font(.caption.weight(.medium))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         default:
-            counts(snapshot, agents)
+            counts(snapshot, agents, names: 3)
         }
     }
 
-    private func counts(_ snapshot: WidgetSnapshot, _ agents: AgentsStatus) -> some View {
+    /// `names`: how many sessions are named under the counts, where the
+    /// widget has no column of its own for them; fewer where fewer fit.
+    private func counts(_ snapshot: WidgetSnapshot, _ agents: AgentsStatus, names: Int = 0) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(snapshot.mac).font(.headline).lineLimit(1)
             if agents == AgentsStatus() { Text(agents.summary).font(.caption).foregroundStyle(.secondary) }
@@ -130,10 +127,34 @@ private struct AgentsWidgetView: View {
             Count(value: agents.working, label: "working", symbol: "circle.dotted", tint: .blue)
             Count(value: agents.done, label: "done", symbol: "checkmark.circle.fill", tint: .green)
             Count(value: agents.failed, label: "stopped", symbol: "exclamationmark.octagon.fill", tint: .red)
+            if names > 0 {
+                ViewThatFits(in: .vertical) {
+                    ForEach(Array(stride(from: names, through: 0, by: -1)), id: \.self) { most in
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(Array(snapshot.names(most: most).enumerated()), id: \.offset) { _, name in NameRow(name: name) }
+                        }
+                    }
+                }
+                .font(.caption2.weight(.medium))
+                .lineLimit(1)
+            }
             Spacer(minLength: 0)
             Text(WidgetWords.asOf(snapshot.at, now: entry.date)).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// A session by its name, marked by what it does.
+private struct NameRow: View {
+    let name: WidgetSnapshot.Name
+
+    var body: some View {
+        switch name.kind {
+        case .waiting: Label(name.name, systemImage: "hand.raised.fill").foregroundStyle(.orange)
+        case .working: Label(name.name, systemImage: "circle.dotted").foregroundStyle(.blue)
+        case .done: Label(name.name, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        }
     }
 }
 

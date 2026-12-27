@@ -158,7 +158,8 @@ extension PhoneModel {
         guard status == .connected, sessionsKnown, let pairing else { return }
         let snapshot = WidgetSnapshot(
             macID: pairing.id, mac: pairing.name, agents: AgentsStatus.of(sessions: sessions, failures: failures),
-            accounts: WidgetSnapshot.accounts(known: accountUsage, sessions: sessions, name: agentName), at: Date())
+            accounts: WidgetSnapshot.accounts(known: accountUsage, sessions: sessions, name: agentName),
+            workingNames: WidgetSnapshot.workingNames(of: sessions), at: Date())
         widgets.give(snapshot, sessions: sessions, isPro: ProStore.shared.isPro, again: leaving)
     }
 

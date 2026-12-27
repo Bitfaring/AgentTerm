@@ -70,4 +70,32 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertFalse(snapshot.says(theSameAs: nil))
         XCTAssertEqual(try JSONDecoder().decode(WidgetSnapshot.self, from: JSONEncoder().encode(snapshot)), snapshot)
     }
+
+    /// WIDGET-5: the sessions that work are named, after those that wait and
+    /// before those that are done, each kind keeping a row where not all fit.
+    func testTheSessionsItNames() throws {
+        let agents = AgentsStatus(working: 3, permission: 2, done: 2, waiting: ["w1", "w2"], doneNames: ["d1", "d2"])
+        let snapshot = WidgetSnapshot(macID: "a", mac: "Studio", agents: agents, accounts: [], workingNames: ["r1", "r2", "r3"], at: now)
+        XCTAssertEqual(snapshot.names(most: 5).map(\.name), ["w1", "w2", "r1", "r2", "d1"])
+        XCTAssertEqual(snapshot.names(most: 3), [.init(.waiting, "w1"), .init(.working, "r1"), .init(.done, "d1")])
+        XCTAssertEqual(snapshot.names(most: 1).map(\.name), ["w1"])
+        XCTAssertEqual(snapshot.names(most: 0), [])
+        XCTAssertEqual(snapshot.names(most: 9).count, 7)
+        var renamed = snapshot
+        renamed.workingNames = ["another"]
+        XCTAssertFalse(renamed.says(theSameAs: snapshot), "a new title is not drawn")
+
+        func session(_ id: UInt32, _ title: String, _ state: AgentState?) -> SessionInfo {
+            SessionInfo(id: id, title: title, cwd: "/", size: .default, createdAt: now, agent: "claude", state: state)
+        }
+        XCTAssertEqual(WidgetSnapshot.workingNames(of: [session(1, "one", .working(since: now)), session(2, "two", .done(said: nil)), session(3, "three", nil)]), ["one"])
+    }
+
+    /// One kept by an earlier release has no such names, and is still read.
+    func testASnapshotOfAnEarlierReleaseIsRead() throws {
+        var kept = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot())) as? [String: Any])
+        kept["workingNames"] = nil
+        let read = try JSONDecoder().decode(WidgetSnapshot.self, from: JSONSerialization.data(withJSONObject: kept))
+        XCTAssertEqual(read.names(most: 5), [])
+    }
 }

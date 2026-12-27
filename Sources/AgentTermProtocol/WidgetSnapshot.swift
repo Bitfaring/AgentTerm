@@ -25,6 +25,9 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public var mac: String
     public var agents: AgentsStatus
     public var accounts: [Account]
+    /// The names of the sessions that work. Here and not in `AgentsStatus`,
+    /// which the host also pushes through Apple in the clear.
+    public var workingNames: [String]?
     /// When the app last had it from the Mac.
     public var at: Date
     /// Nothing but the Mac's name is in it: the widgets are part of Pro.
@@ -37,12 +40,43 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         return snapshot
     }
 
-    public init(macID: String, mac: String, agents: AgentsStatus, accounts: [Account], at: Date) {
+    public init(macID: String, mac: String, agents: AgentsStatus, accounts: [Account], workingNames: [String] = [], at: Date) {
         self.macID = macID
         self.mac = mac
         self.agents = agents
         self.accounts = accounts
+        self.workingNames = workingNames
         self.at = at
+    }
+
+    /// The names a widget lists of the sessions that work.
+    public static func workingNames(of sessions: [SessionInfo]) -> [String] {
+        Array(sessions.filter { $0.state?.isWorking == true }.map(\.displayName).prefix(5))
+    }
+
+    /// A session by its name, and what it does.
+    public struct Name: Equatable, Sendable {
+        public enum Kind: Equatable, Sendable { case waiting, working, done }
+        public var kind: Kind
+        public var name: String
+
+        public init(_ kind: Kind, _ name: String) {
+            self.kind = kind
+            self.name = name
+        }
+    }
+
+    /// The sessions a widget with room for `most` names lists: those that
+    /// wait first, then those that work, then those that are done; where not
+    /// all fit, each kind there is keeps a row.
+    public func names(most: Int) -> [Name] {
+        let kinds = [agents.waiting.map { Name(.waiting, $0) }, (workingNames ?? []).map { Name(.working, $0) }, agents.doneNames.map { Name(.done, $0) }].filter { !$0.isEmpty }
+        var names: [Name] = []
+        for (index, kind) in kinds.enumerated() {
+            let after = kinds.count - index - 1
+            names += kind.prefix(max(1, most - names.count - after))
+        }
+        return Array(names.prefix(most))
     }
 
     /// The accounts a widget shows: each as its service reported it, or,
