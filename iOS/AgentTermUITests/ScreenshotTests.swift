@@ -47,9 +47,13 @@ final class ScreenshotTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["AGENTTERM_PICTURED"] = "1"
         app.launchEnvironment["AGENTTERM_PRO"] = "1"
-        if isDuo, #available(iOS 27.1, *) {
-            // An iPhone Duo: opened flat, for its inner screen.
-            try XCTUnwrap(XCUIDevice.shared.hinge, "not an iPhone Duo").angle = .pi
+        if isDuo {
+            // Opened flat, for its inner screen. By name: `XCUIDevice.hinge`
+            // is of Xcode 27.1, and CI builds this with 27.0.
+            let device = XCUIDevice.shared
+            XCTAssertTrue(device.responds(to: Selector(("hinge"))), "this Xcode knows no hinge")
+            let hinge = try XCTUnwrap(device.value(forKey: "hinge") as? NSObject, "not an iPhone Duo")
+            hinge.setValue(Double.pi, forKey: "angle")
             sleep(2)
         }
         app.launch()
