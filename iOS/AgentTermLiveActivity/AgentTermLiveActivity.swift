@@ -27,13 +27,18 @@ enum AgentsLook {
     static var proLink: URL? { URL(string: "\(scheme)://pro") }
 
     /// Opens the app, on the session that waits when one does.
-    static func link(_ state: AgentsStatus) -> URL? {
-        link(session: state.firstWaiting)
+    static func link(_ state: AgentsStatus, mac: String? = nil) -> URL? {
+        link(session: state.firstWaiting, mac: mac)
     }
 
-    /// Opens the app on a session, or on the list.
-    static func link(session: SessionID?) -> URL? {
-        URL(string: "\(scheme)://session" + (session.map { "?id=\($0)" } ?? ""))
+    /// Opens the app on a session, or on the list: of the Mac with this id,
+    /// or else of the one the app was last on.
+    static func link(session: SessionID?, mac: String?) -> URL? {
+        var link = URLComponents()
+        link.scheme = scheme
+        link.host = "session"
+        link.queryItems = [session.map { URLQueryItem(name: "id", value: "\($0)") }, mac.map { URLQueryItem(name: "mac", value: $0) }].compactMap(\.self)
+        return link.url
     }
 
     static func tint(_ kind: AgentCard.Kind) -> Color {

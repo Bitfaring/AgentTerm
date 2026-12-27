@@ -1194,7 +1194,10 @@ whenever the sessions, the connection or `macInUse` change, as
 for `keptIdle` after the last one stopped (#180), updated, not ended;
 ended after that with the last state left showing; ended at once when
 switched off. Its link,
-`<scheme>://session?id=<n>`, opens the session that waits. No push token is
+`<scheme>://session?id=<n>`, opens the session that waits; the widgets' links
+say the Mac too (`&mac=<id>`), which need not be the one the app is on. When the
+app does not know the session yet, it opens once the Mac has said its sessions
+(`PhoneModel.openFromLink`, `pendingOpen`). No push token is
 asked for: updates come from the app while iOS lets it run.
 
 Its bundle identifier is the app's with `.LiveActivity`; the release lane

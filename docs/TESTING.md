@@ -688,6 +688,7 @@ A second host stands in for the other Mac, with a project of its own.
 | WIDGET-3 | The iPhone paired with a Mac | Both widgets are added from the home screen's gallery | Both are there; the one of the agents names the Mac and says from when (`WIDGET=only scripts/test-ios.sh`) | P |
 | WIDGET-4 | An account whose service has not answered, or could not be asked, and sessions of its agent that recorded their limits | The widget of the limits is drawn | It shows the limits of the session whose limits end last, as the band under its terminal does; an account whose service answered is shown by that. `WidgetSnapshotTests.testLimitsTheServiceDidNotTellComeFromTheSessions` | U |
 | WIDGET-5 (#362) | Sessions that ask, that work, that are done and not seen, done and seen, and one that said nothing; a list kept by an earlier release | The widget of the agents is drawn, with room for all of them or not | Each of the first three kinds is listed once, with what it does, those that wait first; where not all fit, each kind keeps a row; a new title is drawn; without a list the counts are said. `WidgetSnapshotTests.testTheSessionsItLists`, `.testTheRowsThatFit`, `.testASnapshotOfAnEarlierReleaseIsRead` | U |
+| WIDGET-6 (#362) | The wide widget of the agents on the home screen, listing a session that asks; the app ended | The session is touched in the widget | The app opens on that session, not on the list of Macs (`WIDGET=only scripts/test-ios.sh`) | P |
 
 ### AgentTerm Pro
 

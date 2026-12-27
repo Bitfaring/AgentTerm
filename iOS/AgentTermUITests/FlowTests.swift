@@ -498,7 +498,12 @@ final class FlowTests: XCTestCase {
             try pairWithACodeThatIsRefused(app, launchButton: launchButton)
             return
         }
-        if environment["AGENTTERM_ONLY_WIDGET"] != nil { return addTheWidgets() }
+        if environment["AGENTTERM_ONLY_WIDGET"] != nil {
+            app.navigationBars.buttons.firstMatch.tap()
+            leaveAnAgentThatAsks(app)
+            addTheWidgets()
+            return touchASessionInTheWidget(app)
+        }
         if environment["AGENTTERM_ONLY_BADSTATE"] != nil {
             // HOST-16 (#273): the host started on a settings file it could
             // not read, and the phone's banner says so.
@@ -834,6 +839,25 @@ final class FlowTests: XCTestCase {
         }
         XCTAssertTrue(HomeScreenWidgets.naming("First Mac").waitForExistence(timeout: 15), "the widget does not name the Mac")
         capture("widgets")
+    }
+
+    /// WIDGET-6 (#362): a session touched in the wide widget opens, though
+    /// iOS had ended the app: it starts on the list of Macs, and knows no
+    /// session until the Mac says them.
+    private func touchASessionInTheWidget(_ app: XCUIApplication) {
+        HomeScreenWidgets.add("Agents", isWide: true)
+        XCTAssertEqual(app.state, .notRunning, "the app runs: this is not the case to test")
+        // A row of the wide one, which is wider than the whole small one.
+        let rows = HomeScreenWidgets.springboard.descendants(matching: .any).matching(NSPredicate(format: "label ENDSWITH ', asks'"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 15), "no widget lists the session that asks")
+        guard let row = rows.allElementsBoundByIndex.first(where: { $0.frame.width > 200 }) else {
+            return XCTFail("the wide widget has no session to touch: \(HomeScreenWidgets.springboard.debugDescription)")
+        }
+        capture("widget-wide")
+        row.tap()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "touching the widget did not open the app")
+        XCTAssertTrue(app.descendants(matching: .any)["compose"].firstMatch.waitForExistence(timeout: 20), "the session touched in the widget did not open")
+        capture("widget-opened")
     }
 
     /// PAIR-12 (#279): a pairing link whose code the host refuses, opened

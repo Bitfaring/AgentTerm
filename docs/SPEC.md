@@ -268,7 +268,8 @@ decision, 2026-12-26):
   the words out where they do not fit. Where not all fit, the last line says
   how many more there are. On the lock screen, how many do what. Never what an
   agent said. Touching a row of the wide one opens that session; elsewhere it
-  opens the session that waits.
+  opens the session that waits. So it does when iOS had ended the app: as soon
+  as the Mac has said its sessions.
 - **Usage Limits**: each agent's main limits, in the words and with the bar
   of the band under its terminal, and when they reset. On the lock screen's
   round place, the limit nearest its end.
