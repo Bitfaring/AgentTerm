@@ -155,6 +155,16 @@ the container decides how to show it:
 - **iPhone**, where it is usually a Mac's and large: scaled down with a view
   transform until the whole grid fits, against the top.
 
+The Mac shows it with room around its frame (`FramedGrid`).
+
+On the iPhone the emulator never has another grid than the session
+(`TerminalController.mayFill`). SwiftTerm picks its grid from its view's size
+and takes rows off at once, while the program goes on drawing for all of them:
+a bar that came for a moment cost the last rows, and as the session's size had
+not changed nothing drew them again. So while another grid fits, the view
+keeps its size, the new one is reported, and the view fills its room once
+`resized` says the session has it.
+
 Because the view no longer has the container's size, what the view reports
 as its size is the foreign grid. The grid that would fit the container, which
 is what the client asks for when the user comes back to it, is worked out by
@@ -1108,8 +1118,9 @@ apps look again when the list of sessions comes.
 ## The widgets
 
 `WidgetSnapshot` (protocol package) is what both widgets show: the Mac's
-name, `AgentsStatus` and each agent's `AccountUsage`, with the time it was
-taken. `WidgetFeed.give` keeps one when what it says changes and as
+name, `AgentsStatus`, the names of the sessions that work and each agent's
+`AccountUsage`, with the time it was taken. Those names are not in
+`AgentsStatus`, which is also pushed through Apple in the clear. `WidgetFeed.give` keeps one when what it says changes and as
 the app is left, and asks WidgetKit to draw them again. It is one item of a
 keychain group the app shares with the widget extension only
 (`WidgetStore`, `WIDGET_KEYCHAIN_GROUP`), as the push keys have theirs; the
@@ -1764,8 +1775,6 @@ statistics are on.
   when it is not a listed folder; the home directory shows as the user name.
 - The lines above the screen that a client is sent are the 10,000 newest.
   Images a program drew are not among them.
-- On the iPhone, SwiftTerm resets some terminal modes when its grid is
-  resized from code, which happens when another device takes over the size.
 - A terminal wider than the Mac window (a phone in landscape next to a narrow
   window) is clipped rather than scaled.
 - The daemon is started by the app, or by launchd when the user asked for

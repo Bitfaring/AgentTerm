@@ -348,6 +348,8 @@ stays. What makes each kind of bug show:
 | REMOTE-23 (#167) | Another Mac on show; a phone takes one of its shells at 45×120 | This Mac shows it | As SIZE-12 | M |
 | SIZE-14 (#167) | An agent's shell in the lower part of its area, lower than 35 rows; a phone takes it at 45×35, as the owner saw it | The Mac shows it | In the middle of its part, whole: none of it cut off | M |
 | SIZE-15 | The iPhone, with more lines than fit | The room for the terminal gets a little lower, less than a row; the session is taken back from a Mac with a larger grid | The last row is whole and in sight, at once and not only when something is written; whoever reads further up stays there. Before, up to a row was cut off in the first case and some twenty in the second. `PhoneTerminalViewTests` | T |
+| SIZE-16 | The iPhone, with a full screen program that draws its last rows by their place, as Claude Code does | A bar over the terminal ("Reconnecting…") comes and goes while the program writes; the room stays smaller | No row is lost and none is drawn over another: the terminal keeps the session's size, and takes the new one once the host says so, with the modes the program set. Before, "auto mode on" was drawn over the line under the prompt. `PhoneTerminalViewTests` | P (`scripts/test-phone-terminal.sh`) |
+| SIZE-17 | A session an iPhone uses, as tall as its pane on the Mac, and one larger than it | The Mac shows it | The frame around it stays off the pane's edges, the usage band under it too. `FramedGridTests` | U |
 | REMOTE-24 (#167) | Another Mac on show; a phone takes one of its agent's shells at 45×35 | This Mac shows it | As SIZE-14 | M |
 | SIZE-10 (#120) | A session of the Mac's own app, then used on a device named "Manh's iPad"; on the Mac, a phone named iPhone using one | The device watches; then takes it | The device is told the Mac has it, by the Mac's name; then the Mac is told the device has it, by the device's name; the one that has it is not named to itself. The Mac's banner reads "In use on iPhone · 40×20"; the iPhone's names the Mac by its name, not "another device" | H, M, X |
 | SIZE-11 (#157) | The Mac's app and an iPad that says it is one, attached to a session | The iPad takes it, then the Mac | Each is told the other with what it is (`kind`); an iPad's icon for the iPad, none for the Mac | H |
@@ -470,6 +472,7 @@ stays. What makes each kind of bug show:
 | MENU-1 | The window open | Close it | The menu bar icon stays, and its menu opens the window again | hand |
 | MENU-2 | The app running | Choose File > New Shell, New Claude Code | A session of each kind starts | M |
 | PERM-1 | The app running | Open Settings > Permissions | Each permission is listed with whether it is allowed, Notifications among them (#180) | M |
+| PERM-2 | macOS 27.3, AgentTerm let to control one app only, then every app | Open Settings > Permissions | System & App Protection Override says "Some apps", then "Allowed"; Settings opens its pane | hand |
 | HOST-1 | A host from another copy of the app on the app's port | Open the app | A banner names the other host's path and offers this app's own | M |
 | HOST-13 (#204) | A program that is not an AgentTerm host (the test runner, through a `SlowProxy` in front of the host) on the app's port | Open the app | The banner says the port is in use by that program, by its name (`PortWords.inUse`); it is not called another copy's host, and neither Use This App's Host… nor Restart Host… is offered. Before the fix the banner of another copy's host named `xctest` | M |
 | HOST-2 | A host of another protocol version | Connect | Both apps say the versions differ | H, P |
@@ -682,6 +685,7 @@ A second host stands in for the other Mac, with a project of its own.
 | WIDGET-2 | A snapshot; the same a minute later; one with another state | When it is drawn again; whether it says the same | Now and at each reset still to come; the time alone is no change, another state is. `WidgetSnapshotTests.testWhenItChanges` | U |
 | WIDGET-3 | The iPhone paired with a Mac | Both widgets are added from the home screen's gallery | Both are there; the one of the agents names the Mac and says from when (`WIDGET=only scripts/test-ios.sh`) | P |
 | WIDGET-4 | An account whose service has not answered, or could not be asked, and sessions of its agent that recorded their limits | The widget of the limits is drawn | It shows the limits of the session whose limits end last, as the band under its terminal does; an account whose service answered is shown by that. `WidgetSnapshotTests.testLimitsTheServiceDidNotTellComeFromTheSessions` | U |
+| WIDGET-5 | Sessions that wait, that work and that are done | The widget of the agents is drawn, with room for all of them or not | Each is named, those that wait first, then those that work; where not all fit, each kind keeps a row; a new title is drawn. `WidgetSnapshotTests.testTheSessionsItNames` | U |
 
 ### AgentTerm Pro
 

@@ -263,8 +263,8 @@ Two widgets of the iPhone's home screen and lock screen (the owner's
 decision, 2026-12-26):
 
 - **Agents**: how many need permission, ask, work, are done and not seen, or
-  stopped, and in the wider one the names of the sessions that wait or are
-  done; never what an agent said. Touching it opens the app on the session
+  stopped, and the names of the sessions that wait, work or are done, as many
+  as fit (the owner's ask, 2026-12-27); never what an agent said. Touching it opens the app on the session
   that waits.
 - **Usage Limits**: each agent's main limits, in the words and with the bar
   of the band under its terminal, and when they reset. On the lock screen's
@@ -774,15 +774,15 @@ asking as AgentTerm, so AgentTerm has to be able to ask.
 
 | Permission | Used for |
 |---|---|
-| Accessibility | Clicking, typing and reading the screen in other apps: computer use in Claude Code and Codex, Antigravity's browser agent |
+| System & App Protection Override (Accessibility before macOS 27, Device Control and Data Access until 27.3) | Clicking, typing and reading the screen in other apps: computer use in Claude Code and Codex, Antigravity's browser agent. macOS 27.3 gives it for every app or for single ones, and the pane says "Some apps" for the second |
 | Screen & System Audio Recording | Screenshots, which is how an agent sees an app or a page |
 | Automation | Scripting another app, Chrome for one. Asked once per app |
 | Full Disk Access | Folders macOS protects, such as Mail or other apps' data. Rarely needed |
 | Microphone | Voice dictation in Claude Code and Antigravity |
 | Camera | Only for a program that uses it |
 
-Changes to Accessibility and Screen Recording apply to sessions started
-after the app is reopened. A development build is a different app to macOS
+Each is named as the macOS in use names it. Changes to the first two and to
+Full Disk Access apply to sessions started after the app is reopened. A development build is a different app to macOS
 and is asked separately.
 
 ### A host from another copy of the app
