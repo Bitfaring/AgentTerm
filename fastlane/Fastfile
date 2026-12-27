@@ -66,12 +66,14 @@ end
 # has one (v0.3.0-beta.4.md), the version's otherwise (v0.3.0.md). RELEASE
 # names the release when it is not just the version, as for a pre-release.
 # With `testflight`, a file ending in .testflight.md is preferred: what
-# testers should look at, not everything that changed.
-def release_notes(testflight: false)
+# testers should look at, not everything that changed. With `store`, one
+# ending in .appstore.md: "What's New", without how to install the Mac app.
+def release_notes(testflight: false, store: false)
   release = ENV["RELEASE_VERSION"].to_s.empty? ? app_version : ENV["RELEASE_VERSION"]
   base = release[/^[\d.]+/]
   names = ["v#{release}.md", "v#{base}.md"]
   names = ["v#{release}.testflight.md", "v#{base}.testflight.md"] + names if testflight
+  names = ["v#{base}.appstore.md"] + names if store
   names.map { |name| File.join(ROOT, "packaging/release-notes", name) }.find { |file| File.size?(file) }
 end
 
@@ -174,7 +176,7 @@ platform :ios do
     # Name, subtitle, description, keywords, URLs, categories and the notes
     # for App Review. "What's New" is the version's release notes. Nothing is
     # submitted for review; the screenshots have a lane of their own.
-    notes = release_notes
+    notes = release_notes(store: true)
     upload_to_app_store(
       api_key: asc_key,
       app_identifier: APP_ID,
