@@ -56,3 +56,13 @@ opt_in_rules:
   - unneeded_parentheses_in_closure_argument
   - weak_delegate
   - yoda_condition
+
+custom_rules:
+  # `AppModel` and `PhoneModel` are written in several files, so Swift cannot
+  # keep the views from setting what only the models may.
+  views_only_read:
+    name: "Views only read the model"
+    message: "Only the model sets this. Ask it with a function."
+    regex: '\b(?:model|PhoneModel\.shared|AppModel\.shared)\.(?:accountUsage|agentSetup|agents|agentsLoaded|availableShells|browseListing|connection|controller|devices|entered|failures|folders|fontSize|foreignSize|foreignSizes|historyLoaded|hostMatch|hostVersion|hosts|isPairing|isPairingMac|justPaired|keepAwake|keepAwakeOptions|lastError|listing|loadingHistory|loginShell|lookedForAgentsAgain|otherBuildOfHost|pairing|pairingCode|remote|remoteMacs|remoteWays|replaying|sessions|sessionsKnown|shellSettings|sizeDriver|sizeDrivers|startAtLogin|status)(?:\[[^\]]*\])?\s*(?:[-+]?=(?!=))'
+    match_kinds: [identifier]
+    severity: error

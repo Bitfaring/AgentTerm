@@ -46,6 +46,8 @@ struct RootTabs: View {
 private struct SettingsTab: View {
     @EnvironmentObject private var model: PhoneModel
     @EnvironmentObject private var privacy: TelemetryPreferences
+    @ObservedObject private var switches = PhoneModel.shared.switches
+    @ObservedObject private var activity = PhoneModel.shared.liveActivity
     @State private var confirmingForget = false
 
     private var macName: String { model.pairing?.name ?? "the Mac" }
@@ -54,7 +56,7 @@ private struct SettingsTab: View {
     private var online: Bool { model.status == .connected }
     /// The Live Activity switch, as iOS lets it work (#212).
     private var liveActivity: DependentSwitch {
-        DependentSwitch.liveActivity(stored: model.showsLiveActivity, allowed: model.liveActivitiesAllowed)
+        DependentSwitch.liveActivity(stored: activity.isWanted, allowed: activity.isAllowed)
     }
 
     /// One of the keep awake options, changed on the Mac as it is changed here.
@@ -104,19 +106,19 @@ private struct SettingsTab: View {
                 }
 
                 Section {
-                    Toggle("Tell me when an agent is done or needs me", isOn: $model.notifyAgents)
+                    Toggle("Tell me when an agent is done or needs me", isOn: $switches.tellsOfAgents)
                         .accessibilityIdentifier("notify-agents")
                     // Through Apple while the app is closed (#66): off while
                     // the one above is, whatever it keeps (#211), in a
                     // build with no push (#212), and while iOS has
                     // notifications off for the app (#213).
                     let pushAlso = DependentSwitch.pushAlso(
-                        stored: model.pushAlso, notifications: model.notifyAgents, channel: AppChannel.current, allowed: model.pushAllowed)
-                    Toggle(PushWords.toggle, isOn: Binding(get: { pushAlso.shown }, set: { model.pushAlso = $0 }))
+                        stored: switches.alsoWhileClosed, notifications: switches.tellsOfAgents, channel: AppChannel.current, allowed: switches.isAllowed)
+                    Toggle(PushWords.toggle, isOn: Binding(get: { pushAlso.shown }, set: { switches.alsoWhileClosed = $0 }))
                         .disabled(!pushAlso.isEnabled)
                         .accessibilityIdentifier("push-also")
                     // Off while iOS has Live Activities off for the app (#212).
-                    Toggle(AgentsStatus.toggle, isOn: Binding(get: { liveActivity.shown }, set: { model.showsLiveActivity = $0 }))
+                    Toggle(AgentsStatus.toggle, isOn: Binding(get: { liveActivity.shown }, set: { activity.isWanted = $0 }))
                         .disabled(!liveActivity.isEnabled)
                         .accessibilityIdentifier("live-activity")
                 } header: {
@@ -124,10 +126,10 @@ private struct SettingsTab: View {
                 } footer: {
                     Text(
                         "While you work from this \(ThisDevice.name): a banner in the app, and a notification just after you leave it. "
-                            + (model.pushState == .on
+                            + (switches.state == .on
                                 ? PushWords.on + " "
                                 : "Once iOS puts the app to sleep, after a short while, nothing arrives until you open it again. "
-                                    + (model.pushState?.footnote.map { $0 + " " } ?? ""))
+                                    + (switches.state?.footnote.map { $0 + " " } ?? ""))
                             + "Nothing is told while someone is at \(macName). What an agent said shows on the lock screen only if iOS shows previews there."
                             + (liveActivity.stoppedBy.map { " " + $0 } ?? "")
                     )

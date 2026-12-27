@@ -56,15 +56,15 @@ struct AgentTermApp: App {
                 GroupItemCommands(model: model, front: model.front)
             }
             CommandGroup(after: .sidebar) {
-                Button("Bigger Text") { model.changeFontSize(by: 1) }
+                Button("Bigger Text") { model.looks.changeFontSize(by: 1) }
                     .keyboardShortcut("+")
-                    .disabled(model.terminalFontSize >= AppModel.fontSizes.upperBound)
-                Button("Smaller Text") { model.changeFontSize(by: -1) }
+                    .disabled(model.looks.fontSize >= TerminalLooks.fontSizes.upperBound)
+                Button("Smaller Text") { model.looks.changeFontSize(by: -1) }
                     .keyboardShortcut("-")
-                    .disabled(model.terminalFontSize <= AppModel.fontSizes.lowerBound)
-                Button("Actual Size") { model.changeFontSize(by: nil) }
+                    .disabled(model.looks.fontSize <= TerminalLooks.fontSizes.lowerBound)
+                Button("Actual Size") { model.looks.changeFontSize(by: nil) }
                     .keyboardShortcut("0")
-                    .disabled(model.terminalFontSize == AppModel.defaultFontSize)
+                    .disabled(model.looks.fontSize == TerminalLooks.defaultFontSize)
                 Divider()
                 Button(model.showSidebar ? "Hide Folders" : "Show Folders") { model.showSidebar.toggle() }
                     .keyboardShortcut("s", modifiers: [.command, .control])
