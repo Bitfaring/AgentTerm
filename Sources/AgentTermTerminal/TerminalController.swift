@@ -274,6 +274,10 @@ public final class TerminalController: NSObject {
     /// A replay was drawn. One that brought earlier lines leaves in view
     /// the line that was there, now further down the buffer.
     private func replayDrawn() {
+        #if os(macOS)
+        // The size that fits, which waited for the replay.
+        if foreignSize == nil, hasLaidOut { setGrid(naturalSize) }
+        #endif
         guard let inView else { return }
         self.inView = nil
         let loaded = min(historyAsked ?? 0, historyKept ?? 0)
@@ -353,7 +357,8 @@ public final class TerminalController: NSObject {
         // The grid's size in points changed with the cells, so a container
         // that sizes the view to another device's grid has to place it again.
         #if os(macOS)
-        view.superview?.needsLayout = true
+        // Its container holds it in a view of its own.
+        view.superview?.superview?.needsLayout = true
         #else
         view.superview?.setNeedsLayout()
         #endif
@@ -374,7 +379,8 @@ public final class TerminalController: NSObject {
     /// The host changed the PTY size. When another device drives, show its
     /// grid as is rather than our own, so the content lines up.
     public func hostResized(to size: TermSize, driver: Bool) {
-        foreignSize = driver ? nil : (size == naturalSize ? nil : size)
+        // What fits is made up until it was laid out (SIZE-19).
+        foreignSize = driver || hasLaidOut && size == naturalSize ? nil : size
         sessionSize = size
         #if os(iOS)
         // The session's own, also when another fits here by now: what comes
@@ -385,7 +391,9 @@ public final class TerminalController: NSObject {
         // Until this view has been laid out, the grid that fits it is not
         // known: the session keeps its own rather than a made-up one. Once
         // the view is on screen it reports what fits and the session follows.
-        setGrid(driver && hasLaidOut ? naturalSize : size)
+        // Not while a replay is on its way, which is made for the size the
+        // session has: `replayDrawn` does it then (SIZE-18).
+        setGrid(driver && hasLaidOut && !isReplaying ? naturalSize : size)
         #endif
     }
 
@@ -443,7 +451,9 @@ public final class TerminalController: NSObject {
         // The view fills its container and picked the grid that fits it.
         naturalSize = reported
         #if os(macOS)
-        setGrid(reported)
+        // A replay is drawn at the size it was made for: in fewer rows its
+        // own would push its first ones out of the screen (SIZE-18).
+        if !isReplaying { setGrid(reported) }
         #else
         grid = reported
         #endif
