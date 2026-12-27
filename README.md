@@ -30,6 +30,10 @@ when the window is closed. Your iPhone reaches the same sessions on your own net
   Mesh. No account with us, and encrypted from one device to the other.
 - **Told when an agent is done or needs you**, on the Mac and the iPhone at once, with Allow and Deny in the
   notification, widgets and a Live Activity.
+- **AgentTerm Pro**, bought in the iPhone app, adds the Apple Watch, widgets, Siri and Shortcuts, and more than one
+  Mac. Everything else is free.
+- **Without opening the app**: ask Siri which agents are waiting and answer them, on the iPhone or the Apple Watch, and
+  carry a session from one device to the other with Handoff.
 - **A second Mac**, one click away.
 
 <p>

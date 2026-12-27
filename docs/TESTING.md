@@ -680,6 +680,29 @@ A second host stands in for the other Mac, with a project of its own.
 | WIDGET-3 | The iPhone paired with a Mac | Both widgets are added from the home screen's gallery | Both are there; the one of the agents names the Mac and says from when (`WIDGET=only scripts/test-ios.sh`) | P |
 | WIDGET-4 | An account whose service has not answered, or could not be asked, and sessions of its agent that recorded their limits | The widget of the limits is drawn | It shows the limits of the session whose limits end last, as the band under its terminal does; an account whose service answered is shown by that. `WidgetSnapshotTests.testLimitsTheServiceDidNotTellComeFromTheSessions` | U |
 
+### AgentTerm Pro
+
+| ID | Input | Action or event | Expected response | Checked by |
+|---|---|---|---|---|
+| PRO-1 | No Mac paired, one, two from before; Pro or not | One is paired: new, or paired already | The first is free, one paired already pairs again, another takes Pro. `ProPlanTests` | U |
+| PRO-2 | An iPhone without Pro paired with a Mac, a store of the test's own (`iOS/Pro.storekit`) | A second Mac's link is opened; yearly is bought; the link is opened again | The offer comes up with the store's prices; it closes once bought; the second Mac pairs; Settings says Pro is on (`PRO=only scripts/test-ios.sh`) | P |
+| PRO-3 | A TestFlight build, a sandbox account | Each of the three bought, restored on another device, one cancelled and run out | Pro is on, on both; off again once it ran out, the Macs paired still there | hand |
+
+### Siri, the watch, Handoff and Focus
+
+| ID | Input | Action or event | Expected response | Checked by |
+|---|---|---|---|---|
+| SIRI-1 | Sessions that work, wait, ask, are done and seen or not; a shell | Listed, and said | First those that wait, then what is done and not seen, what works, the rest; no shell; said in a sentence that names three at most. `AgentCardTests` | U |
+| SIRI-2 | A permission, a question, a finished agent, one at work, a command too long to be read | A word, a sentence, or nothing sent to each | A permission takes its own two words alone, a long command none; a question its choices or words; an agent at work nothing. `AgentCardTests.testWhatEachTakes` | U |
+| SIRI-3 | A stand-in Claude Code that asks a question, the iPhone's app not running | The app's intents are run by the system: which wait, send, open | It is the one that waits; the answer reaches it as the keys of its choice, the next instruction as text; the app opens on its session (`SIRI=only scripts/test-ios.sh`, iOS 27) | P |
+| SIRI-4 | A real iPhone | "Which agents are waiting in AgentTerm" said to Siri; the button in Control Center | Said and done as SIRI-3 | hand |
+| WATCH-1 | 200 agents with long words | They are told to the watch | The message is smaller than WatchConnectivity takes, and is read back the same. `AgentCardTests.testTheMessagesOfTheWatch` | U |
+| WATCH-2 | A watch paired with the iPhone, the iPhone's app closed | The watch's app is opened; Allow, a choice, a spoken message; the iPhone out of reach | The agents as they are now; each reaches its agent; it says the iPhone was not reached | hand: needs a real watch |
+| WATCH-3 | The complication on the watch face | An agent starts to wait while the iPhone's app runs | It shows one waiting | hand: needs a real watch |
+| HANDOFF-1 | A session's activity; a session of the same number started later | It is looked up on the other device | The first is found, the second is not. `SessionHandoffTests` | U |
+| HANDOFF-2 | A Mac and an iPhone of one iCloud account, released builds | A session in front on one, picked up on the other; one that ended; one of a Mac not paired | It opens; it says the session ended; it says the Mac is not paired | hand |
+| FOCUS-1 | A Focus with the filter "Only When an Agent Needs Me" | An agent is done; another asks for permission | Only the second is told during the Focus | hand |
+
 ### The agents' hooks, their shells, and the shells' settings
 
 | ID | Input | Action or event | Expected response | Checked by |
@@ -849,7 +872,9 @@ with, inside the marks AgentTerm's hooks were between (#142, SETUP-8).
 Some of this cannot be automated here, and is checked before a release:
 
 - Anything that needs a second machine or a real phone: Tailscale between
-  devices, the camera scanning a pairing code, a cellular link.
+  devices, the camera scanning a pairing code, a cellular link, Handoff.
+- The Apple Watch (WATCH-2, WATCH-3): its app is built with the iPhone's,
+  and its simulator needs a runtime of its own.
 - What macOS decides: permission prompts, sleep, starting the host at
   login, the menu bar icon after the window closes.
 - Real input methods (VN-2, VN-3).

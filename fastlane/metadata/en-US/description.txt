@@ -17,6 +17,8 @@ KNOW WHEN IT NEEDS YOU
 • What each agent is doing: working, asking, waiting for permission or done.
 • A notification when one is done or needs you, with Allow and Deny on it.
 • Widgets, and a Live Activity on the Lock Screen.
+• An Apple Watch app that shows which agent waits, and answers it.
+• Siri and Shortcuts: ask which agents are waiting, or send one a message.
 
 USAGE AT A GLANCE
 • Under each agent's terminal: the model, how full the context is, and what your account has left, with reset times.
@@ -24,10 +26,15 @@ USAGE AT A GLANCE
 PAIRING AND PRIVACY
 • Pair by scanning a QR code shown on the computer, and choose how the two connect.
 • What goes between them is encrypted from one to the other.
-• More than one computer can be paired.
+• More than one computer can be paired, with Pro.
 • Each phone gets its own token, which you can revoke on the computer.
 • What your terminals show, your prompts and your files stay on your devices. Crash reports are sent only if you agree, and usage statistics can be switched off.
 • Open source, under the MIT license.
+
+AGENTTERM PRO
+One Mac, its terminals and notifications with Allow and Deny are free. AgentTerm Pro adds the Apple Watch app, widgets, Siri and Shortcuts, and more than one Mac, as a monthly or yearly subscription or a single purchase. A subscription renews by itself until you cancel it, at least a day before the period ends, in your Apple Account.
+Terms: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+Privacy: https://bitfaring.com/products/agentterm/privacy/
 
 REQUIREMENTS
 • AgentTerm for macOS 14 or later on the computer, free at github.com/Bitfaring/AgentTerm.
