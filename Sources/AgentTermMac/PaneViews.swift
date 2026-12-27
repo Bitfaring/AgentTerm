@@ -118,6 +118,7 @@ private enum SplitSpace {
 
 /// One pane: its strip of tabs, and the tab in front.
 struct PaneView: View {
+    // periphery:ignore - drawn again when it changes; read through the model
     /// What is in front, which it shows (#178).
     @EnvironmentObject private var front: FrontState
     @EnvironmentObject private var model: AppModel
@@ -148,11 +149,11 @@ struct PaneView: View {
                 } else if model.isShellsSplit(front) {
                     ShellsSplitView(group: front, paneFocused: focused)
                 } else {
-                    MemberContent(group: front, item: item, focused: focused)
+                    MemberContent(item: item, focused: focused)
                 }
             }
         } else {
-            EmptyPaneView(pane: pane)
+            EmptyPaneView()
         }
     }
 }
@@ -182,6 +183,7 @@ struct PaneFrameReader: View {
 /// A session's terminal, with what goes with it: the banner while another
 /// device sizes it, and what an agent has used under it.
 struct SessionContent: View {
+    // periphery:ignore - drawn again when it changes; read through the model
     /// What is in front, which it shows (#178).
     @EnvironmentObject private var front: FrontState
     @EnvironmentObject private var model: AppModel
@@ -273,8 +275,6 @@ struct SessionUsageBar: View {
 
 /// The project's pane with no tab in it: the launch screen.
 private struct EmptyPaneView: View {
-    let pane: PaneLayout.Pane
-
     var body: some View {
         WelcomeView().frame(maxWidth: .infinity, maxHeight: .infinity)
             // Where a terminal would go, less its padding, and less the
@@ -288,7 +288,6 @@ private struct EmptyPaneView: View {
 /// shown so too.
 struct MemberContent: View {
     @EnvironmentObject private var model: AppModel
-    let group: String
     let item: String
     let focused: Bool
 
@@ -330,7 +329,7 @@ struct AgentAreaView: View {
                 case .agent: agentPart
                 case .shells: shellsPart
                 }
-                AloneBar(agentTab: agentTab, part: alone)
+                AloneBar(part: alone)
             } else if showShells {
                 SplitContainer(axis: .stacked, fraction: area.down, setFraction: { model.setAgentArea(agentTab, down: $0) }) {
                     agentPart
@@ -426,7 +425,6 @@ private struct PartName: View {
 /// others back (#69).
 private struct AloneBar: View {
     @EnvironmentObject private var model: AppModel
-    let agentTab: String
     let part: AgentAreaPart
 
     private var words: String {

@@ -27,7 +27,9 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
     let engine: TerminalEngine
     private var renderer: TerminalRenderer?
     /// Over one another: the text, the cursor and the scroll bar's knob.
-    private let pictureLayer = CALayer(), cursorLayer = CALayer(), knobLayer = CALayer()
+    private let textLayer = CALayer(), cursorLayer = CALayer(), knobLayer = CALayer()
+    /// The strips of the text that are on show, in `textLayer`.
+    private var strips: [Int: CALayer] = [:]
     private var link: CADisplayLink?
     private var occlusion: NSObjectProtocol?
     private var keyWindow: [NSObjectProtocol] = []
@@ -54,13 +56,11 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
         layerContentsRedrawPolicy = .never
         layer?.masksToBounds = true
         layer?.backgroundColor = TerminalStyle.background.cgColor
-        for part in [pictureLayer, cursorLayer, knobLayer] {
+        for part in [textLayer, cursorLayer, knobLayer] {
             part.anchorPoint = .zero
-            // Nothing of it fades or slides by itself.
-            part.actions = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "hidden": NSNull()]
+            part.actions = Self.still
             layer?.addSublayer(part)
         }
-        pictureLayer.isOpaque = true
         cursorLayer.isHidden = true
         knobLayer.opacity = 0
         knobLayer.backgroundColor = NSColor(white: 1, alpha: 0.35).cgColor
@@ -74,6 +74,12 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
             self.renderer?.capture(self.engine)
         }
     }
+
+    /// Nothing of it fades or slides by itself.
+    private static let still: [String: CAAction] = [
+        "contents": NSNull(), "position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "hidden": NSNull(), "sublayers": NSNull(),
+        "backgroundColor": NSNull(),
+    ]
 
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("not used") }
@@ -178,7 +184,7 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
     }
 
     /// Once the terminal is quiet: packs the lines above the screen and
-    /// lets go of the picture that is not shown.
+    /// lets go of the strips that are not shown.
     private var isWaitingForQuiet = false
     private var lastUsed: CFTimeInterval = 0
     private func quietLater() {
@@ -194,7 +200,7 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
             if self.lastUsed > CACurrentMediaTime() - 1.5 { return self.lookForQuiet() }
             self.isWaitingForQuiet = false
             self.engine.compress()
-            self.renderer?.rest()
+            if self.renderer?.rest() == true { self.redraw() }
         }
     }
 
@@ -265,7 +271,8 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
     /// while it is seen.
     private func forgetPictures() {
         renderer = nil
-        pictureLayer.contents = nil
+        for strip in strips.values { strip.removeFromSuperlayer() }
+        strips = [:]
         cursorLayer.contents = nil
         cursorShown = nil
         needsFrame = true
@@ -289,9 +296,7 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
         needsFrame = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        pictureLayer.contentsScale = scale
-        pictureLayer.frame = CGRect(x: 0, y: 0, width: CGFloat(width) / scale, height: CGFloat(height) / scale)
-        pictureLayer.contents = picture
+        place(picture, on: renderer.background)
         placeCursor(renderer)
         placeKnob()
         CATransaction.commit()
@@ -300,6 +305,44 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
         lastDrawn = CACurrentMediaTime()
         quietLater()
         return true
+    }
+
+    private var backgroundShown: UInt32?
+
+    /// Puts the strips where they are now. One that only moved stays as it is.
+    private func place(_ picture: [TerminalRenderer.Placed], on background: UInt32) {
+        if background != backgroundShown {
+            backgroundShown = background
+            layer?.backgroundColor = CGColor(
+                srgbRed: CGFloat(background >> 16 & 0xFF) / 255, green: CGFloat(background >> 8 & 0xFF) / 255, blue: CGFloat(background & 0xFF) / 255, alpha: 1)
+        }
+        var free = strips.filter { strip in !picture.contains { $0.id == strip.key } }
+        for part in picture {
+            let strip: CALayer
+            if let known = strips[part.id] {
+                strip = known
+            } else if let (id, known) = free.popFirst() {
+                strips[id] = nil
+                strip = known
+            } else {
+                strip = CALayer()
+                strip.anchorPoint = .zero
+                strip.isOpaque = true
+                strip.actions = Self.still
+                textLayer.addSublayer(strip)
+            }
+            strips[part.id] = strip
+            if strip.contents as AnyObject? !== part.surface {
+                strip.contentsScale = scale
+                strip.contents = part.surface
+                strip.bounds = CGRect(x: 0, y: 0, width: CGFloat(part.surface.width) / scale, height: CGFloat(part.surface.height) / scale)
+            }
+            strip.position = CGPoint(x: 0, y: CGFloat(part.y) / scale)
+        }
+        for (id, strip) in free {
+            strip.removeFromSuperlayer()
+            strips[id] = nil
+        }
     }
 
     // MARK: The keyboard's focus and the cursor
@@ -329,6 +372,7 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
     private struct CursorLook: Equatable {
         var cursor: TerminalRenderer.Cursor
         var isFocused: Bool
+        // periphery:ignore - another value has the cursor drawn again
         var isComposing: Bool
     }
     /// What the cursor's own picture is of.
@@ -380,7 +424,7 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
     }
 
     /// The first row in sight, counted from the first line there is.
-    final func topRow(of loaded: Int) -> Int { engine.scrollbar.offset }
+    final func topRow(of _: Int) -> Int { engine.scrollbar.offset }
 
     final var linesAbove: Int? { engine.linesOnMain }
     final var isOnOtherScreen: Bool { engine.isAlternate }

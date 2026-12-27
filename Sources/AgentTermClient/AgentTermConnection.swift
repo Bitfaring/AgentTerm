@@ -444,7 +444,32 @@ public final class AgentTermConnection: @unchecked Sendable {
         }
     }
 
+    /// What waits for the main thread, in order.
+    private var undelivered: [() -> Void] = []
+    private let undeliveredLock = NSLock()
+
     private func deliver(_ block: @escaping () -> Void) {
-        DispatchQueue.main.async(execute: block)
+        let isFirst = undeliveredLock.withLock {
+            undelivered.append(block)
+            return undelivered.count == 1
+        }
+        if isFirst { DispatchQueue.main.async { self.deliverWaiting() } }
     }
+
+    /// Delivers now what came already and waits for its turn on the main
+    /// queue. Called on the main thread by an app that is about to draw its
+    /// first window: what the window is to show may be here. What comes
+    /// meanwhile has its own turn, so that a flood holds nothing up.
+    public func deliverWaiting() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        // One that delivers from within another's turn goes on where it is.
+        if turn.isEmpty {
+            turn = undeliveredLock.withLock {
+                defer { undelivered = [] }
+                return undelivered[...]
+            }
+        }
+        while let next = turn.popFirst() { next() }
+    }
+    private var turn: ArraySlice<() -> Void> = []
 }

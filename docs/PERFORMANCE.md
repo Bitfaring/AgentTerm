@@ -156,27 +156,40 @@ Taken on 2026-12-27 with release builds of the app and the host, a window of
 window of 80 by 24, measured by its own script on the same Mac. Its figures
 are what these are held against.
 
-| Case | With SwiftTerm | Now | PR #348 |
-|---|---|---|---|
-| `cat` of 100,000 lines | 0.32 s | **0.11 to 0.13 s** | 0.12 to 0.14 s |
-| One empty session on show | 74 MB, the host 4 | **51 MB**, the host 4 | 29 MB, in a smaller window |
-| Each further empty session, out of sight | 0 MB, the host +0.1 | +0.7 MB, the host +0.1 | +4.6 MB |
-| 10,000 lines on show, at rest | +33 MB, the host +7 | **-2 MB**, the host +5 | +2.4 to 3.1 MB |
-| 100,000 lines, all kept | not taken | +8.6 MB, the host +8.1 | +22 MB |
-| 200 tabs opened and closed | not taken | **+0.7 MB** (1%), the host 0 | +6.8% |
-| Wake-ups a second, 6 s after a session came | 2.7, the host 1.8 | 0.8 to 1.4, the host 0.8 to 1.0 | 0.4 to 0.8, after 5 s |
-| The same, 16 s after | not taken | **0.3 to 0.4**, the host 0.4 to 0.5 | not taken |
-| A key to its echo drawn: median, 99th percentile | not taken | **1.4 ms, 1.8 to 4.4** | 2.2 ms, 4 to 12 |
-| The app's share of it, 99th percentile | not taken | 0.6 ms | 0.2 ms |
-| Start to the first screen: median | not taken | 217 ms | 125 to 135 ms |
+"One picture" is the first of the Mac's own drawing, a picture as large as
+the terminal; "now" is with the picture in strips of four rows, and what came
+while the window was put together taken in before the first picture (PERF-19,
+PERF-20). The two were measured in turn on the same day.
+
+| Case | With SwiftTerm | One picture | Now, in strips | PR #348 |
+|---|---|---|---|---|
+| `cat` of 100,000 lines | 0.32 s | 0.11 to 0.13 s | **0.12 s** | 0.12 to 0.14 s |
+| One empty session on show | 74 MB, the host 4 | 51 MB, the host 4 | **38 MB**, the host 4 | 29 MB, in a smaller window |
+| Each further empty session, out of sight | 0 MB, the host +0.1 | +0.6 MB, the host +0.1 | +0.6 MB, the host +0.1 | +4.6 MB |
+| 10,000 lines on show, at rest, in all | 107 MB, the host 11 | 52 MB, the host 10 | **52 MB**, the host 10 | not taken |
+| Five such sessions looked at in turn | not taken | not taken | 61 MB | not taken |
+| Ten sessions of 20,000 lines, one on show | 111 MB | 63 MB, the host 14 | **58 MB**, the host 14 | not taken |
+| The one on show writing 500 lines a second, after those | not to be compared | 89 MB, 4.5% of a core | **65 MB, 1.7%** | not taken |
+| 100,000 lines, all kept | not taken | 74 MB in all | 65 MB in all | +22 MB |
+| 200 tabs opened and closed | not taken | +0.7 MB (1%), the host 0 | **0 MB**, the host 0 | +6.8% |
+| Wake-ups a second, 6 s after a session came | 2.7, the host 1.8 | 0.8 to 1.4, the host 0.8 to 1.0 | 1.3 to 1.4, the host 0.8 to 0.9 | 0.4 to 0.8, after 5 s |
+| The same, 16 s after | not taken | 0.3 to 0.4, the host 0.4 to 0.5 | **0.2 to 0.4**, the host 0.3 to 0.4 | not taken |
+| A key to its echo drawn: median, 99th percentile | not taken | 1.2 to 1.4 ms, 1.8 to 4.4 | **1.2 ms, 1.8 to 3.2** | 2.2 ms, 4 to 12 |
+| The app's share of it, 99th percentile | not taken | 0.5 to 1.4 ms | 0.8 to 1.2 ms | 0.2 ms |
+| Start to the first screen: median | not taken | 217 to 223 ms | **187 to 195 ms**, 221 in one run | 125 to 135 ms |
 
 - An echo is "drawn" when the picture with it was handed to macOS, not when
   the display lit up; PR #348 took the time the display was given it.
 - **The start is not as fast as PR #348's**, and cannot be while the window
   is SwiftUI's: an app with an empty window of the same kind takes 133 ms to
-  show it here, one with AppKit alone 81.
-- "At rest" 10,000 lines take less than nothing because the second picture,
-  kept while something is written, is let go of.
+  show it here, one with AppKit alone 81. Leaving out any one part of the
+  window (the toolbar, the list, the menus) changed little.
+- **A full screen of long lines takes what it took**: every strip then has
+  something in it. What is saved is what is empty or short, and drawing again
+  what was only scrolled.
+- Of the 38 MB with an empty session, the app's own code holds less than one;
+  the rest is what SwiftUI and AppKit take for a window, its toolbar, menus
+  and symbols. With no session at all the app takes 34 MB.
 
 ## Not measured yet
 

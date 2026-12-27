@@ -112,6 +112,32 @@ final class SlowLinkTests: XCTestCase {
         XCTAssertTrue(listed)
     }
 
+    /// PERF-20: an app that is putting its window together takes what came
+    /// meanwhile before it draws, though its main queue has not had a turn:
+    /// all of it, in the order it was sent, and none of it twice.
+    func testWhatCameIsThereForAnAppThatIsStillStarting() {
+        let client = AgentTermConnection(host: "127.0.0.1", port: port, token: token, clientName: "starting")
+        var welcomes = 0
+        var output = Data()
+        client.onMessage = { if case .welcome = $0 { welcomes += 1 } }
+        client.onOutput = { output += $1 }
+        client.connect()
+        // In many pieces, each of which has to come after the one before.
+        client.send(.create(CreateRequest(command: "sh -c 'for i in $(seq 1 300); do echo line $i; sleep 0.002; done; echo over; sleep 60'")))
+        defer { client.close() }
+        let deadline = Date().addingTimeInterval(15)
+        while output.range(of: Data("over".utf8)) == nil, Date() < deadline {
+            usleep(20_000)
+            client.deliverWaiting()
+        }
+        let expected = (1...300).map { "line \($0)\r\n" }.joined() + "over"
+        XCTAssertTrue(String(decoding: output, as: UTF8.self).contains(expected), "something is missing, twice there or out of its order")
+        let count = output.count
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertLessThan(output.count - count, 10, "delivered again when the main queue had its turn")
+        XCTAssertEqual(welcomes, 1)
+    }
+
     func testAReplayThatArrivesSlowlyDoesNotCloseTheConnection() throws {
         // A session with a few hundred kilobytes behind it.
         let near = AgentTermConnection(host: "127.0.0.1", port: port, token: token, clientName: "near")

@@ -6,6 +6,7 @@ import SwiftUI
 /// agent first, then its shells, one shell more for it, and at its end what
 /// shows and hides them: its area is managed here, not in the area.
 struct GroupRow: View {
+    // periphery:ignore - drawn again when it changes; read through the model
     /// What is in front, which it shows (#178).
     @EnvironmentObject private var front: FrontState
     @EnvironmentObject private var model: AppModel

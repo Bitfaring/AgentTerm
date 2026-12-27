@@ -223,8 +223,8 @@ final class AppModel: ObservableObject {
     }
     /// The project whose panes are on show.
     @Published var shownProject = ""
-    /// How each agent's own shells are laid out beside it in its tab
-    ///, by the tab id of its session.
+    /// How each agent's own shells are laid out beside it in its tab, by the
+    /// tab id of its session.
     @Published var agentAreas: [String: AgentArea] = AppModel.savedAgentAreas(for: nil) {
         didSet { if agentAreas != oldValue { saveAgentAreas() } }
     }
@@ -638,6 +638,11 @@ final class AppModel: ObservableObject {
             self?.used(by: event)
             return event
         }
+        // The window is there and its first picture not drawn yet: it is drawn
+        // with the session's lines, when they came while it was put together.
+        NotificationCenter.default.publisher(for: NSApplication.didFinishLaunchingNotification)
+            .sink { [weak self] _ in self?.connection?.deliverWaiting() }
+            .store(in: &observers)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in
                 self?.tellWhetherInFront()
@@ -661,6 +666,7 @@ final class AppModel: ObservableObject {
     /// What the host last said of whether someone is at the Mac: false once
     /// a device was used, until this app is.
     private var hostSaysMacInUse = true
+    // periphery:ignore - kept for as long as the app watches its keys
     private var eventMonitor: Any?
 
     private func used(by event: NSEvent) {

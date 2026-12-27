@@ -196,6 +196,7 @@ struct PermissionsView: View {
 
 private struct PermissionRow: View {
     let permission: Permission
+    // periphery:ignore - another value has the row read its permission again
     let refresh: Int
     let changed: () -> Void
 

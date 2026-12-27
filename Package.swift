@@ -31,7 +31,7 @@ let package = Package(
             dependencies: [
                 "AgentTermProtocol",
                 // The iPhone's emulator and view; the Mac has its own, in Mac/.
-                .product(name: "SwiftTerm", package: "SwiftTerm"),
+                .product(name: "SwiftTerm", package: "SwiftTerm", condition: .when(platforms: [.iOS])),
                 .target(name: "GhosttyVt", condition: .when(platforms: [.macOS])),
             ]
         ),
