@@ -59,9 +59,10 @@ the slave side, sets the window size, and execs.
 - The child closes every descriptor but the terminal, so the daemon's sockets
   and other terminals are not passed on, and resets signal handling.
 - A failed exec is reported back through a close-on-exec pipe.
-- Output is read by a dispatch source on the host queue. Writes run on a
-  separate queue because they block when the program is not reading, and
-  output must keep flowing meanwhile.
+- Output is read by a dispatch source on a queue of its own (`readQueue`), for
+  as long as there is something to read, and handed to the host's queue in
+  large pieces. Writes run on a separate queue because they block when the
+  program is not reading, and output must keep flowing meanwhile.
 - When the child exits, pending output is drained before the exit is reported.
 
 Programs are started through the user's login shell (`$SHELL -l -i -c
@@ -143,9 +144,9 @@ the cursor, but the picture on the Mac is then not the picture on the phone.
 
 Each session's `ScreenMirror` is used only on a queue of its own
 (`mirrorQueue`): its output is fed there, it is resized there, and a client
-that attaches gets the screen written out there, 82 ms for 10,000 lines,
-while the queue every session's output and every request go through goes
-on (PERF-7). The client is sent `attached` at once; what the session writes
+that attaches gets the screen written out there, 3 to 6 ms for 10,000 lines
+(82 with SwiftTerm, until 0.16.0), while the queue every session's output and
+every request go through goes on (PERF-7). The client is sent `attached` at once; what the session writes
 until the screen is ready is kept for it (`awaitingScreen`) and sent after
 the screen, so it counts on from the end of it. A newer attach of the same
 client drops a screen still on its way.
@@ -179,7 +180,8 @@ through which more lines went than the host keeps
 (`HostServer.Configuration.screenLinesKept`): what it has is nowhere else.
 Nothing runs on a clock for this: a look is due only while a terminal out of
 sight still has all of its lines. Ten sessions of 20,000 lines took the app
-254 MB before and take 111 MB (PERF-14). Whether some are
+254 MB before, 111 MB with this alone, and take 58 MB since the Mac draws
+its own terminals (PERF-14). Whether some are
 missing is asked once the emulator worked through the replay (`onReplayed`),
 not when the last of it was fed: asked earlier, a session on show was left
 with 500 lines. The session the app opens with is asked for in full at once.
@@ -195,10 +197,15 @@ the find bar and the layers.
 - **On the processor, not the GPU.** Drawn with Metal first, one terminal
   took 40 MB more for the driver and its pictures, and a blinking cursor woke
   the processor 33 times a second. What changes in a terminal is a row or two,
-  so only the rows that changed are drawn again, into pictures of the app's
-  own (`IOSurface`) that the layer is given as they are. Two of them take
-  turns while something is written; at rest one is left, and a terminal out
-  of sight has none.
+  so only what changed is drawn again, into pictures of the app's own
+  (`IOSurface`) that the layers are given as they are.
+- **The picture is in strips of four rows**, each a layer. A strip with
+  nothing in it has no picture and one with short lines a narrow one, so a
+  terminal weighs what is written in it, not the size of its window. A strip
+  belongs to its lines, not to a place on screen: scrolled, it is moved and
+  only the lines that came into sight are drawn. Strips no longer shown are
+  drawn into again while something is written; at rest they are let go of,
+  and a terminal out of sight has none.
 - **The cursor is a small layer of its own**, and its blinking an animation
   macOS runs: nothing runs in the app for it. It stops blinking after five
   minutes with no key and no output, and is then steady.
@@ -213,7 +220,11 @@ the find bar and the layers.
   with it.
 
 The app has the session it opens with on show before the session's lines are
-there (`showFirstSession`), so the window is built once.
+there (`showFirstSession`), so the window is built once. The lines mostly
+come while macOS and SwiftUI put the window together, which keeps the main
+thread. They are taken in when that is done and before the first picture
+(`AgentTermConnection.deliverWaiting`), not after it, so one picture is drawn
+and not two.
 
 ### The size a session starts with
 
@@ -348,9 +359,8 @@ release is made (principle 6). 46 added the ways a device reaches the Mac
 (`setRemoteWay`, `checkRemoteWays`, `remoteWays`) and the encrypted channel,
 and took out every message of what left the app in 0.16.0: git, files,
 an agent's past conversations, handing off, schedules, worktrees, the browser,
-the agents' own tools and what they were told, and the list of notices
-(`noticeLog`, `readNotices`, `noticesRead`). What earlier numbers added is in
-the release notes and the issues.
+the agents' own tools and what they were told, and the list of past notices.
+What earlier numbers added is in the release notes and the issues.
 
 The folder list is host state, saved in `folders.json`, so the Mac and the
 iPhone show the same projects and the phone can start an agent in any of them.
@@ -575,7 +585,7 @@ copy of the store of a home that 1.5.12 made, without starting a session:
 - The transcript is where it was: `brain/<id>/.system_generated/logs/transcript_full.jsonl`
   and `transcript.jsonl`, lines with `source`, `type`, `content`,
   `created_at`, `status`, `step_index`, and for a model's line `model` and
-  its tokens. `AgentTranscript` reads them as before.
+  its tokens.
 - The store is in SQLite's write-ahead mode (its header says so; its
   changelog says it checkpoints when it exits). With no Antigravity running
   only the one file is there, without `-wal` and `-shm`.
@@ -596,11 +606,8 @@ read again, three times in a tenth of a second, and then given up, never
 waited on.
 
 When the store is there and not read, or its table has not the five columns,
-nothing is guessed from it: its conversations are not listed, and
-`AgentHistory.antigravityProblem` gives the reason in words ("Antigravity's
-conversations are not listed: its database of them could not be read. …").
-No message of the protocol carries that sentence to the apps yet, so it is
-not shown: that is still to be decided (#224).
+nothing is guessed from it: its conversations are not found, and a session
+of Antigravity's keeps the agent's name.
 
 A folder brought over from an earlier version may hold the earlier list
 beside the store; whether Antigravity leaves it there was not seen, since
@@ -643,9 +650,9 @@ all be known, when there is something to say. The host works both out, so
 every client shows the same. A note is a mark on the session's row: the Mac
 shows its words when the pointer rests on it, the iPhone in a popover when
 it is touched, a button of its own that does not open the session (#87).
-On the iPhone the row keeps room for the mark and the mark is laid over the
-row's link (`overlayPreferenceValue`): inside the link's label, a button's
-touch, and a gesture's of high priority, opened the session instead.
+On the iPhone the mark stands between two links to the session, the row's two
+parts (`SessionRowLink`): inside a link's label, a button's touch, and a
+gesture's of high priority, opened the session instead.
 
 **From the agent itself.** An agent's hooks are in its own
 configuration, at the user's scope, once `agenttermd setup` added them when
@@ -912,9 +919,9 @@ connection registers again, so the ticket (30 days) stays fresh.
   registers again.
 - Taking one back: `{gone: identifier}` to the relay, which sends a
   background push (`content-available`, priority 5) that wakes the app to
-  remove it (`AgentNotifications.takeBack`), until `FILTERING=on`: then an
-  alert push the extension removes the notification with and shows
-  nothing for, which needs Apple's filtering entitlement.
+  remove it (`AgentNotifications.takeBack`). iOS may deliver it late or not
+  at all. An alert push the extension shows nothing for would be at once,
+  but needs Apple's filtering entitlement, which Apple declined (#237).
 - The relay (`relay/worker.js`, a Cloudflare Worker, relay/README.md) keeps
   nothing; it holds the APNs key (Production, restricted to the topic
   `com.manhpham.agentterm`), signs the provider token (ES256) and passes
@@ -953,7 +960,7 @@ connection registers again, so the ticket (30 days) stays fresh.
   | High | A part failed that stopped work (`Notice.tells`) | At once, sound, time-sensitive | 10 |
   | High | An agent stops asking (answered on the Mac or elsewhere) | None; the earlier one taken back | 10 |
   | Low | An agent works, progress, how many run, a done one seen, the end | None | 5 |
-  | Low | A notice handled on another device | Taken back (background push at 5, or the filtering alert) | 5 |
+  | Low | A notice handled on another device | Taken back (background push) | 5 |
 
   Every notice the host pushes is high (`Notice.alerts`). For the Live
   Activity, `AgentsStatus.priority(since:)` compares the status about to
@@ -1377,7 +1384,7 @@ has the keyboard is `agentAreaFocus`, and a part shown alone for a while
 tabs are the agent's row under the strip, which marks the items on show
 (`itemsOnShow`) and the one the keyboard is in (`shownMember(of:)`, what
 the rest of the app has in front), and whose button hides the shells and
-shows them again (`toggleAgentPart`). Putting a companion in front (`place`)
+shows them again (`toggleAgentShells`). Putting a companion in front (`place`)
 makes it the one its part shows, shows that part if it was hidden, and
 puts the keyboard there. A shell opened elsewhere for the agent changes
 neither what has the keyboard nor, when one was picked, what its part
@@ -1678,17 +1685,14 @@ statistics are on.
 
 ## Known limitations
 
-- The iPhone app has not been run on a real device.
 - Session rows on the iPhone are named after the session's working directory
   when it is not a listed folder; the home directory shows as the user name.
-
 - The lines above the screen that a client is sent are the 10,000 newest.
   Images a program drew are not among them.
 - On the iPhone, SwiftTerm resets some terminal modes when its grid is
   resized from code, which happens when another device takes over the size.
 - A terminal wider than the Mac window (a phone in landscape next to a narrow
   window) is clipped rather than scaled.
-- The host does not apply backpressure to a slow client.
 - The daemon is started by the app, or by launchd when the user asked for
   Start at Login. With Start at Login off and the app closed nothing
   watches it: a host that dies then is reported only when the next one

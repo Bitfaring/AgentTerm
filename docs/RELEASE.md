@@ -164,8 +164,9 @@ show addresses, not function names.
 ## Discord
 
 After a release the workflow posts the version's release notes in a Discord
-channel, with links to the GitHub release and TestFlight, through a webhook
-of that channel. The webhook's address is the `DISCORD_WEBHOOK_URL` secret,
+channel, with links to the GitHub release and to the iPhone app (the App
+Store, or TestFlight for a pre-release, whose iPhone app is only there),
+through a webhook of that channel. The webhook's address is the `DISCORD_WEBHOOK_URL` secret,
 kept in the dotfiles repo's `projects/agentterm/release.env`; without it
 nothing is posted. `scripts/announce-discord.sh <version>` does the same by
 hand, and `DRY_RUN=1` prints the message without sending it. To have the
@@ -191,7 +192,9 @@ the one `brew` checks the download against, and pushes it to the tap; a
 refused, never hashed in its place (#316). The release workflow
 runs it after publishing the disk image, when the `HOMEBREW_TAP_TOKEN` secret
 is set. By hand it uses git's sign-in on your machine; `DRY_RUN=1` prints the
-cask and pushes nothing. Beta versions are published to the tap too.
+cask and pushes nothing. Beta versions are published to the tap too,
+so `brew upgrade` brings them to everyone: when the protocol's number went up,
+the beta's notes have to say that the iPhone app must be the beta as well.
 
 ## From GitHub Actions
 
@@ -221,5 +224,5 @@ scripts/ci-secrets/agentterm.sh   # in ~/Project/workspace (workspace repo): dry
 scripts/ci-secrets/agentterm.sh --apply
 ```
 
-`.github/workflows/ci.yml` builds the package and runs its tests on every
-push and pull request.
+`.github/workflows/ci.yml` holds every pull request, and `main`, to the gates
+listed in [DEVELOPMENT.md](DEVELOPMENT.md#what-ci-holds-a-change-to).

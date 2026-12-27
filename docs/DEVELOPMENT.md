@@ -59,6 +59,35 @@ make lint       # report what is off, change nothing; CI runs this and fails on 
 make check      # lint, build and test
 ```
 
+## What CI holds a change to
+
+`.github/workflows/ci.yml` runs on every pull request and on `main`; on
+another branch with `gh workflow run ci.yml --ref <branch>`. Its last job,
+**Quality gate**, passes only when every other one did.
+
+| Gate | What it stops | On your Mac |
+|---|---|---|
+| Formatting | Code swift-format would write otherwise | `make lint` |
+| SwiftLint | Mistakes, not style: which rules and why is in `.swiftlint.yml` | `swiftlint lint --strict` |
+| Workflows and scripts | What actionlint and shellcheck find | `actionlint`, `shellcheck --severity=warning scripts/*.sh` |
+| Unused code | Swift code neither app, the host nor a test uses | `scripts/unused-code.sh` |
+| Build and test | A failing test, or tests that reach less of the code than they did | `scripts/check-coverage.sh` |
+| Release build | What only the optimized build shows | `swift build -c release` |
+| Address and thread sanitizer | Memory used wrongly, two threads at one value | `scripts/test-sanitized.sh address`, `... thread` |
+| iPhone app | The iPhone app or an extension that does not build; its terminal's tests | `scripts/test-phone-terminal.sh --with-app` |
+
+Beside it, `security.yml` looks for secrets in the history and at what a pull
+request changes in the dependencies, and `codeql.yml` analyses the code.
+Every action is pinned to a commit, which Dependabot moves on.
+
+`make quality` runs the first four, about a minute and a half. They need
+`brew install swiftlint shellcheck actionlint periphery xcodegen`; CI takes the
+versions in `scripts/pinned-versions.txt`.
+
+Code Periphery reports and that has to stay gets `// periphery:ignore - <why>`
+above it. The least coverage of each part is in `scripts/check-coverage.sh`: it
+is raised when the tests reach more, and lowered only with a reason.
+
 ## Trying the permission prompts again
 
 `make reset-permissions` takes back every macOS privacy permission given to

@@ -181,7 +181,7 @@ sessions; there is no list of past notices (the Inbox went in 0.16.0).
   notification handled elsewhere while the app is asleep is taken back by
   a background push, which iOS limits and does not deliver to an app the
   user closed; what is left goes once the app is opened. (Removing it at
-  once needs Apple's filtering entitlement, asked for on 2026-11-19.) The
+  once needs an entitlement of Apple's, which it declined: #237.) The
   switch's footnote says when it does not work and why: a development
   build has none, the Mac has no relay, notifications are not allowed,
   the relay could not be reached. At its first launch, once the question
@@ -788,7 +788,6 @@ one appears on the other), sessions (start, end), the terminal with a text size
 setting, and keeping the Mac awake with its options.
 
 They differ where the device does:
-
 
 - The iPhone starts an agent in any folder through its folder picker. The Mac
   adds the folder to its list first.
