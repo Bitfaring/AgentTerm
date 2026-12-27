@@ -49,7 +49,7 @@ extension PhoneModel {
         pendingPairing = info
         isPairing = true
         // The code is only good for getting a token of our own, once.
-        open(host: info.host, port: info.port, credential: .pairingCode(info.code), way: info.way)
+        open(routes: MacRoute.inOrder(info.routes), paired: info.way, port: info.port, credential: .pairingCode(info.code))
     }
 
     func pair(withText text: String) {
@@ -120,9 +120,9 @@ extension PhoneModel {
     /// it to stop its pushes to this iPhone (#283); said when it cannot be
     /// reached in a few seconds.
     private func tellToStopPushes(_ host: SavedHost) {
-        let connection = AgentTermConnection(
-            host: host.host, port: host.port, credential: .token(host.token), clientName: UIDevice.current.name,
-            kind: UIDevice.current.userInterfaceIdiom == .pad ? .ipad : .iphone, security: .init(way: host.way))
+        let connection = RoutedConnection(
+            routes: host.waysToReach, paired: host.way, port: host.port, credential: .token(host.token), clientName: UIDevice.current.name,
+            kind: UIDevice.current.userInterfaceIdiom == .pad ? .ipad : .iphone)
         farewells[host.id] = connection
         connection.onMessage = { [weak self, weak connection] message in
             MainActor.assumeIsolated {
@@ -140,6 +140,15 @@ extension PhoneModel {
             left.close()
             self.message = PushWords.notToldToStop(host.name)
         }
+    }
+
+    /// Where the Mac on screen says it is reached, kept for when one of the
+    /// ways does not work.
+    func reached(by routes: [MacRoute]) {
+        guard !routes.isEmpty, let index = hosts.firstIndex(where: { $0.id == pairing?.id }), hosts[index].routes != routes else { return }
+        hosts[index].routes = routes
+        pairing = hosts[index]
+        PairingStore.shared.save(hosts)
     }
 
     func setCurrent(_ host: SavedHost?) {

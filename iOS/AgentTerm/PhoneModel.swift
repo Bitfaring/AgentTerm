@@ -108,7 +108,7 @@ final class PhoneModel: ObservableObject {
     @Published var message: String?
     @Published var fontSize: Double
 
-    var connection: AgentTermConnection?
+    var connection: RoutedConnection?
     /// Where a pairing code came from, until the Mac answers it.
     var pendingPairing: PairingInfo?
     var openCreatedSession = false
@@ -225,7 +225,7 @@ final class PhoneModel: ObservableObject {
     @Published var entered = false
 
     /// Connections opened only to tell a forgotten Mac to stop its pushes.
-    var farewells: [String: AgentTermConnection] = [:]
+    var farewells: [String: RoutedConnection] = [:]
 
     // MARK: Connection
 

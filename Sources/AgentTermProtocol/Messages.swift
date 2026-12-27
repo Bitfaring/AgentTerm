@@ -203,6 +203,9 @@ public enum ClientMessage: Codable, Equatable, Sendable {
     case setRemoteWay(RemoteWay, on: Bool)
     /// Asks what each way is like now, answered with `remoteWays`.
     case checkRemoteWays
+    /// From a device: where else it reaches this Mac. Answered with `routes`,
+    /// now and whenever that changes.
+    case routes
     case list
     /// Asks which agent CLIs are installed on the host.
     case agents(refresh: Bool)
@@ -308,6 +311,7 @@ extension ClientMessage {
         switch self {
         case .deviceInBackground: return 36
         case .setRemoteWay, .checkRemoteWays: return 46
+        case .routes: return 47
         default: return 0
         }
     }
@@ -356,6 +360,8 @@ public enum ServerMessage: Codable, Equatable, Sendable {
     case pairingCode(code: String, expiresAt: Date)
     /// The ways a device may reach this Mac, to the Mac's own app.
     case remoteWays([RemoteWayState])
+    /// Where this Mac is reached now, to a device that asked with `routes`.
+    case routes([MacRoute])
     /// The paired devices. Sent to the host's own machine when they change.
     case devices([DeviceInfo])
     case directory(DirectoryListing)

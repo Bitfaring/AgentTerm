@@ -23,16 +23,13 @@ final class RemoteMacTests: MacUITestCase {
     private func pair() {
         let link = pairingLink(state: otherState, port: otherPort, name: "Other Mac")
         XCTAssertFalse(link.isEmpty, "the other host gave no pairing link")
-        app.press(.id("mac-switcher"))
-        app.press(.button("Pair with Another Mac…"), menus: true)
+        app.choose("Pair with Another Mac…", from: .id("mac-switcher")) { app.exists(.id("pair-mac-link")) }
         app.write(link, into: .id("pair-mac-link"), confirm: true)
         wait("the other Mac to be on screen", timeout: 20) { self.app.first(.id("mac-switcher"))?.value == "Other Mac" }
     }
 
     private func switchTo(_ name: String) {
-        app.press(.id("mac-switcher"))
-        app.press(.button(name), menus: true)
-        wait("\(name) to be on screen", timeout: 20) { self.app.first(.id("mac-switcher"))?.value == name }
+        app.choose(name, from: .id("mac-switcher")) { app.first(.id("mac-switcher"))?.value == name }
     }
 
     func testPairingShowsTheOtherMacsFolders() throws {

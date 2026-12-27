@@ -110,7 +110,7 @@ public enum AgentErrand {
             switch self {
             case .notPaired: return "Open AgentTerm on your iPhone and pair it with your Mac first."
             case .needsPro: return ProPlan.needed
-            case .unreachable(let mac): return "\(mac) could not be reached. Check that it is awake and that this iPhone is on its network, Tailscale or Cloudflare Mesh."
+            case .unreachable(let mac): return "\(mac) could not be reached. Check that it is awake and that this iPhone is on its network or on Tailscale."
             case .movedOn: return PushWords.movedOn
             case .ended: return PushWords.sessionEnded
             case .nothingToSend: return "There is nothing to send."

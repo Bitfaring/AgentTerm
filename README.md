@@ -16,7 +16,7 @@
 
 Run Claude Code, Codex, Antigravity and GitHub Copilot CLI on your Mac, each in a real terminal that keeps running
 when the window is closed. Your iPhone reaches the same sessions on your own network, or from anywhere over
-[Tailscale](https://tailscale.com) or [Cloudflare Mesh](https://developers.cloudflare.com/mesh/).
+[Tailscale](https://tailscale.com).
 
 ## Features
 
@@ -26,8 +26,8 @@ when the window is closed. Your iPhone reaches the same sessions on your own net
 - **Light**: the Mac app draws its own terminals, only what changed in them, and does nothing while nothing happens
   ([figures](docs/PERFORMANCE.md)).
 - **iPhone remote**: pair with a QR code for the same sessions and folders, with a key bar made for prompts.
-- **Three ways to connect, yours to choose**: directly over your own network, over Tailscale, or over Cloudflare
-  Mesh. No account with us, and encrypted from one device to the other.
+- **Connects by itself**: scan one code. The iPhone reaches the Mac directly on your own network, and over Tailscale
+  from anywhere else. No account with us, and encrypted from one device to the other.
 - **Told when an agent is done or needs you**, on the Mac and the iPhone at once, with Allow and Deny in the
   notification, widgets and a Live Activity.
 - **AgentTerm Pro**, bought in the iPhone app, adds the Apple Watch, widgets, Siri and Shortcuts, and more than one
@@ -60,7 +60,7 @@ notarized and built for Apple silicon.
 **iPhone**: [AgentTerm on the App Store](https://apps.apple.com/us/app/agentterm-ai-coding-anywhere/id6833452372).
 
 You need macOS 14 or later, iOS 17 or later and at least one agent CLI on the Mac. To reach the Mac from outside its
-network, also Tailscale or the Cloudflare One Client on both devices.
+network, also Tailscale on both devices.
 
 ## Getting started
 
@@ -93,8 +93,8 @@ Use the Mac app and the iPhone app from the same row, and restart the host when 
 
 ## Security and privacy
 
-- The host listens on `127.0.0.1` and on the ways you turn on: Tailscale from the start, the local network and
-  Cloudflare Mesh only once you choose them. Each iPhone pairs with a one-time code and
+- The host listens on `127.0.0.1`, on the local network and on Tailscale; each of the last two has a switch under
+  Pair Device. Only paired devices get an answer. Each iPhone pairs with a one-time code and
   gets its own token, which the Mac can revoke.
 - What your terminals show goes straight between your devices, encrypted from one to the other by AgentTerm. Push
   notifications go through a small relay, encrypted for your iPhone alone; the relay keeps nothing.

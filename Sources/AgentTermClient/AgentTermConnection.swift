@@ -67,6 +67,12 @@ public final class AgentTermConnection: @unchecked Sendable {
     var permissionTimeout: TimeInterval = 45
     var asksForLocalNetwork: (NWConnection) -> Bool = { $0.currentPath?.unsatisfiedReason == .localNetworkDenied }
     private let queue = DispatchQueue(label: "agentterm.client")
+    /// Set before `connect` when the same Mac is tried by several ways at
+    /// once (`RoutedConnection`): told once the host could be greeted, and
+    /// neither the token nor the code is said until `proceed`.
+    var onReady: (() -> Void)?
+    /// `proceed` was called. On `queue`.
+    private var mayIntroduce = false
     /// Touched on the main queue only.
     private var closed = false
     /// It was said on this connection that a message could not be read.
@@ -145,7 +151,8 @@ public final class AgentTermConnection: @unchecked Sendable {
         // the host header and path that only the URL form provides.
         var components = URLComponents()
         components.scheme = "ws"
-        components.host = host
+        // An IPv6 address needs its brackets in a URL.
+        components.host = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
         components.port = Int(port)
         components.path = "/"
         connection = NWConnection(to: .url(components.url ?? URL(string: "ws://127.0.0.1/")!), using: parameters)
@@ -248,6 +255,7 @@ public final class AgentTermConnection: @unchecked Sendable {
 
     /// Says who this is, then what was sent meanwhile.
     private func introduce() {
+        if onReady != nil, !mayIntroduce { return deliver { if !self.closed { self.onReady?() } } }
         let greeting: ClientMessage
         switch credential {
         case .token(let token): greeting = .hello(token: token, client: clientName, kind: kind)
@@ -260,6 +268,14 @@ public final class AgentTermConnection: @unchecked Sendable {
         waiting = nil
         waitingLock.unlock()
         deliver { if !self.closed { self.onState?(.connected) } }
+    }
+
+    /// Says who this is, after `onReady`.
+    func proceed() {
+        queue.async {
+            self.mayIntroduce = true
+            self.introduce()
+        }
     }
 
     /// A host of an earlier release is sent nothing it does not have (#214):

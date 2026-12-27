@@ -252,7 +252,7 @@ final class AppModel: ObservableObject {
     /// The device that used the code on show, to confirm it in the sheet.
     @Published var justPaired: DeviceInfo?
     /// The connection to the host of the Mac on screen.
-    var connection: AgentTermConnection?
+    var connection: RoutedConnection?
     var controllers: [SessionID: TerminalController] = [:]
     var connectAttempts = 0
     var selectNextAttached = false
@@ -327,7 +327,7 @@ final class AppModel: ObservableObject {
     @Published var showPairMac = false
     @Published var isPairingMac = false
     @Published var pairMacError: String?
-    var pairingConnection: AgentTermConnection?
+    var pairingConnection: RoutedConnection?
     var saidKeysDropped = false
 
     // MARK: Terminals out of sight (PERF-15)

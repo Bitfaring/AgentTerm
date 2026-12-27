@@ -74,9 +74,6 @@ struct CenterView: View {
                     Text(model.host.isBroken && !model.isRemote ? model.host.brokenReason : reason)
                         .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .frame(maxWidth: 520)
-                    if let remote = model.remote {
-                        Text(StateWords.reachAdvice(remote.name, way: remote.way)).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
-                    }
                     Button(StateWords.tryAgain) { model.reconnect() }
                     if model.isRemote { Button("Use This Mac") { model.switchTo(nil) } }
                 }

@@ -96,14 +96,14 @@ extension PhoneModel {
 
     func connect() {
         guard let pairing else { return }
-        open(host: pairing.host, port: pairing.port, credential: .token(pairing.token), way: pairing.way)
+        open(routes: pairing.waysToReach, paired: pairing.way, port: pairing.port, credential: .token(pairing.token))
     }
 
-    func open(host: String, port: UInt16, credential: AgentTermConnection.Credential, way: RemoteWay?) {
+    func open(routes: [MacRoute], paired: RemoteWay?, port: UInt16, credential: AgentTermConnection.Credential) {
         status = .connecting
-        let connection = AgentTermConnection(
-            host: host, port: port, credential: credential, clientName: UIDevice.current.name,
-            kind: UIDevice.current.userInterfaceIdiom == .pad ? .ipad : .iphone, security: .init(way: way))
+        let connection = RoutedConnection(
+            routes: routes, paired: paired, port: port, credential: credential, clientName: UIDevice.current.name,
+            kind: UIDevice.current.userInterfaceIdiom == .pad ? .ipad : .iphone)
         self.connection = connection
         connection.onState = { [weak self, weak connection] state in
             MainActor.assumeIsolated {
@@ -153,14 +153,14 @@ extension PhoneModel {
                 // Pairing did not work out: the Mac refused the code, or
                 // could not be reached at all.
                 isPairing = false
-                let way = pendingPairing?.way ?? .tailscale
+                let ways = pendingPairing?.routes.map(\.way) ?? []
                 pendingPairing = nil
                 if !pairingFailureCounted { Telemetry.shared.record(.pairingFailed(reason: .unreachable)) }
                 pairingFailureCounted = false
                 if message == nil {
                     message =
                         reason == AgentTermConnection.localNetworkNotAllowed
-                        ? reason : "Could not reach the Mac. \(way.advice(device: "this \(ThisDevice.name)", mac: "the Mac"))"
+                        ? reason : "Could not reach the Mac. \(RemoteWay.advice(ways, device: "this \(ThisDevice.name)", mac: "the Mac"))"
                 }
                 // Back to the Mac that was on screen before, if there was one.
                 if pairing != nil { connect() }

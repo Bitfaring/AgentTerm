@@ -10,6 +10,9 @@ extension HostServer {
         let connection: NWConnection
         /// The way it came; nil on the loopback interface.
         let way: RemoteWay?
+        /// It asked where else this Mac is reached, and what it was told last.
+        var asksForRoutes = false
+        var routesTold: [MacRoute]?
         var isLocal: Bool { way == nil }
         /// Opens what it says and seals what it is told, once it has a
         /// channel (`SecureChannel`).

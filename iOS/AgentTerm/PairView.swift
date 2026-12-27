@@ -64,7 +64,7 @@ struct PairView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
 
-            Label("You need a Mac with macOS 14 or later. On the same network nothing else is needed; from anywhere, Tailscale or Cloudflare Mesh.", systemImage: "info.circle")
+            Label("You need a Mac with macOS 14 or later. On the same network nothing else is needed; from anywhere else, Tailscale on both.", systemImage: "info.circle")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -94,24 +94,16 @@ struct PairView: View {
                 }
                 Step(
                     number: 2,
-                    text: "In AgentTerm on the Mac, choose Pair Device and how the two connect: Local Network on the same Wi-Fi, "
-                        + "or Tailscale or Cloudflare Mesh from anywhere. Those two need their app on both devices."
+                    text: "In AgentTerm on the Mac, choose Pair Device. The way to the Mac is found by itself. "
+                        + "To reach it away from its network too, have Tailscale on both devices."
                 ) {
-                    HStack(spacing: 10) {
-                        Button {
-                            Telemetry.shared.record(.tailscaleOpened)
-                            openURL(ProjectLinks.tailscaleAppStore)
-                        } label: {
-                            Label("Tailscale", systemImage: "arrow.up.forward.app")
-                        }
-                        .accessibilityIdentifier("get-tailscale")
-                        Button {
-                            openURL(ProjectLinks.cloudflareAppStore)
-                        } label: {
-                            Label("Cloudflare", systemImage: "arrow.up.forward.app")
-                        }
-                        .accessibilityIdentifier("get-cloudflare")
+                    Button {
+                        Telemetry.shared.record(.tailscaleOpened)
+                        openURL(ProjectLinks.tailscaleAppStore)
+                    } label: {
+                        Label("Get Tailscale", systemImage: "arrow.up.forward.app")
                     }
+                    .accessibilityIdentifier("get-tailscale")
                 }
                 Step(number: 3, text: "Scan the code the Mac shows.")
             }

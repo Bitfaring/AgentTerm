@@ -23,6 +23,9 @@ extension PhoneModel {
         switch message {
         case .welcome(let version, _, _, _):
             welcomed(by: version)
+            connection?.send(.routes)
+        case .routes(let routes):
+            reached(by: routes)
         case .sessions(let list):
             listed(list)
         case .agents(let list):
@@ -225,15 +228,15 @@ extension PhoneModel {
     func paired(token: String) {
         Telemetry.shared.record(.devicePaired)
         guard let info = pendingPairing else { return }
-        let saved = SavedHost(id: UUID().uuidString, host: info.host, port: info.port, name: info.name, token: token, way: info.way)
+        let saved = SavedHost(id: UUID().uuidString, host: info.host, port: info.port, name: info.name, token: token, way: info.way, routes: info.routes)
         // Pairing again with a Mac replaces what was saved for it, and
         // what was kept under its former id goes (#283).
-        for old in hosts where old.host == saved.host && old.port == saved.port {
+        for old in hosts where old.isSame(as: saved) {
             PushKeys.delete(mac: old.id)
             PrivateFiles.remove(Self.inboxKey(old.id))
             pruneDrafts(of: old.id, keeping: [])
         }
-        hosts.removeAll { $0.host == saved.host && $0.port == saved.port }
+        hosts.removeAll { $0.isSame(as: saved) }
         hosts.append(saved)
         PairingStore.shared.save(hosts)
         clearHostState()

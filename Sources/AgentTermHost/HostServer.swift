@@ -88,9 +88,14 @@ public final class HostServer {
             guard let self else { return }
             for client in self.clients.values where client.way == way { self.close(client) }
         }
-        remote.told = { [weak self] states in
+        remote.told = { [weak self] states, routes in
             guard let self else { return }
-            for client in self.clients.values where client.isAdmin { self.send(.remoteWays(states), to: client) }
+            for client in self.clients.values {
+                if client.isAdmin { self.send(.remoteWays(states), to: client) }
+                guard client.asksForRoutes, client.routesTold != routes else { continue }
+                client.routesTold = routes
+                self.send(.routes(routes), to: client)
+            }
         }
         remote.failed = { [weak self] in self?.report($0) }
         remote.recovered = { [weak self] in self?.takeBack(failure: $0) }

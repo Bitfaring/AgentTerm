@@ -31,6 +31,11 @@ extension HostServer {
         case .checkRemoteWays:
             guard client.isAdmin else { return send(.error("not allowed"), to: client) }
             remote.tell()
+        case .routes:
+            guard client.isDevice else { return send(.error("not allowed"), to: client) }
+            client.asksForRoutes = true
+            client.routesTold = nil
+            remote.tell()
         case .createPairingCode:
             guard client.isAdmin else { return send(.error("not allowed"), to: client) }
             let created = registry.createCode()

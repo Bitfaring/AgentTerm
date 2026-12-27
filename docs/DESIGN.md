@@ -396,7 +396,9 @@ and took out every message of what left the app in 0.16.0: git, files,
 an agent's past conversations, handing off, schedules, worktrees, the browser,
 the agents' own tools and what they were told, and the list of past notices.
 47 took out `openedBy` of a session and of `create`: a shell belongs to no
-agent. What earlier numbers added is in the release notes and the issues.
+agent. It also added `routes`, by which a device learns every way to the Mac,
+and took out Cloudflare Mesh, which was a third way in 46 (the owner's
+decision, 2026-12-27). What earlier numbers added is in the release notes and the issues.
 
 The folder list is host state, saved in `folders.json`, so the Mac and the
 iPhone show the same projects and the phone can start an agent in any of them.
@@ -1286,8 +1288,10 @@ only its stand-in agents, in its own home, and never the user's.
   are accepted only from a connection that authenticated with the local
   token. Revoking closes the device's live connections.
 - The pairing link is
-  `agentterm://pair?host=<name or address>&port=<port>&code=<code>&name=<mac>&way=<local|mesh>`;
+  `agentterm://pair?host=<name or address>&port=<port>&code=<code>&name=<mac>&way=<local>&also=<way>:<name or address>`;
   without `way` it is Tailscale's, as every link was before protocol 46.
+  `also`, once for each, holds the other ways (protocol 47); one the device
+  does not know is left out.
 - `agenttermd pairing-link` asks the running daemon for a code and prints the
   link. The iOS Simulator has no camera, so `scripts/pair-ios.sh` uses it.
 - `Tailscale.status()` decides what the pairing screen shows. Tailscale counts
@@ -1315,16 +1319,28 @@ only its stand-in agents, in its own home, and never the user's.
   stops, so that whoever started it starts it again, and the next host
   reports the stop with that reason (#274, protocol 42).
 - **The ways** (`RemoteWay`, protocol 46). Which are on is kept in
-  `remote-ways.json` (Tailscale alone when there is none). Every 15 seconds,
+  `remote-ways.json`, by way, for those the user chose about; any other is on.
+  Protocol 46 wrote the list of those that were on, of which only Tailscale was
+  on by itself: Tailscale missing there is read as turned off, another as not
+  chosen. Every 15 seconds,
   and when the Mac's app asks (`checkRemoteWays`, `setRemoteWay`, both for the
   local token only), the host looks at each way's addresses off its queue and
   keeps one listener on each address of the ways that are on. The local
   network's are the private addresses (RFC 1918) on `en*`, never a public one;
   devices are given the Mac's `.local` name, which outlives a change of
-  address. Mesh's is the address in 100.96.0.0/12 on a tunnel, on a Mac with
-  Cloudflare's client; that range lies inside Tailscale's, so with Tailscale
-  installed and not answering whose address it is, none is taken. A network
-  given another range in Cloudflare's dashboard is not recognized.
+  address.
+- **Several ways at once** (`RoutedConnection`, protocol 47). Both apps keep
+  with a paired Mac the list of `MacRoute`s it last gave (`routes`, asked for
+  after each welcome; the host sends it again when it changes, which it
+  notices when it looks at the addresses) besides where it was paired. An
+  `AgentTermConnection` is made for each, one second apart or as soon as the
+  one before failed. Each greets its host and stops there (`onReady`): the
+  first whose host answers with the paired Mac's key goes on (`proceed`) and
+  says its `hello` or `pair`, the others are closed. So a pairing code is
+  never spent on a connection that is then dropped. An error of one way is
+  held back and said only when all have failed. The ways the Mac named itself
+  need the channel, Tailscale's too; only a Mac paired over Tailscale by an
+  earlier release is still spoken to there without.
 - **The channel** (`SecureChannel`, over `NoiseChannel`). Beyond loopback the
   WebSocket carries a Noise channel, `NNpsk0_25519_ChaChaPoly_SHA256`, made
   with CryptoKit and checked against the published test vector. Its key comes
@@ -1337,12 +1353,11 @@ only its stand-in agents, in its own home, and never the user's.
   pieces of at most 65,535 bytes with a byte each saying text or binary and
   whether more follows; a message is at most 4 MB, as without the channel.
   Who the device is, `hello` or `pair`, is said inside it.
-- On the local network and Mesh the host closes a connection that says
+- On the local network the host closes a connection that says
   anything in the open, and the device listens to nothing in the open. Over
   Tailscale either side may be of an earlier release: the host takes a `hello`
   in the open, and a device whose greeting is not answered in 3 seconds says
-  its `hello` as before. The zero byte is not authenticated, so on the local
-  network and Mesh a device does not forget the Mac for it.
+  its `hello` as before. The zero byte is not authenticated, so on the local network a device does not forget the Mac for it.
 - The one thing loopback says in the open is between the app and its host, on
   the Mac.
 - A token is required every way: on Tailscale too, because other devices and shared

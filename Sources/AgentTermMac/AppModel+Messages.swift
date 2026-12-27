@@ -12,6 +12,9 @@ extension AppModel {
         switch message {
         case .welcome(let version, _, let release, let revision):
             welcomed(by: version, release: release, revision: revision)
+            if isRemote { connection?.send(.routes) }
+        case .routes(let routes):
+            reached(by: routes)
         case .sessions(let list):
             listed(list)
         case .agents(let list):

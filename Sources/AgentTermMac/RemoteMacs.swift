@@ -1,3 +1,4 @@
+import AgentTermClient
 import AgentTermProtocol
 import Foundation
 import Security
@@ -5,7 +6,7 @@ import Security
 /// Another Mac this app is paired with, and the token it connects to it
 /// with. The app then shows that Mac's sessions and folders, the
 /// way the iPhone does.
-struct RemoteMac: Codable, Equatable, Identifiable {
+struct RemoteMac: PairedMac, Codable, Equatable, Identifiable {
     var id: String
     var name: String
     var host: String
@@ -15,6 +16,7 @@ struct RemoteMac: Codable, Equatable, Identifiable {
     var token: String
     /// How it is reached; nil when it was paired before there was a choice.
     var way: RemoteWay?
+    var routes: [MacRoute]?
 }
 
 /// Keeps the paired Macs in the Keychain, since the tokens grant shell
@@ -47,7 +49,7 @@ enum RemoteMacStore {
             var result: CFTypeRef?
             data = SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess ? result as? Data : nil
         }
-        return data.flatMap { try? JSONDecoder().decode([RemoteMac].self, from: $0) } ?? []
+        return data.flatMap { PairedMacList.decode(RemoteMac.self, from: $0) } ?? []
     }
 
     @discardableResult

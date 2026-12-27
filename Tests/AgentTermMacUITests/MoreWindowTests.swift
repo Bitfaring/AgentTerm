@@ -49,7 +49,9 @@ final class MoreWindowTests: MacUITestCase {
         } else {
             appControl = "Accessibility"
         }
-        for permission in [appControl, "Screen & System Audio Recording", "Automation", "Full Disk Access", "Microphone", "Camera"] {
+        var permissions = [appControl, "Screen & System Audio Recording", "Automation", "Full Disk Access", "Microphone", "Camera"]
+        if #available(macOS 27.3, *) { permissions.append("Files & Folders") }
+        for permission in permissions {
             // Each says what it is, whether it is allowed, and what it is for.
             app.wait(for: .containing(permission + ", "))
         }
@@ -91,38 +93,61 @@ final class MoreWindowTests: MacUITestCase {
     }
 }
 
-/// PAIR-14: the three ways on the pairing sheet. ::1 stands in for this Mac's
-/// address on the local network, so that nothing listens on the real one.
+/// PAIR-14: one code for every way, and a switch for each. ::1 stands in for
+/// this Mac's address on the local network, so that nothing listens on the
+/// real one.
 final class PairingWaysTests: MacUITestCase {
     override func setUpWithError() throws {
         hostEnvironment["AGENTTERM_LOCAL_ADDRESS"] = "::1"
         try super.setUpWithError()
     }
 
-    func testTheUserChoosesTheWayAndTheLocalNetworkIsOffUntilThen() throws {
+    func testOneCodeIsThereAtOnceAndEachWayCanBeTurnedOff() throws {
         app.press(.button("Pair Device"))
         app.wait(for: .text("Pair a Device"))
-        app.wait(for: .id("pairing-way"), timeout: 20)
-        for way in RemoteWay.allCases { XCTAssertTrue(app.exists(.button(way.name)), "\(way.name) is not offered") }
-
-        app.press(.button(RemoteWay.local.name))
-        app.wait(for: .text("Local Network is off"), timeout: 5)
-        XCTAssertFalse(app.exists(.containing("This code works once")), "a code for a way that is off")
-        shot("pairing-local-off")
-        app.press(.id("pairing-way-on"))
         app.wait(for: .containing("This code works once"), timeout: 10)
-        XCTAssertTrue(app.exists(.containing("to the same network as this Mac")))
-        shot("pairing-local-on")
+        for way in RemoteWay.allCases { app.wait(for: .id("pairing-way-\(way.rawValue)")) }
+        app.wait(for: .containing("On the same Wi-Fi or wired network"))
+        shot("pairing-ways")
 
-        app.press(.button(RemoteWay.mesh.name))
-        app.wait(for: .containing(RemoteWay.mesh.summary), timeout: 5)
-        shot("pairing-mesh")
-        app.press(.button(RemoteWay.tailscale.name))
-        app.wait(for: .containing(RemoteWay.tailscale.summary), timeout: 5)
-        shot("pairing-tailscale")
+        app.press(.id("pairing-way-local"))
+        app.wait(for: .text("Off"), timeout: 10)
+        app.waitGone(.containing("On the same network nothing else is needed"))
+        // Every way off: a code would pair nothing, so there is none.
+        app.press(.id("pairing-way-tailscale"))
+        app.wait(for: .text("No device can reach this Mac now"), timeout: 10)
+        XCTAssertFalse(app.exists(.containing("This code works once")), "a code with every way off")
+        shot("pairing-none")
 
-        app.press(.button(RemoteWay.local.name))
-        app.press(.id("pairing-way-off"), timeout: 10)
-        app.wait(for: .text("Local Network is off"), timeout: 10)
+        app.press(.id("pairing-way-local"))
+        app.wait(for: .containing("This code works once"), timeout: 10)
+    }
+
+    /// PAIR-16: with a code on show and many devices paired, the sheet still
+    /// ends on the screen, its Done with it, and what does not fit scrolls.
+    func testThePairingSheetStaysOnTheScreen() throws {
+        for number in 1...8 {
+            let info = try XCTUnwrap(URL(string: pairingLink(state: state, port: port, name: "This Mac")).flatMap(PairingInfo.init(url:)))
+            let phone = AgentTermConnection(host: "127.0.0.1", port: port, credential: .pairingCode(info.code), clientName: "Test iPhone \(number)", kind: .iphone)
+            var paired = false
+            phone.onMessage = { if case .paired = $0 { paired = true } }
+            phone.connect()
+            clients.append(phone)
+            wait("phone \(number) to pair") { paired }
+        }
+        app.press(.button("Pair Device"))
+        app.wait(for: .containing("This code works once"), timeout: 10)
+        app.wait(for: .text("Test iPhone 8"))
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        shot("pairing-many")
+        // Accessibility counts from the top of the first screen.
+        let first = try XCTUnwrap(NSScreen.screens.first)
+        let window = try XCTUnwrap(app.frame(of: .id("mac-switcher")))
+        let screen = NSScreen.screens.first { $0.frame.contains(NSPoint(x: window.midX, y: first.frame.height - window.midY)) } ?? first
+        let lowest = first.frame.height - screen.visibleFrame.minY
+        let done = try XCTUnwrap(app.frame(of: .button("Done")))
+        XCTAssertLessThanOrEqual(done.maxY, lowest, "Done is under the edge of the screen")
+        let list = try XCTUnwrap(app.frame(of: .id("pairing-content")))
+        XCTAssertLessThanOrEqual(list.maxY, done.minY, "what scrolls goes under Done")
     }
 }
