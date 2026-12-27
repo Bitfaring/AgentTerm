@@ -14,8 +14,6 @@ public struct AgentFolders: Equatable, Sendable {
     public let claude: String
     /// Codex's: `config.toml`, `sessions/`, `history.jsonl`.
     public let codex: String
-    /// Copilot CLI's: `config.json`, `session-state/`.
-    public let copilot: String
 
     /// The variables that move them, asked of the login shell too.
     static let variables = ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]
@@ -27,7 +25,6 @@ public struct AgentFolders: Equatable, Sendable {
         let claudeFolder = given("CLAUDE_CONFIG_DIR")
         claude = claudeFolder ?? home + "/.claude"
         codex = given("CODEX_HOME") ?? home + "/.codex"
-        copilot = home + "/.copilot"
     }
 
     /// The user's: what the host's own environment says, and where it says

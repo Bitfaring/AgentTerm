@@ -22,7 +22,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 gh release download "v$VERSION" --repo Bitfaring/AgentTerm --pattern "AgentTerm-$VERSION.sha256" --dir "$WORK"
 SHA256=$(cut -d' ' -f1 "$WORK/AgentTerm-$VERSION.sha256")
-if ! printf '%s' "$SHA256" | grep -Eqx '[0-9a-f]{64}'; then
+if ! grep -Eqx '[0-9a-f]{64}' <<< "$SHA256"; then
     echo "publish-homebrew.sh: the release's AgentTerm-$VERSION.sha256 holds no checksum" >&2
     exit 1
 fi

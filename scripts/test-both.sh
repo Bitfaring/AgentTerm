@@ -116,7 +116,8 @@ part() {
 
 part "the Mac app first" swift test --skip-build --filter "AgentTermMacUITests.CrossTests/testPart1"
 
-export TEST_RUNNER_AGENTTERM_PAIR_URL="$(AGENTTERM_STATE_DIR="$STATE" "$BIN/agenttermd" pairing-link --port "$PORT" --host 127.0.0.1 --name "First Mac")"
+TEST_RUNNER_AGENTTERM_PAIR_URL="$(AGENTTERM_STATE_DIR="$STATE" "$BIN/agenttermd" pairing-link --port "$PORT" --host 127.0.0.1 --name "First Mac")"
+export TEST_RUNNER_AGENTTERM_PAIR_URL
 export TEST_RUNNER_AGENTTERM_LAUNCH="Start Shell"
 export TEST_RUNNER_AGENTTERM_WITH_MAC=1
 part "the iPhone app, finding what the Mac did" "${XCODEBUILD[@]}" test-without-building -only-testing:AgentTermUITests/CrossTests

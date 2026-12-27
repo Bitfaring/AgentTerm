@@ -1,0 +1,58 @@
+# What swift-format (`make lint`, .swift-format) does not look at: mistakes,
+# not style. CI runs it with --strict, in the version of
+# scripts/pinned-versions.txt.
+included:
+  - Package.swift
+  - Sources
+  - Tests
+  - iOS
+
+disabled_rules:
+  # Style, which is swift-format's.
+  - closing_brace
+  - closure_parameter_position
+  - colon
+  - comma
+  - line_length
+  - multiple_closures_with_trailing_closure
+  - opening_brace
+  - trailing_comma
+  # Names of one letter are used where the scope is a line or two (x, y, id).
+  - identifier_name
+  - type_name
+  # Size says nothing about whether the code is right.
+  - cyclomatic_complexity
+  - file_length
+  - function_body_length
+  - function_parameter_count
+  - large_tuple
+  - nesting
+  - type_body_length
+  # A CoreFoundation type can only be cast by force; each is checked by its type id.
+  - force_cast
+  # The two ends of a pseudo terminal have names, in every manual.
+  - inclusive_language
+  # Reports a parameter that `guard let name` uses.
+  - unused_closure_parameter
+  # Terminal output is not always UTF-8, and is shown anyway.
+  - optional_data_string_conversion
+
+opt_in_rules:
+  - contains_over_first_not_nil
+  - discarded_notification_center_observer
+  - empty_count
+  - empty_string
+  - fatal_error_message
+  - first_where
+  - flatmap_over_map_reduce
+  - identical_operands
+  - last_where
+  - lower_acl_than_parent
+  - private_swiftui_state
+  - reduce_into
+  - sorted_first_last
+  - toggle_bool
+  - unhandled_throwing_task
+  - unneeded_parentheses_in_closure_argument
+  - weak_delegate
+  - yoda_condition

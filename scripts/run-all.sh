@@ -34,7 +34,7 @@ choose_simulator "$WANTED" "iPhone 17"
 
 # The Mac app starts its host when it opens. Pairing asks that host, so
 # wait until it answers rather than fail on a host that is a moment away.
-for attempt in $(seq 1 20); do
+for _ in $(seq 1 20); do
     if ./scripts/pair-ios.sh "$SIM_UDID" 2>/dev/null; then exit 0; fi
     sleep 1
 done

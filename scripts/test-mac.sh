@@ -85,7 +85,7 @@ left_behind() {
     ps -o pid=,command= -p "$(echo $left | tr ' ' ',')" | cut -c1-200 >&2 || true
     kill $left 2>/dev/null || true
     sleep 1
-    kill -9 $(pgrep -f "$LEFT_BEHIND" || true) 2>/dev/null || true
+    pgrep -f "$LEFT_BEHIND" | xargs kill -9 2>/dev/null || true
     return 1
 }
 trap stop_the_tests INT TERM

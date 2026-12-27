@@ -769,8 +769,8 @@ final class AgentStateHostTests: XCTestCase {
         // It asks, then writes down the next four bytes typed into it.
         try """
         #!/bin/sh
-        printf '%s' '\(asks)' | \(hook) PreToolUse
         stty raw -echo
+        printf '%s' '\(asks)' | \(hook) PreToolUse
         head -c 4 > '\(typed.path)'
         exec sleep 600
         """.write(to: script, atomically: true, encoding: .utf8)

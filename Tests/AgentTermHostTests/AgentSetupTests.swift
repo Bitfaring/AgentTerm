@@ -406,7 +406,7 @@ final class AgentSetupTests: XCTestCase {
     private func codexAdds(_ table: String) throws {
         let file = home.appendingPathComponent(".codex/config.toml")
         var lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
-        while lines.last == "" { lines.removeLast() }
+        while lines.last?.isEmpty == true { lines.removeLast() }
         var end = lines.count
         while end > 0, lines[end - 1].hasPrefix("#") { end -= 1 }
         lines.insert(contentsOf: [""] + table.components(separatedBy: "\n"), at: end)

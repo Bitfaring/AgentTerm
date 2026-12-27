@@ -82,8 +82,6 @@ public enum MessageParts {
 
         /// The bytes of the message being joined, so far.
         public var joined: Int { pieces.count }
-        /// The message being joined, if any.
-        public var message: UInt32? { id }
 
         /// Forgets the message being joined.
         public mutating func reset() {

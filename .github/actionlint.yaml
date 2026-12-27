@@ -1,0 +1,4 @@
+self-hosted-runner:
+  labels:
+    # The runner with the Xcode of local development.
+    - xcode-27

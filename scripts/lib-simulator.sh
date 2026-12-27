@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced by the iOS scripts to decide which simulator to use.
 #
 #   choose_simulator "<name or UDID, may be empty>" "<fallback name>"

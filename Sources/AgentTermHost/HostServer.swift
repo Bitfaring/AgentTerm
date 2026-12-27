@@ -1131,9 +1131,11 @@ public final class HostServer {
     static let mostUnsent = 8 * 1024 * 1024
     static let caughtUpBelow = 1024 * 1024
     /// The most ever waiting to go to one client, for the tests.
-    private(set) var largestUnsent = 0
+    var largestUnsent: Int { queue.sync { mostEverUnsent } }
+    private var mostEverUnsent = 0
     /// The most output ever waiting for a session's mirror, for the tests.
-    private(set) var largestMirrorBacklog = 0
+    var largestMirrorBacklog: Int { queue.sync { mostEverBehind } }
+    private var mostEverBehind = 0
 
     private func transmit(_ data: Data, opcode: NWProtocolWebSocket.Opcode, to client: Client) {
         guard client.sender != nil else { return transmitAsIs(data, opcode: opcode, to: client) }
@@ -1146,7 +1148,7 @@ public final class HostServer {
         let context = NWConnection.ContentContext(identifier: opcode == .text ? "text" : "binary", metadata: [metadata])
         let count = data.count
         client.unsent += count
-        largestUnsent = max(largestUnsent, client.unsent)
+        mostEverUnsent = max(mostEverUnsent, client.unsent)
         // Called on `queue`, which the connection runs on.
         client.connection.send(
             content: data, contentContext: context,
@@ -2418,7 +2420,7 @@ public final class HostServer {
         let mirror = session.mirror
         let count = data.count
         session.mirrorBacklog += count
-        largestMirrorBacklog = max(largestMirrorBacklog, session.mirrorBacklog)
+        mostEverBehind = max(mostEverBehind, session.mirrorBacklog)
         // The emulator is slower than a program that prints without end:
         // past the bound the program waits for it, as a terminal that cannot
         // keep up makes it wait, rather than the host keeping all (#327).

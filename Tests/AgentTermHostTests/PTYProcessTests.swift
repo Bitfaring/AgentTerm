@@ -68,8 +68,8 @@ final class PTYProcessTests: XCTestCase {
         let script = "trap 'stty size; exit 0' WINCH; echo ready; while :; do sleep 0.05; done"
         let result = try run(script) { process, output in
             self.waitUntil { output().contains("ready") }
-            process.resize(TermSize(cols: 50, rows: 20))
-            XCTAssertEqual(process.size, TermSize(cols: 50, rows: 20))
+            self.queue.sync { process.resize(TermSize(cols: 50, rows: 20)) }
+            XCTAssertEqual(self.queue.sync { process.size }, TermSize(cols: 50, rows: 20))
         }
         XCTAssertTrue(result.output.contains("20 50"), result.output)
     }
@@ -93,7 +93,7 @@ final class PTYProcessTests: XCTestCase {
             process.onExit = { _ in exited.fulfill() }
         }
         waitUntil { self.queue.sync { String(decoding: output, as: UTF8.self).contains("ready") } }
-        process.resize(TermSize(cols: 50, rows: 20))
+        queue.sync { process.resize(TermSize(cols: 50, rows: 20)) }
         wait(for: [exited], timeout: 10)
         XCTAssertTrue(queue.sync { String(decoding: output, as: UTF8.self) }.contains("GOT-WINCH"))
     }
@@ -109,7 +109,7 @@ final class PTYProcessTests: XCTestCase {
     func testControlCInterruptsTheForegroundProgram() throws {
         let result = try run("echo ready; sleep 30") { process, output in
             self.waitUntil { output().contains("ready") }
-            process.write(Data([0x03]))
+            self.queue.sync { process.write(Data([0x03])) }
         }
         XCTAssertEqual(result.status, 128 + SIGINT)
     }
@@ -117,7 +117,7 @@ final class PTYProcessTests: XCTestCase {
     func testVietnameseInputRoundTrips() throws {
         let text = "Tiếng Việt: ờ ữ ẩ đ ỵ"
         let result = try run("IFS= read -r line; printf 'got[%s]\\n' \"$line\"") { process, _ in
-            process.write(Data((text + "\n").utf8))
+            self.queue.sync { process.write(Data((text + "\n").utf8)) }
         }
         XCTAssertTrue(result.output.contains("got[\(text)]"), result.output)
     }
@@ -126,8 +126,8 @@ final class PTYProcessTests: XCTestCase {
         let line = String(repeating: "x", count: 1000) + "\n"
         let result = try run("stty -echo; echo ready; wc -c") { process, output in
             self.waitUntil { output().contains("ready") }
-            process.write(Data(String(repeating: line, count: 300).utf8))
-            process.write(Data([0x04]))
+            self.queue.sync { process.write(Data(String(repeating: line, count: 300).utf8)) }
+            self.queue.sync { process.write(Data([0x04])) }
         }
         XCTAssertTrue(result.output.contains("300300"), String(result.output.suffix(200)))
     }
@@ -148,7 +148,7 @@ final class PTYProcessTests: XCTestCase {
             let file = folder.appendingPathComponent("\(attempt).txt")
             let result = try run(executable: "/bin/zsh", arguments: ["zsh", "-f", "-i"]) { process, output in
                 self.waitUntil { output().contains("% ") }
-                process.write(Data(("cat > '\(file.path)' <<'EOF'\n" + Self.script + "\nEOF\nexit\n").utf8))
+                self.queue.sync { process.write(Data(("cat > '\(file.path)' <<'EOF'\n" + Self.script + "\nEOF\nexit\n").utf8)) }
             }
             let got = (try? String(contentsOf: file, encoding: .utf8)) ?? "(no file)"
             if got != Self.script + "\n" { wrong.append("attempt \(attempt): \(got.count) of \(Self.script.count + 1) characters; the screen:\n\(result.output.suffix(600))") }
@@ -159,7 +159,7 @@ final class PTYProcessTests: XCTestCase {
     func testHangUpEndsTheProgram() throws {
         let result = try run("echo ready; sleep 30") { process, output in
             self.waitUntil { output().contains("ready") }
-            process.hangUp()
+            self.queue.sync { process.hangUp() }
         }
         XCTAssertEqual(result.status, 128 + SIGHUP)
     }

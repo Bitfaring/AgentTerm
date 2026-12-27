@@ -4,10 +4,10 @@
 VERSION := $(shell tr -d '[:space:]' < VERSION)
 SIM ?=
 # What the formatter and the linter look at.
-SWIFT_PATHS := Package.swift Sources Tests iOS/AgentTerm iOS/AgentTermUITests iOS/AgentTermNotifications iOS/NotificationShared
+SWIFT_PATHS := Package.swift Sources Tests iOS/AgentTerm iOS/AgentTermUITests iOS/AgentTermNotifications iOS/NotificationShared iOS/AgentTermLiveActivity iOS/AgentTermPhoneTests iOS/Shared
 
 .DEFAULT_GOAL := help
-.PHONY: help version bump build test test-ios test-all run run-ios pair-ios run-all bundle format lint check reset-permissions \
+.PHONY: help version bump build test test-ios test-all run run-ios pair-ios run-all bundle format lint quality check reset-permissions \
         release-check release-mac release-ios release store-metadata store-screenshots announce cask clean
 
 help: ## List what can be made
@@ -34,6 +34,12 @@ format: ## Format the Swift code in place (swift-format, settings in .swift-form
 
 lint: ## Check formatting and style without changing anything; what CI runs
 	swift format lint --strict --recursive $(SWIFT_PATHS)
+
+quality: lint ## Every check of the code CI makes without running it: lint, SwiftLint, scripts, unused code
+	swiftlint lint --strict --quiet
+	shellcheck --severity=warning scripts/*.sh
+	actionlint
+	./scripts/unused-code.sh
 
 check: lint build test ## Lint, build and test: what to run before a commit
 

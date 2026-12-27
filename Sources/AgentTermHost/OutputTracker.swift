@@ -57,7 +57,7 @@ struct OutputTracker {
     mutating func consume(_ data: Data) {
         // Where in `data` the unfinished sequence began, or nil while it is
         // one that began in an earlier piece.
-        var start: Int? = nil
+        var start: Int?
 
         data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
             var next = 0

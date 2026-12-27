@@ -361,8 +361,8 @@ final class EndToEndTests: XCTestCase {
             second.messages.contains { if case .sessions(let list) = $0 { return list.map(\.id) == [id] } else { return false } }
         }
         second.connection.send(.attach(session: id, size: .default))
-        // The end of the replay is marked, and the replay comes before the
-        // mark: a client tells by it which output not to answer.
+        // The end of the replay is marked, and the replay comes before
+        // that: a client tells by the mark which output not to answer.
         waitUntil("replay marked") { second.messages.contains(.replayed(session: id)) }
         XCTAssertTrue(second.text(id).contains("marker-42"), "the replay had not arrived when it was marked as over")
         // The one that started the session is told too, with nothing to replay.
@@ -495,7 +495,9 @@ final class EndToEndTests: XCTestCase {
         let client = connect()
         client.connection.send(.agents(refresh: false))
         waitUntil("agents") { client.messages.contains { if case .agents = $0 { return true } else { return false } } }
-        guard case .agents(let agents)? = client.messages.last(where: { if case .agents = $0 { return true } else { return false } }) else { return XCTFail() }
+        guard case .agents(let agents)? = client.messages.last(where: { if case .agents = $0 { return true } else { return false } }) else {
+            return XCTFail("the host did not say which agents there are")
+        }
         XCTAssertEqual(agents.filter(\.isInstalled).map(\.id), ["claude"])
     }
 

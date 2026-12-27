@@ -10,6 +10,7 @@ import XCTest
 /// nothing is sent to the network.
 final class ReviewCorePushTests: XCTestCase {
     private let relay = URL(string: "https://relay.invalid")!
+    // swiftlint:disable:next force_try
     private let answer = try! JSONSerialization.data(withJSONObject: ["ticket": "t", "expires": 4_000_000_000])
     private func registration() -> PushRegistration { PushRegistration(token: String(repeating: "ab", count: 32), key: Data(repeating: 7, count: 32), mac: "mac-1") }
 
@@ -45,6 +46,7 @@ final class ReviewCorePushTests: XCTestCase {
 /// process when it is hit.
 final class ReviewCorePushRaceCase: XCTestCase {
     private let relay = URL(string: "https://relay.invalid")!
+    // swiftlint:disable:next force_try
     private let answer = try! JSONSerialization.data(withJSONObject: ["ticket": "t", "expires": 4_000_000_000])
     private func registration() -> PushRegistration { PushRegistration(token: String(repeating: "ab", count: 32), key: Data(repeating: 7, count: 32), mac: "mac-1") }
 

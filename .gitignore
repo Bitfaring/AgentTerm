@@ -21,3 +21,4 @@ fastlane/README.md
 relay/.wrangler/
 relay/node_modules/
 relay/.dev.vars
+*.profraw
