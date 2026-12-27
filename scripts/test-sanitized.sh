@@ -15,7 +15,41 @@ WHICH=(--skip AgentTermMacUITests)
 
 LOG="$(mktemp "${TMPDIR:-/tmp}/agentterm-$SANITIZER.XXXXXX")"
 STATUS=0
-swift test --sanitize="$SANITIZER" --scratch-path ".build/$SANITIZER" "${WHICH[@]}" > "$LOG" 2>&1 || STATUS=$?
+
+# The processes a process started, and theirs.
+descendants() {
+    local child
+    for child in $(pgrep -P "$1"); do
+        echo "$child"
+        descendants "$child"
+    done
+}
+
+swift test --sanitize="$SANITIZER" --scratch-path ".build/$SANITIZER" "${WHICH[@]}" > "$LOG" 2>&1 &
+TESTS=$!
+# A test that waits forever says nothing by itself: which one it is, and
+# where its threads are, is shown before it is stopped. Without this a CI job
+# runs into its time limit and leaves no trace of why.
+QUIET_LIMIT="${QUIET_LIMIT:-600}"
+while kill -0 "$TESTS" 2>/dev/null; do
+    sleep 5
+    if [ $(($(date +%s) - $(stat -f %m "$LOG"))) -ge "$QUIET_LIMIT" ]; then
+        # The log is written in blocks, so its end may be from some tests
+        # before: which one waits is in the call graph.
+        echo "test-sanitized.sh: nothing happened for $QUIET_LIMIT s, some time after:" >&2
+        tail -5 "$LOG" | cut -c1-300 >&2
+        RUNNING="$(descendants "$TESTS")"
+        for process in $RUNNING; do
+            case "$(ps -o comm= -p "$process")" in
+                *xctest | *agenttermd) sample "$process" 2 2>/dev/null | sed -n '/^Call graph/,/^Total number/p' | cut -c1-220 | head -250 >&2 ;;
+            esac
+        done
+        # shellcheck disable=SC2086 # one word for each process
+        kill -9 "$TESTS" $RUNNING 2>/dev/null || true
+        break
+    fi
+done
+wait "$TESTS" 2>/dev/null || STATUS=$?
 # What a sanitizer reports does not always fail the test it is found in.
 if grep -qE "(WARNING|ERROR): (Thread|Address)Sanitizer" "$LOG"; then
     grep -A24 -E "(WARNING|ERROR): (Thread|Address)Sanitizer" "$LOG" | cut -c1-200 | head -120 >&2

@@ -26,15 +26,18 @@ final class PTYProcessTests: XCTestCase {
         var status: Int32 = -1
         var environment = OwnEnvironment.withoutAgentTerms
         environment["LC_ALL"] = "en_US.UTF-8"
-        let process = try PTYProcess(
-            executable: executable, arguments: arguments,
-            environment: environment, cwd: "/tmp", size: size, queue: queue
-        )
-        queue.sync {
+        // Started on its queue, as the host does it: a program that ends at
+        // once is not told of before `onExit` is there to hear it.
+        let process = try queue.sync {
+            let process = try PTYProcess(
+                executable: executable, arguments: arguments,
+                environment: environment, cwd: "/tmp", size: size, queue: queue
+            )
             process.onOutput = { output.append($0) }
             process.onExit = {
                 status = $0; exited.fulfill()
             }
+            return process
         }
         during?(process) { self.queue.sync { String(decoding: output, as: UTF8.self) } }
         wait(for: [exited], timeout: 10)
@@ -84,13 +87,14 @@ final class PTYProcessTests: XCTestCase {
         // -f: no startup files, so the test does not depend on the user's setup.
         // "exec zsh" replaces the first shell the way a login shell replaces
         // itself with the last command, which is how agents are started.
-        let process = try PTYProcess(
-            executable: "/bin/zsh", arguments: ["zsh", "-f", "-c", "exec /bin/zsh -f -c \"$0\"", script],
-            environment: ["TERM": "xterm-256color"], cwd: "/tmp", size: .default, queue: queue
-        )
-        queue.sync {
+        let process = try queue.sync {
+            let process = try PTYProcess(
+                executable: "/bin/zsh", arguments: ["zsh", "-f", "-c", "exec /bin/zsh -f -c \"$0\"", script],
+                environment: ["TERM": "xterm-256color"], cwd: "/tmp", size: .default, queue: queue
+            )
             process.onOutput = { output.append($0) }
             process.onExit = { _ in exited.fulfill() }
+            return process
         }
         waitUntil { self.queue.sync { String(decoding: output, as: UTF8.self).contains("ready") } }
         queue.sync { process.resize(TermSize(cols: 50, rows: 20)) }

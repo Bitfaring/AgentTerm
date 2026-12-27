@@ -19,7 +19,12 @@ final class SlowLinkTests: XCTestCase {
         private let pause: TimeInterval
         /// Set to let nothing more through, as when the link is gone
         /// without either end being told.
-        var stalled = false
+        var stalled: Bool {
+            get { queue.sync { isStalled } }
+            set { queue.sync { isStalled = newValue } }
+        }
+        /// Read and changed on `queue` only.
+        private var isStalled = false
 
         init(to target: UInt16, bytesPerSecond: Int) throws {
             self.target = target
@@ -57,7 +62,7 @@ final class SlowLinkTests: XCTestCase {
                     if complete || error != nil { to.cancel() }
                     return
                 }
-                guard !self.stalled else { return }
+                guard !self.isStalled else { return }
                 to.send(
                     content: data,
                     completion: .contentProcessed { _ in
@@ -125,7 +130,8 @@ final class SlowLinkTests: XCTestCase {
         // In many pieces, each of which has to come after the one before.
         client.send(.create(CreateRequest(command: "sh -c 'for i in $(seq 1 300); do echo line $i; sleep 0.002; done; echo over; sleep 60'")))
         defer { client.close() }
-        let deadline = Date().addingTimeInterval(15)
+        // Three hundred programs one after the other: slow on a busy machine.
+        let deadline = Date().addingTimeInterval(60)
         while output.range(of: Data("over".utf8)) == nil, Date() < deadline {
             usleep(20_000)
             client.deliverWaiting()
