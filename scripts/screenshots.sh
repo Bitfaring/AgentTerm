@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Takes the pictures of both apps again: the one of the Mac app in
 # docs/screenshots (the README and the product page show it), and those
-# of the iPhone app, four on an iPhone and three on an iPad (#88), in
-# fastlane/screenshots/en-US, the iPad's named ipad-*.png (the App Store,
+# of the iPhone app, four on an iPhone, three on an iPad (#88), three on an
+# iPhone Duo and three on the Apple Watch paired with it, in
+# fastlane/screenshots/en-US, named ipad-, duo- and watch-*.png (the App Store,
 # which `make store-screenshots` sends them to, and the product page).
 #
 #   ./scripts/screenshots.sh                  # all, the iPhone's on "iPhone Air", the iPad's on "iPad Pro 13-inch (M5)"
@@ -11,6 +12,7 @@
 #   ONLY=mac ./scripts/screenshots.sh         # only the Mac's
 #   ONLY=ios ./scripts/screenshots.sh         # only the iPhone app's, on the iPhone and the iPad
 #   ONLY=iphone or ONLY=ipad                  # only those of one of them
+#   ONLY=duo                                  # the iPhone Duo's and its watch's
 #   KEEP=/some/folder ./scripts/screenshots.sh  # put them there instead, to look at first
 #
 # What they show is made up here and the same every time: a small project
@@ -25,8 +27,10 @@
 #
 # The App Store wants the iPhone's pictures at 1260 x 2736, which is the
 # iPhone Air: another simulator gives pictures the store does not take. The
-# iPad's it wants at 13 inches, 2064 x 2752, the iPad Pro 13-inch's; fastlane
-# tells the two apart by their size.
+# iPad's it wants at 13 inches, 2064 x 2752, the iPad Pro 13-inch's; the
+# iPhone Duo's inner screen is 2853 x 2007, and the watch's 416 x 496, a
+# 46 mm Series 12's, which has to be paired with the iPhone Duo. fastlane
+# tells them apart by their size.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -36,17 +40,19 @@ own_environment
 source scripts/lib-cleanup.sh
 source scripts/lib-test-log.sh
 ONLY="${ONLY:-both}"
-DO_MAC=yes DO_IPHONE=yes DO_IPAD=yes
+DO_MAC=yes DO_IPHONE=yes DO_IPAD=yes DO_DUO=yes
 case "$ONLY" in
     both) ;;
-    mac) DO_IPHONE="" DO_IPAD="" ;;
+    mac) DO_IPHONE="" DO_IPAD="" DO_DUO="" ;;
     ios) DO_MAC="" ;;
-    iphone) DO_MAC="" DO_IPAD="" ;;
-    ipad) DO_MAC="" DO_IPHONE="" ;;
-    *) echo "screenshots.sh: ONLY is mac, ios, iphone or ipad" >&2; exit 2 ;;
+    iphone) DO_MAC="" DO_IPAD="" DO_DUO="" ;;
+    ipad) DO_MAC="" DO_IPHONE="" DO_DUO="" ;;
+    duo) DO_MAC="" DO_IPHONE="" DO_IPAD="" ;;
+    *) echo "screenshots.sh: ONLY is mac, ios, iphone, ipad or duo" >&2; exit 2 ;;
 esac
 PORT=7790
-ports_must_be_free "$PORT"
+WATCH_PORT=7791
+ports_must_be_free "$PORT" "$WATCH_PORT"
 ROOT="$PWD/.build/screenshots"
 rm -rf "$ROOT"
 STATE="$ROOT/state"
@@ -60,10 +66,10 @@ LOG="$(mktemp)"
 # its own: with the development app's it would read and write that app's.
 IDENTIFIER=com.manhpham.agentterm.screenshots
 defaults delete "$IDENTIFIER" >/dev/null 2>&1 || true
-mkdir -p "$STATE" "$FAKE_HOME" "$AGENTS" "$PROJECT/src" "$WEBSITE" "$SHOTS/mac" "$SHOTS/ios" "$SHOTS/ipad"
+mkdir -p "$STATE" "$FAKE_HOME" "$AGENTS" "$PROJECT/src" "$WEBSITE" "$SHOTS/mac" "$SHOTS/ios" "$SHOTS/ipad" "$SHOTS/duo" "$SHOTS/watch"
 
-DEVICE="" IPAD_DEVICE=""
-if [ -n "$DO_IPHONE$DO_IPAD" ]; then
+DEVICE="" IPAD_DEVICE="" DUO_DEVICE=""
+if [ -n "$DO_IPHONE$DO_IPAD$DO_DUO" ]; then
     command -v xcodegen >/dev/null || { echo "screenshots.sh: xcodegen is not installed (brew install xcodegen)" >&2; exit 1; }
     source scripts/lib-simulator.sh
 fi
@@ -78,6 +84,15 @@ if [ -n "$DO_IPAD" ]; then
     IPAD_DEVICE="$SIM_UDID"
     hold_simulator
     echo "The iPad's pictures are taken on $SIM_NAME ($SIM_UDID)."
+fi
+
+if [ -n "$DO_DUO" ]; then
+    choose_simulator "${DUO:-iPhone Duo}" "iPhone Duo"
+    DUO_DEVICE="$SIM_UDID"
+    WATCH_DEVICE="$(watch_paired_with "$DUO_DEVICE")"
+    [ -n "$WATCH_DEVICE" ] || { echo "screenshots.sh: no watch simulator is paired with $SIM_NAME: xcrun simctl pair <watch> $DUO_DEVICE" >&2; exit 1; }
+    hold_simulator
+    echo "The iPhone Duo's pictures are taken on $SIM_NAME ($SIM_UDID), the watch's on $WATCH_DEVICE."
 fi
 
 # The demo project: one change staged, one file changed, one new.
@@ -142,12 +157,14 @@ cleanup() {
     stop_what_is_left "$PORT" "$ROOT"
     stop_then_remove "" "$ROOT"
     defaults delete "$IDENTIFIER" >/dev/null 2>&1 || true
-    [ -n "${DEVICE:-}" ] && xcrun simctl status_bar "$DEVICE" clear 2>/dev/null || true
-    [ -n "${DEVICE:-}" ] && xcrun simctl ui "$DEVICE" appearance light 2>/dev/null || true
-    [ -n "${DEVICE:-}" ] && xcrun simctl location "$DEVICE" clear 2>/dev/null || true
-    [ -n "${IPAD_DEVICE:-}" ] && xcrun simctl status_bar "$IPAD_DEVICE" clear 2>/dev/null || true
-    [ -n "${IPAD_DEVICE:-}" ] && xcrun simctl ui "$IPAD_DEVICE" appearance light 2>/dev/null || true
-    [ -n "${IPAD_DEVICE:-}" ] && xcrun simctl location "$IPAD_DEVICE" clear 2>/dev/null || true
+    # It answers the watch on a port the next run needs.
+    [ -n "${DUO_DEVICE:-}" ] && xcrun simctl terminate "$DUO_DEVICE" com.manhpham.agentterm.dev 2>/dev/null || true
+    local device
+    for device in ${DEVICE:-} ${IPAD_DEVICE:-} ${DUO_DEVICE:-}; do
+        xcrun simctl status_bar "$device" clear 2>/dev/null || true
+        xcrun simctl ui "$device" appearance light 2>/dev/null || true
+        xcrun simctl location "$device" clear 2>/dev/null || true
+    done
     exit "$status"
 }
 trap cleanup EXIT
@@ -238,11 +255,30 @@ pictures_on() {
     part "the $what's pictures" "${xcodebuild[@]}" test-without-building -only-testing:AgentTermUITests/ScreenshotTests/testThePictures
 }
 
-if [ -n "$DO_IPHONE$DO_IPAD" ]; then
+# The watch's, asked of the app the iPhone Duo was just paired with, over
+# this Mac's loopback (SimulatedWatchLink).
+pictures_on_the_watch() {
+    xcrun simctl bootstatus "$WATCH_DEVICE" -b >/dev/null
+    xcrun simctl uninstall "$WATCH_DEVICE" com.manhpham.agentterm.dev.watchkitapp || true
+    local xcodebuild=(xcodebuild -project iOS/AgentTerm.xcodeproj -scheme AgentTermWatch
+        -destination "platform=watchOS Simulator,id=$WATCH_DEVICE"
+        -derivedDataPath .build/ios -skipPackagePluginValidation APP_DISPLAY_NAME=AgentTerm)
+    build "building the app for the watch" "${xcodebuild[@]}" build-for-testing
+    SIMCTL_CHILD_AGENTTERM_WATCH_PORT="$WATCH_PORT" SIMCTL_CHILD_AGENTTERM_PRO=1 \
+        xcrun simctl launch --terminate-running-process "$DUO_DEVICE" com.manhpham.agentterm.dev >/dev/null
+    export TEST_RUNNER_AGENTTERM_WATCH_PORT="$WATCH_PORT" TEST_RUNNER_AGENTTERM_SHOT_DIR="$SHOTS/watch"
+    part "the watch's pictures" "${xcodebuild[@]}" test-without-building -only-testing:AgentTermWatchUITests/WatchTests/testThePictures
+}
+
+if [ -n "$DO_IPHONE$DO_IPAD$DO_DUO" ]; then
     part "the sessions for the iPhone and the iPad" swift test --skip-build --filter "AgentTermMacUITests.ScreenshotTests/testPart2"
     (cd iOS && xcodegen generate --quiet)
     [ -z "$DO_IPHONE" ] || pictures_on "$DEVICE" "iPhone" "$SHOTS/ios"
     [ -z "$DO_IPAD" ] || pictures_on "$IPAD_DEVICE" "iPad" "$SHOTS/ipad"
+    if [ -n "$DO_DUO" ]; then
+        TEST_RUNNER_AGENTTERM_HINGE=open pictures_on "$DUO_DEVICE" "iPhone Duo" "$SHOTS/duo"
+        pictures_on_the_watch
+    fi
 fi
 
 MAC_OUT="${KEEP:+$KEEP/mac}"
@@ -256,6 +292,11 @@ mkdir -p "$MAC_OUT" "$IOS_OUT"
 # by their size, and puts each device's in the order of their names.
 if [ -n "$DO_IPAD" ]; then
     for picture in "$SHOTS/ipad/"*.png; do cp "$picture" "$IOS_OUT/ipad-$(basename "$picture")"; done
+fi
+if [ -n "$DO_DUO" ]; then
+    for of in duo watch; do
+        for picture in "$SHOTS/$of/"*.png; do cp "$picture" "$IOS_OUT/$of-$(basename "$picture")"; done
+    done
 fi
 echo "The pictures are in ${KEEP:-docs/screenshots and fastlane/screenshots/en-US}. Look at them before they are committed."
 rm -f "$LOG"

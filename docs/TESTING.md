@@ -19,6 +19,7 @@ by nothing automatic, which is where a bug can sit unnoticed.
 | T | The iPhone's terminal on its own, in the simulator | `scripts/test-phone-terminal.sh` | yes |
 | P | iPhone app in the simulator, against two throwaway hosts | `scripts/test-ios.sh` | no |
 | L | iPhone app on its side | `LANDSCAPE=only scripts/test-ios.sh` | no |
+| P (watch) | Apple Watch app in the simulator paired with that iPhone's | `WATCH=only scripts/test-ios.sh` | no |
 | M | Mac app, driven through accessibility, against a throwaway host | `scripts/test-mac.sh` | no |
 | X | Mac app and iPhone app together on one host | `scripts/test-both.sh` | no |
 | hand | Only by hand so far | | |
@@ -206,6 +207,7 @@ scripts/screenshots.sh                      # put them where the pages take them
 ONLY=mac scripts/screenshots.sh             # only the Mac's one
 ONLY=ios scripts/screenshots.sh             # only the iPhone app's: four on the iPhone, three on the iPad
 ONLY=iphone scripts/screenshots.sh          # or ONLY=ipad: on one of them
+ONLY=duo scripts/screenshots.sh             # three on the iPhone Duo, three on the watch paired with it
 ```
 
 It builds the app into a folder of its own, starts a host with a demo
@@ -532,7 +534,7 @@ A second host stands in for the other Mac, with a project of its own.
 | REMOTE-45 | A stand-in for a host of an earlier release, which answers no greeting | A device that may do without a channel (Tailscale), and one that may not | The first then says its `hello` as before; the second says nothing in the open and closes | H |
 | REMOTE-46 | Addresses of every kind on Wi-Fi, wires and tunnels | The host looks for each way's | Private ones on `en*` for the local network, never a public one; Mesh's only with Cloudflare's client there, and never when it may be Tailscale's | U |
 | REMOTE-47 | Two sides with the same secret, another, a changed or repeated message, messages of 0 to 4 MB and more | They greet and speak | Only the same secret opens; the published Noise vector comes out; whole messages arrive, and one over 4 MB ends the connection | U |
-| HOST-40 (#327) | A session running `yes`, its client reading | 6 seconds | At most `HostServer.mirrorMostBehind` (4 MB) waits for the session's screen emulator: the program is made to wait. Before the fix 56 MB did, growing without end. `FastPrinterTests`; PERF-12 in `docs/PERFORMANCE.md` | H |
+| HOST-40 (#327) | A session running `yes`, its client reading | 6 seconds | At most `HostServer.mirrorMostBehind` (4 MB) waits for the session's screen emulator: the program is made to wait, early enough for what was read ahead of it to fit. Before the fix 56 MB did, growing without end. `FastPrinterTests`; PERF-12 in `docs/PERFORMANCE.md` | H |
 | FOLDERS-1 (#264) | `CLAUDE_CONFIG_DIR` and `CODEX_HOME` set, in the host's environment or only in the login shell | Setup, the sessions' names and usage, the configured model | Each uses the folder the agent uses: the status line in the Claude folder, the hooks and sessions in Codex's. `AgentFoldersTests` | H |
 | REMOTE-34 (#301) | A macOS notification of one Mac (this one or another) in Notification Center; another Mac switched to | It is answered, a choice pressed, or clicked; then another Mac is switched to | Answered or clicked while its Mac is not on screen, nothing is sent and it is said which Mac it is of; switching takes away the left Mac's notifications; two Macs' notices of the same number are two notifications. Before the fix it acted on the Mac on screen, a notice of the same number, and one replaced the other. Not driven by the UI tests (a notification cannot be answered through accessibility) | hand |
 
@@ -699,6 +701,7 @@ A second host stands in for the other Mac, with a project of its own.
 | WATCH-1 | 200 agents with long words | They are told to the watch | The message is smaller than WatchConnectivity takes, and is read back the same. `AgentCardTests.testTheMessagesOfTheWatch` | U |
 | WATCH-2 | A watch paired with the iPhone, the iPhone's app closed | The watch's app is opened; Allow, a choice, a spoken message; the iPhone out of reach | The agents as they are now; each reaches its agent; it says the iPhone was not reached | hand: needs a real watch |
 | WATCH-3 | The complication on the watch face | An agent starts to wait while the iPhone's app runs | It shows one waiting | hand: needs a real watch |
+| WATCH-4 | The watch's simulator paired with the iPhone's, a stand-in Claude Code that asks | The watch's app is opened and a choice taken; then the Mac, Pro and the iPhone's app go, one after another | The agent gets the keys of the choice and is shown done, with an instruction to give; it is said each time what is out of reach or needed, never waited for without end (`WATCH=only scripts/test-ios.sh`). Over a stand-in link: the iOS 27.3 simulator has no `appconduitd`, so WatchConnectivity does not start in it | P |
 | HANDOFF-1 | A session's activity; a session of the same number started later | It is looked up on the other device | The first is found, the second is not. `SessionHandoffTests` | U |
 | HANDOFF-2 | A Mac and an iPhone of one iCloud account, released builds | A session in front on one, picked up on the other; one that ended; one of a Mac not paired | It opens; it says the session ended; it says the Mac is not paired | hand |
 | FOCUS-1 | A Focus with the filter "Only When an Agent Needs Me" | An agent is done; another asks for permission | Only the second is told during the Focus | hand |
@@ -873,8 +876,8 @@ Some of this cannot be automated here, and is checked before a release:
 
 - Anything that needs a second machine or a real phone: Tailscale between
   devices, the camera scanning a pairing code, a cellular link, Handoff.
-- The Apple Watch (WATCH-2, WATCH-3): its app is built with the iPhone's,
-  and its simulator needs a runtime of its own.
+- The Apple Watch's link to its iPhone and its complication (WATCH-2,
+  WATCH-3): the simulators' own link does not work, and WATCH-4 goes round it.
 - What macOS decides: permission prompts, sleep, starting the host at
   login, the menu bar icon after the window closes.
 - Real input methods (VN-2, VN-3).

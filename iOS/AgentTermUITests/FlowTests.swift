@@ -490,6 +490,10 @@ final class FlowTests: XCTestCase {
             app.navigationBars.buttons.firstMatch.tap()
             return try askSiri(app)
         }
+        if environment["AGENTTERM_ONLY_WATCH"] != nil {
+            app.navigationBars.buttons.firstMatch.tap()
+            return leaveAnAgentThatAsks(app)
+        }
         if environment["AGENTTERM_ONLY_BADLINK"] != nil {
             app.navigationBars.buttons.firstMatch.tap()
             try pairWithACodeThatIsRefused(app, launchButton: launchButton)
@@ -927,13 +931,18 @@ final class FlowTests: XCTestCase {
     }
 
     /// SIRI-3, once the stand-in Claude Code asks (scripts/test-ios.sh).
-    private func askSiri(_ app: XCUIApplication) throws {
-        guard #available(iOS 27.0, *) else { throw XCTSkip("the intents are run by a framework of iOS 27") }
+    /// A stand-in Claude Code that asks its question, and the app not running.
+    private func leaveAnAgentThatAsks(_ app: XCUIApplication) {
         let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start Claude Code")).firstMatch
         XCTAssertTrue(claude.waitForExistence(timeout: 10), "no Claude Code to start")
         claude.tap()
         XCTAssertTrue(app.buttons["compose-answer-button"].waitForExistence(timeout: 40), "the stand-in asked nothing")
         app.terminate()
+    }
+
+    private func askSiri(_ app: XCUIApplication) throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("the intents are run by a framework of iOS 27") }
+        leaveAnAgentThatAsks(app)
         let done = expectation(description: "the intents ran")
         Task {
             do { try await SiriTests.answerTheAgentThatAsks(app) } catch { XCTFail("\(error)") }

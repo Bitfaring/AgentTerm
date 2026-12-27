@@ -33,7 +33,12 @@ private struct AgentRow: View {
             Image(systemName: card.kind.symbol).foregroundStyle(WatchPalette.color(card.kind)).frame(width: 20)
             VStack(alignment: .leading, spacing: 1) {
                 Text(card.name).font(.headline).lineLimit(2)
-                Text("\(card.folder) · \(card.doing)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                // The folder too, where there is room for all of it.
+                ViewThatFits(in: .horizontal) {
+                    Text("\(card.doing) · \(card.folder)").lineLimit(1)
+                    Text(card.doing).lineLimit(1)
+                }
+                .font(.caption2).foregroundStyle(.secondary)
             }
         }
         .accessibilityElement(children: .combine)
@@ -61,6 +66,7 @@ private struct AgentDetail: View {
                     answers(to: card)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .scenePadding(.horizontal)
                 .disabled(model.sending != nil)
                 .overlay { if model.sending == session { ProgressView() } }
             } else {
@@ -72,9 +78,13 @@ private struct AgentDetail: View {
     @ViewBuilder
     private func answers(to card: AgentCard) -> some View {
         ForEach(card.choices, id: \.self) { choice in
-            Button(choice) { send(choice, to: card) }
-                .buttonStyle(.borderedProminent)
-                .tint(card.kind != .permission ? WatchPalette.tint : choice == PermissionChoice.deny.rawValue ? .red : .green)
+            Button {
+                send(choice, to: card)
+            } label: {
+                Text(choice).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(card.kind != .permission ? WatchPalette.tint : choice == PermissionChoice.deny.rawValue ? .red : .green)
         }
         if card.takesAReply {
             TextFieldLink(prompt: Text("Message")) {

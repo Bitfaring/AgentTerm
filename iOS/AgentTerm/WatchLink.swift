@@ -10,6 +10,9 @@ final class WatchLink: NSObject, WCSessionDelegate {
 
     /// As iOS asks: activated as the app launches, before it is over.
     func start() {
+        #if DEBUG && targetEnvironment(simulator)
+        SimulatedWatchLink.serve { await Self.answer($0) }
+        #endif
         guard WCSession.isSupported() else { return }
         WCSession.default.delegate = self
         WCSession.default.activate()
@@ -41,10 +44,12 @@ final class WatchLink: NSObject, WCSessionDelegate {
     }
 
     func session(_ session: WCSession, didReceiveMessageData data: Data, replyHandler: @escaping (Data) -> Void) {
-        Task { @MainActor in
-            let reply = await Self.reply(to: try? JSONDecoder().decode(WatchRequest.self, from: data))
-            replyHandler((try? JSONEncoder().encode(reply)) ?? Data())
-        }
+        Task { replyHandler(await Self.answer(data)) }
+    }
+
+    private static func answer(_ data: Data) async -> Data {
+        let reply = await reply(to: try? JSONDecoder().decode(WatchRequest.self, from: data))
+        return (try? JSONEncoder().encode(reply)) ?? Data()
     }
 
     @MainActor private static func reply(to request: WatchRequest?) async -> WatchReply {

@@ -20,6 +20,7 @@ targets:
       - AgentTerm
       - Shared
       - NotificationShared
+      - WatchSimulated
     dependencies:
       # The Live Activity (#24), embedded in the app.
       - target: AgentTermLiveActivity
@@ -203,6 +204,7 @@ targets:
     sources:
       - AgentTermWatch
       - WatchShared
+      - WatchSimulated
     dependencies:
       - target: AgentTermWatchWidgets
       - package: AgentTerm
@@ -299,6 +301,19 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
+  # The watch's app, in the simulator paired with the iPhone's (WATCH-2).
+  AgentTermWatchUITests:
+    type: bundle.ui-testing
+    platform: watchOS
+    sources:
+      - AgentTermWatchUITests
+    dependencies:
+      - target: AgentTermWatch
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.manhpham.agentterm.watchuitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
   # The iPhone's terminal on its own: no app is launched, nothing paired, so
   # it runs on any simulator, CI's too.
   AgentTermPhoneTests:
@@ -318,6 +333,14 @@ targets:
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
 schemes:
+  AgentTermWatch:
+    build:
+      targets:
+        AgentTermWatch: all
+        AgentTermWatchUITests: [test]
+    test:
+      targets:
+        - AgentTermWatchUITests
   AgentTermPhoneTests:
     build:
       targets:

@@ -20,6 +20,16 @@ list_simulators() {
         }'
 }
 
+# The watch simulator of the active pair an iPhone's simulator is in, if any.
+#
+#   watch_paired_with "<the iPhone's UDID>"
+watch_paired_with() {
+    xcrun simctl list pairs -j | /usr/bin/python3 -c '
+import json, sys
+pairs = json.load(sys.stdin)["pairs"].values()
+print(next((p["watch"]["udid"] for p in pairs if p["phone"]["udid"] == sys.argv[1] and p["state"].startswith("(active")), ""))' "$1"
+}
+
 print_simulators() {
     list_simulators | awk -F'|' '{ printf "  %-22s %-12s %s%s\n", $2, $4, $1, ($3 == "Booted" ? "  (booted)" : "") }'
 }

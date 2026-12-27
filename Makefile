@@ -4,7 +4,7 @@
 VERSION := $(shell tr -d '[:space:]' < VERSION)
 SIM ?=
 # What the formatter and the linter look at.
-SWIFT_PATHS := Package.swift Sources Tests iOS/AgentTerm iOS/AgentTermUITests iOS/AgentTermNotifications iOS/NotificationShared iOS/AgentTermLiveActivity iOS/AgentTermPhoneTests iOS/AgentTermWatch iOS/AgentTermWatchWidgets iOS/WatchShared iOS/Shared
+SWIFT_PATHS := Package.swift Sources Tests iOS/AgentTerm iOS/AgentTermUITests iOS/AgentTermNotifications iOS/NotificationShared iOS/AgentTermLiveActivity iOS/AgentTermPhoneTests iOS/AgentTermWatch iOS/AgentTermWatchWidgets iOS/AgentTermWatchUITests iOS/WatchShared iOS/WatchSimulated iOS/Shared
 
 .DEFAULT_GOAL := help
 .PHONY: help version bump build test test-ios test-all run run-ios pair-ios run-all bundle format lint quality check reset-permissions \
@@ -80,7 +80,7 @@ release: ## Release both apps from GitHub Actions: make release [V=0.3.0-beta.1]
 store-metadata: ## Send the App Store listing (fastlane/metadata) to App Store Connect
 	./scripts/release.sh ios metadata
 
-store-screenshots: ## Send the iPhone and iPad screenshots (fastlane/screenshots) to App Store Connect
+store-screenshots: ## Send the iPhone, iPad, iPhone Duo and Apple Watch screenshots (fastlane/screenshots) to App Store Connect
 	./scripts/release.sh ios screenshots
 
 announce: ## Announce a release on Discord: make announce [V=0.3.0-beta.3] (needs DISCORD_WEBHOOK_URL)

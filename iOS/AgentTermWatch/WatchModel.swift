@@ -2,6 +2,7 @@ import AgentTermProtocol
 import Foundation
 import WatchConnectivity
 import WidgetKit
+import os
 
 /// What the watch knows of the Mac's agents, and what it asks the iPhone.
 @MainActor
@@ -14,6 +15,9 @@ final class WatchModel: NSObject, ObservableObject {
     @Published private(set) var sending: SessionID?
 
     private static let unreachable = "Your iPhone could not be reached. Keep it near, or on a network."
+    /// How long the iPhone may take: it wakes, reaches the Mac and answers.
+    /// WatchConnectivity itself waits for minutes, or says nothing at all.
+    private static let mostWait: Duration = .seconds(40)
     private static let olderPhone = "Update AgentTerm on your iPhone: it did not understand the watch."
 
     override init() {
@@ -23,7 +27,7 @@ final class WatchModel: NSObject, ObservableObject {
     }
 
     func refresh() {
-        guard !isAsking, WCSession.default.activationState == .activated else { return }
+        guard !isAsking, Self.isLinked else { return }
         isAsking = true
         ask(.agents) { _ in self.isAsking = false }
     }
@@ -41,13 +45,46 @@ final class WatchModel: NSObject, ObservableObject {
 
     private func ask(_ request: WatchRequest, done: @escaping (Bool) -> Void) {
         guard let data = try? JSONEncoder().encode(request) else { return done(false) }
-        WCSession.default.sendMessageData(data) { reply in
-            let reply = try? JSONDecoder().decode(WatchReply.self, from: reply)
-            Task { @MainActor in done(self.heard(reply)) }
-        } errorHandler: { _ in
-            Task { @MainActor in
-                self.problem = Self.unreachable
+        Task {
+            do {
+                let reply = try await Self.delivered(data)
+                done(heard(try? JSONDecoder().decode(WatchReply.self, from: reply)))
+            } catch {
+                problem = Self.unreachable
                 done(false)
+            }
+        }
+    }
+
+    private static var isLinked: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if SimulatedWatchLink.isOn { return true }
+        #endif
+        return WCSession.default.activationState == .activated
+    }
+
+    /// The iPhone's reply, or an error once it was waited for long enough.
+    private static func delivered(_ data: Data) async throws -> Data {
+        #if DEBUG && targetEnvironment(simulator)
+        if SimulatedWatchLink.isOn { return try await SimulatedWatchLink.ask(data) }
+        #endif
+        return try await withCheckedThrowingContinuation { waiter in
+            // Told once: by the reply, the error or the time that is up.
+            let waiting = OSAllocatedUnfairLock<CheckedContinuation<Data, Error>?>(initialState: waiter)
+            let tell: @Sendable (Result<Data, Error>) -> Void = { result in
+                waiting.withLock { waiter in
+                    defer { waiter = nil }
+                    return waiter
+                }?.resume(with: result)
+            }
+            WCSession.default.sendMessageData(data) {
+                tell(.success($0))
+            } errorHandler: {
+                tell(.failure($0))
+            }
+            Task {
+                try? await Task.sleep(for: mostWait)
+                tell(.failure(WCError(.messageReplyTimedOut)))
             }
         }
     }
@@ -80,7 +117,9 @@ final class WatchModel: NSObject, ObservableObject {
 
 extension WatchModel: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
-        Task { @MainActor in self.refresh() }
+        Task { @MainActor in
+            if state == .activated { self.refresh() } else { self.problem = Self.unreachable }
+        }
     }
 
     /// The iPhone tells of a change by itself, the watch's app open or not.

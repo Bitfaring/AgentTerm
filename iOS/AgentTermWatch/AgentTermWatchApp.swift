@@ -13,6 +13,8 @@ struct AgentTermWatchApp: App {
             NavigationStack { AgentsList() }
                 .environmentObject(model)
                 .tint(WatchPalette.tint)
+                // As it opens, too: it may be active before it is looked at.
+                .onAppear { model.refresh() }
                 .onChange(of: scenePhase) { _, phase in if phase == .active { model.refresh() } }
         }
     }

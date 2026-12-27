@@ -33,10 +33,16 @@ if [ "${NARROW:-}" = only ] && [[ "$SIM_NAME" != iPad* ]]; then
     exit 1
 fi
 DEVICE="$SIM_UDID"
+# WATCH=only needs the watch simulator paired with this iPhone's.
+if [ "${WATCH:-}" = only ]; then
+    WATCH_DEVICE="$(watch_paired_with "$DEVICE")"
+    [ -n "$WATCH_DEVICE" ] || { echo "test-ios.sh: no watch simulator is paired with $SIM_NAME: xcrun simctl pair <watch> $DEVICE" >&2; exit 1; }
+fi
 echo "Testing on $SIM_NAME ($SIM_UDID)."
 PORT=7798
 SECOND_PORT=7799
-ports_must_be_free "$PORT" "$SECOND_PORT"
+WATCH_PORT=7797
+ports_must_be_free "$PORT" "$SECOND_PORT" "$WATCH_PORT"
 STATE="$(mktemp -d)"
 SECOND_STATE="$(mktemp -d)"
 LOG="$(mktemp)"
@@ -79,7 +85,7 @@ if [ "${NOTNOW:-}" = only ]; then DONE_AFTER=8; fi
 # ASK=only has it ask a question with choices a while after it starts, time
 # enough for the test to write a prompt first (IOS-12, #232).
 ASK_AFTER=""
-if [ "${ASK:-}" = only ] || [ "${SIRI:-}" = only ]; then ASK_AFTER=15; fi
+if [ "${ASK:-}" = only ] || [ "${SIRI:-}" = only ] || [ "${WATCH:-}" = only ]; then ASK_AFTER=15; fi
 HOME="$FAKE_HOME" ZDOTDIR="$FAKE_HOME" CFFIXED_USER_HOME="$FAKE_HOME" AGENTTERM_STATE_DIR="$STATE" AGENTTERM_DEMO_DONE_AFTER="$DONE_AFTER" AGENTTERM_DEMO_ASK_AFTER="$ASK_AFTER" AGENTTERM_DEMO_TOOL="$AGENTTERMD" AGENTTERM_TAILSCALE_ADDRESS="$TAILSCALE_STANDIN" "$AGENTTERMD" --port "$PORT" --local-only --no-account-usage --home "$FAKE_HOME" --agents "$AGENTS" > "$STATE/daemon.log" 2>&1 &
 DAEMON=$!
 # The second one says it is of an older release, to see the phone's warning.
@@ -96,6 +102,8 @@ OFFLINE_WATCH=""
 cleanup() {
     local status=$?
     release_simulator
+    # It answers the watch on a port the next run needs.
+    if [ "${WATCH:-}" = only ]; then xcrun simctl terminate "$DEVICE" com.manhpham.agentterm.dev 2>/dev/null || true; fi
     stop_then_remove "$DAEMON $SECOND_DAEMON $GONE_WATCH $TAKEOVER_PID $OFFLINE_WATCH"
     # Whatever else is on the hosts' ports or runs from their folders (#221).
     stop_what_is_left "$PORT $SECOND_PORT" "$STATE" "$SECOND_STATE"
@@ -122,6 +130,18 @@ if ! "${XCODEBUILD[@]}" build-for-testing > "$LOG" 2>&1; then
     grep -E "error:|BUILD FAILED" "$LOG" | cut -c1-300 >&2 || tail -5 "$LOG" >&2
     echo "test-ios.sh: build failed, full log in $LOG" >&2
     exit 1
+fi
+
+if [ "${WATCH:-}" = only ]; then
+    WATCH_XCODEBUILD=(xcodebuild -project iOS/AgentTerm.xcodeproj -scheme AgentTermWatch
+        -destination "platform=watchOS Simulator,id=$WATCH_DEVICE"
+        -derivedDataPath .build/ios -skipPackagePluginValidation)
+    xcrun simctl bootstatus "$WATCH_DEVICE" -b >/dev/null
+    if ! "${WATCH_XCODEBUILD[@]}" build-for-testing > "$LOG" 2>&1; then
+        grep -E "error:|BUILD FAILED" "$LOG" | cut -c1-300 >&2 || tail -5 "$LOG" >&2
+        echo "test-ios.sh: the watch's build failed, full log in $LOG" >&2
+        exit 1
+    fi
 fi
 
 TEST_RUNNER_AGENTTERM_PAIR_URL="$(AGENTTERM_STATE_DIR="$STATE" "$AGENTTERMD" pairing-link --port "$PORT" --host 127.0.0.1 --name "First Mac")"
@@ -165,6 +185,10 @@ if [ "${PRO:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_PRO=1; fi
 # SIRI=only answers a stand-in Claude Code's question through the app's
 # intents, with the app not running (SIRI-3), and nothing else.
 if [ "${SIRI:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_SIRI=1; fi
+# WATCH=only leaves a stand-in Claude Code that asks and has the watch's app
+# answer it; then the Mac, Pro and the iPhone's app go, one after another,
+# for the watch to say so (WATCH-4), and nothing else.
+if [ "${WATCH:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_WATCH=1; fi
 # NOTE=only reads a stand-in agent's note on its row (IOS-9), and nothing else.
 if [ "${NOTE:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_NOTE=1; fi
 # OFFLINE=only opens a shell, has it touch a file at which the host is
@@ -237,6 +261,32 @@ if "${XCODEBUILD[@]}" test-without-building > "$LOG" 2>&1; then
         INPUT="$FAKE_HOME/.demo-agent/claude-input"
         grep -qF 'INPUT "\u001b[B\n"' "$INPUT" && grep -qF 'add tests for it' "$INPUT" || { echo "test-ios.sh: the agent did not get what Siri was told; it received:" >&2; cat "$INPUT" >&2; exit 1; }
         echo "iOS UI test passed (Siri only)."; rm -f "$LOG"; exit 0
+    fi
+    if [ "${WATCH:-}" = only ]; then
+        xcrun simctl uninstall "$WATCH_DEVICE" com.manhpham.agentterm.dev.watchkitapp || true
+        # The iPhone's app, answering the watch over this Mac's loopback:
+        # the simulators' own link does not work (SimulatedWatchLink).
+        phone_answers() {
+            SIMCTL_CHILD_AGENTTERM_WATCH_PORT="$WATCH_PORT" SIMCTL_CHILD_AGENTTERM_PRO="$1" \
+                xcrun simctl launch --terminate-running-process "$DEVICE" com.manhpham.agentterm.dev >/dev/null
+        }
+        for round in Answer MacGone NoPro PhoneGone; do
+            case "$round" in
+                Answer) phone_answers 1 ;;
+                MacGone) stop_then_remove "$DAEMON" ;;
+                NoPro) phone_answers 0 ;;
+                PhoneGone) xcrun simctl terminate "$DEVICE" com.manhpham.agentterm.dev ;;
+            esac
+            if ! TEST_RUNNER_AGENTTERM_WATCH_PORT="$WATCH_PORT" "${WATCH_XCODEBUILD[@]}" test-without-building \
+                -only-testing:"AgentTermWatchUITests/WatchTests/test$round" > "$LOG" 2>&1 || nothing_checked "$LOG" >&2; then
+                grep -E "error:" "$LOG" | cut -c1-3000 >&2 || tail -5 "$LOG" >&2
+                echo "test-ios.sh: the watch's test failed ($round), full log in $LOG" >&2
+                exit 1
+            fi
+        done
+        INPUT="$FAKE_HOME/.demo-agent/claude-input"
+        grep -qF 'INPUT "\u001b[B\n"' "$INPUT" || { echo "test-ios.sh: the agent did not get the watch's answer; it received:" >&2; cat "$INPUT" >&2; exit 1; }
+        echo "iOS UI test passed (the watch only)."; rm -f "$LOG"; exit 0
     fi
     if [ "${ASK:-}" = only ]; then
         # IOS-12: the answer went in while the stand-in asked, as the keys of
