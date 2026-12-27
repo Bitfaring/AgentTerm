@@ -57,6 +57,21 @@ public final class PhoneTerminalView: TerminalView, TerminalViewDelegate {
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("not used") }
 
+    private var sizeLaidOut = CGSize.zero
+
+    /// The emulator scrolls to its last row only when the room gives another
+    /// number of rows. A little less room (the place to write one line
+    /// higher, a bar that comes), or this phone's own size again after a
+    /// Mac's, left the last rows under the lower edge until something was
+    /// written (SIZE-15).
+    public override func layoutSubviews() {
+        let isResized = bounds.size != sizeLaidOut
+        sizeLaidOut = bounds.size
+        let follows = !isScrolledUp
+        super.layoutSubviews()
+        if isResized, follows, !isTracking { scrollTo(row: .max, notifyAccessibility: false) }
+    }
+
     // MARK: What the controller asks of it
 
     var gridSize: CGSize { getOptimalFrameSize().size }

@@ -205,7 +205,32 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
+  # The iPhone's terminal on its own: no app is launched, nothing paired, so
+  # it runs on any simulator, CI's too.
+  AgentTermPhoneTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - AgentTermPhoneTests
+    dependencies:
+      - package: AgentTerm
+        product: AgentTermTerminal
+      - package: AgentTerm
+        product: AgentTermProtocol
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.manhpham.agentterm.phonetests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
 schemes:
+  AgentTermPhoneTests:
+    build:
+      targets:
+        AgentTermPhoneTests: [test]
+    test:
+      targets:
+        - AgentTermPhoneTests
   AgentTerm:
     build:
       targets:
