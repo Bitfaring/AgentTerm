@@ -107,7 +107,14 @@ app with the Developer ID certificate, with the hardened runtime and a
 timestamp, and puts the app in `dist/AgentTerm-<version>.dmg`, next to a
 shortcut to Applications to drag it onto. The
 certificate is imported into a keychain of its own for the run and that
-keychain is deleted afterwards.
+keychain is deleted afterwards. `OUT=<folder>` builds somewhere else than in
+`dist`, whose app may be running.
+
+`assets/AgentTerm.provisionprofile` goes into the app. It lets the app carry
+its identifier and team, without which Handoff to the iPhone does not work.
+It is the profile "AgentTerm Developer ID" of the developer account, for the
+Developer ID certificate that expires on 2031-07-27: a new certificate needs
+a new profile (type `MAC_APP_DIRECT`) in its place. It holds nothing secret.
 
 `mac release` then sends the disk image to Apple's notary service, waits
 for the verdict, staples the ticket to it and checks it with `spctl`.

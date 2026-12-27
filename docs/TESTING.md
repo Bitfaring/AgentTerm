@@ -706,6 +706,7 @@ A second host stands in for the other Mac, with a project of its own.
 | WATCH-4 | The watch's simulator paired with the iPhone's, a stand-in Claude Code that asks | The watch's app is opened and a choice taken; then the Mac, Pro and the iPhone's app go, one after another | The agent gets the keys of the choice and is shown done, with an instruction to give; it is said each time what is out of reach or needed, never waited for without end (`WATCH=only scripts/test-ios.sh`). Over a stand-in link: the iOS 27.3 simulator has no `appconduitd`, so WatchConnectivity does not start in it | P |
 | HANDOFF-1 | A session's activity; a session of the same number started later | It is looked up on the other device | The first is found, the second is not. `SessionHandoffTests` | U |
 | HANDOFF-2 | A Mac and an iPhone of one iCloud account, released builds | A session in front on one, picked up on the other; one that ended; one of a Mac not paired | It opens; it says the session ended; it says the Mac is not paired | hand |
+| HANDOFF-3 | The Mac app as it is released | It is signed (`scripts/release.sh mac sign`) | It carries its identifier and team, its profile fits (`syspolicy_check`), and it starts. Without them macOS offers its session under a name the iPhone's app does not have | P |
 | FOCUS-1 | A Focus with the filter "Only When an Agent Needs Me" | An agent is done; another asks for permission | Only the second is told during the Focus | hand |
 
 ### The agents' hooks, their shells, and the shells' settings

@@ -31,7 +31,12 @@ TARGETS = {
   "#{APP_ID}.watchkitapp.widgets" => "AgentTermWatchWidgets"
 }.freeze
 ROOT = File.expand_path("..", __dir__).freeze
-DIST = File.join(ROOT, "dist").freeze
+# OUT builds somewhere else, as for scripts/bundle-mac.sh: the app in dist
+# may be running.
+DIST = File.expand_path(ENV["OUT"].to_s.empty? ? "dist" : ENV["OUT"], ROOT).freeze
+# What lets the Mac app carry its identifier (see `identified`). It holds no
+# secret, and is inside every released app.
+MAC_PROFILE = File.join(ROOT, "assets/AgentTerm.provisionprofile").freeze
 
 def asc_key
   app_store_connect_api_key(
@@ -68,6 +73,24 @@ def release_notes(testflight: false)
   names = ["v#{release}.md", "v#{base}.md"]
   names = ["v#{release}.testflight.md", "v#{base}.testflight.md"] + names if testflight
   names.map { |name| File.join(ROOT, "packaging/release-notes", name) }.find { |file| File.size?(file) }
+end
+
+# The Mac app's entitlements with its identifier and team, which macOS only
+# lets an app have whose profile grants them. Without them macOS leaves the
+# team out of the name of what the app offers over Handoff, and the iPhone's
+# app, whose name has it, is never found for it.
+def identified(entitlements, into:)
+  profile = File.join(into, "profile.plist")
+  sh("security", "cms", "-D", "-i", MAC_PROFILE, "-o", profile, log: false)
+  file = File.join(into, "AgentTerm.entitlements")
+  FileUtils.cp(entitlements, file)
+  %w[com.apple.application-identifier com.apple.developer.team-identifier].each do |key|
+    path = key.gsub(".", "\\.")
+    value = sh("plutil", "-extract", "Entitlements.#{path}", "raw", "-o", "-", profile, log: false).strip
+    UI.user_error!("#{MAC_PROFILE} is of #{value}") if key.end_with?("application-identifier") && !value.end_with?(".#{APP_ID}")
+    sh("plutil", "-insert", path, "-string", value, file, log: false)
+  end
+  file
 end
 
 # The TestFlight groups named in TESTFLIGHT_GROUPS.
@@ -254,10 +277,18 @@ platform :mac do
       # The entitlements are what lets a program in a session ask for
       # things such as scripting another app; see the file.
       entitlements = File.join(ROOT, "assets/AgentTerm.entitlements")
-      flags = ["--force", "--options", "runtime", "--timestamp", "--entitlements", entitlements, "--keychain", path, "--sign", identity]
-      sh("codesign", *flags, File.join(app, "Contents/MacOS/agenttermd"))
-      sh("codesign", *flags, app)
+      flags = ["--force", "--options", "runtime", "--timestamp", "--keychain", path, "--sign", identity]
+      sh("codesign", *flags, "--entitlements", entitlements, File.join(app, "Contents/MacOS/agenttermd"))
+      FileUtils.cp(MAC_PROFILE, File.join(app, "Contents/embedded.provisionprofile"))
+      Dir.mktmpdir("agentterm-sign") do |folder|
+        sh("codesign", *flags, "--entitlements", identified(entitlements, into: folder), app)
+      end
       sh("codesign", "--verify", "--deep", "--strict", "--verbose=2", app)
+      # macOS does not start an app whose profile does not fit it or the
+      # certificate, and codesign finds nothing wrong with one. This check
+      # does. That it is not notarized yet, its "Notary Error", is no fault.
+      report = sh("syspolicy_check", "notary-submission", app, log: false, error_callback: ->(_) {})
+      UI.user_error!("macOS would not start the app: #{report}") if report.include?("Distribution Error")
 
       # The disk image holds the app and a shortcut to Applications, so
       # installing is dragging one onto the other.
