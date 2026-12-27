@@ -42,7 +42,16 @@ final class MoreWindowTests: MacUITestCase {
         // PERM-1.
         app.menu(["AgentTermMacUITest", "Settings…"])
         app.press(.id("settings-permissions"))
-        for permission in ["Accessibility", "Screen & System Audio Recording", "Automation", "Full Disk Access", "Microphone", "Camera"] {
+        // Named as this macOS names its pane.
+        let appControl: String
+        if #available(macOS 27.3, *) {
+            appControl = "System & App Protection Override"
+        } else if #available(macOS 27.0, *) {
+            appControl = "Device Control and Data Access"
+        } else {
+            appControl = "Accessibility"
+        }
+        for permission in [appControl, "Screen & System Audio Recording", "Automation", "Full Disk Access", "Microphone", "Camera"] {
             // Each says what it is, whether it is allowed, and what it is for.
             app.wait(for: .containing(permission + ", "))
         }
