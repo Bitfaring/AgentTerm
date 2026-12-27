@@ -115,6 +115,9 @@ its identifier and team, without which Handoff to the iPhone does not work.
 It is the profile "AgentTerm Developer ID" of the developer account, for the
 Developer ID certificate that expires on 2031-07-27: a new certificate needs
 a new profile (type `MAC_APP_DIRECT`) in its place. It holds nothing secret.
+`scripts/check-mac-signature.sh` stops the lane when the profile does not fit
+the app or the certificate. On GitHub's runner it warns of an "Internal
+Xprotect Error": that is the runner's, not the app's.
 
 `mac release` then sends the disk image to Apple's notary service, waits
 for the verdict, staples the ticket to it and checks it with `spctl`.
