@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  XCODE_VERSION: "27.0"  # keep in sync with lint.yml and release.yml
+  XCODE_VERSION: "27.0"  # keep in sync with release.yml
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -25,6 +25,10 @@ jobs:
     name: Lint
     uses: ./.github/workflows/lint.yml
 
+  # Several checks share a machine, here and in "iPhone app". GitHub gives
+  # this plan five macOS machines at once, and cancels a job that waited 15
+  # minutes for one (#364): a run asks for four, and CodeQL for the fifth.
+  # Each check runs whatever the others found.
   test:
     name: Build and test
     # The same Xcode as local development, on the `xcode-27` runner.
@@ -33,27 +37,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        id: xcode
         with:
           xcode-version: ${{ env.XCODE_VERSION }}
+      # With the swift-format that comes with Xcode and the settings in
+      # .swift-format. `make format` fixes what it reports.
+      - name: Check the formatting
+        run: make lint
       # The tests, and how much of the code they reach.
       - name: Test, and check the coverage
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
         run: scripts/check-coverage.sh
       # The push relay (#66), with Node's own test runner: no dependencies.
       - name: Test the push relay
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
         run: node --test relay/test/*.test.js
-
-  # What only shows in a build that is released: the optimizer's findings,
-  # and code left out of a debug build.
-  release-build:
-    name: Release build
-    runs-on: xcode-27
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
-        with:
-          xcode-version: ${{ env.XCODE_VERSION }}
-      - name: Build
+      # What only shows in a build that is released: the optimizer's
+      # findings, and code left out of a debug build.
+      - name: Build for release
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
         run: swift build -c release
 
   sanitizers:
@@ -75,7 +77,7 @@ jobs:
   # The rest of the iPhone app's tests drive the app against a host, and are
   # run before a release (docs/TESTING.md).
   iphone:
-    name: iPhone app
+    name: iPhone app, and unused code
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -84,14 +86,21 @@ jobs:
         with:
           xcode-version: ${{ env.XCODE_VERSION }}
       - name: Install xcodegen
+        id: xcodegen
         run: command -v xcodegen >/dev/null || brew install xcodegen
+      # Before the simulator is started, which keeps the machine busy.
+      - name: Look for code neither app uses
+        run: |
+          scripts/install-tool.sh periphery "$RUNNER_TEMP/tools"
+          PATH="$RUNNER_TEMP/tools:$PATH" scripts/unused-code.sh
       - name: Build the app, and test its terminal in a simulator
+        if: ${{ !cancelled() && steps.xcodegen.outcome == 'success' }}
         run: scripts/test-phone-terminal.sh --with-app
 
   gate:
     name: Quality gate
     if: always()
-    needs: [lint, test, release-build, sanitizers, iphone]
+    needs: [lint, test, sanitizers, iphone]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -76,6 +76,12 @@ another branch with `gh workflow run ci.yml --ref <branch>`. Its last job,
 | Address and thread sanitizer | Memory used wrongly, two threads at one value | `scripts/test-sanitized.sh address`, `... thread` |
 | iPhone app | The iPhone app or an extension that does not build; its terminal's tests | `scripts/test-phone-terminal.sh --with-app` |
 
+The checks that need a Mac share four machines, since GitHub gives this plan
+five at once and cancels a job that waited 15 minutes for one: formatting,
+tests and release build are in the job "Build and test", unused code in "iPhone
+app, and unused code". A job shown as cancelled with no steps got no machine:
+`gh run rerun <run> --failed`.
+
 Beside it, `security.yml` looks for secrets in the history and at what a pull
 request changes in the dependencies, and `codeql.yml` analyses the code.
 Every action is pinned to a commit, which Dependabot moves on.

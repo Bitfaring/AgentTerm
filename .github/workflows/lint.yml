@@ -1,7 +1,8 @@
 name: Lint
 
 # What can be said of the code without running it. Each of these is run the
-# same way on a Mac: `make quality`. Part of CI, which ci.yml starts.
+# same way on a Mac: `make quality`. Part of CI, which ci.yml starts, and
+# which itself does the two that need a Mac: formatting and unused code (#364).
 
 on:
   workflow_call:
@@ -9,24 +10,7 @@ on:
 permissions:
   contents: read
 
-env:
-  XCODE_VERSION: "27.0"  # keep in sync with ci.yml
-
 jobs:
-  format:
-    name: Formatting
-    runs-on: xcode-27
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
-        with:
-          xcode-version: ${{ env.XCODE_VERSION }}
-      # With the swift-format that comes with Xcode and the settings in
-      # .swift-format. `make format` fixes what it reports.
-      - name: Check the formatting
-        run: make lint
-
   scripts:
     name: Workflows and scripts
     runs-on: ubuntu-latest
@@ -51,20 +35,3 @@ jobs:
         run: scripts/install-tool.sh swiftlint "$RUNNER_TEMP/tools"
       - name: Look for mistakes (.swiftlint.yml)
         run: '"$RUNNER_TEMP/tools/swiftlint" lint --strict --reporter github-actions-logging'
-
-  unused:
-    name: Unused code
-    runs-on: xcode-27
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
-        with:
-          xcode-version: ${{ env.XCODE_VERSION }}
-      - name: Install Periphery and xcodegen
-        run: |
-          scripts/install-tool.sh periphery "$RUNNER_TEMP/tools"
-          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
-          command -v xcodegen >/dev/null || brew install xcodegen
-      - name: Look for code neither app uses
-        run: scripts/unused-code.sh
