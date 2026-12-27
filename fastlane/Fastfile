@@ -18,10 +18,18 @@ require "fileutils"
 require "tmpdir"
 
 APP_ID = "com.manhpham.agentterm".freeze
-# The Live Activity's widget extension (#24), signed with a profile of its own.
-LIVE_ACTIVITY_ID = "#{APP_ID}.LiveActivity".freeze
-# The notification service extension that opens pushes from the Mac (#66).
-NOTIFICATIONS_ID = "#{APP_ID}.NotificationService".freeze
+# What the iPhone app is made of, by identifier, each signed with a profile
+# of its own.
+TARGETS = {
+  APP_ID => "AgentTerm",
+  # The Live Activity (#24) and the widgets.
+  "#{APP_ID}.LiveActivity" => "AgentTermLiveActivity",
+  # Opens the pushes from the Mac (#66).
+  "#{APP_ID}.NotificationService" => "AgentTermNotifications",
+  # The Apple Watch's app and its complications.
+  "#{APP_ID}.watchkitapp" => "AgentTermWatch",
+  "#{APP_ID}.watchkitapp.widgets" => "AgentTermWatchWidgets"
+}.freeze
 ROOT = File.expand_path("..", __dir__).freeze
 DIST = File.join(ROOT, "dist").freeze
 
@@ -85,42 +93,26 @@ platform :ios do
     # Otherwise it only reads what the match repository already holds.
     match(
       type: "appstore",
-      app_identifier: [APP_ID, LIVE_ACTIVITY_ID, NOTIFICATIONS_ID],
+      app_identifier: TARGETS.keys,
       api_key: key,
       team_id: team,
       git_url: ENV.fetch("MATCH_GIT_URL"),
       readonly: !options[:create]
     )
-    profile = ENV.fetch("sigh_#{APP_ID}_appstore_profile-name")
-    extension_profile = ENV.fetch("sigh_#{LIVE_ACTIVITY_ID}_appstore_profile-name")
-    notifications_profile = ENV.fetch("sigh_#{NOTIFICATIONS_ID}_appstore_profile-name")
+    profiles = TARGETS.keys.to_h { |id| [id, ENV.fetch("sigh_#{id}_appstore_profile-name")] }
 
-    # The project is generated, so signing is set on it here, on the app and
-    # its extensions alone: the Swift packages it builds must not get a profile.
-    update_code_signing_settings(
-      path: File.join(ROOT, "iOS/AgentTerm.xcodeproj"),
-      targets: ["AgentTerm"],
-      use_automatic_signing: false,
-      team_id: team,
-      code_sign_identity: "Apple Distribution",
-      profile_name: profile
-    )
-    update_code_signing_settings(
-      path: File.join(ROOT, "iOS/AgentTerm.xcodeproj"),
-      targets: ["AgentTermLiveActivity"],
-      use_automatic_signing: false,
-      team_id: team,
-      code_sign_identity: "Apple Distribution",
-      profile_name: extension_profile
-    )
-    update_code_signing_settings(
-      path: File.join(ROOT, "iOS/AgentTerm.xcodeproj"),
-      targets: ["AgentTermNotifications"],
-      use_automatic_signing: false,
-      team_id: team,
-      code_sign_identity: "Apple Distribution",
-      profile_name: notifications_profile
-    )
+    # The project is generated, so signing is set on it here, on the apps and
+    # their extensions alone: the Swift packages it builds must not get a profile.
+    TARGETS.each do |id, target|
+      update_code_signing_settings(
+        path: File.join(ROOT, "iOS/AgentTerm.xcodeproj"),
+        targets: [target],
+        use_automatic_signing: false,
+        team_id: team,
+        code_sign_identity: "Apple Distribution",
+        profile_name: profiles[id]
+      )
+    end
 
     number = options[:build_number] ||
              latest_testflight_build_number(api_key: key, app_identifier: APP_ID, version: app_version, initial_build_number: 0) + 1
@@ -129,7 +121,7 @@ platform :ios do
       scheme: "AgentTerm",
       configuration: "Release",
       export_method: "app-store",
-      export_options: { provisioningProfiles: { APP_ID => profile, LIVE_ACTIVITY_ID => extension_profile, NOTIFICATIONS_ID => notifications_profile } },
+      export_options: { provisioningProfiles: profiles },
       xcargs: "MARKETING_VERSION=#{app_version} CURRENT_PROJECT_VERSION=#{number} -skipPackagePluginValidation",
       output_directory: DIST,
       output_name: "AgentTerm.ipa"

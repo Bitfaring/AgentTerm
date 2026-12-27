@@ -1,3 +1,4 @@
+import StoreKitTest
 import XCTest
 
 /// Walks through the app against a real host: pair, start a session, type in
@@ -369,6 +370,8 @@ final class FlowTests: XCTestCase {
         // NOTIFY-1 (#180): the first screen asks only whether the app may
         // notify, whatever iOS was told before on this simulator.
         app.launchEnvironment["AGENTTERM_ASK_NOTIFICATIONS"] = "1"
+        // Everything but the test that buys Pro has it from the start.
+        app.launchEnvironment["AGENTTERM_PRO"] = environment["AGENTTERM_ONLY_PRO"] == nil ? "1" : "0"
         app.launch()
         XCTAssertTrue(app.otherElements["notifications-ask"].firstMatch.waitForExistence(timeout: 10) || app.buttons["notifications-allow"].waitForExistence(timeout: 1))
         XCTAssertTrue(app.staticTexts["Know When an Agent Needs You"].exists)
@@ -418,6 +421,7 @@ final class FlowTests: XCTestCase {
         // The second Mac is paired now, while its link is fresh: a link
         // lives five minutes, and its part of the test comes later. Paired,
         // it is the one on screen; the first comes back from the menu.
+        if environment["AGENTTERM_ONLY_PRO"] != nil { return try buyPro(app) }
         if let second = environment["AGENTTERM_SECOND_PAIR_URL"] {
             app.openPairingLink(try XCTUnwrap(URL(string: second)))
             XCTAssertTrue(app.staticTexts["Second Mac"].waitForExistence(timeout: 15), "the second Mac did not pair")
@@ -481,6 +485,10 @@ final class FlowTests: XCTestCase {
             app.navigationBars.buttons.firstMatch.tap()
             answerWhileWritingAPrompt(app, compose: compose)
             return
+        }
+        if environment["AGENTTERM_ONLY_SIRI"] != nil {
+            app.navigationBars.buttons.firstMatch.tap()
+            return try askSiri(app)
         }
         if environment["AGENTTERM_ONLY_BADLINK"] != nil {
             app.navigationBars.buttons.firstMatch.tap()
@@ -639,7 +647,10 @@ final class FlowTests: XCTestCase {
         // Put away without answering: Cancel where the question has one,
         // a tap beside it where it has none.
         let cancel = app.buttons["Cancel"].firstMatch
-        if cancel.exists { cancel.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap() }
+        // In the half of the screen the question is not in: it points at the
+        // folder it is of, which on an iPad can be at the very top.
+        let beside = confirm.frame.midY < app.frame.midY ? 0.8 : 0.12
+        if cancel.exists { cancel.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: beside)).tap() }
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: confirm)
         waitForExpectations(timeout: 10)
         XCTAssertTrue(session.waitForExistence(timeout: 5), "the session ended though it was not confirmed")
@@ -888,6 +899,50 @@ final class FlowTests: XCTestCase {
     /// once the agent no longer asks, the prompt is sent. Where each went
     /// is what the stand-in received, which scripts/test-ios.sh checks.
     /// Before the fix the prompt went in as the answer.
+    /// PRO-2: a second Mac brings up the offer, with the store's prices; a
+    /// purchase turns Pro on, and the second Mac pairs.
+    private func buyPro(_ app: XCUIApplication) throws {
+        let store = try SKTestSession(configurationFileNamed: "Pro")
+        store.resetToDefaultState()
+        store.clearTransactions()
+        store.disableDialogs = true
+        let second = try XCTUnwrap(environment["AGENTTERM_SECOND_PAIR_URL"].flatMap(URL.init(string:)))
+        app.openPairingLink(second)
+        let buy = app.buttons["pro-buy"]
+        XCTAssertTrue(buy.waitForExistence(timeout: 20), "a second Mac did not bring up the offer of Pro, or it has no prices")
+        XCTAssertTrue(buy.label.contains("29.99"), buy.label)
+        capture("pro-offer")
+        app.buttons["pro-lifetime"].tap()
+        XCTAssertTrue(buy.label.contains("59.99 once"), buy.label)
+        app.buttons["pro-yearly"].tap()
+        buy.tap()
+        XCTAssertTrue(buy.waitForNonExistence(timeout: 20), "the offer stayed after the purchase")
+        app.openPairingLink(second)
+        XCTAssertTrue(app.staticTexts["Second Mac"].waitForExistence(timeout: 15), "the second Mac did not pair with Pro")
+        app.tabBars.buttons["Settings"].tap()
+        let isOn = app.descendants(matching: .any)["pro-on"].firstMatch
+        for _ in 0..<6 where !isOn.exists { app.swipeUp() }
+        XCTAssertTrue(isOn.exists, "Settings does not say that Pro is on")
+        capture("pro-on")
+    }
+
+    /// SIRI-3, once the stand-in Claude Code asks (scripts/test-ios.sh).
+    private func askSiri(_ app: XCUIApplication) throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("the intents are run by a framework of iOS 27") }
+        let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start Claude Code")).firstMatch
+        XCTAssertTrue(claude.waitForExistence(timeout: 10), "no Claude Code to start")
+        claude.tap()
+        XCTAssertTrue(app.buttons["compose-answer-button"].waitForExistence(timeout: 40), "the stand-in asked nothing")
+        app.terminate()
+        let done = expectation(description: "the intents ran")
+        Task {
+            do { try await SiriTests.answerTheAgentThatAsks(app) } catch { XCTFail("\(error)") }
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 120)
+        capture("siri-opened")
+    }
+
     private func answerWhileWritingAPrompt(_ app: XCUIApplication, compose: XCUIElement) {
         let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start Claude Code")).firstMatch
         XCTAssertTrue(claude.waitForExistence(timeout: 10), "no Claude Code to start")

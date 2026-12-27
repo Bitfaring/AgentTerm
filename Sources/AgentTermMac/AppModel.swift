@@ -855,6 +855,41 @@ final class AppModel: ObservableObject {
         connection.connect()
     }
 
+    // MARK: Handoff
+
+    /// The session in front, for the iPhone to go on with.
+    var handoff: SessionHandoff? {
+        guard place == .sessions, let session = sessions.first(where: { $0.id == selectedSession }) else { return nil }
+        return SessionHandoff(mac: remote?.name ?? Self.ownName, session: session)
+    }
+
+    /// One the iPhone had in front, until its Mac has said its sessions.
+    private var pendingHandoff: SessionHandoff?
+
+    /// Goes on with the session the iPhone had in front.
+    func open(_ handoff: SessionHandoff) {
+        pendingHandoff = handoff
+        if handoff.mac != (remote?.name ?? Self.ownName) {
+            if handoff.mac == Self.ownName {
+                switchTo(nil)
+            } else if let mac = remoteMacs.first(where: { $0.name == handoff.mac }) {
+                switchTo(mac)
+            }
+        }
+        if sessionsKnown { openPendingHandoff() }
+    }
+
+    private func openPendingHandoff() {
+        guard let handoff = pendingHandoff else { return }
+        pendingHandoff = nil
+        guard let session = handoff.session(in: sessions) else {
+            notice = PushWords.sessionEnded
+            return
+        }
+        if place != .sessions { show(.sessions) }
+        select(session: session)
+    }
+
     // MARK: Other Macs
 
     /// The Macs this one is paired with, to be used from here.
@@ -870,7 +905,9 @@ final class AppModel: ObservableObject {
     @Published var pairMacError: String?
     private var pairingConnection: AgentTermConnection?
     private static let currentMacKey = "currentMac"
-    private static var ownName: String { Host.current().localizedName ?? "Mac" }
+    /// Asked of the system once: it takes a while, and is asked for with
+    /// every change of the window (`handoff`).
+    private static let ownName = Host.current().localizedName ?? "Mac"
 
     /// Shows another Mac, or this one again (nil). What was on screen
     /// belongs to the Mac that is left and goes with it.
@@ -1130,6 +1167,7 @@ final class AppModel: ObservableObject {
                 if info.id == first { attachedInFull.insert(info.id) }
                 connection?.send(.attach(session: info.id, size: info.size, history: info.id == first ? nil : TerminalController.linesOutOfSight))
             }
+            openPendingHandoff()
         case .agents(let list):
             agents = list
             agentsLoaded = true

@@ -27,6 +27,15 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public var accounts: [Account]
     /// When the app last had it from the Mac.
     public var at: Date
+    /// Nothing but the Mac's name is in it: the widgets are part of Pro.
+    public var needsPro: Bool?
+
+    /// What is kept without Pro.
+    public static func locked(macID: String, mac: String, at: Date) -> WidgetSnapshot {
+        var snapshot = WidgetSnapshot(macID: macID, mac: mac, agents: AgentsStatus(), accounts: [], at: at)
+        snapshot.needsPro = true
+        return snapshot
+    }
 
     public init(macID: String, mac: String, agents: AgentsStatus, accounts: [Account], at: Date) {
         self.macID = macID

@@ -1,0 +1,56 @@
+{
+  "identifier" : "A6B1C0E4",
+  "nonRenewingSubscriptions" : [],
+  "products" : [
+    {
+      "displayPrice" : "59.99",
+      "familyShareable" : false,
+      "internalID" : "6A0E1601",
+      "localizations" : [ { "description" : "Everything in Pro, paid once.", "displayName" : "AgentTerm Pro Lifetime", "locale" : "en_US" } ],
+      "productID" : "com.manhpham.agentterm.pro.lifetime",
+      "referenceName" : "Pro Lifetime",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : { "_locale" : "en_US", "_storefront" : "USA" },
+  "subscriptionGroups" : [
+    {
+      "id" : "6A0E1600",
+      "localizations" : [],
+      "name" : "AgentTerm Pro",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "29.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6A0E1602",
+          "introductoryOffer" : null,
+          "localizations" : [ { "description" : "Everything in Pro.", "displayName" : "AgentTerm Pro Yearly", "locale" : "en_US" } ],
+          "productID" : "com.manhpham.agentterm.pro.yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Pro Yearly",
+          "subscriptionGroupID" : "6A0E1600",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "4.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6A0E1603",
+          "introductoryOffer" : null,
+          "localizations" : [ { "description" : "Everything in Pro.", "displayName" : "AgentTerm Pro Monthly", "locale" : "en_US" } ],
+          "productID" : "com.manhpham.agentterm.pro.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Pro Monthly",
+          "subscriptionGroupID" : "6A0E1600",
+          "type" : "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version" : { "major" : 4, "minor" : 0 }
+}

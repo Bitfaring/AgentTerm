@@ -175,6 +175,8 @@ private struct SettingsTab: View {
                     Text(macName)
                 }
 
+                ProSection()
+
                 // About, last as on the Mac: the version and the two links.
                 Section {
                     HStack {

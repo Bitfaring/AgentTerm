@@ -8,6 +8,15 @@ enum NoticeContent {
     static let replyCategory = "agent-reply"
     static let openCategory = "agent-open"
 
+    /// What a notification is of, for the filter of a Focus.
+    enum Subject: String, CaseIterable {
+        /// An agent needs permission, or asks.
+        case waiting
+        case done
+        /// The Mac's host, or a session's program, stopped.
+        case stopped
+    }
+
     static var reply: UNNotificationAction {
         // A reply runs something on the Mac: the phone is unlocked first.
         UNTextInputNotificationAction(
@@ -54,6 +63,7 @@ enum NoticeContent {
         content.interruptionLevel = .timeSensitive
         content.threadIdentifier = mac
         var info: [String: Any] = ["mac": mac, "notice": String(id)]
+        content.filterCriteria = (notice.map { $0.state.isWaiting ? Subject.waiting : .done } ?? .stopped).rawValue
         if let notice {
             content.title = "\(notice.name) \(notice.why)"
             content.subtitle = "\((notice.folder as NSString).lastPathComponent) on \(macName)"

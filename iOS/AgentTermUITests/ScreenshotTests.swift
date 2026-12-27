@@ -20,6 +20,7 @@ final class ScreenshotTests: XCTestCase {
         let link = try XCTUnwrap(environment["AGENTTERM_PAIR_URL"])
         let app = XCUIApplication()
         app.launchEnvironment["AGENTTERM_PICTURED"] = "1"
+        app.launchEnvironment["AGENTTERM_PRO"] = "1"
         app.launch()
         passNotificationAsk(app)
         let enterLink = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Enter a pairing link'")).firstMatch

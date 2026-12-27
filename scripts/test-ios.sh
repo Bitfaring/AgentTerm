@@ -79,7 +79,7 @@ if [ "${NOTNOW:-}" = only ]; then DONE_AFTER=8; fi
 # ASK=only has it ask a question with choices a while after it starts, time
 # enough for the test to write a prompt first (IOS-12, #232).
 ASK_AFTER=""
-if [ "${ASK:-}" = only ]; then ASK_AFTER=15; fi
+if [ "${ASK:-}" = only ] || [ "${SIRI:-}" = only ]; then ASK_AFTER=15; fi
 HOME="$FAKE_HOME" ZDOTDIR="$FAKE_HOME" CFFIXED_USER_HOME="$FAKE_HOME" AGENTTERM_STATE_DIR="$STATE" AGENTTERM_DEMO_DONE_AFTER="$DONE_AFTER" AGENTTERM_DEMO_ASK_AFTER="$ASK_AFTER" AGENTTERM_DEMO_TOOL="$AGENTTERMD" AGENTTERM_TAILSCALE_ADDRESS="$TAILSCALE_STANDIN" "$AGENTTERMD" --port "$PORT" --local-only --no-account-usage --home "$FAKE_HOME" --agents "$AGENTS" > "$STATE/daemon.log" 2>&1 &
 DAEMON=$!
 # The second one says it is of an older release, to see the phone's warning.
@@ -159,6 +159,12 @@ if [ -n "${TOUCHES:-}" ]; then export TEST_RUNNER_AGENTTERM_TOUCH_LOG="$TOUCHES"
 # question it asks meanwhile from the place to answer, then sends the prompt
 # (IOS-12), and nothing else. What the stand-in received is checked after.
 if [ "${ASK:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_ASK=1; fi
+# PRO=only has the test store sell AgentTerm Pro when a second Mac is paired
+# (PRO-2), and nothing else.
+if [ "${PRO:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_PRO=1; fi
+# SIRI=only answers a stand-in Claude Code's question through the app's
+# intents, with the app not running (SIRI-3), and nothing else.
+if [ "${SIRI:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_SIRI=1; fi
 # NOTE=only reads a stand-in agent's note on its row (IOS-9), and nothing else.
 if [ "${NOTE:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_NOTE=1; fi
 # OFFLINE=only opens a shell, has it touch a file at which the host is
@@ -226,6 +232,12 @@ if "${XCODEBUILD[@]}" test-without-building > "$LOG" 2>&1; then
     if [ "${BADLINK:-}" = only ]; then echo "iOS UI test passed (a refused pairing link only)."; rm -f "$LOG"; exit 0; fi
     if [ "${BADSTATE:-}" = only ]; then echo "iOS UI test passed (a state file the host could not read only)."; rm -f "$LOG"; exit 0; fi
     if [ "${OFFLINE:-}" = only ]; then echo "iOS UI test passed (typing while the Mac is gone only)."; rm -f "$LOG"; exit 0; fi
+    if [ "${PRO:-}" = only ]; then echo "iOS UI test passed (AgentTerm Pro only)."; rm -f "$LOG"; exit 0; fi
+    if [ "${SIRI:-}" = only ]; then
+        INPUT="$FAKE_HOME/.demo-agent/claude-input"
+        grep -qF 'INPUT "\u001b[B\n"' "$INPUT" && grep -qF 'add tests for it' "$INPUT" || { echo "test-ios.sh: the agent did not get what Siri was told; it received:" >&2; cat "$INPUT" >&2; exit 1; }
+        echo "iOS UI test passed (Siri only)."; rm -f "$LOG"; exit 0
+    fi
     if [ "${ASK:-}" = only ]; then
         # IOS-12: the answer went in while the stand-in asked, as the keys of
         # its second choice; the prompt only after the question was over.

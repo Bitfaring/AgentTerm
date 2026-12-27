@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "AgentTerm",
-    platforms: [.macOS(.v14), .iOS(.v17)],
+    platforms: [.macOS(.v14), .iOS(.v17), .watchOS(.v10)],
     products: [
         .library(name: "AgentTermProtocol", targets: ["AgentTermProtocol"]),
         .library(name: "AgentTermClient", targets: ["AgentTermClient"]),

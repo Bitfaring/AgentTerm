@@ -5,6 +5,7 @@ options:
   bundleIdPrefix: com.manhpham
   deploymentTarget:
     iOS: "17.0"
+    watchOS: "10.0"
   createIntermediateGroups: true
   # The version is the one in ../VERSION, which the Mac app is built from too.
   preGenCommand: printf 'MARKETING_VERSION = %s\n' "$(tr -d '[:space:]' < ../VERSION)" > Version.xcconfig
@@ -24,6 +25,8 @@ targets:
       - target: AgentTermLiveActivity
       # Opens the pushes from the Mac (#66), embedded in the app.
       - target: AgentTermNotifications
+      # The watch's app, which the iPhone's brings along.
+      - target: AgentTermWatch
       - package: AgentTerm
         product: AgentTermProtocol
       - package: AgentTerm
@@ -95,6 +98,9 @@ targets:
         NSLocalNetworkUsageDescription: AgentTerm connects to the AgentTerm host running on your Mac.
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
+        # Handoff of the session on screen (SessionHandoff.activityType).
+        NSUserActivityTypes:
+          - $(PRODUCT_BUNDLE_IDENTIFIER).session
         AgentTermPushKeychainGroup: $(AppIdentifierPrefix)$(PUSH_KEYCHAIN_GROUP)
         AgentTermWidgetKeychainGroup: $(AppIdentifierPrefix)$(WIDGET_KEYCHAIN_GROUP)
         # A background push takes back a notification handled on another
@@ -189,12 +195,100 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+  # The agents on the wrist: which one waits, and its answer. It asks the
+  # iPhone, which reaches the Mac.
+  AgentTermWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - AgentTermWatch
+      - WatchShared
+    dependencies:
+      - target: AgentTermWatchWidgets
+      - package: AgentTerm
+        product: AgentTermProtocol
+    configFiles:
+      Debug: Version.xcconfig
+      Release: Version.xcconfig
+    settings:
+      base:
+        PRODUCT_NAME: AgentTermWatch
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        CODE_SIGN_ENTITLEMENTS: AgentTermWatch/AgentTermWatch.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.manhpham.agentterm.dev.watchkitapp
+          APP_DISPLAY_NAME: AgentTerm Dev
+          COMPANION_IDENTIFIER: com.manhpham.agentterm.dev
+          WATCH_KEYCHAIN_GROUP: com.manhpham.agentterm.dev.watch
+        Release:
+          PRODUCT_BUNDLE_IDENTIFIER: com.manhpham.agentterm.watchkitapp
+          APP_DISPLAY_NAME: AgentTerm
+          COMPANION_IDENTIFIER: com.manhpham.agentterm
+          WATCH_KEYCHAIN_GROUP: com.manhpham.agentterm.watch
+    info:
+      path: AgentTermWatch/Info.plist
+      properties:
+        CFBundleDisplayName: $(APP_DISPLAY_NAME)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        AgentTermWatchKeychainGroup: $(AppIdentifierPrefix)$(WATCH_KEYCHAIN_GROUP)
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: $(COMPANION_IDENTIFIER)
+  # Its complications, for the watch face and the Smart Stack.
+  AgentTermWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - AgentTermWatchWidgets
+      - WatchShared
+    dependencies:
+      - package: AgentTerm
+        product: AgentTermProtocol
+    configFiles:
+      Debug: Version.xcconfig
+      Release: Version.xcconfig
+    settings:
+      base:
+        PRODUCT_NAME: AgentTermWatchWidgets
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        CODE_SIGN_ENTITLEMENTS: AgentTermWatchWidgets/AgentTermWatchWidgets.entitlements
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.manhpham.agentterm.dev.watchkitapp.widgets
+          APP_DISPLAY_NAME: AgentTerm Dev
+          COMPANION_IDENTIFIER: com.manhpham.agentterm.dev
+          WATCH_KEYCHAIN_GROUP: com.manhpham.agentterm.dev.watch
+        Release:
+          PRODUCT_BUNDLE_IDENTIFIER: com.manhpham.agentterm.watchkitapp.widgets
+          APP_DISPLAY_NAME: AgentTerm
+          COMPANION_IDENTIFIER: com.manhpham.agentterm
+          WATCH_KEYCHAIN_GROUP: com.manhpham.agentterm.watch
+    info:
+      path: AgentTermWatchWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: $(APP_DISPLAY_NAME)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        AgentTermWatchKeychainGroup: $(AppIdentifierPrefix)$(WATCH_KEYCHAIN_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   AgentTermUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
       - AgentTermUITests
       - NotificationShared/NoticeContent.swift
+      # What the store sells, for the test that buys it (PRO-2).
+      - path: Pro.storekit
+        buildPhase: resources
     dependencies:
       - target: AgentTerm
       - package: AgentTerm

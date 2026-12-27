@@ -48,6 +48,7 @@ struct RootView: View {
         .modifier(WindowSheets())
         .modifier(WindowQuestions())
         .modifier(WindowAlerts())
+        .modifier(WindowHandoff())
     }
 }
 
@@ -143,6 +144,24 @@ private struct CloseGroupQuestion: ViewModifier {
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
                 Text(CloseWords.shellsMessage)
+            }
+    }
+}
+
+/// Offers the session in front to the iPhone, and takes the iPhone's.
+private struct WindowHandoff: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+    // periphery:ignore - tells of another session in front, which `handoff` is of
+    @EnvironmentObject private var front: FrontState
+
+    func body(content: Content) -> some View {
+        content
+            .userActivity(SessionHandoff.activityType, element: model.handoff) { handoff, activity in
+                activity.title = AppChannel.current.appName
+                activity.userInfo = handoff.userInfo
+            }
+            .onContinueUserActivity(SessionHandoff.activityType) { activity in
+                if let handoff = SessionHandoff(activity.userInfo) { model.open(handoff) }
             }
     }
 }

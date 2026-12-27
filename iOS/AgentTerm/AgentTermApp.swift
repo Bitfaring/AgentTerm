@@ -20,6 +20,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     /// told to it (#277).
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         _ = AgentNotifications.shared
+        WatchLink.shared.start()
+        OpenWaitingAgentIntent.inTheApp = { await PhoneModel.shared.openWaiting() }
         return true
     }
 
@@ -45,7 +47,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 @main
 struct AgentTermApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var model = PhoneModel()
+    @StateObject private var model = PhoneModel.shared
+    @StateObject private var pro = ProStore.shared
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var privacy: TelemetryPreferences
 
@@ -88,6 +91,17 @@ struct AgentTermApp: App {
                     .environmentObject(model)
                     .interactiveDismissDisabled()
                     .preferredColorScheme(.dark)
+            }
+            .sheet(isPresented: $pro.isOffered) { ProView(store: pro).preferredColorScheme(.dark).tint(Palette.tint) }
+            // The widgets and the watch have it, or not, from now on.
+            .onChange(of: pro.isPro) { _, _ in model.proChanged() }
+            // The session on screen goes on in the Mac's app, and the Mac's here.
+            .userActivity(SessionHandoff.activityType, element: model.handoff) { handoff, activity in
+                activity.title = AppChannel.current.appName
+                activity.userInfo = handoff.userInfo
+            }
+            .onContinueUserActivity(SessionHandoff.activityType) { activity in
+                if let handoff = SessionHandoff(activity.userInfo) { model.open(handoff) }
             }
             // A pairing link from elsewhere is asked about first (#279); a
             // code scanned in the app is the user's own doing.

@@ -4,7 +4,7 @@
 VERSION := $(shell tr -d '[:space:]' < VERSION)
 SIM ?=
 # What the formatter and the linter look at.
-SWIFT_PATHS := Package.swift Sources Tests iOS/AgentTerm iOS/AgentTermUITests iOS/AgentTermNotifications iOS/NotificationShared iOS/AgentTermLiveActivity iOS/AgentTermPhoneTests iOS/Shared
+SWIFT_PATHS := Package.swift Sources Tests iOS/AgentTerm iOS/AgentTermUITests iOS/AgentTermNotifications iOS/NotificationShared iOS/AgentTermLiveActivity iOS/AgentTermPhoneTests iOS/AgentTermWatch iOS/AgentTermWatchWidgets iOS/WatchShared iOS/Shared
 
 .DEFAULT_GOAL := help
 .PHONY: help version bump build test test-ios test-all run run-ios pair-ios run-all bundle format lint quality check reset-permissions \

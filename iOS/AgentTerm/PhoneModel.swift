@@ -33,6 +33,10 @@ struct FolderGroup: Identifiable {
 
 @MainActor
 final class PhoneModel: ObservableObject {
+    /// The one there is: Siri, Shortcuts and the watch ask it with no
+    /// screen of the app made.
+    static let shared = PhoneModel()
+
     /// Every Mac this iPhone is paired with.
     @Published private(set) var hosts: [SavedHost] = []
     /// The Mac on screen. There is one connection at a time, to this Mac.
@@ -385,6 +389,146 @@ final class PhoneModel: ObservableObject {
         path = [.session(session)]
     }
 
+    // MARK: Handoff
+
+    /// The session on screen, for the Mac's app to go on with.
+    var handoff: SessionHandoff? {
+        guard let pairing, tab == "sessions", let id = openSessionID, let session = session(id) else { return nil }
+        return SessionHandoff(mac: pairing.name, session: session)
+    }
+
+    /// One the Mac's app had in front, until its Mac has said its sessions.
+    private var pendingHandoff: SessionHandoff?
+
+    /// Goes on with the session the Mac's app had in front.
+    func open(_ handoff: SessionHandoff) {
+        guard let host = pairing?.name == handoff.mac ? pairing : hosts.first(where: { $0.name == handoff.mac }) else {
+            message = HandoffWords.notPaired(handoff.mac)
+            return
+        }
+        guard show(mac: host.id) else { return }
+        pendingHandoff = handoff
+        if sessionsFresh { openPendingHandoff() } else { askForSessions() }
+    }
+
+    private func openPendingHandoff() {
+        guard let handoff = pendingHandoff else { return }
+        pendingHandoff = nil
+        guard let session = handoff.session(in: sessions) else {
+            message = PushWords.sessionEnded
+            return
+        }
+        openNotified(session.id)
+    }
+
+    // MARK: Asked without the app in front: Siri, Shortcuts, the watch
+
+    /// Who waits for the Mac to say its sessions anew.
+    private var sessionWaiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+    /// Connected again for them already: a connection the app left behind
+    /// may be found dead first.
+    private var errandReconnected = false
+    /// What was just sent, until the Mac refuses it or its agent moves on.
+    private var answerWaiter: (id: UUID, session: SessionID, digest: String, told: CheckedContinuation<Void, Error>)?
+    /// How long the Mac may take to be reached. iOS gives an app it woke for
+    /// this about half a minute.
+    private static let errandTimeout: Duration = .seconds(12)
+    /// How soon the Mac refuses what an agent no longer takes. It says
+    /// nothing of what it typed but the agent's next state.
+    private static let refusalTimeout: Duration = .seconds(2)
+
+    /// The sessions of the Mac on screen as they are now.
+    private func sessionsNow() async throws -> [SessionInfo] {
+        guard let pairing else { throw AgentErrand.Failure.notPaired }
+        guard ProStore.shared.isPro else { throw AgentErrand.Failure.needsPro }
+        if status == .connected, sessionsFresh { return sessions }
+        let id = UUID()
+        try await withCheckedThrowingContinuation { waiter in
+            sessionWaiters[id] = waiter
+            askForSessions()
+            Task {
+                try? await Task.sleep(for: Self.errandTimeout)
+                sessionWaiters.removeValue(forKey: id)?.resume(throwing: AgentErrand.Failure.unreachable(pairing.name))
+            }
+        }
+        return sessions
+    }
+
+    /// Keeps iOS from putting the app to sleep before `work` is over.
+    private func awake<T>(_ work: () async throws -> T) async rethrows -> T {
+        let task = UIApplication.shared.beginBackgroundTask(withName: "Errand")
+        defer { UIApplication.shared.endBackgroundTask(task) }
+        return try await work()
+    }
+
+    /// The agents, first those that wait.
+    func agentsNow() async throws -> [AgentCard] { try await awake { AgentCard.cards(of: try await sessionsNow()) } }
+
+    /// Sends an agent an answer or its next instruction. With `digest`, only
+    /// while it is in the state that names; without, while the session is
+    /// still the one of that name.
+    func send(_ text: String, to session: SessionID, digest: String? = nil, named name: String? = nil) async throws {
+        try await awake {
+            guard let info = try await sessionsNow().first(where: { $0.id == session }), name == nil || info.displayName == name else { throw AgentErrand.Failure.ended }
+            guard let state = info.state, let card = AgentCard(info), let now = card.digest, digest == nil || digest == now else { throw AgentErrand.Failure.movedOn }
+            let text = try card.answer(text).get()
+            try await withCheckedThrowingContinuation { told in
+                // One at a time: one before it was not refused so far.
+                answerWaiter?.told.resume()
+                let id = UUID()
+                answerWaiter = (id, session, now, told)
+                connection?.send(.answer(session: session, to: state, text: text))
+                Task {
+                    try? await Task.sleep(for: Self.refusalTimeout)
+                    if answerWaiter?.id == id { answerTold(nil) }
+                }
+            }
+        }
+    }
+
+    private func answerTold(_ failure: AgentErrand.Failure?) {
+        guard let waiter = answerWaiter else { return }
+        answerWaiter = nil
+        if let failure { waiter.told.resume(throwing: failure) } else { waiter.told.resume() }
+    }
+
+    /// The Mac said its sessions: those who asked go on.
+    private func errandsHeard() {
+        errandReconnected = false
+        let waiters = sessionWaiters.values
+        sessionWaiters = [:]
+        for waiter in waiters { waiter.resume() }
+        if let waiter = answerWaiter, session(waiter.session)?.state.map(PushNotice.digest) != waiter.digest { answerTold(nil) }
+    }
+
+    /// The connection closed: tried again once, then given up.
+    private func errandsLost() {
+        if answerWaiter != nil { answerTold(.unreachable(pairing?.name ?? "The Mac")) }
+        guard !sessionWaiters.isEmpty else { return }
+        if !errandReconnected, pairing != nil {
+            errandReconnected = true
+            connect()
+            return
+        }
+        errandReconnected = false
+        let waiters = sessionWaiters.values
+        sessionWaiters = [:]
+        for waiter in waiters { waiter.resume(throwing: AgentErrand.Failure.unreachable(pairing?.name ?? "The Mac")) }
+    }
+
+    /// Shows the agent that waits, or the list when none does.
+    func openWaiting() async {
+        guard let pairing else { return }
+        guard ProStore.shared.isPro else { return ProStore.shared.offer(from: .outside) }
+        if !entered { enter(pairing) }
+        tab = "sessions"
+        guard let first = try? await agentsNow().first, first.kind.isWaiting else {
+            path = []
+            return
+        }
+        path = [.session(first.session)]
+    }
+
     /// Goes to a paired Mac; false, said, when it is no longer paired.
     private func show(mac: String) -> Bool {
         guard let host = hosts.first(where: { $0.id == mac }) else {
@@ -599,8 +743,23 @@ final class PhoneModel: ObservableObject {
 
     /// Gives the widgets what the Mac says now, when it says something else,
     /// and as the app is left, so that their time is the last one known.
+    /// Pro was bought, or ran out.
+    func proChanged() { updateWidgets(leaving: true) }
+
     private func updateWidgets(leaving: Bool = false) {
         guard status == .connected, sessionsKnown, let pairing else { return }
+        guard ProStore.shared.isPro else {
+            watchCards = nil
+            WatchLink.shared.tell(.failed(.needsPro))
+            let locked = WidgetSnapshot.locked(macID: pairing.id, mac: pairing.name, at: Date())
+            if !locked.says(theSameAs: widgetSnapshot) { keepForWidgets(locked) }
+            return
+        }
+        let cards = AgentCard.cards(of: sessions)
+        if cards != watchCards {
+            watchCards = cards
+            WatchLink.shared.tell(.agents(WatchAgents(mac: pairing.name, cards: cards, at: Date())))
+        }
         let accounts = WidgetSnapshot.accounts(known: accountUsage, sessions: sessions, name: agentName)
         let snapshot = WidgetSnapshot(
             macID: pairing.id, mac: pairing.name, agents: AgentsStatus.of(sessions: sessions, failures: failures), accounts: accounts, at: Date())
@@ -608,7 +767,14 @@ final class PhoneModel: ObservableObject {
         keepForWidgets(snapshot)
     }
 
+    /// The agents as the watch was last told of them.
+    private var watchCards: [AgentCard]?
+
     private func keepForWidgets(_ snapshot: WidgetSnapshot?) {
+        if snapshot == nil {
+            watchCards = nil
+            WatchLink.shared.tell(.failed(.notPaired))
+        }
         widgetSnapshot = snapshot
         WidgetStore.save(snapshot)
         WidgetCenter.shared.reloadAllTimelines()
@@ -632,6 +798,10 @@ final class PhoneModel: ObservableObject {
 
     /// The Live Activity was touched: the session that waits, or the list.
     func openFromLink(_ url: URL) -> Bool {
+        if url.host == "pro" {
+            ProStore.shared.offer(from: .outside)
+            return true
+        }
         guard url.host == "session" else { return false }
         let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "id" }?.value.flatMap(UInt32.init)
         tab = "sessions"
@@ -947,7 +1117,16 @@ final class PhoneModel: ObservableObject {
     /// The Mac last said not to know this device, until another answers.
     private var saidUnknown: String?
 
+    /// Opens the pairing screen for one more Mac, or the offer of Pro.
+    func pairAnother() {
+        if ProStore.shared.isPro || hosts.isEmpty { showPairSheet = true } else { ProStore.shared.offer(from: .secondMac) }
+    }
+
     private func pair(with info: PairingInfo, via way: TelemetryEvent.PairingWay) {
+        guard ProPlan.mayPair(info.name, with: hosts.map(\.name), isPro: ProStore.shared.isPro) else {
+            showPairSheet = false
+            return ProStore.shared.offer(from: .secondMac)
+        }
         Telemetry.shared.record(.pairingStarted(via: way))
         pairingFailureCounted = false
         // Another Mac comes on screen once paired (#282).
@@ -1204,7 +1383,8 @@ final class PhoneModel: ObservableObject {
                 // Back to the Mac that was on screen before, if there was one.
                 if pairing != nil { connect() }
             } else {
-                scheduleRetry()
+                errandsLost()
+                if connection == nil { scheduleRetry() }
             }
         }
     }
@@ -1271,10 +1451,12 @@ final class PhoneModel: ObservableObject {
             sessionsFresh = true
             updateLiveActivity()
             updateWidgets()
+            errandsHeard()
             if !pendingPushAnswers.isEmpty { sendPushAnswers() }
             for answer in pendingAnswers { connection?.send(.answer(session: answer.session, to: answer.state, text: answer.text)) }
             pendingAnswers.removeAll()
             if let pendingOpen { openNotified(pendingOpen) }
+            openPendingHandoff()
             if let pairing { pruneComposeDrafts(of: pairing.id, keeping: list) }
             syncSessionLayout()
             if let open = openSessionID, !list.contains(where: { $0.id == open }) {
@@ -1426,6 +1608,10 @@ final class PhoneModel: ObservableObject {
             tab = "sessions"
             entered = true
         case .error(let text, _):
+            // Refused while Siri or the watch waits to hear: said there.
+            if answerWaiter != nil, text == PushWords.movedOn || text == PermissionChoice.notShown {
+                return answerTold(text == PushWords.movedOn ? .movedOn : .refused(text))
+            }
             if isPairing, !pairingFailureCounted {
                 pairingFailureCounted = true
                 let reason: TelemetryEvent.PairingFailure
