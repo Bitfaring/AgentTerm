@@ -83,6 +83,7 @@ Use the apps from the same row, and restart the host when the app on the compute
 
 | Mac app | iPhone app | Protocol |
 |---|---|---|
+| 1.0.1 | 1.0.1 | 47 |
 | 1.0.0 | 1.0.0 | 47 |
 | 0.16.0 | 0.16.0 | 47 |
 | 0.15.2 | 0.15.2 | 45 |
