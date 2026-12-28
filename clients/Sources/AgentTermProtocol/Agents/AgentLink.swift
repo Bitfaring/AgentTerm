@@ -55,7 +55,7 @@ public enum AgentLinkWords {
     }
 
     /// What to do when they are missing.
-    public static let fix = "Settings > \(title) on the Mac adds them to the agent's own configuration."
+    public static let fix = "Settings > \(title) on the computer it runs on adds them to the agent's own configuration."
 
     /// An agent typed by hand in a shell, for the icon's help.
     public static func typed(_ name: String) -> String { "\(name), started by hand in this shell." }

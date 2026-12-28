@@ -109,7 +109,7 @@ extension PartFailure {
         case .session:
             return "The program of \(named)\(onMac) stopped unexpectedly \(when)."
         case .keepAwake:
-            return "The Mac\(onMac) could not be kept awake \(when)" + (restarted ? ", and is kept awake again." : ".")
+            return "\(mac ?? "The Mac") could not be kept awake \(when)" + (restarted ? ", and is kept awake again." : ".")
         case .statusLine:
             return "The usage of \(named)\(onMac) could not be saved \(when)."
         case .push:

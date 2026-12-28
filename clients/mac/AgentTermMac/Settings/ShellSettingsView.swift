@@ -42,9 +42,9 @@ struct ShellSettingsView: View {
     private func program(_ settings: ShellSettings) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Shell").font(.headline)
-            Text("The program of each new shell, here and from the iPhone. A session that runs a command, an agent's, starts through your login shell all the same.")
+            Text("The program of each new shell, here and from the iPhone. \(ShellWords.commands)")
                 .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            let login = "Login shell (\((model.loginShell as NSString).lastPathComponent))"
+            let login = ShellWords.usual(model.loginShell)
             Picker(
                 "Shell",
                 selection: Binding(

@@ -129,7 +129,7 @@ extension PhoneModel {
     func alerted(_ id: UInt64, _ notice: Notice?) {
         guard let mac = pairing?.id, let notice = notice ?? noticesTold[id], switches.tellsOfAgents else { return }
         if active, let session = notice.session, session == openSessionID { return sawNotice(of: session) }
-        notifications.post(notice, mac: mac, macName: pairing?.name ?? "the Mac")
+        notifications.post(notice, mac: mac, macName: pairing?.name ?? "the computer")
     }
 
     /// Handled, here or on another device: gone from Notification Center.

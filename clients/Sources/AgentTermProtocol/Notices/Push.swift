@@ -49,14 +49,14 @@ public enum PushState: Codable, Equatable, Sendable {
 public enum PushWords {
     public static let toggle = "Also While the App Is Closed"
     public static let on =
-        "Told through Apple's push service while the app is closed. What it says is encrypted on the Mac for this iPhone; Apple and AgentTerm's relay see that a notification was sent, when, and its size, not what it says."
+        "Told through Apple's push service while the app is closed. What it says is encrypted on the computer for this iPhone; Apple and AgentTerm's relay see that a notification was sent, when, and its size, not what it says."
     public static let notInThisBuild = "This build has no push: it comes only with the released app."
     /// A Mac forgotten on this iPhone that could not be reached to be told
     /// to stop its notifications (#283).
     public static func notToldToStop(_ mac: String) -> String {
-        "\(mac) could not be reached to stop its notifications to this iPhone, which can no longer open them. On that Mac, remove this iPhone in Pair Device."
+        "\(mac) could not be reached to stop its notifications to this iPhone, which can no longer open them. On that computer, remove this iPhone in Pair Device."
     }
-    public static let relayNotSetUp = "The Mac's host has no push relay set up."
+    public static let relayNotSetUp = "The host has no push relay set up."
     public static let notAllowed = "Notifications are turned off for AgentTerm in the iPhone's Settings."
     public static func registrationFailed(_ reason: String) -> String {
         "The push relay could not be reached: \(reason). Notifications come only while the app runs."
@@ -66,7 +66,7 @@ public enum PushWords {
     /// A reply from a notification to an agent that asks something else by now.
     public static let movedOn = "The agent has moved on since: the reply was not sent."
     public static let sessionEnded = "That session has ended."
-    public static let macForgotten = "That notification is from a Mac this iPhone is no longer paired with."
+    public static let macForgotten = "That notification is from a computer this iPhone is no longer paired with."
 }
 
 /// A notice as it travels encrypted: what the extension shows. A push holds

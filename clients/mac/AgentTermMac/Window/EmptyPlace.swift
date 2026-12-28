@@ -67,7 +67,7 @@ final class EmptyPlace: Ground {
 
     func update() {
         let folder = model.selectedFolder
-        title.stringValue = folder.map { ($0 as NSString).lastPathComponent } ?? "AgentTerm"
+        title.stringValue = folder.map(HostPath.name) ?? "AgentTerm"
         detail.stringValue = folder == nil ? "Add a project folder, then start an agent in it." : "Start an agent in this folder."
         add.isHidden = folder != nil
         showLaunches()

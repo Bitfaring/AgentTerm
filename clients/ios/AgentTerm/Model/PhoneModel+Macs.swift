@@ -24,7 +24,7 @@ extension PhoneModel {
     func pair(with url: URL, via way: TelemetryEvent.PairingWay = .scan) {
         guard let info = PairingInfo(url: url) else {
             Telemetry.shared.record(.pairingFailed(reason: .notACode))
-            message = "That is not an AgentTerm pairing code. Show a new one on the Mac and try again."
+            message = "That is not an AgentTerm pairing code. Show a new one on the computer and try again."
             return
         }
         pair(with: info, via: way)

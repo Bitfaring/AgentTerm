@@ -419,7 +419,7 @@ void Window::CodePart(Rect& at, const std::string& link) {
         Label(words, text, Style(12.5f).Wrapped(), theme::kText);
         right.CutTop(std::max(Px(20), words.y - right.y) + Px(12));
     };
-    step("1", "On an iPhone, open AgentTerm and scan this code. On another computer, copy the link and paste it under Pair with Another Computer, or on a Mac under Pair with Another Mac.");
+    step("1", "On an iPhone, open AgentTerm and scan this code. On another computer, copy the link and paste it under Pair with Another Computer.");
     step("2", !isLocalOn ? std::string("That device needs Tailscale, signed in to the same account.")
                          : std::string("On the same network nothing else is needed. The first time, let AgentTerm there use the local network. ") +
                 (isTailscaleOn ? "Anywhere else, that device needs Tailscale signed in to the same account; AgentTerm switches by itself." : "To connect from anywhere, see Tailscale below."));

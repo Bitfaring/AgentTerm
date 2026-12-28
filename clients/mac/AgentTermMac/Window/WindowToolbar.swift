@@ -50,7 +50,7 @@ private final class HeaderBar: NSView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         pair.look = .init(title: "Pair Device", symbol: "qrcode", symbolWeight: .bold, fill: NSColor(red: 0.33, green: 0.52, blue: 0.96, alpha: 1))
-        pair.name("Pair Device", id: "pair-device", help: "Pair an iPhone or another Mac to use this Mac's sessions from it")
+        pair.name("Pair Device", id: "pair-device", help: "Pair an iPhone or another computer to use this Mac's sessions from it")
         pair.press = { model.showPairing = true }
         for view in [switcher, pair] + lines { addSubview(view) }
         update()

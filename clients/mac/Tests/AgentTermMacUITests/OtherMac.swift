@@ -18,7 +18,7 @@ extension MacUITestCase {
     func pair() {
         let link = pairingLink(state: otherState, port: otherPort, name: "Other Mac")
         XCTAssertFalse(link.isEmpty, "the other host gave no pairing link")
-        app.choose("Pair with Another Mac…", from: .id("mac-switcher")) { app.exists(.id("pair-mac-link")) }
+        app.choose("Pair with Another Computer…", from: .id("mac-switcher")) { app.exists(.id("pair-mac-link")) }
         app.write(link, into: .id("pair-mac-link"), confirm: true)
         wait("the other Mac to be on screen", timeout: 20) { self.app.first(.id("mac-switcher"))?.value == "Other Mac" }
     }

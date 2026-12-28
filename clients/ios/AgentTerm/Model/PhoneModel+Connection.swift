@@ -160,7 +160,7 @@ extension PhoneModel {
                 if message == nil {
                     message =
                         reason == AgentTermConnection.localNetworkNotAllowed
-                        ? reason : "Could not reach the Mac. \(RemoteWay.advice(ways, device: "this \(ThisDevice.name)", mac: "the Mac"))"
+                        ? reason : "Could not reach the computer. \(RemoteWay.advice(ways, device: "this \(ThisDevice.name)", mac: "the computer"))"
                 }
                 // Back to the Mac that was on screen before, if there was one.
                 if pairing != nil { connect() }

@@ -50,7 +50,7 @@ private struct SettingsTab: View {
     @ObservedObject private var activity = PhoneModel.shared.liveActivity
     @State private var confirmingForget = false
 
-    private var macName: String { model.pairing?.name ?? "the Mac" }
+    private var macName: String { model.pairing?.name ?? "the computer" }
     /// The Mac's own settings are changed only while it can be told: one
     /// changed while it cannot would be put back when it is reached again.
     private var online: Bool { model.status == .connected }
@@ -77,7 +77,7 @@ private struct SettingsTab: View {
                 Section {
                     Group {
                         if let keepAwake = model.keepAwake {
-                            Toggle("Keep Mac Awake", isOn: Binding(get: { keepAwake }, set: { model.setKeepAwake($0) }))
+                            Toggle("Keep Computer Awake", isOn: Binding(get: { keepAwake }, set: { model.setKeepAwake($0) }))
                                 .accessibilityIdentifier("keep-awake")
                             Picker("Turn off by itself", selection: option(\.minutes)) {
                                 ForEach(KeepAwakeOptions.durations, id: \.self) { minutes in
@@ -160,7 +160,7 @@ private struct SettingsTab: View {
                     Button {
                         model.showMacs()
                     } label: {
-                        Label("Switch to Another Mac", systemImage: "arrow.left.arrow.right")
+                        Label("Switch to Another Computer", systemImage: "arrow.left.arrow.right")
                     }
                     Button {
                         model.refreshAgents()
@@ -171,7 +171,7 @@ private struct SettingsTab: View {
                     Button(role: .destructive) {
                         confirmingForget = true
                     } label: {
-                        Label("Forget This Mac", systemImage: "xmark.circle")
+                        Label("Forget This Computer", systemImage: "xmark.circle")
                     }
                 } header: {
                     Text(macName)
@@ -193,7 +193,7 @@ private struct SettingsTab: View {
                 }
             }
             .navigationTitle("Settings")
-            .confirmationDialog("Forget this Mac?", isPresented: $confirmingForget, titleVisibility: .visible) {
+            .confirmationDialog("Forget this computer?", isPresented: $confirmingForget, titleVisibility: .visible) {
                 Button("Forget", role: .destructive) { model.forgetMac() }
             } message: {
                 Text("Sessions keep running on \(macName). To connect again you pair with it once more.")
@@ -232,7 +232,7 @@ private struct FailureBanner: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 2) {
-                Text(failure.headline(on: model.pairing?.name ?? "the Mac"))
+                Text(failure.headline(on: model.pairing?.name ?? "the computer"))
                     .font(.subheadline.weight(.semibold))
                     // Squeezed by other cards, the details give way first:
                     // the headline says what and where (#274).

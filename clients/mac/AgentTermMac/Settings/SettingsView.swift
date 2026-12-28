@@ -45,6 +45,8 @@ struct ReportingChoices: View {
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage(MenuBarMode.key) private var staysInMenuBar = MenuBarMode.defaultValue
+    /// The computer these settings are of: this Mac, or the one on screen.
+    private var computer: String { model.remote?.name ?? "the Mac" }
 
     var body: some View {
         ScrollView {
@@ -61,7 +63,7 @@ struct SettingsView: View {
                             Divider()
                             SettingSwitch(
                                 "Start the host when you log in", id: "start-at-login",
-                                detail: "Your iPhone reaches the Mac after a restart, without the app opened.",
+                                detail: "Your iPhone reaches \(computer) after a restart, without the app opened.",
                                 help: "Only the host starts, with no window; the app uses it when you open it.",
                                 isOn: Binding(get: { startAtLogin }, set: { model.setStartAtLogin($0) }))
                         }
@@ -78,9 +80,9 @@ struct SettingsView: View {
                 if let keepAwake = model.keepAwake {
                     SettingsCard {
                         SettingSwitch(
-                            "Keep the Mac awake while sessions are running", id: "keep-awake",
+                            "Keep \(computer) awake while sessions are running", id: "keep-awake",
                             detail: "So agents keep working and your iPhone can reach them.",
-                            help: "Closing the lid still puts the Mac to sleep. With no session open the Mac sleeps as usual.",
+                            help: "Closing the lid still puts \(computer) to sleep. With no session open it sleeps as usual.",
                             isOn: Binding(get: { keepAwake }, set: { model.setKeepAwake($0) }))
                         KeepAwakeOptionsView(isOn: keepAwake)
                     }
@@ -179,12 +181,12 @@ private struct KeepAwakeOptionsView: View {
                 Text("Keep the display on too").font(.system(size: 12.5))
             }
             Toggle(isOn: binding(\.onlyOnPower)) {
-                Text("Only while the Mac is plugged in").font(.system(size: 12.5))
+                Text("Only while \(model.remote?.name ?? "the Mac") is plugged in").font(.system(size: 12.5))
             }
             Toggle(isOn: binding(\.onlyWhileWorking)) {
                 Text("Only while an agent is working").font(.system(size: 12.5))
             }
-            .help("An agent that waits for you, is done, or a shell, does not keep the Mac awake")
+            .help("An agent that waits for you, is done, or a shell, does not keep it awake")
         }
         .toggleStyle(.checkbox)
     }

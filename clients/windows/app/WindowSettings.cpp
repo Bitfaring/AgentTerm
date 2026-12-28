@@ -194,7 +194,7 @@ void Window::ShellSettingsPart(Rect& at) {
         const auto nameOf = [](const std::string& path) { return LastPart(NormalizedPath(path)); };
         Card(at, [&](Rect& in) {
             Label(in, "Shell", Style(13).Strong().Wrapped(), theme::kText, Px(6));
-            Label(in, "The program of each new shell, here and from the iPhone. A session that runs a command, an agent's, starts by itself all the same.", Style(11).Wrapped(), theme::kDim, Px(8));
+            Label(in, "The program of each new shell, here and from the iPhone. It does not change a session that runs a command, an agent's.", Style(11).Wrapped(), theme::kDim, Px(8));
             const std::string usual = "Usual shell (" + nameOf(host.LoginShell()) + ")";
             const auto set = [this](std::optional<std::string> program) {
                 ShellSettings shell = Host().Shell();

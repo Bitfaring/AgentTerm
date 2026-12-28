@@ -81,7 +81,7 @@ final class Errands {
     /// The connection closed: tried again once, when there is a Mac to
     /// `reconnect` to, then given up.
     func lost(_ mac: String?, reconnect: () -> Void) {
-        let failure = AgentErrand.Failure.unreachable(mac ?? "The Mac")
+        let failure = AgentErrand.Failure.unreachable(mac ?? "The computer")
         answerTold(failure)
         guard !sessionWaiters.isEmpty else { return }
         if !reconnected, mac != nil {

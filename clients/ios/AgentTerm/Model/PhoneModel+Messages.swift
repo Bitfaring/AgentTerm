@@ -271,14 +271,14 @@ extension PhoneModel {
         if text == "invalid token", !isPairing {
             // Of the Mac on screen, never of one being paired (#279):
             // that one was not asked with a token of this iPhone's.
-            let name = pairing?.name ?? "The Mac"
+            let name = pairing?.name ?? "The computer"
             forgetMac()
             self.message = "\(name) removed this \(ThisDevice.name) from its paired devices. Pair it again to reconnect."
         } else if text == HostErrorWords.unknownDevice, saidUnknown == pairing?.id {
             // Said once, not at every try to connect again.
             return
         } else if text == "invalid pairing code" {
-            self.message = "That pairing code has expired or was already used. Show a new one on the Mac and try again."
+            self.message = "That pairing code has expired or was already used. Show a new one on the computer and try again."
         } else if text == "malformed message" {
             // A Mac from before 0.4.0 does not know what was asked and
             // will never answer it.

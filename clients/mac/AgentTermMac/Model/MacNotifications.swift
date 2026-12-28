@@ -162,8 +162,8 @@ final class MacNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// What is said when a notification of a Mac that is not on screen is
     /// answered or opened.
     static func ofAnotherMac(_ id: String?, among macs: [RemoteMac]) -> String {
-        let name = id == thisMac ? "this Mac" : macs.first { $0.id == id }?.name ?? "a Mac that is not on screen"
-        return "That notification is of \(name), which is not the Mac on screen: switch to it to answer or open it."
+        let name = id == thisMac ? "this Mac" : macs.first { $0.id == id }?.name ?? "a computer that is not on screen"
+        return "That notification is of \(name), which is not the computer on screen: switch to it to answer or open it."
     }
 
     /// Takes away what was posted of the Mac on screen, when another is

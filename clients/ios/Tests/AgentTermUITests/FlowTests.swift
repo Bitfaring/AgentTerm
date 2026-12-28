@@ -358,6 +358,8 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(notify.value as? String, "1")
         XCTAssertEqual(pushAlso.value as? String, "0", "Also While the App Is Closed shows on in a build with no push")
         let noPush = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "This build has no push")).firstMatch
+        // Under the switches, below the screen's edge where a banner is on show: not made until it is scrolled to.
+        for _ in 0..<4 where !noPush.exists { app.swipeUp() }
         XCTAssertTrue(noPush.waitForExistence(timeout: 5), "Settings does not say why Also While the App Is Closed is off")
     }
 

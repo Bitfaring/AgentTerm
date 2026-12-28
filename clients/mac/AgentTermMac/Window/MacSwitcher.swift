@@ -16,7 +16,7 @@ final class MacSwitcher: NSPopUpButton {
         setAccessibilityTitle("Mac")
         setAccessibilityLabel("Mac")
         setAccessibilityIdentifier("mac-switcher")
-        toolTip = "Use this Mac, or another Mac this one is paired with"
+        toolTip = "Use this Mac, or another computer this one is paired with"
         update()
     }
 
@@ -48,7 +48,7 @@ final class MacSwitcher: NSPopUpButton {
                 MenuEntry(title: mac.name, symbol: model.remote?.id == mac.id ? "checkmark" : "macbook") { model.switchTo(mac) }
             }
         }
-        entries += [.separator, MenuEntry(title: "Pair with Another Mac…") { model.showPairMac = true }]
+        entries += [.separator, MenuEntry(title: "Pair with Another Computer…") { model.showPairMac = true }]
         if !model.remoteMacs.isEmpty {
             entries.append(MenuEntry(title: "Forget", submenu: model.remoteMacs.map { mac in MenuEntry(title: mac.name) { [weak self] in self?.forget(mac) } }))
         }

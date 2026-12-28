@@ -123,7 +123,7 @@ public struct Notice: Codable, Equatable, Sendable, Identifiable {
 
     /// "app on Studio": where it happened.
     public func place(macName: String) -> String {
-        folder.isEmpty ? macName : "\((folder as NSString).lastPathComponent) on \(macName)"
+        folder.isEmpty ? macName : "\(HostPath.name(folder)) on \(macName)"
     }
 }
 
@@ -147,25 +147,25 @@ public enum NoticeWords {
 /// one-off error is always said, never only kept). Most are already
 /// sentences for the user; these few are codes.
 public enum HostErrorWords {
-    public static let olderHost = "The AgentTerm on the Mac is from an older release and cannot do this. Update it, and restart its host."
+    public static let olderHost = "The AgentTerm host is from an older release and cannot do this. Update AgentTerm on that computer, and restart its host."
     /// What a client says, once a connection, when the host sent something
     /// it could not read (#292); it goes on with what it can.
     public static let unreadableMessage = "unreadable message"
-    public static let unreadable = "Something the Mac sent could not be read, so what it said is not shown. Restart the host if something looks wrong."
+    public static let unreadable = "Something the host sent could not be read, so what it said is not shown. Restart the host if something looks wrong."
     /// The host's answer to a message larger than it joins (#289).
     public static let tooLargeMessage = "message too large"
-    public static let tooLarge = "What was sent to the Mac was larger than 64 MB, so it was not done. Send less at once."
+    public static let tooLarge = "What was sent to the host was larger than 64 MB, so it was not done. Send less at once."
 
     /// What a client says when the host does not know its key: the device was
     /// removed there, or something else answered in the Mac's place.
     public static let unknownDevice = "unknown device"
-    public static let notPaired = "The Mac did not recognize this device. If it was removed on the Mac, forget the Mac here and pair again."
+    public static let notPaired = "The computer did not recognize this device. If it was removed there, forget the computer here and pair again."
 
     public static func words(for text: String) -> String {
         switch text {
         case unknownDevice: return notPaired
         case "malformed message": return olderHost
-        case "not allowed": return "Only the Mac's own app can do this."
+        case "not allowed": return "Only AgentTerm on that computer can do this."
         case unreadableMessage: return unreadable
         case tooLargeMessage: return tooLarge
         default: return text

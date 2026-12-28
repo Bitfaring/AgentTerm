@@ -252,7 +252,7 @@ struct PairingView: View {
                     .fixedSize()
             }
             VStack(alignment: .leading, spacing: 12) {
-                Step(number: 1, text: "On an iPhone, open AgentTerm and scan this code. On another Mac, copy the link and paste it under Pair with Another Mac.")
+                Step(number: 1, text: "On an iPhone, open AgentTerm and scan this code. On another computer, copy the link and paste it under Pair with Another Computer.")
                 Step(number: 2, text: otherDeviceStep)
                 HStack(spacing: 10) {
                     // The iPhone app can also take the link as text, for when
@@ -265,7 +265,7 @@ struct PairingView: View {
                     } label: {
                         Label(copied ? "Copied" : "Copy Pairing Link", systemImage: copied ? "checkmark" : "doc.on.doc")
                     }
-                    .help("Copy the link to paste into \"Enter a pairing link\" on the iPhone, or \"Pair with Another Mac\" on a Mac")
+                    .help("Copy the link to paste into \"Enter a pairing link\" on the iPhone, or into another computer's AgentTerm")
                     Button("New Code") { model.requestPairingCode() }
                         .help("Replace this code. The old one stops working at once.")
                 }

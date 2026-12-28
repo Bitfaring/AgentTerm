@@ -54,7 +54,7 @@ struct TerminalScreen: View {
                 // getting back to it by itself; nothing to do but wait.
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text("Reconnecting to \(model.pairing?.name ?? "the Mac")…")
+                    Text("Reconnecting to \(model.pairing?.name ?? "the computer")…")
                         .font(.footnote)
                         .lineLimit(1)
                     Spacer()
@@ -510,7 +510,7 @@ private struct ComposeBar: View {
         // Never into a connection that is not there: the message is kept,
         // and why it was not sent is said (#280).
         guard model.status == .connected else {
-            held = ComposeWords.notConnected(model.pairing?.name ?? "the Mac")
+            held = ComposeWords.notConnected(model.pairing?.name ?? "the computer")
             return
         }
         let message = text

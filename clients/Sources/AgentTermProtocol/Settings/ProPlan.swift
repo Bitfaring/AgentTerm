@@ -37,10 +37,10 @@ public enum ProPlan {
         Feature(symbol: "applewatch", title: "Apple Watch", detail: "See which agent waits, and answer it from your wrist."),
         Feature(symbol: "square.grid.2x2", title: "Widgets", detail: "Your agents and what their accounts have left, on the Home and Lock Screen."),
         Feature(symbol: "waveform", title: "Siri and Shortcuts", detail: "Ask which agents are waiting, send them a message, or open one from Control Center."),
-        Feature(symbol: "macbook.and.iphone", title: "More than one Mac", detail: "Pair every Mac you work on and switch between them."),
+        Feature(symbol: "macbook.and.iphone", title: "More than one computer", detail: "Pair every computer you work on and switch between them."),
     ]
 
-    public static let stillFree = "Everything else stays free: one Mac, its terminals, and notifications with Allow and Deny."
+    public static let stillFree = "Everything else stays free: one computer, its terminals, and notifications with Allow and Deny."
     public static let renewal =
         "Monthly and yearly renew by themselves at the price shown until cancelled, at least a day before the period ends, in your Apple Account's subscriptions. Lifetime is paid once."
     public static let locked = "Part of AgentTerm Pro"

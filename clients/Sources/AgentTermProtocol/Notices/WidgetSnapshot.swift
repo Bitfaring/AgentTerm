@@ -174,7 +174,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 /// The words of the widgets.
 public enum WidgetWords {
     public static let agentsName = "Agents"
-    public static let agentsAbout = "What the agents on your Mac are doing, and which one waits for you."
+    public static let agentsAbout = "What the agents on your computer are doing, and which one waits for you."
     public static let usageName = "Usage Limits"
     public static let usageAbout = "How much of your agents' limits is used, and when they reset."
     public static let nothingYet = "Open AgentTerm to fill this in."

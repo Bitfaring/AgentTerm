@@ -530,7 +530,7 @@ A second host stands in for the other Mac, with a project of its own.
 
 | ID | Input | Action or event | Expected response | Checked by |
 |---|---|---|---|---|
-| REMOTE-1 | The other Mac's pairing link | Choose Pair with Another Mac, paste the link | The other Mac is on screen and named in the menu | M |
+| REMOTE-1 | The other Mac's pairing link | Choose Pair with Another Computer, paste the link | The other Mac is on screen and named in the menu | M |
 | REMOTE-2 | Paired | Look at the folders | The other Mac's folder is listed and this Mac's is not | M |
 | REMOTE-4 | The other Mac's home with `Sites/blog` | Press Add; go into Sites, into blog; press Add This Folder | The other Mac's list has the folder and it shows here | M |
 | REMOTE-5 | A session started on the other Mac from here | Switch to This Mac, then back | This Mac shows its own folder; back on the other Mac the session is still running | M |
@@ -556,6 +556,7 @@ A second host stands in for the other Mac, with a project of its own.
 | REMOTE-49 | One code holding several ways, the first dead or not | A device pairs; the code is used again | Paired by the way that works, the code said on that one only; used again it is refused, said once | H |
 | REMOTE-50 | Another machine at the Mac's name on the local network, which refuses, talks nonsense or says nothing | The paired device connects | It is told a greeting and nothing else, no token; the device goes on to the Mac by the other way, with no error | H |
 | REMOTE-51 | A connected device | It asks where else the Mac is; Tailscale connects on the Mac | Told at once, and again by itself when that changes, never twice the same; the Mac's own app is refused | H |
+| REMOTE-52 | A host on Windows: its shells and folders have paths with `\` and a drive | Settings > Shell, a session's folder and a notice are shown on the iPhone or the Mac | Each is named by the last part of its path, never the whole of it; a `\` in a Mac's file name parts nothing. `HostPathTests` | U |
 | HOST-40 (#327) | A session running `yes`, its client reading | 6 seconds | At most `HostServer.mirrorMostBehind` (4 MB) waits for the session's screen emulator: the program is made to wait, early enough for what was read ahead of it to fit. Before the fix 56 MB did, growing without end. `FastPrinterTests`; PERF-12 in `docs/PERFORMANCE.md` | H |
 | FOLDERS-1 (#264) | `CLAUDE_CONFIG_DIR` and `CODEX_HOME` set, in the host's environment or only in the login shell | Setup, the sessions' names and usage, the configured model | Each uses the folder the agent uses: the status line in the Claude folder, the hooks and sessions in Codex's. `AgentFoldersTests` | H |
 | REMOTE-34 (#301) | A macOS notification of one Mac (this one or another) in Notification Center; another Mac switched to | It is answered, a choice pressed, or clicked; then another Mac is switched to | Answered or clicked while its Mac is not on screen, nothing is sent and it is said which Mac it is of; switching takes away the left Mac's notifications; two Macs' notices of the same number are two notifications. Before the fix it acted on the Mac on screen, a notice of the same number, and one replaced the other. Not driven by the UI tests (a notification cannot be answered through accessibility) | hand |

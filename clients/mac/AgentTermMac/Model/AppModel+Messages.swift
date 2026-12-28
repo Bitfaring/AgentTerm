@@ -99,6 +99,7 @@ extension AppModel {
     /// The host said its sessions as they are now.
     private func listed(_ list: [SessionInfo]) {
         sessionsKnown = true
+        let before = sessions.first { $0.id == selectedSession }?.state
         sessions = list
         notices.change { $0.keep { shown in list.contains { $0.id == shown.session && $0.state == shown.state } } }
         // Pick up sessions that were already running before this window opened.

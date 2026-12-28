@@ -53,7 +53,7 @@ final class LeakTests: MacUITestCase {
 
             switchTo("This Mac")
             app.wait(for: .text("project, folder"), timeout: 15)
-            app.choose("Pair with Another Mac…", from: .id("mac-switcher")) { app.exists(.id("pair-mac-link")) }
+            app.choose("Pair with Another Computer…", from: .id("mac-switcher")) { app.exists(.id("pair-mac-link")) }
             app.press(.button("Cancel"))
             app.waitGone(.id("pair-mac-link"))
 

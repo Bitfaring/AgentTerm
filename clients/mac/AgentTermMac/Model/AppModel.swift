@@ -15,7 +15,7 @@ struct PairingCode: Equatable {
 struct Folder: Identifiable, Hashable {
     let path: String
     var id: String { path }
-    var name: String { (path as NSString).lastPathComponent }
+    var name: String { HostPath.name(path) }
 }
 
 enum ConnectionStatus: Equatable {

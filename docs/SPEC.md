@@ -385,7 +385,7 @@ shows the host's state now rather than events.
   never closed on the Mac is away as soon as the newest connection says
   its app went to the background, and is told through Apple, notifications
   and Live Activity alike.
-- "Live Activity of the Mac's agents" in the iPhone's Settings turns it
+- "Live Activity of your agents" in the iPhone's Settings turns it
   off, apart from notifications. While iOS has Live Activities turned off
   for the app (in the iPhone's Settings) the switch shows off and dimmed,
   whatever it was set to, and the section's footnote says why (#212);
@@ -720,7 +720,7 @@ the host's, so both apps show the same:
 AgentTerm keeps an icon in the menu bar, and closing its window does not quit
 it: the window and the Dock icon go, the menu bar icon stays. Its menu opens
 the window again, lists the running sessions (picking one opens it), starts
-an agent or a shell, switches Keep Mac Awake, opens pairing
+an agent or a shell, switches Keep Computer Awake, opens pairing
 and Settings, and quits. Quit is there and ⌘Q.
 
 Settings > General also links to the project's page on bitfaring.com and to
@@ -919,9 +919,13 @@ They differ where the device does:
 
 ### iPhone app
 
-The app opens on **Macs**, the list of the Macs it is paired with, each with
-whether it is connected and how many sessions it has. Picking one goes into
-that Mac; pairing another adds it to the list, and holding a Mac forgets it.
+The app opens on **Computers**, the list of the computers it is paired with, each
+with whether it is connected and how many sessions it has. Picking one goes into
+it; pairing another adds it to the list, and holding one forgets it.
+
+A host runs on a Mac or on a PC with Windows, and does not say which: the app
+names it, or says "computer", never "Mac", as the Windows app does and the Mac
+app does of another computer. "The Mac" below stands for either.
 
 Inside a Mac there are two tabs, the places of the Mac's bar: **Sessions**
 (the folders and their sessions) and **Settings**,

@@ -12,7 +12,7 @@ public struct FolderGroup: Identifiable {
     }
 
     public var id: String { path ?? "~" }
-    public var name: String { path.map { ($0 as NSString).lastPathComponent } ?? "Home" }
+    public var name: String { path.map(HostPath.name) ?? "Home" }
 }
 
 /// The sessions of a Mac as the iPhone lists them: by folder, in the order

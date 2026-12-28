@@ -10,9 +10,9 @@ struct PairMacSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Pair with Another Mac").font(.system(size: 17, weight: .semibold))
+            Text("Pair with Another Computer").font(.system(size: 17, weight: .semibold))
             Text(
-                "On the other Mac, open AgentTerm and choose Pair Device. Copy the link shown under the code and paste it here. This Mac then shows that Mac's sessions, folders, changes and files, as the iPhone app does."
+                "On the other computer, open AgentTerm and choose Pair Device. Copy the link shown under the code and paste it here. This Mac then shows that computer's sessions, folders, changes and files, as the iPhone app does."
             )
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
@@ -30,7 +30,7 @@ struct PairMacSheet: View {
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Both Macs have to be on the same network, or both on Tailscale.")
+            Text("Both computers have to be on the same network, or both on Tailscale.")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
             HStack {

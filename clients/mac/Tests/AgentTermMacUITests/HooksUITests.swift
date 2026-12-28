@@ -35,7 +35,7 @@ final class HooksUITests: MacUITestCase {
         app.wait("Claude Code's state") { self.label("setup-claude-Hooks") == "Hooks, not added" }
         XCTAssertEqual(label("setup-claude-Status line"), "Status line, not added")
         XCTAssertFalse(app.exists(.id("setup-install-copilot")), "an agent that is not installed can be installed for")
-        XCTAssertTrue(app.exists(.text(AgentSetupWords.notInstalled)))
+        XCTAssertTrue(app.exists(.text(AgentSetupWords.notInstalled())))
         XCTAssertFalse(app.exists(.id("setup-remove-claude")), "nothing to remove, and Remove offered")
         // The commands: AgentTerm's, for what Claude Code has no command for.
         XCTAssertTrue(label("setup-command-install-1-claude").hasSuffix(" setup claude"), label("setup-command-install-1-claude"))

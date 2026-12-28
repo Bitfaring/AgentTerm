@@ -45,7 +45,7 @@ struct PairView: View {
             Button("Pair") { model.pair(withText: link) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Paste the link from AgentTerm on your Mac.")
+            Text("Paste the link from AgentTerm on your computer.")
         }
     }
 
@@ -55,29 +55,32 @@ struct PairView: View {
                 .font(.system(size: 54, weight: .light))
                 .foregroundStyle(Palette.tint)
                 .padding(.bottom, 22)
-            Text(addingAnother ? "Pair another Mac" : "Pair with your Mac")
+            Text(addingAnother ? "Pair another computer" : "Pair with your computer")
                 .font(.system(size: 28, weight: .bold))
-            Text("AgentTerm on this \(ThisDevice.name) steers the coding agents that run in AgentTerm on your Mac.")
+            Text("AgentTerm on this \(ThisDevice.name) steers the coding agents that run in AgentTerm on your computer.")
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
 
-            Label("You need a Mac with macOS 14 or later. On the same network nothing else is needed; from anywhere else, Tailscale on both.", systemImage: "info.circle")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Palette.raised))
-                .padding(.top, 20)
-                .accessibilityIdentifier("pair-needs")
+            Label(
+                "You need a computer with AgentTerm, such as a Mac with macOS 14 or later. On the same network nothing else is needed; from anywhere else, Tailscale on both.",
+                systemImage: "info.circle"
+            )
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Palette.raised))
+            .padding(.top, 20)
+            .accessibilityIdentifier("pair-needs")
 
             VStack(alignment: .leading, spacing: 22) {
-                Step(number: 1, text: addingAnother ? "Install AgentTerm on that Mac." : "Install AgentTerm on the Mac.") {
+                Step(number: 1, text: addingAnother ? "Install AgentTerm on that computer." : "Install AgentTerm on the computer.") {
                     HStack(spacing: 10) {
-                        ShareLink(item: ProjectLinks.page, subject: Text("AgentTerm for Mac"), message: Text("Install AgentTerm on this Mac: \(ProjectLinks.page.absoluteString)")) {
+                        ShareLink(item: ProjectLinks.page, subject: Text("AgentTerm"), message: Text("Install AgentTerm on this computer: \(ProjectLinks.page.absoluteString)")) {
                             Label("Send Link", systemImage: "square.and.arrow.up")
                         }
                         .simultaneousGesture(TapGesture().onEnded { Telemetry.shared.record(.macLinkShared) })
@@ -94,7 +97,7 @@ struct PairView: View {
                 }
                 Step(
                     number: 2,
-                    text: "In AgentTerm on the Mac, choose Pair Device. The way to the Mac is found by itself. "
+                    text: "In AgentTerm on the computer, choose Pair Device. The way to it is found by itself. "
                         + "To reach it away from its network too, have Tailscale on both devices."
                 ) {
                     Button {
@@ -105,7 +108,7 @@ struct PairView: View {
                     }
                     .accessibilityIdentifier("get-tailscale")
                 }
-                Step(number: 3, text: "Scan the code the Mac shows.")
+                Step(number: 3, text: "Scan the code the computer shows.")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -123,7 +126,7 @@ struct PairView: View {
             if model.isPairing {
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text("Pairing with your Mac…").font(.subheadline)
+                    Text("Pairing with your computer…").font(.subheadline)
                 }
                 .padding(.bottom, 14)
             }
@@ -190,7 +193,7 @@ private struct ScannerSheet: View {
         NavigationStack {
             QRScanner(onFound: onFound)
                 .ignoresSafeArea()
-                .navigationTitle("Scan the Code on Your Mac")
+                .navigationTitle("Scan the Code on Your Computer")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
