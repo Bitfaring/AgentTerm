@@ -7,6 +7,7 @@ Builds AgentTerm for Windows and runs its tests.
     build.ps1 -Channel release   the released app's name, port, link and data folder, into windows\build\release
     build.ps1 -SkipTests         without the tests
     build.ps1 -Into check        into windows\build\check: beside a build whose programs are in use
+    build.ps1 -Sanitize          into windows\build\sanitized: the tests, stopping at memory used wrongly
 
 Needs Visual Studio 2022 or its Build Tools with the C++ workload, CMake and Ninja
 (winget install Kitware.CMake Ninja-build.Ninja).
@@ -14,7 +15,8 @@ Needs Visual Studio 2022 or its Build Tools with the C++ workload, CMake and Nin
 param(
     [ValidateSet("dev", "release")] [string]$Channel = "dev",
     [switch]$SkipTests,
-    [string]$Into = $Channel
+    [switch]$Sanitize,
+    [string]$Into = $(if ($Sanitize) { "sanitized" } else { $Channel })
 )
 $ErrorActionPreference = "Stop"
 $windows = Split-Path -Parent $PSScriptRoot
@@ -47,7 +49,7 @@ function Add-FromRegistryPath {
 Add-DeveloperTools
 Add-FromRegistryPath
 $version = (Get-Content (Join-Path (Split-Path -Parent $windows) "VERSION") -Raw).Trim()
-cmake -S $windows -B $build -G Ninja "-DCMAKE_BUILD_TYPE=RelWithDebInfo" "-DAGENTTERM_CHANNEL=$Channel" "-DAGENTTERM_VERSION=$version"
+cmake -S $windows -B $build -G Ninja "-DCMAKE_BUILD_TYPE=RelWithDebInfo" "-DAGENTTERM_CHANNEL=$Channel" "-DAGENTTERM_VERSION=$version" "-DAGENTTERM_SANITIZE=$(if ($Sanitize) { "ON" } else { "OFF" })"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 cmake --build $build
 if ($LASTEXITCODE) {
@@ -58,6 +60,9 @@ if ($LASTEXITCODE) {
     exit $status
 }
 if (-not $SkipTests) {
+    # What was freed is kept back to catch its use, 256 MB of it unless told: more than the test
+    # of what the host holds for a slow client lets it grow.
+    if ($Sanitize) { $env:ASAN_OPTIONS = "quarantine_size_mb=8:thread_local_quarantine_size_kb=64" }
     ctest --test-dir $build --output-on-failure --parallel 4
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }

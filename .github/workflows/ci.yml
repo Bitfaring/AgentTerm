@@ -97,10 +97,36 @@ jobs:
         if: ${{ !cancelled() && steps.xcodegen.outcome == 'success' }}
         run: scripts/test-phone-terminal.sh --with-app
 
+  # The Windows app and host, with their tests: the parts, and a client in
+  # Node.js against a real host. The second run stops at memory used wrongly.
+  windows:
+    name: Windows, ${{ matrix.build }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: build and test
+            arguments: ''
+          - build: release build
+            arguments: -Channel release
+          - build: address sanitizer
+            arguments: -Sanitize
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build, and test
+        shell: pwsh
+        env:
+          ARGUMENTS: ${{ matrix.arguments }}
+        run: |
+          $words = @($env:ARGUMENTS -split ' ' | Where-Object { $_ })
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows/scripts/build.ps1 @words
+
   gate:
     name: Quality gate
     if: always()
-    needs: [lint, test, sanitizers, iphone]
+    needs: [lint, test, sanitizers, iphone, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

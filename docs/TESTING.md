@@ -22,7 +22,7 @@ by nothing automatic, which is where a bug can sit unnoticed.
 | P (watch) | Apple Watch app in the simulator paired with that iPhone's | `WATCH=only scripts/test-ios.sh` | no |
 | M | Mac app, driven through accessibility, against a throwaway host | `scripts/test-mac.sh` | no |
 | X | Mac app and iPhone app together on one host | `scripts/test-both.sh` | no |
-| W | The Windows app and host: their parts, and a client in Node.js against a real `agenttermd` | `windows/scripts/build.ps1` | no |
+| W | The Windows app and host: their parts, and a client in Node.js against a real `agenttermd` | `windows/scripts/build.ps1` | yes |
 | hand | Only by hand so far | | |
 
 In M a second device, a phone say, is played by a client that speaks the
@@ -807,6 +807,20 @@ read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
 | WIN-17 | An iPhone in the background, a relay that stands in for AgentTerm's | An agent asks; the notice is dismissed on the PC; Apple no longer knows the iPhone; the relay does not answer and the host is stopped | A push only that iPhone can read, and its Live Activity; it is taken back; the reason is said and it is told no more; the host stops all the same | W (`agents.test.mjs`); hand with a real iPhone and the released build |
 | WIN-18 | A conversation each agent keeps, a session gone on with by its id | The host looks at its file | The session has its name, model and context used | W (`agents.test.mjs`, `HookTests.cpp`) |
 | WIN-19 | A push sealed on Windows | The iPhone's own code opens it | The notice, with the same digest of its state | W (`HookTests.cpp`), P (`WindowsHostTests.swift`) |
+| WIN-20 | A host killed with no window open; one that keeps dying | Its watcher sees it end | It is started again with its death told; after three deaths in a row it is not, and the app says so | W (`lifetime.test.mjs`) |
+| WIN-21 | A program on the port AgentTerm needs | The app is opened | The program is named, with what to do | hand |
+| WIN-22 | A Mac or a PC reached by several ways; one where a stranger answers; one of another release | The app connects | The first way that answers with the right key is used; the stranger is not told anything; the other release is connected to, with a banner | W (`LinkTests.cpp`) |
+| WIN-23 | A notice in Windows' own notifications | It is answered there; the session is opened on another device | The answer reaches the agent; the notification is taken back | hand |
+| WIN-24 | A link to a session, opened from outside the app | It would connect or type | The app asks first | hand |
+| WIN-25 | Colors, bold, faint, underlines of each kind, Chinese and Japanese, emoji, combining marks | A program prints them | As the Mac draws them, each in its own cells | W (`TerminalTests.cpp`); hand, with pictures |
+| WIN-26 | A picture drawn in steps (synchronized output); a long scrollback | It is on screen; it is scrolled by keys, wheel and touchpad | It is never seen half drawn; it moves by pixels, and typing goes back to the end | W (`TerminalTests.cpp`); hand |
+| WIN-27 | Files in the clipboard or dropped; words of several lines | Pasted | Quoted paths; the program is told it is a paste | W (`PathsAreQuotedForAShell`, `APasteCannotEndItself`) |
+| WIN-28 | The app on a PC where nothing was set up | Opened; Return at each step; Don't show this again | The onboarding: Welcome, Folders, Permissions, Agent Hooks, iPhone; it does not come back | hand, with pictures |
+| WIN-29 | The window, a panel, a menu, Settings, with no pointer | Tab, Shift+Tab, arrows, Return, Space, Escape; Ctrl+Shift+M | Each control is reached, has an edge while it is the one, and does what a click does; in a terminal, Tab is the program's | hand, with pictures |
+| WIN-30 | A program that reads windows through UI Automation, as Narrator does | It lists the window and presses New Shell | Each control has its name, kind and state, the terminal its text; the shell opens | hand (with a UI Automation client) |
+| WIN-31 | An agent that is done and said much | Its notice is on show; Show All | The end of what it said, then all of it, which scrolls | hand, with pictures |
+| WIN-32 | Three tabs, the first on show without having been picked | It is moved to the right; pinned | It stays on show | W (`TheTabOnShowStaysWhenTheirOrderChanges`), hand |
+| WIN-33 | The build with AddressSanitizer | Every W test | None stops at memory used wrongly | W (`build.ps1 -Sanitize`) |
 
 ### The tests themselves
 

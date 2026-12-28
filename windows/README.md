@@ -12,6 +12,7 @@ Needs Windows 10 1809 or later, Visual Studio 2022 or its Build Tools with the C
 windows\scripts\build.ps1                    # AgentTerm Dev, into windows\build\dev, and the tests
 windows\scripts\build.ps1 -Channel release   # the released name, port, link and data folder
 windows\scripts\build.ps1 -Into check        # into windows\build\check, beside a build whose programs are in use
+windows\scripts\build.ps1 -Sanitize          # the tests, stopping at memory used wrongly
 windows\build\dev\bin\AgentTerm.exe
 ```
 
@@ -62,6 +63,10 @@ gives it the folder's short name, and says so when Windows keeps none.
 It is the Mac app's: the bar of places, the folders with their sessions, the tabs of the chosen folder, up to three
 terminals beside each other, the line with what the agent has used, notices over the terminals, and the settings.
 
+The first time, an onboarding goes through folders, permissions, the agents' hooks and the iPhone; Settings > General
+shows it again. Every control is reached with Tab where no terminal has the keyboard, and is read by a screen reader
+through UI Automation (`app/Accessibility.cpp`): what the window draws and what it tells come from the same list.
+
 Closing it leaves the app in the notification area, by a switch in Settings > General; its menu there opens it, starts
 an agent and quits it. The sessions run in the host either way.
 
@@ -73,11 +78,12 @@ an agent and quits it. The sessions run in the host either way.
 | Ctrl+Alt+arrows | The keyboard to another terminal of the split |
 | Ctrl+Shift+O, Ctrl+Shift+S | Add a folder; show or hide the folders |
 | Ctrl+Shift+W, Ctrl+Shift+F, Ctrl+, | End the session; find; settings |
+| Ctrl+Shift+M | The menus |
 
 ## Not there yet
 
 - What each account has left, for the PC.
-- A screen reader's view of the window.
+- Crash reports and usage statistics: nothing is sent.
 - An installer, signing and updates.
 - An agent typed into a shell is recognized by its program: one that runs as a plain `node.exe` is not.
 
@@ -86,5 +92,5 @@ an agent and quits it. The sessions run in the host either way.
 `AGENTTERM_STATE_DIR`, `AGENTTERM_PORT` and `AGENTTERM_HOME` give a run its own data, port and home folder.
 `AGENTTERM_LOCAL_ADDRESS` and `AGENTTERM_TAILSCALE_ADDRESS` (for example `127.0.0.2`) stand in for the PC's addresses.
 `AGENTTERM_GRACE_SECONDS` shortens how long the host waits before it tells other devices, and `AGENTTERM_PUSH_RELAY`, in
-a development build, names a stand-in for the relay on `127.0.0.1`. `AGENTTERM_QUIET=1` keeps the app out of the notification area; its window then quits when it is closed. The tests set
+a development build, names a stand-in for the relay on `127.0.0.1`. `AGENTTERM_NO_ONBOARDING=1` leaves the onboarding out. `AGENTTERM_QUIET=1` keeps the app out of the notification area; its window then quits when it is closed. The tests set
 what they need of these.

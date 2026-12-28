@@ -23,6 +23,12 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+option(AGENTTERM_SANITIZE "Stop at memory used wrongly (AddressSanitizer), for the tests" OFF)
+if(AGENTTERM_SANITIZE)
+  add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/fsanitize=address>)
+  add_link_options(/INCREMENTAL:NO)
+endif()
+
 set(NATIVE "${CMAKE_CURRENT_SOURCE_DIR}/../.native")
 if(NOT EXISTS "${NATIVE}/ghostty-vt/include" OR NOT EXISTS "${NATIVE}/conpty/runtimes")
   message(FATAL_ERROR "Run windows/scripts/fetch-native.ps1 first.")
@@ -73,6 +79,11 @@ add_custom_target(beside ALL
     "${NATIVE}/conpty/runtimes/win-x64/native/conpty.dll"
     "${NATIVE}/conpty/build/native/runtimes/x64/OpenConsole.exe"
     "${CMAKE_BINARY_DIR}/bin")
+if(AGENTTERM_SANITIZE)
+  get_filename_component(COMPILER_FOLDER "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  add_custom_command(TARGET beside POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${COMPILER_FOLDER}/clang_rt.asan_dynamic-x86_64.dll" "${CMAKE_BINARY_DIR}/bin")
+endif()
 
 enable_testing()
 file(GLOB TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp)
