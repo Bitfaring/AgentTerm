@@ -309,7 +309,7 @@ std::optional<Message> Message::Decode(std::string_view text) {
 
 namespace {
 
-enum class Kind { Text, Bool, Whole, Session, Size, Create, Layout, KeepAwake, Shell, Object, State, Device, Way };
+enum class Kind { Text, Bool, Whole, Session, Size, Create, Layout, KeepAwake, Shell, Object, State, Way };
 
 struct Field {
     const char* name;
@@ -344,8 +344,6 @@ bool Is(const Json& json, Kind kind) {
     case Kind::Shell: return json.is_object() && Reads<ShellSettings>(json);
     case Kind::Object: return json.is_object();
     case Kind::State: return json.is_object() && Reads<AgentState>(json);
-    // The apps know no other, and could not read a list of devices with one.
-    case Kind::Device: return json == "mac" || json == "iphone" || json == "ipad";
     case Kind::Way: return json.is_string() && WayOf(json.get<std::string>());
     }
     return false;
@@ -353,8 +351,8 @@ bool Is(const Json& json, Kind kind) {
 
 const std::map<std::string, std::vector<Field>, std::less<>>& ClientMessages() {
     static const std::map<std::string, std::vector<Field>, std::less<>> kMessages = {
-        {"hello", {{"token", Kind::Text}, {"client", Kind::Text}, {"kind", Kind::Device, true}}},
-        {"pair", {{"code", Kind::Text}, {"device", Kind::Text}, {"kind", Kind::Device, true}}},
+        {"hello", {{"token", Kind::Text}, {"client", Kind::Text}, {"kind", Kind::Text, true}}},
+        {"pair", {{"code", Kind::Text}, {"device", Kind::Text}, {"kind", Kind::Text, true}}},
         {"createPairingCode", {}},
         {"cancelPairingCode", {}},
         {"listDevices", {}},

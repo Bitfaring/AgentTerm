@@ -147,6 +147,7 @@ final class ContractTests: XCTestCase {
     private static let fromClients: [ClientMessage] = [
         .hello(token: "token", client: "My phone", kind: .iphone),
         .hello(token: "token", client: "My phone"),
+        .hello(token: "token", client: "My phone", kind: DeviceKind(rawValue: "android")),
         .pair(code: "code", device: "My phone", kind: .ipad),
         .createPairingCode, .cancelPairingCode, .listDevices, .revokeDevice(id: "d-1"),
         .setRemoteWay(.local, on: true), .checkRemoteWays, .routes, .list, .agents(refresh: false),
@@ -237,7 +238,10 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(client(#"{"hello":{"token":"t","client":"c","kind":null}}"#), .hello(token: "t", client: "c"), "null is as left out")
         XCTAssertNil(client(#"{"later":{}}"#), "a message that is not known is not read")
         XCTAssertNil(client(#"{"list":null}"#), "a message without fields still has its object")
-        XCTAssertNil(client(#"{"hello":{"token":"t","client":"c","kind":"android"}}"#), "a kind that is not known makes the hello unreadable")
+        XCTAssertEqual(
+            client(#"{"hello":{"token":"t","client":"c","kind":"toaster"}}"#), .hello(token: "t", client: "c", kind: DeviceKind(rawValue: "toaster")),
+            "a kind that is not known is kept as it is")
+        XCTAssertNil(client(#"{"setRemoteWay":{"_0":"later","on":true}}"#), "a way that is not known makes the message unreadable")
     }
 
     // MARK: The bytes
