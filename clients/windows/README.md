@@ -76,15 +76,20 @@ The microphone over the terminal opens Windows' voice typing, which writes at th
 an agent that is done, with the voices of Windows' own settings. Settings > Speech has the switch that reads each answer
 by itself, and the ways to add languages and voices.
 
+They are the Mac's, with Control for Command. A program in the terminal does not get those the window takes: in Claude
+Code, Ctrl+T, Ctrl+O, Ctrl+W, Ctrl+A and Ctrl+F do what is said here. Ctrl+C copies only while text is chosen.
+
 | Keys | |
 |---|---|
-| Ctrl+Shift+T, Ctrl+Shift+1…9 | A new shell; a new session of an agent |
-| Ctrl+Alt+1…9, Ctrl+Tab | A tab; the next one |
+| Ctrl+T, Ctrl+Shift+1…9 | A new shell; a new session of an agent |
+| Ctrl+1…9 (or Ctrl+Alt+1…9) | A tab |
+| Ctrl+Tab, Ctrl+Shift+Tab (or Ctrl+Shift+], Ctrl+Shift+[) | The next tab; the one before |
 | Ctrl+Shift+PgUp, PgDn | Move the tab |
 | Ctrl+Shift+R | Read the agent's answer aloud, or stop |
 | Ctrl+Alt+arrows | The keyboard to another terminal of the split |
-| Ctrl+Shift+O, Ctrl+Shift+S | Add a folder; show or hide the folders |
-| Ctrl+Shift+W, Ctrl+Shift+F, Ctrl+, | End the session; find; settings |
+| Ctrl+O, Ctrl+Shift+S | Add a folder; show or hide the folders |
+| Ctrl+W, Ctrl+F, Ctrl+, | End the session; find; settings |
+| Ctrl+C, Ctrl+V, Ctrl+A | Copy what is chosen; paste; choose all |
 
 ## Not there yet
 

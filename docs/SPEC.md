@@ -697,7 +697,9 @@ filled so it stands out.
   - **Keys.** Command and a number (⌘1 to ⌘9) shows the tab in that place of
     the strip, ⌘⇧] and ⌘⇧[ the next and previous tab. ⌥⌘←, ⌥⌘→ and ⌥⌘↓
     (the View menu) put the keyboard on the left, on the right or below,
-    where the window is split. ⌘W ends the session shown.
+    where the window is split. ⌘W ends the session shown. On Windows they are
+    the same with Control for Command, though a program in the terminal then
+    does not get Ctrl+T, Ctrl+W, Ctrl+O, Ctrl+A and Ctrl+F.
   - **A tab's × ends its session, and that one alone.** Whatever would end a
     session at work asks first; a shell at its prompt and an agent that is
     done close at once (TABS-7). The tab's menu does the same, and closes the

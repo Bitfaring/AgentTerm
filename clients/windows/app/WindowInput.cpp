@@ -130,11 +130,14 @@ bool Window::Shortcut(WPARAM key, bool isControl, bool isShift, bool isAlt) {
     const bool isAtSessions = place_ == Place::Sessions;
     if (key == VK_F11 && !isControl && !isAlt) return SetFullScreen(!isFullScreen_), true;
     if (isControl && key == VK_TAB) return host.SelectBeside(isShift ? -1 : 1), true;
-    if (isControl && isAlt && key >= '1' && key <= '9') {
+    // The Mac's keys, with Control where it has Command, also where a program in the terminal has a
+    // use for them: one key to press is worth more to the user. With Shift or Alt they go as well.
+    if (isControl && !isShift && key >= '1' && key <= '9') {
         const auto tabs = host.TabsIn(host.Project());
         if (const size_t place = size_t(key - '1'); place < tabs.size()) ShowPlace(Place::Sessions, false), host.Select(*tabs[place]);
         return true;
     }
+    if (isControl && isShift && !isAlt && (key == VK_OEM_4 || key == VK_OEM_6)) return host.SelectBeside(key == VK_OEM_4 ? -1 : 1), true;
     // The keyboard to another part, when there are more.
     if (isControl && isAlt && isAtSessions && host.Split().Parts(host.Members()).size() > 1) {
         if (key == VK_LEFT) return host.FocusPart(SplitPart::Main), true;
@@ -147,9 +150,9 @@ bool Window::Shortcut(WPARAM key, bool isControl, bool isShift, bool isAlt) {
         if (key == VK_OEM_PLUS || key == VK_ADD) return Zoom(1), true;
         if ((key == VK_OEM_MINUS && !isShift) || key == VK_SUBTRACT) return Zoom(-1), true;
         if (key == '0' && !isShift) return Zoom(0), true;
-        if (isShift && key == 'T') return Start(nullptr), true;
+        if (key == 'T') return Start(nullptr), true;
         if (isShift && key == 'R') return ToggleReading(), true;
-        if (isShift && key == 'O') return AddFolder(), true;
+        if (key == 'O') return AddFolder(), true;
         if (isShift && key == 'S') {
             looks_.showsFolders = !looks_.showsFolders;
             return SavePreferences(), Changed(), true;
@@ -165,14 +168,14 @@ bool Window::Shortcut(WPARAM key, bool isControl, bool isShift, bool isAlt) {
                 if (agent.path && place-- == 0) return Start(&agent), true;
             return true;
         }
-        if (isShift && key == 'W') {
+        if (key == 'W') {
             if (const SessionInfo* session = host.Selected()) AskToEnd(*session);
             return true;
         }
         if (!isAtSessions) return false;
-        if (isShift && key == 'F') return OpenFind(), true;
+        if (key == 'F') return OpenFind(), true;
         if (isShift && key == 'C') return Copy(), true;
-        if (isShift && key == 'A' && open) return open->terminal.SelectAll(), Changed(), true;
+        if (key == 'A' && open) return open->terminal.SelectAll(), Changed(), true;
         if (isShift && key == 'V') return Paste(), true;
         // As everywhere else in Windows, but only while something is chosen: it stops a program
         // otherwise.
@@ -855,9 +858,9 @@ void Window::TerminalMenu(Point at) {
     }
     items.push_back({.label = "Copy", .act = [this] { Copy(); }, .icon = icons::kCopy, .keys = "Ctrl+C", .isEnabled = open->terminal.SelectedText().has_value()});
     items.push_back({.label = "Paste", .act = [this] { Paste(); }, .icon = icons::kPaste, .keys = "Ctrl+V", .isEnabled = InClipboard() != Held::Nothing});
-    items.push_back({.label = "Select All", .act = [this] { if (OpenTerminal* now = Host().Shown()) now->terminal.SelectAll(); }, .keys = "Ctrl+Shift+A"});
+    items.push_back({.label = "Select All", .act = [this] { if (OpenTerminal* now = Host().Shown()) now->terminal.SelectAll(); }, .keys = "Ctrl+A"});
     items.push_back(MenuItem::Separator());
-    items.push_back({.label = "Find…", .act = [this] { OpenFind(); }, .icon = icons::kSearch, .keys = "Ctrl+Shift+F"});
+    items.push_back({.label = "Find…", .act = [this] { OpenFind(); }, .icon = icons::kSearch, .keys = "Ctrl+F"});
     OpenMenu({at.x, at.y, 0, 0}, std::move(items), Px(240));
 }
 

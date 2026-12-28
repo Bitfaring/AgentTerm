@@ -162,7 +162,7 @@ void Window::DrawTitleBar(Rect bar) {
             if (agent.path) launch.push_back({{.label = agent.name, .icon = look.icon, .iconColor = look.color, .tip = "Start " + agent.name + " in " + where}, find([this](const AgentInfo& one) { Start(&one); })});
             else launch.push_back({{.icon = look.icon, .iconColor = look.color, .tip = agent.name + " is not installed on " + ComputerName() + ". Click to see how to install it.", .isMissing = true}, find([this](const AgentInfo& one) { installing_ = one.id, OpenPanel(Panel::Install); })});
         }
-    launch.push_back({{.label = "Shell", .icon = icons::kTerminal, .iconColor = theme::kShell, .tip = "Start a shell in " + where + " (Ctrl+Shift+T)"}, [this] { Start(nullptr); }});
+    launch.push_back({{.label = "Shell", .icon = icons::kTerminal, .iconColor = theme::kShell, .tip = "Start a shell in " + where + " (Ctrl+T)"}, [this] { Start(nullptr); }});
     const float gap = Px(6), wide = Px(21);
     const auto total = [&] {
         float width = ButtonWidth(computer, Size::Bar) + wide - gap;
@@ -333,7 +333,7 @@ void Window::DrawTabs(Rect strip) {
         const SessionInfo& session = *tabs[place];
         const bool isShown = host.Split().PartShowing(session.LayoutId(), host.Members()).has_value();
         const float name = std::min(Px(190), canvas_->Measure(session.DisplayName(), isShown ? Style(12).Medium() : Style(12)).x + 1);
-        at.w = std::ceil(Px(10) + Px(12) + Px(6) + name + (HasMark(session) ? Px(17) : 0) + (SizedElsewhere(session) ? Px(16) : 0) + Px(6) + Px(place < 9 && !host.IsPinned(session) ? 48.0f : 22.0f) + Px(6));
+        at.w = std::ceil(Px(10) + Px(12) + Px(6) + name + (HasMark(session) ? Px(17) : 0) + (SizedElsewhere(session) ? Px(16) : 0) + Px(6) + Px(place < 9 && !host.IsPinned(session) ? 34.0f : 22.0f) + Px(6));
         // One that comes to another place slides there.
         constexpr float kSlides = 150;
         const float slid = Eased("tab " + session.LayoutId(), at.x - start, at.x - start, kSlides);
@@ -378,7 +378,7 @@ void Window::DrawTab(const SessionInfo& session, const Rect& at, size_t place) {
     Sign(look.icon, inside.CutLeft(Px(12)), 11.5f, look.color);
     inside.CutLeft(Px(6));
     const bool isPinned = host.IsPinned(session);
-    const Rect end = inside.CutRight(Px(place < 9 && !isPinned ? 48.0f : 22.0f));
+    const Rect end = inside.CutRight(Px(place < 9 && !isPinned ? 34.0f : 22.0f));
     inside.CutRight(Px(6));
     // A pinned one is not ended by a slip.
     if (isOver && !isPinned) IconButton({end.Right() - Px(20), std::round(end.Center().y - Px(9)), Px(18), Px(18)}, icons::kClose, 9, "End this session", With(session, [this](const SessionInfo& one) { AskToEnd(one); }));
@@ -386,7 +386,7 @@ void Window::DrawTab(const SessionInfo& session, const Rect& at, size_t place) {
         Sign(icons::kPin, end, 9.5f, theme::kFaint);
         AddHit({.area = end, .act = With(session, [this](const SessionInfo& one) { Host().Select(one); }), .tip = "Pinned. Closing many tabs at once leaves it open.", .tab = id});
     }
-    else if (place < 9) canvas_->Text("Ctrl+Alt+" + std::to_string(place + 1), end.Inset(-Px(2), 0), Style(9).Aligned(Align::End), theme::kFaint);
+    else if (place < 9) canvas_->Text("Ctrl+" + std::to_string(place + 1), end.Inset(-Px(2), 0), Style(9).Aligned(Align::End), theme::kFaint);
     if (const wchar_t* sign = SizedElsewhere(session)) Sign(sign, inside.CutRight(Px(16)), 10, theme::kDim);
     if (HasMark(session)) DrawStateMark(session, inside.CutRight(Px(17)), 11, theme::kPanel);
     canvas_->Text(session.DisplayName(), inside, isShown ? Style(12).Medium() : Style(12), isShown ? theme::kText : theme::kDim);
@@ -581,7 +581,7 @@ void Window::SessionMenu(const SessionInfo& session, Point at, bool isTab) {
             items.push_back({.label = label, .act = [this, id, part = part] { Host().ShowIn(id, part); }, .isEnabled = shown != part});
         items.push_back(MenuItem::Separator());
     }
-    items.push_back({.label = "End Session", .act = With(session, [this](const SessionInfo& one) { AskToEnd(one); }), .keys = host.Selected() == &session ? "Ctrl+Shift+W" : ""});
+    items.push_back({.label = "End Session", .act = With(session, [this](const SessionInfo& one) { AskToEnd(one); }), .keys = host.Selected() == &session ? "Ctrl+W" : ""});
     if (isTab) {
         AddCloseItems(items, id);
     }

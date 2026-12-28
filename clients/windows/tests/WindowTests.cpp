@@ -243,6 +243,21 @@ public:
         if (button) Click(button->Middle());
         return button.has_value();
     }
+    /// Presses a key while others are held.
+    void Key(WORD key, std::vector<WORD> held) {
+        const DWORD here = GetCurrentThreadId(), there = GetWindowThreadProcessId(window_, nullptr);
+        // One state of the keyboard for both: nothing is typed on this window station.
+        CHECK(AttachThreadInput(here, there, TRUE));
+        BYTE state[256]{};
+        for (const WORD one : held) state[one] = 0x80;
+        SetKeyboardState(state);
+        const LPARAM about = 1 | LPARAM(MapVirtualKeyW(key, MAPVK_VK_TO_VSC)) << 16;
+        SendMessageW(window_, WM_KEYDOWN, key, about);
+        SendMessageW(window_, WM_KEYUP, key, about | 3LL << 30);
+        const BYTE none[256]{};
+        SetKeyboardState(const_cast<BYTE*>(none));
+        AttachThreadInput(here, there, FALSE);
+    }
     LONG Px(float size) const { return LONG(std::lround(size * scale_)); }
 
 private:
@@ -283,6 +298,27 @@ void WorkTheWindow() {
     if (const auto rows = app.Rows(); rows.size() == 2) app.Click(rows[1].Middle());
     CHECK(app.HasRowInFront(1));
 
+    // The Mac's keys, with Control for Command.
+    app.Key('1', {VK_CONTROL});
+    CHECK(app.HasTabs(2, 0));
+    app.Key('2', {VK_CONTROL});
+    CHECK(app.HasTabs(2, 1));
+    app.Key(VK_OEM_4, {VK_CONTROL, VK_SHIFT});
+    CHECK(app.HasTabs(2, 0));
+    app.Key(VK_OEM_6, {VK_CONTROL, VK_SHIFT});
+    CHECK(app.HasTabs(2, 1));
+    app.Key('T', {VK_CONTROL});
+    CHECK(app.HasTabs(3, 2));
+    // At its prompt it is ended without a question.
+    CHECK(Until<bool>([&] {
+        const auto all = app.Parts(UIA_DocumentControlTypeId);
+        return !all.empty() && all.front().value.find('>') != std::string::npos;
+    }));
+    app.Key('W', {VK_CONTROL});
+    CHECK(Until<bool>([&] { return app.Tabs().size() == 2; }));
+    app.Key('2', {VK_CONTROL});
+    CHECK(app.HasTabs(2, 1));
+
     // The bar still answers after those: an agent that is not there says how to install it.
     CHECK(app.Press(missing));
     CHECK(app.Find(UIA_ButtonControlTypeId, "Look Again").has_value());
@@ -307,7 +343,7 @@ void WorkTheWindow() {
 
 }
 
-TEST(TheWindowAnswersToThePointer) {
+TEST(TheWindowAnswersToThePointerAndTheKeys) {
     if (GetEnvironmentVariableW(kIsInside, nullptr, 0)) WorkTheWindow();
-    else RunUnseen("TheWindowAnswersToThePointer");
+    else RunUnseen("TheWindowAnswersToThePointerAndTheKeys");
 }
