@@ -128,6 +128,32 @@ for the verdict, staples the ticket to it and checks it with `spctl`.
 The app is built for the Mac it is built on (Apple silicon on an Apple
 silicon Mac). There is no universal build yet.
 
+## Windows
+
+`windows/scripts/package.ps1` builds the released app and makes, in `dist`:
+
+- `AgentTerm-<version>-windows-setup.exe`, the installer (Inno Setup, `packaging/windows/AgentTerm.iss`),
+  and its checksum in a `.sha256` beside it;
+- `AgentTerm-<version>-windows-symbols.zip`: the programs with their symbols, with which
+  `windows/scripts/crash-place.ps1` names the places a crash report holds.
+
+It installs for one user, into `%LOCALAPPDATA%\Programs\AgentTerm`, and asks for no administrator. Another
+version is installed over the one that is there: the window is closed, and the host that runs goes on with its
+sessions from its own files, put aside as `*.old`. The app starts the new host once the old one has no session
+left, and the next installer removes those files. Uninstalling ends the sessions, takes the hooks out of the
+agents' configuration, and the start at login, the pairing link and the firewall's rule out of Windows; what the
+app keeps in `%LOCALAPPDATA%\AgentTerm` stays. `package.ps1 -Trial -From check` makes one under a name of its own,
+to try all this beside an installed app.
+
+**Signing.** `AGENTTERM_SIGN_COMMAND` (in the workflow the secret `WINDOWS_SIGN_COMMAND`) is the command that signs
+one file, `$f` in it. Without it the installer is not signed: Windows SmartScreen then warns whoever opens a
+downloaded one, who goes on with **More info** > **Run anyway**. There is no certificate, by the owner's decision of
+2026-12-28 not to buy one. Two ways cost nothing, neither set up: SignPath Foundation signs open source projects
+under its own name, once it has accepted them (https://signpath.org/terms), and the Microsoft Store signs what is
+published there, as MSIX, which AgentTerm is not packaged as.
+
+In the release workflow the Windows job runs after the Mac's, which makes the GitHub release, and adds its files.
+
 ## Before a release
 
 - `VERSION` holds the version being released. A release as `0.3.0-beta.1`
@@ -173,6 +199,11 @@ the same bundle identifier. Their config files are in the dotfiles repo, at
 - Without a file the app is built with no service and reports nothing. That
   is what a build from source is, and a development build never uses one.
 
+The Windows app has no Firebase, whose library does neither there. A build made with `package.ps1 -Reports` asks and
+reports through the relay, which passes it on to Google Analytics (`relay/README.md`). The workflow makes it so when
+the repository's variable `WINDOWS_REPORTS` is `true`: set it only once the relay has its key. Any other build
+reports nothing.
+
 Crashlytics is not given debug symbols yet, so stack traces in its console
 show addresses, not function names.
 
@@ -185,8 +216,8 @@ through a webhook of that channel. The webhook's address is the `DISCORD_WEBHOOK
 kept in the dotfiles repo's `projects/agentterm/release.env`; without it
 nothing is posted. `scripts/announce-discord.sh <version>` does the same by
 hand, and `DRY_RUN=1` prints the message without sending it. To have the
-workflow announce a release that is already out, start it with both apps
-switched off: `gh workflow run release.yml -f version=<version> -f mac=false -f ios=false`.
+workflow announce a release that is already out, start it with every app
+switched off: `gh workflow run release.yml -f version=<version> -f mac=false -f ios=false -f windows=false`.
 
 ## Homebrew
 

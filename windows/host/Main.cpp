@@ -80,6 +80,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (port <= 0 || port > 65535) return kFailed;
         return firewall::Allow((ProgramDirectory() / "agenttermd.exe").wstring(), uint16_t(port)).empty() ? 0 : kFailed;
     }
+    if (count == 2 && std::wstring_view(arguments[1]) == L"--forget-devices") return firewall::Forget().empty() ? 0 : kFailed;
     // A crash dialog would keep a dead host, and its port, around.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     // A host started by a program that ignores Control C would hand that down to every session, where

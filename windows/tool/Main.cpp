@@ -11,7 +11,11 @@
 #include "AgentSetup.h"
 #include "Channel.h"
 #include "Files.h"
+#include "Firewall.h"
+#include "HostSignal.h"
 #include "PairingLink.h"
+#include "Programs.h"
+#include "StartAtLogin.h"
 #include "StatusLine.h"
 #include "Text.h"
 #include "UserPrograms.h"
@@ -92,6 +96,25 @@ int SetUp(const std::vector<std::string>& words) {
     return hasFailed ? 1 : 0;
 }
 
+/// Takes back what the app put outside its own folders, before its programs go: the installer's
+/// uninstaller runs it. The user's sessions, devices and settings stay where they are.
+int Uninstall(bool isQuiet) {
+    const OwnedHandle stop(OpenEventW(EVENT_MODIFY_STATE, FALSE, StopEventName(LocalPort()).c_str()));
+    if (stop) SetEvent(stop.Get());
+    for (int waited = 0; IsHostRunning(LocalPort()) && waited < 100; ++waited) Sleep(100);
+    int status = 0;
+    AgentSetup setup;
+    for (const AgentSetupState& state : setup.Report().agents)
+        if (state.isInstalled) setup.Remove(state.agent, AgentSetup::Part::Own);
+    for (const AgentSetupState& state : setup.Report().agents)
+        if (state.isInstalled && state.hooks == true) status = 1, fprintf(stderr, "%s still has the hooks\n", state.name.c_str());
+    if (const auto start = StartAtLogin::OfThisBuild()) start->Set(false);
+    const auto id = Variable("AGENTTERM_STATE_DIR") ? channel::kTrialUserModelId : channel::kUserModelId;
+    RegDeleteTreeW(HKEY_CURRENT_USER, (L"Software\\Classes\\AppUserModelId\\" + std::wstring(id)).c_str());
+    if (!isQuiet && !Variable("AGENTTERM_STATE_DIR") && !firewall::AskToForget((ProgramDirectory() / "agenttermd.exe").wstring())) status = 1, fprintf(stderr, "the firewall's rule stays\n");
+    return status;
+}
+
 int Run(const std::vector<std::string>& words) {
     if (words.size() >= 3 && words[0] == "hook") {
         // Read to its end also where it is of no use: the agent is still writing it.
@@ -109,6 +132,7 @@ int Run(const std::vector<std::string>& words) {
         return 0;
     }
     if (!words.empty() && words[0] == "setup") return SetUp({words.begin() + 1, words.end()});
+    if (!words.empty() && words[0] == "uninstall") return Uninstall(words.size() > 1 && words[1] == "--quiet");
     if (!words.empty() && words[0] == "pairing-link") return PrintPairingLink({words.begin() + 1, words.end()});
     fprintf(stderr, "agenttermd-cli setup [claude|codex|copilot|agy|all] [--remove]\n  Adds %s's hooks to the agents' own configuration, or takes them out.\nagenttermd-cli setup status\n  Says what each has.\nagenttermd-cli pairing-link [--way local|tailscale] [--host NAME] [--name LABEL]\n  Prints a link that pairs one device with this PC. It works once and for five minutes: whoever has it can pair.\n", std::string(channel::kAppName).c_str());
     return kNotUnderstood;

@@ -9,6 +9,7 @@ Builds AgentTerm for Windows and runs its tests.
     build.ps1 -SkipTests         without the tests
     build.ps1 -Into check        into windows\build\check: beside a build whose programs are in use
     build.ps1 -Sanitize          into windows\build\sanitized: the tests, stopping at memory used wrongly
+    build.ps1 -Version x -Reports   what package.ps1 asks for: another version than VERSION's, and the reports
 
 Needs Visual Studio 2022 or its Build Tools with the C++ workload, CMake and Ninja
 (winget install Kitware.CMake Ninja-build.Ninja).
@@ -17,6 +18,8 @@ param(
     [ValidateSet("dev", "release")] [string]$Channel = "dev",
     [switch]$SkipTests,
     [switch]$Sanitize,
+    [string]$Version,
+    [switch]$Reports,
     [string]$Into = $(if ($Sanitize) { "sanitized" } else { $Channel })
 )
 $ErrorActionPreference = "Stop"
@@ -49,8 +52,8 @@ function Add-FromRegistryPath {
 & (Join-Path $PSScriptRoot "fetch-native.ps1")
 Add-DeveloperTools
 Add-FromRegistryPath
-$version = (Get-Content (Join-Path (Split-Path -Parent $windows) "VERSION") -Raw).Trim()
-cmake -S $windows -B $build -G Ninja "-DCMAKE_BUILD_TYPE=RelWithDebInfo" "-DAGENTTERM_CHANNEL=$Channel" "-DAGENTTERM_VERSION=$version" "-DAGENTTERM_SANITIZE=$(if ($Sanitize) { "ON" } else { "OFF" })"
+if (-not $Version) { $Version = (Get-Content (Join-Path (Split-Path -Parent $windows) "VERSION") -Raw).Trim() }
+cmake -S $windows -B $build -G Ninja "-DCMAKE_BUILD_TYPE=RelWithDebInfo" "-DAGENTTERM_CHANNEL=$Channel" "-DAGENTTERM_VERSION=$Version" "-DAGENTTERM_REPORTS=$(if ($Reports) { "ON" } else { "OFF" })" "-DAGENTTERM_SANITIZE=$(if ($Sanitize) { "ON" } else { "OFF" })"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 cmake --build $build
 if ($LASTEXITCODE) {

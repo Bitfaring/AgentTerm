@@ -33,11 +33,7 @@ constexpr const wchar_t* kChoice = L"choice-";
 
 bool IsTrial() { return Variable("AGENTTERM_STATE_DIR").has_value(); }
 
-/// What the app is to Windows' notifications: each build its own.
-std::wstring AppId() {
-    // An app of a trial, which has a state folder of its own, shares none with the user's.
-    return IsTrial() ? L"Bitfaring.AgentTermTrial" : channel::kIsRelease ? L"Bitfaring.AgentTerm" : L"Bitfaring.AgentTermDev";
-}
+std::wstring AppId() { return std::wstring(IsTrial() ? channel::kTrialUserModelId : channel::kUserModelId); }
 
 /// The picture beside a notification: a file is asked for, not a resource.
 std::wstring Picture() {

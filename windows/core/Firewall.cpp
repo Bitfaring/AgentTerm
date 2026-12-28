@@ -34,6 +34,8 @@ struct Text {
     Text& operator=(const Text&) = delete;
 };
 
+constexpr const char* kRefused = "It was not allowed.";
+
 std::wstring RuleName() { return ToWide(std::string(channel::kAppName) + " host"); }
 
 /// Tailscale gives its devices addresses in the second range.
@@ -95,8 +97,18 @@ std::string Allow(const std::wstring& program, uint16_t port) {
     return FAILED(result) ? ErrorWords(DWORD(result)) : std::string();
 }
 
-std::string AskToAllow(const std::wstring& program) {
-    const std::wstring arguments = L"--allow-devices " + std::to_wstring(LocalPort());
+std::string Forget() {
+    const Com com;
+    HRESULT result = S_OK;
+    const auto rules = Rules(result);
+    if (rules) result = rules->Remove(Text(RuleName()).text);
+    return FAILED(result) ? ErrorWords(DWORD(result)) : std::string();
+}
+
+namespace {
+
+/// Runs the host's program as an administrator and waits for it. Empty when it did as asked.
+std::string RunAsAdministrator(const std::wstring& program, const std::wstring& arguments) {
     SHELLEXECUTEINFOW ask{};
     ask.cbSize = sizeof ask;
     ask.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
@@ -104,11 +116,23 @@ std::string AskToAllow(const std::wstring& program) {
     ask.lpFile = program.c_str();
     ask.lpParameters = arguments.c_str();
     ask.nShow = SW_HIDE;
-    if (!ShellExecuteExW(&ask)) return GetLastError() == ERROR_CANCELLED ? "It was not allowed." : ErrorWords(GetLastError());
+    if (!ShellExecuteExW(&ask)) return GetLastError() == ERROR_CANCELLED ? kRefused : ErrorWords(GetLastError());
     const OwnedHandle process(ask.hProcess);
     DWORD status = 1;
     if (WaitForSingleObject(process.Get(), 30'000) == WAIT_OBJECT_0) GetExitCodeProcess(process.Get(), &status);
-    return status == 0 && IsAllowed(program) ? std::string() : "Windows Firewall did not take the rule. An administrator may have to add it.";
+    return status == 0 ? std::string() : "It ended with " + std::to_string(status) + ".";
+}
+
+}
+
+bool AskToForget(const std::wstring& program) {
+    return !IsAllowed(program) || RunAsAdministrator(program, L"--forget-devices").empty();
+}
+
+std::string AskToAllow(const std::wstring& program) {
+    const std::string problem = RunAsAdministrator(program, L"--allow-devices " + std::to_wstring(LocalPort()));
+    if (problem == kRefused) return problem;
+    return problem.empty() && IsAllowed(program) ? std::string() : "Windows Firewall did not take the rule. An administrator may have to add it.";
 }
 
 }
