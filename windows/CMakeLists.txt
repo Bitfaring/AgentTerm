@@ -63,7 +63,7 @@ add_dependencies(agenttermd agenttermd-cli)
 
 file(GLOB APP_SOURCES CONFIGURE_DEPENDS app/*.cpp)
 add_executable(AgentTerm WIN32 ${APP_SOURCES} app/app.rc app/app.manifest)
-target_link_libraries(AgentTerm PRIVATE core crypt32 gdi32 d3d11 dxgi d2d1 dwrite dwmapi imm32 comctl32 uuid)
+target_link_libraries(AgentTerm PRIVATE core crypt32 gdi32 d3d11 dxgi d2d1 dwrite dwmapi imm32 comctl32 uuid runtimeobject)
 target_include_directories(AgentTerm PRIVATE app)
 
 # What the programs need beside them.
@@ -76,8 +76,8 @@ add_custom_target(beside ALL
 
 enable_testing()
 file(GLOB TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp)
-add_executable(agentterm-tests ${TEST_SOURCES} app/Terminal.cpp)
-target_link_libraries(agentterm-tests PRIVATE hostlib)
+add_executable(agentterm-tests ${TEST_SOURCES} app/Terminal.cpp app/HostLink.cpp app/HostKeeper.cpp app/PairedHosts.cpp)
+target_link_libraries(agentterm-tests PRIVATE hostlib crypt32)
 add_dependencies(agentterm-tests beside agenttermd-cli)
 add_test(NAME unit COMMAND agentterm-tests)
 find_program(NODE node)

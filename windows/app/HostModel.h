@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "HostLink.h"
+#include "HostMatch.h"
 #include "PairedHosts.h"
 #include "Pairing.h"
 #include "Preferences.h"
@@ -41,6 +42,16 @@ struct OpenTerminal {
 /// thread only.
 class HostModel {
 public:
+    /// What the host told of: of an agent, with its session and state, or a failure that stopped work.
+    struct Told {
+        uint64_t id = 0;
+        std::string title, text, folder;
+        std::optional<SessionId> session;
+        std::optional<AgentState> state;
+        std::vector<std::string> choices;
+        bool takesReply = false;
+    };
+
     struct Events {
         /// Something to be drawn anew.
         std::function<void()> changed;
@@ -48,8 +59,10 @@ public:
         std::function<void(const std::string&)> failed;
         /// The host was paired with by a link: to be kept.
         std::function<void(PairedHost)> paired;
-        /// An agent is done or waits, and nobody looked at it on any device: Windows tells of it.
-        std::function<void(const std::string& title, const std::string& text, SessionId)> alert;
+        /// An agent is done or waits and nobody dealt with it, or work was stopped: Windows tells of it.
+        std::function<void(const Told&)> alert;
+        /// It was dealt with, here or on another device.
+        std::function<void(uint64_t id)> handled;
         /// What is on show of its projects changed: to be kept.
         std::function<void()> arranged;
         /// A program put this in the clipboard.
@@ -69,6 +82,12 @@ public:
     const std::string& Name() const { return name_; }
     HostLink::State State() const { return state_; }
     const std::string& Reason() const { return reason_; }
+    /// What to look at when it cannot be reached. Empty for this PC.
+    std::string Advice() const { return IsLocal() ? std::string() : ReachAdvice(routes_, "this PC", name_); }
+    /// The host that answers is not the one this app comes with, or speaks another version.
+    const std::optional<HostMatchWords>& OtherHost() const { return otherHost_; }
+    /// Stops this PC's host and starts this app's own in its place. Its sessions end with it.
+    void RestartHost();
     void TryAgain();
 
     // What the host says.
@@ -149,8 +168,10 @@ public:
     void Type(const Bytes& data);
     void TypeTo(const OpenTerminal& open, const Bytes& data);
     void TakeControl(const std::string& layoutId);
-    /// The program in the session in front is looked at: what it told of is seen.
-    void SeeFront();
+    /// Typed in the window or clicked: someone is there.
+    void SayUsed();
+    /// An answer from a notification: typed by the host only while the agent still asks that.
+    void Answer(SessionId session, const AgentState& state, const std::string& text);
     void DismissNotice(uint64_t id);
     void RefreshAccounts();
     void AskForSetup();
@@ -172,8 +193,11 @@ public:
     void SetKeepAwake(bool isOn);
     void SetAwakeOptions(const KeepAwakeOptions& options);
     void DismissFailure(const std::string& id);
-    void SayInFront(bool isInFront);
-    void SayUsed();
+    /// Whether the app is the one in use.
+    void SayActive(bool isActive);
+    /// Whether this host's sessions are before the user's eyes: its terminals on screen, in the app
+    /// in use.
+    void SetLookedAt(bool isLookedAt);
 
 private:
     HostModel(HostLink::Target target, HostKeeper* keeper, std::string id, std::string name, uint16_t port, ToWindow toWindow, const Preferences& looks, Events events);
@@ -183,7 +207,12 @@ private:
     void Output(SessionId id, const Bytes& data);
     void TookSessions(std::vector<SessionInfo> sessions);
     void Attached(const Json& body);
+    void Compare(const Json& welcome);
     void ReplaceOldHost();
+    /// The session in front is before the user's eyes: what it told of is seen, on every device.
+    /// Only once it comes to the front; what is said there while it is, is told as anywhere.
+    void SeeFront();
+    std::string Where() const { return IsLocal() ? std::string("this PC") : name_; }
 
     std::string ProjectOf(const SessionInfo& session) const;
     TabSplit::Members MembersOf(const std::string& project) const;
@@ -209,7 +238,9 @@ private:
 
     HostLink::State state_ = HostLink::State::Connecting;
     std::string reason_;
-    std::string release_;
+    std::optional<HostMatchWords> otherHost_;
+    /// The host that runs is to give way to this app's own, once it holds no session.
+    bool isOld_ = false;
     std::vector<SessionInfo> sessions_;
     std::vector<std::string> folders_;
     TabLayout tabs_;
@@ -237,7 +268,7 @@ private:
     /// The last told as seen, not to say it again with every picture.
     std::pair<SessionId, std::optional<AgentState>> seen_;
     /// What was told and may still be due as a notification.
-    std::map<uint64_t, AgentNotice> told_;
+    std::map<uint64_t, Told> told_;
     std::optional<std::string> folder_;
     TermSize grid_{80, 24};
     int cellWidth_ = 8, cellHeight_ = 16;
@@ -248,7 +279,10 @@ private:
     std::optional<std::string> adding_;
     /// The sessions were said once.
     bool isListed_ = false;
-    bool isInFront_ = false;
+    bool isActive_ = false, isLookedAt_ = false;
+    /// As the host last said: it is told of use only when it says there was none.
+    bool saysInUse_ = true;
+    bool saidKeysDropped_ = false;
 
     std::unique_ptr<HostLink> link_;
 };

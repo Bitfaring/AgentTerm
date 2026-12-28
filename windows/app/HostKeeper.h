@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <optional>
 #include <string>
 
 namespace agentterm {
@@ -14,6 +15,8 @@ public:
     /// The user asks for it again.
     void Forgive() { keepsDying_ = false; }
 
+    /// The program of the host that runs, when it is another copy of the app's.
+    static std::optional<std::string> OtherCopy();
     /// Asks it to stop, as before another release of it is started. Its sessions end.
     void Stop();
 

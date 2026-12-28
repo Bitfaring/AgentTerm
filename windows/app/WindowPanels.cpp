@@ -149,9 +149,9 @@ void Window::DrawQuestion() {
         work();
         Changed();
     };
-    ButtonIn(row, {.label = question_->action}, Look::Destructive, act);
+    ButtonIn(row, {.label = question_->action}, question_->isDestructive ? Look::Destructive : Look::Main, act);
     ButtonIn(row, {.label = "Cancel"}, Look::Raised, cancel);
-    defaultAct_ = act;
+    if (!question_->isDestructive) defaultAct_ = act;
 }
 
 void Window::DrawMenu() {

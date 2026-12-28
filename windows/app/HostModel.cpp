@@ -5,10 +5,35 @@
 #include "Channel.h"
 #include "Files.h"
 #include "HostKeeper.h"
+#include "HostMatch.h"
 #include "Log.h"
 #include "Text.h"
 
 namespace agentterm {
+
+namespace {
+
+/// What a host's error says. Most are sentences for the user; these few are codes.
+std::string ErrorWordsFor(const std::string& text, const std::string& where) {
+    if (text == "malformed message") return "The AgentTerm on " + where + " is from an older release and cannot do this. Update it, and restart its host.";
+    if (text == "not allowed") return "Only " + where + "'s own app can do this.";
+    if (text == kUnreadableMessage) return "Something " + where + " sent could not be read, so what it said is not shown. Restart the host if something looks wrong.";
+    if (text == "message too large") return "What was sent to " + where + " was larger than 64 MB, so it was not done. Send less at once.";
+    return text;
+}
+
+/// Nothing for what the window only shows: a failure is told of when it stopped work.
+std::optional<HostModel::Told> ToldOf(const Json& notice, const std::optional<std::string>& computer) {
+    if (const auto agent = AgentNotice::Of(notice))
+        return HostModel::Told{agent->id, agent->name + " " + agent->Why(), agent->Words(), agent->folder, agent->session, agent->state, agent->Choices(), agent->TakesReply()};
+    const Json& kind = notice.at("kind");
+    if (!kind.contains("failure")) return std::nullopt;
+    const auto failure = kind["failure"].at("_0").get<PartFailure>();
+    if (failure.part != "host" && failure.part != "session") return std::nullopt;
+    return HostModel::Told{.id = notice.at("id"), .title = failure.Headline(computer), .text = failure.Details()};
+}
+
+}
 
 OpenTerminal::OpenTerminal(const SessionInfo& info, const Preferences& looks) : id(info.id), layoutId(info.LayoutId()), terminal(info.size, looks.scrollback) {
     terminal.SetLooks(looks.cursor, looks.cursorBlinks);
@@ -54,6 +79,7 @@ void HostModel::Changed(HostLink::State state, const std::string& reason) {
     if (state == HostLink::State::Connecting && state_ == HostLink::State::Away) return;
     state_ = state;
     reason_ = reason;
+    if (state == HostLink::State::Connected) saidKeysDropped_ = false;
     if (state != HostLink::State::Connected) {
         for (auto& [id, open] : terminals_) open->isAttached = false;
         code_.reset();
@@ -79,13 +105,12 @@ void HostModel::Read(const Message& message) {
     const std::string& name = message.name;
     if (name == "welcome") {
         name_ = body.at("host").get<std::string>();
-        release_ = body.value("release", std::string());
+        Compare(body);
+        saysInUse_ = true;
         Send("agents", {{"refresh", false}});
         Send("accountUsage", {{"refresh", false}});
-        if (IsLocal())
-            SendUnnamed("appInFront", isInFront_);
-        else
-            Send("routes");
+        if (IsLocal()) SendUnnamed("appInFront", isActive_);
+        else Send("routes");
     } else if (name == "sessions") {
         TookSessions(body.at("_0").get<std::vector<SessionInfo>>());
     } else if (name == "folders") {
@@ -108,20 +133,21 @@ void HostModel::Read(const Message& message) {
         setup_ = body.at("_0").get<AgentSetupReport>();
     } else if (name == "notice") {
         const Json& notice = body.at("_0");
-        const auto agent = AgentNotice::Of(notice);
-        if (!agent || notice.contains("handled")) return;
-        told_[agent->id] = *agent;
-        notices_.Show(*agent, Now());
-        SeeFront();
+        if (notice.contains("handled")) return;
+        if (const auto told = ToldOf(notice, IsLocal() ? std::nullopt : std::optional(name_))) told_[told->id] = *told;
+        if (const auto agent = AgentNotice::Of(notice)) notices_.Show(*agent, Now());
     } else if (name == "noticeAlert") {
         const auto own = Optional<Json>(body, "notice");
         const auto kept = told_.find(body.at("id").get<uint64_t>());
-        const auto due = own ? AgentNotice::Of(*own) : kept != told_.end() ? std::optional(kept->second) : std::nullopt;
-        if (due) events_.alert(due->name + " " + due->Why(), due->Detail(), due->session);
+        const auto due = own ? ToldOf(*own, IsLocal() ? std::nullopt : std::optional(name_)) : kept != told_.end() ? std::optional(kept->second) : std::nullopt;
+        if (due) events_.alert(*due);
     } else if (name == "noticeHandled") {
         const auto id = body.at("id").get<uint64_t>();
         told_.erase(id);
         notices_.Remove(id);
+        events_.handled(id);
+    } else if (name == "macInUse") {
+        saysInUse_ = body.at("_0").get<bool>();
     } else if (name == "agents") {
         agents_ = body.at("_0").get<std::vector<AgentInfo>>();
     } else if (name == "failures") {
@@ -168,7 +194,10 @@ void HostModel::Read(const Message& message) {
         pairedToken_ = body.at("token").get<std::string>();
         events_.paired({id_, name_, port_, pairedToken_, routes_});
     } else if (name == "routes") {
-        const auto routes = body.at("_0").get<std::vector<Route>>();
+        auto routes = body.at("_0").get<std::vector<Route>>();
+        // A way it does not name now is kept as it was: trying it costs nothing, and it may be back.
+        for (const Route& known : routes_)
+            if (std::none_of(routes.begin(), routes.end(), [&](const Route& one) { return one.way == known.way; })) routes.push_back(known);
         if (!routes.empty() && routes != routes_) {
             routes_ = routes;
             link_->SetRoutes(routes);
@@ -179,6 +208,7 @@ void HostModel::Read(const Message& message) {
 
 void HostModel::TookSessions(std::vector<SessionInfo> sessions) {
     const auto before = AllMembers();
+    const std::string front = selected_;
     std::vector<std::string> live;
     for (const SessionInfo& session : sessions) live.push_back(session.LayoutId());
     sessions_ = std::move(sessions);
@@ -195,7 +225,8 @@ void HostModel::TookSessions(std::vector<SessionInfo> sessions) {
         project_ = ProjectOf(sessions_.front());
         AdoptFront();
     }
-    SeeFront();
+    // Which one is in front may have changed with them.
+    if (selected_ != front) SeeFront();
     ReplaceOldHost();
 }
 
@@ -275,17 +306,45 @@ void HostModel::Refused(const std::string& words, std::optional<int64_t> request
     // The part that waits for the launch this refuses waits no more.
     if (request)
         for (auto& [project, split] : splits_) split.StopWaiting(*request);
-    events_.failed(words);
+    events_.failed(ErrorWordsFor(words, Where()));
+}
+
+void HostModel::Compare(const Json& welcome) {
+    otherHost_.reset();
+    isOld_ = false;
+    const std::string release = welcome.value("release", std::string());
+    if (const auto match = MatchOfProtocol(welcome.value("version", 0), kProtocolVersion); match != HostMatch::Same) {
+        otherHost_ = HostMatchWords::Of(match, IsLocal() ? std::string() : name_, std::nullopt);
+        isOld_ = IsLocal() && match == HostMatch::HostOlder;
+        return;
+    }
+    if (!IsLocal()) return;
+    if (const auto path = HostKeeper::OtherCopy()) {
+        otherHost_ = HostMatchWords::OfOtherCopy(*path);
+        return;
+    }
+    const auto own = RevisionOf(ProgramDirectory() / "agenttermd.exe");
+    if (!own || welcome.value("revision", std::string()) == *own) return;
+    const auto match = MatchOfRelease(release, std::string(channel::kVersion));
+    otherHost_ = HostMatchWords::Of(match, {}, release);
+    isOld_ = match != HostMatch::HostNewer;
 }
 
 void HostModel::ReplaceOldHost() {
     // The host outlives the app, so after an update the one that runs is the one before. It is
-    // replaced as soon as that ends nobody's session.
-    if (!keeper_ || release_.empty() || release_ == channel::kVersion || !sessions_.empty()) return;
-    Log("the host is of release " + release_ + " and is replaced");
-    release_.clear();
+    // replaced as soon as that ends nobody's session; until then the window says so.
+    if (!keeper_ || !isOld_ || !sessions_.empty()) return;
+    Log("the host that runs is not this app's, and is replaced");
+    RestartHost();
+}
+
+void HostModel::RestartHost() {
+    if (!keeper_) return;
+    otherHost_.reset();
+    isOld_ = false;
     keeper_->Stop();
     keeper_->Forgive();
+    events_.changed();
 }
 
 void HostModel::Attached(const Json& body) {
@@ -493,7 +552,11 @@ void HostModel::Type(const Bytes& data) {
 }
 
 void HostModel::TypeTo(const OpenTerminal& open, const Bytes& data) {
-    if (!data.empty()) link_->SendInput(open.id, data);
+    if (data.empty()) return;
+    if (state_ == HostLink::State::Connected) return link_->SendInput(open.id, data);
+    // Kept, they would reach the program later and out of turn. Said once each time it is lost.
+    if (std::exchange(saidKeysDropped_, true)) return;
+    events_.failed("Not sent: " + (IsLocal() ? std::string("The host") : name_) + " is not connected, and keys typed in its terminals are dropped, not sent later. Type them again once it is back.");
 }
 
 void HostModel::TakeControl(const std::string& layoutId) {
@@ -502,7 +565,7 @@ void HostModel::TakeControl(const std::string& layoutId) {
 
 void HostModel::SeeFront() {
     const SessionInfo* front = Selected();
-    if (!isInFront_ || !front) return;
+    if (!isLookedAt_ || !front) return;
     notices_.RemoveOf(front->id);
     if (!front->state || front->state->kind == AgentState::Kind::Working) return;
     const std::pair<SessionId, std::optional<AgentState>> now{front->id, front->state};
@@ -591,15 +654,23 @@ void HostModel::SetAwakeOptions(const KeepAwakeOptions& options) { SendUnnamed("
 
 void HostModel::DismissFailure(const std::string& id) { Send("dismissFailure", {{"id", id}}); }
 
-void HostModel::SayInFront(bool isInFront) {
-    isInFront_ = isInFront;
-    if (IsLocal()) SendUnnamed("appInFront", isInFront);
-    SeeFront();
+void HostModel::SayActive(bool isActive) {
+    if (std::exchange(isActive_, isActive) == isActive) return;
+    // Another computer is not told: this one is not it.
+    if (IsLocal() && state_ == HostLink::State::Connected) SendUnnamed("appInFront", isActive);
+}
+
+void HostModel::SetLookedAt(bool isLookedAt) {
+    if (std::exchange(isLookedAt_, isLookedAt) == isLookedAt) return;
+    if (isLookedAt) SeeFront();
 }
 
 void HostModel::SayUsed() {
-    if (IsLocal()) Send("used");
+    if (std::exchange(saysInUse_, true)) return;
+    Send("used");
 }
+
+void HostModel::Answer(SessionId session, const AgentState& state, const std::string& text) { Send("answer", {{"session", session}, {"to", state}, {"text", text}}); }
 
 std::optional<std::string> HostModel::PairingLink() const {
     if (!code_) return std::nullopt;

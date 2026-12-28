@@ -1,5 +1,6 @@
 #include "Channel.h"
 #include "Files.h"
+#include "HostMatch.h"
 #include "Log.h"
 #include "Server.h"
 #include "Text.h"
@@ -7,6 +8,12 @@
 namespace agentterm {
 
 namespace {
+
+/// Which build this host is, for the app to know its own by.
+const std::string& Revision() {
+    static const std::string kOwn = RevisionOf(ProgramDirectory() / "agenttermd.exe").value_or("");
+    return kOwn;
+}
 /// A client that never signs in is not kept around, nor may it send much.
 constexpr auto kSignInWithin = std::chrono::seconds(10);
 constexpr size_t kLargestUnknown = 64 * 1024;
@@ -221,7 +228,7 @@ void Server::Admit(Client& client, DeviceRegistry::Identity identity) {
         for (auto& [id, other] : clients_)
             if (&other != &client && other.IsDevice() && other.identity->device == client.identity->device) other.isSuperseded = true;
     client.connection->LimitMessages(Connection::kLargestMessage);
-    Send(client, {"welcome", {{"version", kProtocolVersion}, {"host", ComputerName()}, {"release", channel::kVersion}}});
+    Send(client, {"welcome", {{"version", kProtocolVersion}, {"host", ComputerName()}, {"release", channel::kVersion}, {"revision", Revision()}}});
     if (client.IsDevice()) Send(client, Message::Of("pushState", push_.StateOf(*client.identity->device)));
     Send(client, Message::Of("sessions", Infos()));
     TellUntold(client);

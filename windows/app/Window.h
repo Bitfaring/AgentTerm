@@ -15,6 +15,7 @@
 #include "Grid.h"
 #include "HostKeeper.h"
 #include "HostModel.h"
+#include "Notifications.h"
 #include "PairedHosts.h"
 #include "Preferences.h"
 #include "Rect.h"
@@ -25,6 +26,8 @@ namespace agentterm {
 struct Question {
     std::string title, text, action;
     std::function<void()> act;
+    /// Return does not do what cannot be undone.
+    bool isDestructive = true;
 };
 
 struct MenuItem {
@@ -77,7 +80,9 @@ private:
     void KeepPlace();
     LRESULT HitTest(LPARAM where);
     void SavePreferences();
-    HostModel::Events EventsOf(bool isRemote);
+    /// `computer` is the number of the paired one it is of, empty for this PC; not known yet, it is
+    /// filled in once it is paired with.
+    HostModel::Events EventsOf(std::shared_ptr<std::string> computer);
     HostModel& Host() { return remote_ ? *remote_ : *local_; }
     void ShowComputer(const std::string& id);
     void PairComputer(const std::string& link);
@@ -92,7 +97,13 @@ private:
     void AddTrayIcon();
     void TrayMenu();
     /// Has Windows tell of an agent that is done or waits.
-    void Alert(const std::string& title, const std::string& text, SessionId session);
+    void Alert(const std::string& computer, const HostModel::Told& told);
+    /// What the user did with a notification.
+    void Respond(const Notifications::Response& response);
+    /// The model of a computer, while it is connected to.
+    HostModel* ModelOf(const std::string& computer);
+    /// Whose sessions are before the user's eyes.
+    void UpdateLookedAt();
     void KeepSplits();
     void WatchNotices();
 
@@ -311,7 +322,12 @@ private:
     bool isTrayShown_ = false, isLeaving_ = false;
     UINT trayMade_ = 0;
     /// Whose notification Windows showed last: clicked, it is opened.
-    SessionId alerted_ = 0;
+    /// None in a test's app, which leaves nothing where the user looks.
+    std::unique_ptr<Notifications> notifications_;
+    /// Of whom the last balloon was, where Windows has no notifications for the app.
+    Notifications::Toast alerted_;
+    std::map<std::pair<std::string, uint64_t>, std::pair<SessionId, AgentState>> asked_;
+    bool isActive_ = false;
 
     Point pointer_{-1, -1};
     bool isTracking_ = false;

@@ -52,6 +52,22 @@ std::string HostKeeper::EnsureRunning() {
     return {};
 }
 
+std::optional<std::string> HostKeeper::OtherCopy() {
+    // It leaves its number where the next host looks for it.
+    const auto marker = ParseJson(ReadText(StateDirectory() / ("host-" + std::to_string(LocalPort()) + ".json")).value_or(""));
+    if (!marker || !marker->is_object()) return std::nullopt;
+    const OwnedHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, marker->value("pid", DWORD(0))));
+    wchar_t path[1024];
+    DWORD size = DWORD(std::size(path));
+    if (!process || !QueryFullProcessImageNameW(process.Get(), 0, path, &size)) return std::nullopt;
+    const std::wstring_view running(path, size);
+    // The number may have been given to another program since.
+    if (!running.ends_with(L"\\agenttermd.exe")) return std::nullopt;
+    std::error_code error;
+    if (std::filesystem::equivalent(std::filesystem::path(running), ProgramDirectory() / "agenttermd.exe", error) || error) return std::nullopt;
+    return FromPath(std::filesystem::path(running));
+}
+
 void HostKeeper::Stop() {
     const OwnedHandle stop(OpenEventW(EVENT_MODIFY_STATE, FALSE, StopEventName(LocalPort()).c_str()));
     if (stop) SetEvent(stop.Get());

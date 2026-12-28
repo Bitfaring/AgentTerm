@@ -96,6 +96,8 @@ struct Route {
     std::string host;
     bool operator==(const Route&) const = default;
 };
+/// What to look at when a computer does not answer by any of the ways it was tried.
+std::string ReachAdvice(const std::vector<Route>& routes, const std::string& device, const std::string& computer);
 
 struct RemoteWayState {
     RemoteWay way = RemoteWay::Local;

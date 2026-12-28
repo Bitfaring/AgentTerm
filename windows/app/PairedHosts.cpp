@@ -33,14 +33,32 @@ PairedHosts::PairedHosts() {
     if (!kept) return;
     const auto text = Protected(*kept, false);
     const auto json = text ? ParseJson(*text) : std::nullopt;
-    try {
-        for (const Json& one : json.value()) hosts_.push_back({one.at("id"), one.at("name"), one.at("port"), one.at("token"), one.at("routes")});
-    } catch (const std::exception&) {
-        hosts_.clear();
+    if (!json || !json->is_array()) {
         SetAside(File());
         problem_ = "The computers this PC was paired with could not be read. Pair with them again.";
         Log("the paired computers could not be read");
+        return;
     }
+    for (const Json& one : *json) {
+        try {
+            hosts_.push_back({one.at("id"), one.at("name"), one.at("port"), one.at("token"), one.at("routes")});
+        } catch (const Json::exception&) {
+            // It does not take the others with it.
+            Log("a paired computer could not be read");
+        }
+    }
+}
+
+bool PairedHost::IsSame(const PairedHost& other) const {
+    if (port != other.port) return false;
+    bool isAnySame = false;
+    for (const Route& mine : routes)
+        for (const Route& theirs : other.routes) {
+            if (mine.way != theirs.way) continue;
+            if (mine.host != theirs.host) return false;
+            isAnySame = true;
+        }
+    return isAnySame;
 }
 
 const PairedHost* PairedHosts::Find(const std::string& id) const {
@@ -49,11 +67,9 @@ const PairedHost* PairedHosts::Find(const std::string& id) const {
 }
 
 std::string PairedHosts::Put(PairedHost host) {
-    const auto found = std::find_if(hosts_.begin(), hosts_.end(), [&](const PairedHost& known) { return known.id == host.id; });
-    if (found == hosts_.end())
-        hosts_.push_back(std::move(host));
-    else
-        *found = std::move(host);
+    const auto found = std::find_if(hosts_.begin(), hosts_.end(), [&](const PairedHost& known) { return known.id == host.id || known.IsSame(host); });
+    if (found == hosts_.end()) hosts_.push_back(std::move(host));
+    else *found = std::move(host);
     return Save();
 }
 

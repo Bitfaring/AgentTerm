@@ -386,7 +386,7 @@ void Window::DrawBanners(Rect& area) {
     const auto banner = [&](const std::string& headline, const std::string& details, Color color, const std::string& action, const std::string& tip, std::function<void()> act) {
         const ButtonWords words{.label = action, .tip = tip};
         const TextStyle title = Style(12).Medium().Wrapped(), text = Style(11).Wrapped();
-        const float room = area.w - Px(12 + 14 + 10 + 12 + 8) - ButtonWidth(words, Size::Small);
+        const float room = area.w - Px(12 + 14 + 10 + 12 + 8) - (action.empty() ? 0 : ButtonWidth(words, Size::Small));
         const float titleHeight = canvas_->Measure(headline, title, room).y, textHeight = details.empty() ? 0 : canvas_->Measure(details, text, room).y + Px(2);
         const Rect at = area.CutTop(titleHeight + textHeight + Px(16));
         canvas_->Fill(at, theme::kTerminal);
@@ -394,10 +394,18 @@ void Window::DrawBanners(Rect& area) {
         Rect inside = at.Inset(Px(12), 0);
         Sign(icons::kAlert, inside.CutLeft(Px(14)), 14, color, Color::Rgb(0x2A241B));
         inside.CutLeft(Px(10));
-        ButtonIn(inside, words, Look::Raised, std::move(act), true, Size::Small);
+        if (!action.empty()) ButtonIn(inside, words, Look::Raised, std::move(act), true, Size::Small);
         canvas_->Text(headline, {inside.x, at.y + Px(8), room, titleHeight}, title, theme::kText);
         if (!details.empty()) canvas_->Text(details, {inside.x, at.y + Px(10) + titleHeight, room, textHeight}, text, theme::kDim);
     };
+    if (const auto& other = host.OtherHost()) {
+        banner(other->title, other->detail, theme::kYellow, other->action, {}, [this] {
+            const size_t count = Host().Sessions().size();
+            question_ = Question{count == 0 ? std::string("Restart the host?") : "Restart the host and end " + std::to_string(count) + (count == 1 ? " session?" : " sessions?"),
+                "The running host is stopped and this app's own is started. Whatever runs in its sessions stops.", "Restart Host", [this] { Host().RestartHost(); }};
+            Changed();
+        });
+    }
     if (!failure_.empty()) banner(failure_, {}, theme::kOrange, "Dismiss", {}, [this] { failure_.clear(), Changed(); });
     for (const PartFailure& failure : host.Failures())
         banner(failure.Headline(host.IsLocal() ? std::nullopt : std::optional(host.Name())), failure.Details(), theme::kOrange, "Dismiss", "Seen: no longer shown here or on the other devices", [this, id = failure.id] { Host().DismissFailure(id); });
@@ -481,6 +489,7 @@ void Window::DrawAway(const Rect& area) {
         at.CutTop(Px(12));
         Label(at, "Can't reach " + (host.IsLocal() ? std::string("the AgentTerm host") : host.Name()), Style(13).Strong().Wrapped().Aligned(Align::Middle), theme::kText, Px(12));
         if (!host.Reason().empty()) Label(at, host.Reason(), Style(12).Wrapped().Aligned(Align::Middle), theme::kDim, Px(12));
+        if (!isRefused && !host.IsLocal()) Label(at, host.Advice(), Style(12).Wrapped().Aligned(Align::Middle), theme::kDim, Px(12));
         const auto button = [&](const std::string& label, std::function<void()> act) {
             const ButtonWords words{.label = label};
             const float width = ButtonWidth(words);
@@ -564,9 +573,8 @@ void Window::CloseTabs(const std::string& keep) {
         for (const std::string& id : ids)
             if (const SessionInfo* one = Host().Find(id)) Host().End(*one);
     };
-    const auto busy = std::count_if(those.begin(), those.end(), [](const SessionInfo* one) { return one->IsBusy(); });
-    if (busy == 0) return end();
-    question_ = Question{"End " + std::to_string(busy) + (busy == 1 ? " session" : " sessions") + " and close every " + (keep.empty() ? "tab?" : "other tab?"), "What is running in the terminals stops.", "End Sessions and Close", end};
+    if (std::none_of(those.begin(), those.end(), [](const SessionInfo* one) { return one->IsBusy(); })) return end();
+    question_ = Question{"End " + std::to_string(those.size()) + (those.size() == 1 ? " session" : " sessions") + " and close every " + (keep.empty() ? "tab?" : "other tab?"), "What is running in the terminals stops.", "End Sessions and Close", end};
     Changed();
 }
 

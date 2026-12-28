@@ -72,13 +72,14 @@ Window::Window(HINSTANCE instance, HostKeeper& keeper) : keeper_(keeper), looks_
         // Its screen may be gone.
         if (MonitorFromRect(&area, MONITOR_DEFAULTTONULL)) SetWindowPos(window_, nullptr, place->x, place->y, place->width, place->height, SWP_NOZORDER | SWP_NOACTIVATE);
     }
-    local_ = std::make_unique<HostModel>(keeper_, toWindow, looks_, EventsOf(false));
+    local_ = std::make_unique<HostModel>(keeper_, toWindow, looks_, EventsOf(std::make_shared<std::string>()));
     if (!paired_.Problem().empty()) failure_ = paired_.Problem();
     if (!looks_.host.empty()) ShowComputer(looks_.host);
     SetTimer(window_, kSecondTimer, 1000, nullptr);
     // Said when Windows' own bar was started anew, without the signs that were in it.
     trayMade_ = RegisterWindowMessageW(L"TaskbarCreated");
     AddTrayIcon();
+    if (!Variable("AGENTTERM_QUIET")) notifications_ = std::make_unique<Notifications>(toWindow, [this](const Notifications::Response& response) { Respond(response); });
 }
 
 Window::~Window() {
@@ -93,14 +94,15 @@ void Window::Show(int how) {
     UpdateWindow(window_);
 }
 
-HostModel::Events Window::EventsOf(bool isRemote) {
+HostModel::Events Window::EventsOf(std::shared_ptr<std::string> computer) {
     return {
         .changed = [this] { Changed(); },
         .failed = [this](const std::string& words) { Fail(words); },
         .paired =
-            [this, isRemote](PairedHost host) {
+            [this, computer](PairedHost host) {
+                const bool isNew = std::exchange(*computer, host.id).empty();
                 if (const std::string problem = paired_.Put(host); !problem.empty()) Fail(problem);
-                if (isRemote || !pairing_) return;
+                if (!isNew || !pairing_) return;
                 // It is the one shown from now on. Moved, not in the middle of its own event.
                 Post([this, id = host.id] {
                     if (!pairing_) return;
@@ -108,9 +110,14 @@ HostModel::Events Window::EventsOf(bool isRemote) {
                     looks_.host = id;
                     SavePreferences();
                     ClosePanel();
+                    UpdateLookedAt();
                 });
             },
-        .alert = [this](const std::string& title, const std::string& text, SessionId session) { Alert(title, text, session); },
+        .alert = [this, computer](const HostModel::Told& told) { Alert(*computer, told); },
+        .handled = [this, computer](uint64_t id) {
+            asked_.erase({*computer, id});
+            if (notifications_) notifications_->Remove(*computer, id);
+        },
         .arranged = [this] { KeepSplits(); },
         .copied = [this](const std::string& text) { PutInClipboard(text); },
     };
@@ -130,19 +137,24 @@ void Window::ShowPlace(Place place, bool isToggling) {
         return Changed();
     }
     place_ = place;
+    // Its list is what one goes there for.
+    looks_.showsFolders = true;
     popover_.reset();
-    if (place == Place::Settings) return ShowSettings(settingsTab_);
+    if (place == Place::Settings) return ShowSettings(SettingsTab::General);
     DropField(Field::Startup);
     DropField(Field::Program);
     startupShown_.reset();
     isOtherProgram_ = false;
     SetFocus(window_);
+    UpdateLookedAt();
     Changed();
 }
 
 void Window::ShowSettings(SettingsTab tab) {
     CloseFind();
     place_ = Place::Settings;
+    looks_.showsFolders = true;
+    UpdateLookedAt();
     settingsTab_ = tab;
     settingsScroll_ = 0;
     if (tab == SettingsTab::Hooks) Host().AskForSetup();
@@ -165,10 +177,16 @@ void Window::AddTrayIcon() {
     isTrayShown_ = Shell_NotifyIconW(NIM_ADD, &icon) != FALSE;
 }
 
-void Window::Alert(const std::string& title, const std::string& text, SessionId session) {
+void Window::Alert(const std::string& computer, const HostModel::Told& told) {
     if (!looks_.notifies) return;
-    Log("told of session " + std::to_string(session));
-    alerted_ = session;
+    const HostModel* host = ModelOf(computer);
+    const std::string on = computer.empty() ? std::string("this PC") : host ? host->Name() : std::string("another computer");
+    const std::string folder = FromPath(ToPath(told.folder).filename());
+    const Notifications::Toast toast{computer, told.id, told.title, told.text, folder.empty() ? on : folder + " on " + on, told.choices, told.takesReply};
+    Log("told of notice " + std::to_string(told.id));
+    if (told.session && told.state) asked_[{computer, told.id}] = {*told.session, *told.state};
+    if (notifications_ && notifications_->Post(toast)) return;
+    alerted_ = toast;
     if (!isTrayShown_) return;
     NOTIFYICONDATAW icon{sizeof icon};
     icon.hWnd = window_;
@@ -176,10 +194,36 @@ void Window::Alert(const std::string& title, const std::string& text, SessionId 
     icon.uFlags = NIF_INFO;
     icon.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON;
     icon.hBalloonIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
-    wcsncpy_s(icon.szInfoTitle, ToWide(title).c_str(), _TRUNCATE);
+    wcsncpy_s(icon.szInfoTitle, ToWide(toast.title).c_str(), _TRUNCATE);
     // Without a text Windows shows nothing.
-    wcsncpy_s(icon.szInfo, text.empty() ? L"Open it to look at it." : ToWide(text).c_str(), _TRUNCATE);
+    wcsncpy_s(icon.szInfo, ToWide(toast.text.empty() ? toast.place : toast.text).c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &icon);
+}
+
+void Window::Respond(const Notifications::Response& response) {
+    const std::string& computer = response.toast.host;
+    const auto kept = asked_.extract({computer, response.toast.id});
+    HostModel* host = ModelOf(computer);
+    // Of a computer that is not connected to any more.
+    if (!host) return;
+    if (response.kind == Notifications::Response::Kind::Dismissed) return host->DismissNotice(response.toast.id);
+    if (response.kind == Notifications::Response::Kind::Answered && !kept.empty()) return host->Answer(kept.mapped().first, kept.mapped().second, response.text);
+    ShowAgain();
+    if (host != &Host()) ShowComputer({});
+    if (kept.empty()) return host->DismissNotice(response.toast.id);
+    ShowPlace(Place::Sessions, false);
+    if (const SessionInfo* session = host->Find(kept.mapped().first)) host->Select(*session);
+}
+
+HostModel* Window::ModelOf(const std::string& computer) {
+    if (computer.empty()) return local_.get();
+    return remote_ && remote_->Id() == computer ? remote_.get() : nullptr;
+}
+
+void Window::UpdateLookedAt() {
+    const bool isShown = isActive_ && place_ == Place::Sessions;
+    if (local_) local_->SetLookedAt(isShown && !remote_);
+    if (remote_) remote_->SetLookedAt(isShown);
 }
 
 void Window::ShowAgain() {
@@ -256,27 +300,38 @@ void Window::WatchNotices() {
 void Window::ShowComputer(const std::string& id) {
     const PairedHost* host = id.empty() ? nullptr : paired_.Find(id);
     CloseFind();
+    if (remote_) {
+        // They could not be answered any more.
+        if (notifications_) notifications_->RemoveOf(remote_->Id());
+        std::erase_if(asked_, [&](const auto& one) { return one.first.first == remote_->Id(); });
+    }
     remote_.reset();
-    if (host) remote_ = std::make_unique<HostModel>(*host, [this](std::function<void()> work) { Post(std::move(work)); }, looks_, EventsOf(true));
+    if (host) remote_ = std::make_unique<HostModel>(*host, [this](std::function<void()> work) { Post(std::move(work)); }, looks_, EventsOf(std::make_shared<std::string>(id)));
     looks_.host = host ? id : std::string();
     SavePreferences();
+    UpdateLookedAt();
     Changed();
 }
 
 void Window::PairComputer(const std::string& link) {
     const auto info = PairingInfo::Of(link);
     if (!info) {
-        pairProblem_ = "That is not a pairing link. Copy it with Copy Link under the code on the other computer.";
+        pairProblem_ = "That is not a pairing link. Copy it with Copy Pairing Link under the code on the other computer.";
         return Changed();
     }
     pairProblem_.clear();
-    pairing_ = std::make_unique<HostModel>(*info, [this](std::function<void()> work) { Post(std::move(work)); }, looks_, EventsOf(false));
+    pairing_ = std::make_unique<HostModel>(*info, [this](std::function<void()> work) { Post(std::move(work)); }, looks_, EventsOf(std::make_shared<std::string>()));
     Changed();
 }
 
 void Window::OpenLink(const std::string& link) {
-    OpenPanel(Panel::PairComputer);
-    PairComputer(link);
+    const auto info = PairingInfo::Of(link);
+    // Asked first: a web page can open one.
+    const auto pair = [this, link] { OpenPanel(Panel::PairComputer), PairComputer(link); };
+    if (!info) return pair();
+    const std::string at = (info->routes.empty() ? std::string("an address it does not name") : info->routes.front().host) + ", port " + std::to_string(info->port);
+    question_ = Question{"Pair with “" + info->name + "”?", "A link asks to pair this PC with " + at + ". Pair only with a computer of yours that is showing a pairing code now.", "Pair", pair, false};
+    Changed();
 }
 
 void Window::Fail(const std::string& words) {
@@ -409,6 +464,8 @@ LRESULT CALLBACK Window::Receive(HWND window, UINT message, WPARAM first, LPARAM
 }
 
 LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
+    const bool isUse = message == WM_KEYDOWN || message == WM_SYSKEYDOWN || message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MOUSEWHEEL;
+    if (isUse && local_) Host().SayUsed();
     switch (message) {
     case kWorkMessage: DoPosted(); return 0;
     case WM_NCCALCSIZE: {
@@ -481,10 +538,9 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
         return 0;
     }
     case WM_ACTIVATE:
-        if (local_) {
-            local_->SayInFront(LOWORD(first) != WA_INACTIVE);
-            if (LOWORD(first) != WA_INACTIVE) local_->SayUsed();
-        }
+        isActive_ = LOWORD(first) != WA_INACTIVE;
+        if (local_) local_->SayActive(isActive_);
+        UpdateLookedAt();
         break;
     case WM_SETFOCUS: FocusChanged(true); return 0;
     case WM_KILLFOCUS: FocusChanged(false); return 0;
@@ -584,13 +640,7 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
         switch (LOWORD(second)) {
         case WM_LBUTTONUP: ShowAgain(); break;
         case WM_RBUTTONUP: TrayMenu(); break;
-        case NIN_BALLOONUSERCLICK:
-            ShowAgain();
-            ShowPlace(Place::Sessions, false);
-            for (const auto& host : {local_.get(), remote_.get()})
-                if (host == &Host())
-                    if (const SessionInfo* session = host->Find(alerted_)) host->Select(*session);
-            break;
+        case NIN_BALLOONUSERCLICK: Respond({Notifications::Response::Kind::Opened, alerted_, {}}); break;
         default: break;
         }
         return 0;

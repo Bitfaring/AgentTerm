@@ -233,6 +233,8 @@ std::string AgentNotice::Detail() const {
     return state.kind == AgentState::Kind::Done ? Suffix(Full(), kLength) : Full();
 }
 
+std::string AgentNotice::Words() const { return state.kind == AgentState::Kind::Asking ? state.question.text : Detail(); }
+
 void FloatingNotices::Show(const AgentNotice& notice, double now) {
     const std::optional<double> goes = notice.state.IsWaiting() ? std::nullopt : std::optional(now + stays_);
     for (Shown& one : shown_) {

@@ -134,6 +134,13 @@ struct AgentNotice {
     std::string Full() const;
     /// Enough of it to decide without opening the session: the end of what was said.
     std::string Detail() const;
+    bool IsDetailCut() const { return Full().size() > Detail().size(); }
+    /// What it said or asks, without the choices, which a notification has as buttons.
+    std::string Words() const;
+    /// A question's choices, or a permission's where the host offers them.
+    const std::vector<std::string>& Choices() const { return state.question.choices; }
+    /// Whether a few words answer it. A permission has its buttons, or its session.
+    bool TakesReply() const { return state.kind == AgentState::Kind::Done || state.kind == AgentState::Kind::Asking; }
 };
 
 /// The notices on show over the terminals: the newest on top, ten at most. As

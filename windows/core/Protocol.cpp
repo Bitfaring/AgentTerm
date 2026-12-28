@@ -67,6 +67,15 @@ PartFailure PartFailure::Make(std::string part, std::optional<std::string> name,
     return failure;
 }
 
+std::string ReachAdvice(const std::vector<Route>& routes, const std::string& device, const std::string& computer) {
+    const auto has = [&](RemoteWay way) { return std::any_of(routes.begin(), routes.end(), [way](const Route& route) { return route.way == way; }); };
+    const std::string open = " AgentTerm has to be open there.";
+    if (has(RemoteWay::Local) && has(RemoteWay::Tailscale))
+        return computer + " was tried over Local Network and Tailscale. Check that both are on the same network, or that Tailscale is connected on both. One is enough." + open;
+    if (has(RemoteWay::Local)) return "Check that " + device + " and " + computer + " are on the same network." + open;
+    return "Check that Tailscale is connected on " + device + " and on " + computer + "." + open;
+}
+
 std::string When(double at, double now) {
     const time_t moment = time_t(at), present = time_t(now);
     tm then{}, today{};
