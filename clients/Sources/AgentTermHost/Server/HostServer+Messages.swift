@@ -89,10 +89,10 @@ extension HostServer {
         case .detach(let id):
             client.attached.remove(id)
             client.behind[id] = nil
-            if let session = sessions[id], session.arbiter.remove(client.id) { applySize(of: session) }
+            if let session = sessions[id] { arbitrate(session) { $0.remove(client.id) } }
         case .resize(let id, let size):
             guard let session = sessions[id], client.attached.contains(id) else { return }
-            if session.arbiter.update(client.id, size: size) { applySize(of: session) }
+            arbitrate(session) { $0.update(client.id, size: size) }
         case .takeControl(let id, let size):
             guard let session = sessions[id], client.attached.contains(id) else { return }
             let changed = session.arbiter.takeControl(client.id, size: size)
@@ -185,7 +185,7 @@ extension HostServer {
             return
         }
         // Typing takes control of the session's size.
-        if session.arbiter.activity(client.id) { applySize(of: session) }
+        arbitrate(session) { $0.activity(client.id) }
         used(by: client)
         if session.info.link != nil, session.info.link?.hooks == nil, session.firstPromptAt == nil,
             session.firstPromptInput.submitted(frame.payload)

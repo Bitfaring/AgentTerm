@@ -58,6 +58,16 @@ final class AnswerReaderTests: XCTestCase {
         }
     }
 
+    /// SPEECH-11: an answer is read by itself on the device the session is
+    /// used from, and on no other.
+    func testOnlyTheDeviceInUseReadsByItself() {
+        let working = AgentState.working(since: Date()), done = AgentState.done(said: "All pass.")
+        XCTAssertEqual(AnswerReader.answer(from: working, to: done, isDriving: true), "All pass.")
+        XCTAssertNil(AnswerReader.answer(from: working, to: done, isDriving: false), "a device that only looks on reads too")
+        XCTAssertNil(AnswerReader.answer(from: nil, to: done, isDriving: true), "what was said before the app knew the session is read")
+        XCTAssertNil(AnswerReader.answer(from: done, to: working, isDriving: true))
+    }
+
     func testAnAnswerThatIsAllCodeIsSaidToBe() {
         let reader = AnswerReader()
         var problems: [String] = []

@@ -132,8 +132,10 @@ void Server::Drop(ClientId id) {
     Client& client = node.mapped();
     client.connection->Close();
     for (const SessionId attached : client.attached)
-        if (Session* session = FindSession(attached))
-            if (session->arbiter.Remove(id)) ApplySize(*session);
+        if (Session* session = FindSession(attached)) {
+            const auto before = session->arbiter.Driver();
+            Arbitrated(*session, before, session->arbiter.Remove(id));
+        }
     if (client.isInFront) UpdateInUse();
     if (client.IsDevice()) {
         BroadcastDevices();

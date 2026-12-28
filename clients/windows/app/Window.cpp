@@ -192,6 +192,8 @@ void Window::StateInFront(const std::optional<AgentState>& before, const std::op
     // Not what was said before this window knew the session.
     if (!before || !now || now->kind != AgentState::Kind::Done || now->said.value_or("").empty()) return;
     if (!looks_.readsAnswers || !isActive_ || place_ != Place::Sessions) return;
+    // A session used from another device is read there.
+    if (const OpenTerminal* open = Host().Shown(); !open || !open->isDriver) return;
     if (!reader_) reader_ = std::make_unique<AnswerReader>(window_, kReadMessage);
     readOf_ = Host().Selected() ? Host().Selected()->LayoutId() : std::string();
     if (const std::string problem = reader_->Read(*now->said); !problem.empty() && problem != AnswerReader::kOnlyCode) Fail(problem);

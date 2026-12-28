@@ -30,12 +30,20 @@ public final class AnswerReader: NSObject, ObservableObject {
     /// The agent of the session on screen went from one state to another:
     /// what it just said is read when the user wants that, and what it said
     /// before is read no further.
-    public func stateChanged(from before: AgentState?, to now: AgentState?) {
+    /// - Parameter isDriving: Whether the session is used from this device,
+    ///   which is the one device that reads by itself.
+    public func stateChanged(from before: AgentState?, to now: AgentState?, isDriving: Bool) {
         guard before != now else { return }
-        guard let answer = now?.answer else { return stop() }
-        // Not what was said before this app knew the session.
-        guard before != nil, Self.isAutomatic, !isHeld else { return }
+        guard now?.answer != nil else { return stop() }
+        guard Self.isAutomatic, !isHeld, let answer = Self.answer(from: before, to: now, isDriving: isDriving) else { return }
         read(answer, asked: false)
+    }
+
+    /// The answer a change of state brought that is this device's to read:
+    /// not one said before the app knew the session, nor one of a session
+    /// used from another device, which reads it there.
+    static func answer(from before: AgentState?, to now: AgentState?, isDriving: Bool) -> String? {
+        before != nil && before != now && isDriving ? now?.answer : nil
     }
 
     /// - Parameter asked: Whether the user pressed for it, who is then told

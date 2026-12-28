@@ -130,7 +130,7 @@ extension HostServer {
         if client.inFront { updateMacInUse() }
         for id in client.attached {
             guard let session = sessions[id] else { continue }
-            if session.arbiter.remove(client.id) { applySize(of: session) }
+            arbitrate(session) { $0.remove(client.id) }
         }
         client.attached.removeAll()
         if case .device(let id) = client.identity {

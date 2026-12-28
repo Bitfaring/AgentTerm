@@ -30,6 +30,8 @@ public final class TerminalController: NSObject {
     public var sizeThatFits: TermSize? { hasLaidOut ? naturalSize : nil }
     /// Set while another device's size is in effect.
     public private(set) var foreignSize: TermSize?
+    /// The session is used from this device, as the host last said.
+    public private(set) var isDriver = false
 
     /// How far back a terminal scrolls, in lines.
     public static let scrollbackLines = 20_000
@@ -388,6 +390,7 @@ public final class TerminalController: NSObject {
     /// The host changed the PTY size. When another device drives, show its
     /// grid as is rather than our own, so the content lines up.
     public func hostResized(to size: TermSize, driver: Bool) {
+        isDriver = driver
         // What fits is made up until it was laid out (SIZE-19).
         foreignSize = driver || hasLaidOut && size == naturalSize ? nil : size
         sessionSize = size

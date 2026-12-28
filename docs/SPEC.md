@@ -627,16 +627,21 @@ What is said becomes text in the session, and an agent's answer can be heard
   for the language, the app says which one to add and where.
 - **Read Answers Aloud**, in Settings > Read Aloud (on Windows, Speech), does so by itself for the
   session looked at. It is off until it is turned on, on each device by
-  itself: it would speak in a room with others in it. It stops when the user
-  answers, picks another session, or dictates.
+  itself: it would speak in a room with others in it. Of the devices that
+  show the session, only the one it is used from reads (the owner's decision,
+  2026-12-28): a session driven from the iPhone is heard on the iPhone, one
+  driven at the computer there. With nobody driving it, as after the iPhone
+  was put away, none does. The speaker reads on whichever device it is
+  pressed. Reading stops when the user answers, picks another session, or
+  dictates.
 - **Speaking Rate and Voice**, under it on the Mac and the iPhone (the
   owner's decision, 2026-12-28), hold for every answer read, by itself or
   with the speaker. The rate goes from slower to faster around the system's
   usual one. A voice is picked for each language, among those on the device;
   Automatic takes the best there is, as does a language whose voice was
-  since removed. An answer made up for it, in the language shown, lets them
-  be heard: as the rate is changed, on the iPhone as a voice is picked, and
-  on the Mac with Play Sample, which stops it too. Each device keeps its own.
+  since removed. Play Sample reads an answer made up for it, in the language
+  shown, as they are set, and stops it too. Picking a voice or a rate makes
+  no sound by itself. Each device keeps its own.
 
 ### macOS window
 

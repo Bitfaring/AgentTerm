@@ -131,11 +131,15 @@ void Server::Handle(Client& client, const Message& message) {
         client.attached.erase(id);
         client.behind.erase(id);
         client.awaitingScreen.erase(id);
-        if (Session* found = FindSession(id))
-            if (found->arbiter.Remove(client.id)) ApplySize(*found);
+        if (Session* found = FindSession(id)) {
+            const auto before = found->arbiter.Driver();
+            Arbitrated(*found, before, found->arbiter.Remove(client.id));
+        }
     } else if (name == "resize") {
-        if (Session* found = attached())
-            if (found->arbiter.Update(client.id, SizeIn(body))) ApplySize(*found);
+        if (Session* found = attached()) {
+            const auto before = found->arbiter.Driver();
+            Arbitrated(*found, before, found->arbiter.Update(client.id, SizeIn(body)));
+        }
     } else if (name == "takeControl") {
         if (Session* found = attached()) {
             if (found->arbiter.TakeControl(client.id, SizeIn(body)))
@@ -209,7 +213,8 @@ void Server::Handle(Client& client, const DataFrame& frame) {
         if (session->arbiter.Answerer() == client.id) session->pty->Write(frame.payload);
         return;
     }
-    if (session->arbiter.Activity(client.id)) ApplySize(*session);
+    const auto before = session->arbiter.Driver();
+    Arbitrated(*session, before, session->arbiter.Activity(client.id));
     Used(client);
     session->pty->Write(frame.payload);
     Typed(*session, frame.payload);

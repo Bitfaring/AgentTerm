@@ -145,6 +145,9 @@ private:
     void Record(SessionId id, const Bytes& output);
     void TypeWhenReady(Session& session, const Bytes& output);
     void ApplySize(Session& session);
+    /// After a change of who uses the session, driven by `before` until then. Who drives it now is said
+    /// also when the size stays as it was: that device reads the answers aloud.
+    void Arbitrated(Session& session, std::optional<ClientId> before, bool isResized);
     void AnnounceSize(Session& session);
     SizeDriver DriverOf(const Client& client) const;
     void Titled(SessionId id, const std::string& title);

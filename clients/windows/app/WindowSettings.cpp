@@ -202,7 +202,7 @@ void Window::SpeechSettings(Rect& at) {
         open(in, "Languages in Windows' Settings", L"ms-settings:regionlanguage");
     });
     Card(at, [&](Rect& in) {
-        SettingSwitch(in, "Read Answers Aloud", "When the agent you are looking at is done, its answer is read to you. Code is left out.",
+        SettingSwitch(in, "Read Answers Aloud", "When the agent you are looking at is done, its answer is read to you, on the device you are using the session from. Code is left out.",
             "The speaker over the terminal reads the last answer at any time, and stops it.", looks_.readsAnswers, [this](bool isOn) { looks_.readsAnswers = isOn, KeepLooks(); });
         open(in, "Voices in Windows' Settings", L"ms-settings:speech");
     });

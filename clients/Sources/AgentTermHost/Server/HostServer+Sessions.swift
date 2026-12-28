@@ -131,6 +131,18 @@ extension HostServer {
         announceSize(of: session)
     }
 
+    /// A change of who uses the session. Who drives it now is said also when
+    /// the size stays as it was: the device that drives does more than size
+    /// the session, it reads the answers aloud.
+    func arbitrate(_ session: Session, _ change: (inout SizeArbiter) -> Bool) {
+        let before = session.arbiter.driver
+        if change(&session.arbiter) {
+            applySize(of: session)
+        } else if let driver = session.arbiter.driver, driver != before {
+            announceSize(of: session)
+        }
+    }
+
     func announceSize(of session: Session) {
         let driver = session.arbiter.driver
         let by = driver.flatMap { clients[$0] }.map(sizeDriver)

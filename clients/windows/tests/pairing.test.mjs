@@ -146,6 +146,20 @@ test('a phone and the window share a terminal, and the one in use decides its si
   await other.close();
 });
 
+// SPEECH-11: the one in use reads the answers aloud, so it is told also when nothing is resized.
+test('who drives a session is said though its size stays', async () => {
+  const { info } = await cmdSession(window);
+  const { phone } = await host.pair(window, { address: kLocal });
+  phone.send('attach', { session: info.id, size: kSize, history: 1000 });
+  assert.equal((await phone.next('resized')).driver, false);
+  await phone.shows(info.id, '>');
+  phone.type(info.id, 'echo from the phone\r');
+  assert.equal((await phone.next('resized')).driver, true);
+  window.type(info.id, 'echo from the window\r');
+  assert.equal((await phone.next('resized')).driver, false);
+  await phone.close();
+});
+
 test('a link printed in a terminal pairs a device', async () => {
   const print = (words, port = host.port) =>
     new Promise((resolve) => {

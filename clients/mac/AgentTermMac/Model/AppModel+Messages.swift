@@ -101,7 +101,10 @@ extension AppModel {
         sessionsKnown = true
         let before = sessions.first { $0.id == selectedSession }?.state
         sessions = list
-        if NSApp.isActive, place == .sessions { reader.stateChanged(from: before, to: list.first { $0.id == selectedSession }?.state) }
+        if NSApp.isActive, place == .sessions {
+            let isDriving = selectedSession.flatMap { controllers[$0] }?.isDriver == true
+            reader.stateChanged(from: before, to: list.first { $0.id == selectedSession }?.state, isDriving: isDriving)
+        }
         notices.change { $0.keep { shown in list.contains { $0.id == shown.session && $0.state == shown.state } } }
         // Pick up sessions that were already running before this window opened.
         let first = selectedSession ?? leftInFront(among: list)

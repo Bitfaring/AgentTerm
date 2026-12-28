@@ -55,7 +55,7 @@ public enum SpokenWords {
     public static let start = "Read Answer Aloud"
     public static let stop = "Stop Reading"
     public static let automatic = "Read Answers Aloud"
-    public static let automaticDetail = "When the agent you are looking at is done, its answer is read to you. Code is left out."
+    public static let automaticDetail = "When the agent you are looking at is done, its answer is read to you, on the device you are using the session from. Code is left out."
     public static let rate = "Speaking Rate"
     public static let voice = "Voice"
     public static let language = "Language"

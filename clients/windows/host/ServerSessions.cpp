@@ -262,6 +262,11 @@ SizeDriver Server::DriverOf(const Client& client) const {
     return {client.name.empty() ? "another device" : client.name, client.kind};
 }
 
+void Server::Arbitrated(Session& session, std::optional<ClientId> before, bool isResized) {
+    if (isResized) return ApplySize(session);
+    if (const auto driver = session.arbiter.Driver(); driver && driver != before) AnnounceSize(session);
+}
+
 void Server::AnnounceSize(Session& session) {
     const auto driver = session.arbiter.Driver();
     const Client* by = driver ? Find(*driver) : nullptr;

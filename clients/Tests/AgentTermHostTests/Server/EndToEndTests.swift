@@ -246,6 +246,23 @@ final class EndToEndTests: XCTestCase {
         mac.connection.send(.kill(session: id))
     }
 
+    /// SPEECH-11: who drives is said also when the two have the same size,
+    /// so that only the device in use reads an answer aloud.
+    func testWhoDrivesIsSaidThoughTheSizeStays() {
+        let mac = connect("mac"), phone = connect("phone")
+        let size = TermSize(cols: 100, rows: 30)
+        mac.connection.send(.create(CreateRequest(command: "exec cat", size: size)))
+        waitUntil("attached") { mac.attached != nil }
+        let id = mac.attached!.id
+        phone.connection.send(.attach(session: id, size: size))
+        waitUntil("the phone looks on") { phone.lastResize?.driver == false }
+        phone.type("a", in: id)
+        waitUntil("the phone drives once it types") { phone.lastResize?.driver == true && mac.lastResize?.driver == false }
+        mac.type("b", in: id)
+        waitUntil("the Mac drives again") { mac.lastResize?.driver == true && phone.lastResize?.driver == false }
+        mac.connection.send(.kill(session: id))
+    }
+
     /// An app for a system this host does not know signs in as any other, and
     /// the others are told what it says it is.
     func testADeviceOfAKindNotKnownIsLetIn() {
