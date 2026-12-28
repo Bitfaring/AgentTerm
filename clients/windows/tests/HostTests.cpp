@@ -3,6 +3,7 @@
 #include "DeviceRegistry.h"
 #include "Files.h"
 #include "OutputTracker.h"
+#include "Programs.h"
 #include "RecentOutput.h"
 #include "ScreenMirror.h"
 #include "SizeArbiter.h"
@@ -187,4 +188,14 @@ TEST(DevicesArePairedOnce) {
     DeviceRegistry broken("t", file);
     CHECK(broken.WasSetAside().has_value() && broken.Devices({}).empty());
     std::filesystem::remove_all(folder);
+}
+
+TEST(WhatStaysIsNotGuardedAsAnInstallerIs) {
+    // Without Explorer, as on a machine nobody is signed in to, there is nobody to start it for us.
+    if (!GetShellWindow()) return;
+    wchar_t own[1024];
+    GetModuleFileNameW(nullptr, own, DWORD(std::size(own)));
+    const auto ran = Run(own, {L"--guarded"}, std::chrono::seconds(20));
+    CHECK(ran.has_value());
+    if (ran) CHECK_EQUAL(ran->status, DWORD(0));
 }

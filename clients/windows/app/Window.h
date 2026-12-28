@@ -352,7 +352,8 @@ private:
         Rect whole{};
     };
     /// By a copy of it: what it does may draw anew, which drops the one it was called by.
-    static void Act(std::function<void()> act) { act(); }
+    /// Beside a question there is nothing to do.
+    static void Act(std::function<void()> act) { if (act) act(); }
     void AddHit(Hit hit);
     bool IsOver(const Rect& area) const;
     /// Asked while drawing: the picture is made anew when the answer is another.

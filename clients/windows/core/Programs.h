@@ -36,6 +36,14 @@ private:
 std::wstring Quoted(std::wstring_view argument);
 std::wstring CommandLine(const std::wstring& program, const std::vector<std::wstring>& arguments);
 
+/// Whether Windows lets a process through no junction an administrator did not make (its
+/// RedirectionGuard). Installers turn it on for themselves, and all they start inherits it.
+bool IsGuarded(HANDLE process);
+/// Starts a program that stays when this one goes, with no window and in no job of this one's. It is
+/// not guarded when this one is: Codex, for one, is installed behind a junction. Nothing when it
+/// does not start, and `GetLastError` says why.
+OwnedHandle StartToStay(const std::wstring& program, const std::vector<std::wstring>& arguments, const std::wstring& folder);
+
 struct Ran {
     DWORD status = 0;
     std::string output;

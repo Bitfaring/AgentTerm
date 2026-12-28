@@ -63,19 +63,10 @@ std::string HostKeeper::EnsureRunning() {
         if (marker && !marker->contains("stopReason") && died) died();
     }
     if (keepsDying_) return KeepsDyingWords();
-    const std::wstring program = (ProgramDirectory() / "agenttermd.exe").wstring();
-    std::wstring command = CommandLine(program, {});
-    STARTUPINFOW how{};
-    how.cb = sizeof how;
-    PROCESS_INFORMATION made{};
-    // Out of this program's job, when it is in one that allows it: the sessions outlive the window.
-    const DWORD flags = CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS;
-    const std::wstring folder = ToPath(HomeDirectory()).wstring();
-    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, flags | CREATE_BREAKAWAY_FROM_JOB, nullptr, folder.c_str(), &how, &made) &&
-        !CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, flags, nullptr, folder.c_str(), &how, &made))
-        return "The part of AgentTerm that keeps the sessions (agenttermd.exe) could not be started: " + ErrorWords(GetLastError());
-    const OwnedHandle process(made.hProcess), thread(made.hThread);
-    Log("started the host");
+    // The sessions outlive the window.
+    const OwnedHandle process = StartToStay((ProgramDirectory() / "agenttermd.exe").wstring(), {}, ToPath(HomeDirectory()).wstring());
+    if (!process) return "The part of AgentTerm that keeps the sessions (agenttermd.exe) could not be started: " + ErrorWords(GetLastError());
+    Log(std::string("started the host") + (IsGuarded(process.Get()) ? ", which Windows lets through no junction, as this app: agents installed behind one are not found" : ""));
     const auto until = std::chrono::steady_clock::now() + kStartPatience;
     while (!IsRunning() && std::chrono::steady_clock::now() < until)
         if (WaitForSingleObject(process.Get(), 20) == WAIT_OBJECT_0) break;

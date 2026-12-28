@@ -892,6 +892,8 @@ read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
 | WIN-56 | The same window | Ctrl+1, Ctrl+2; Ctrl+Shift+[ and ]; Ctrl+T; Ctrl+W | That tab; the one before, the next; a third tab with a shell; it is gone again | W (`TheWindowAnswersToThePointerAndTheKeys`) |
 | WIN-57 | Codex installed behind a junction, as its own installer does it | The app is opened at the end of its installer; Codex is started | It is found and starts. Before the fix the app, the host and every session had Setup's RedirectionGuard, and Windows let none of them through the junction ("untrusted mount point") | hand (tried with two small installers that start a script either way) |
 | WIN-58 | The app with a session | Restart Host… in the menu of its sign in the notification area; Cancel; again, and Restart Host | It is asked first. Cancelled, the host is the same and the session stays; agreed to, another host runs, the session is gone and a new shell starts | W (`TheHostIsStartedAgainFromTheNotificationArea`) |
+| WIN-59 | The app started by what has a RedirectionGuard: an installer, or a session of a host that has it | The app starts its host | The host has none, so Codex, which is installed behind a junction, is found and starts. Before the fix it inherited the app's | W (`WhatStaysIsNotGuardedAsAnInstallerIs`) |
+| WIN-60 | A question on screen, as before a session is ended | A click beside it | Nothing. Before the fix the app stopped with "bad function call" | W (`TheHostIsStartedAgainFromTheNotificationArea`) |
 | WIN-33 | The build with AddressSanitizer | Every W test | None stops at memory used wrongly | W (`build.ps1 -Sanitize`) |
 
 ### The tests themselves

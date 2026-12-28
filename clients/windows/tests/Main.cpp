@@ -4,6 +4,7 @@
 #include <stdexcept>
 
 #include "CrashNote.h"
+#include "Programs.h"
 #include "Test.h"
 
 static int failures = 0;
@@ -34,9 +35,26 @@ int CrashAs(const std::string& how, const char* note) {
     return 0;
 }
 
+/// Guards itself as an installer does, which cannot be undone, and starts a program. 0 when that one
+/// is not guarded, and was given what this one has in its environment.
+int StartGuarded() {
+    using namespace agentterm;
+    PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY policy{};
+    policy.EnforceRedirectionTrust = 1;
+    if (!SetProcessMitigationPolicy(ProcessRedirectionTrustPolicy, &policy, sizeof policy) || !IsGuarded(GetCurrentProcess())) return 2;
+    SetEnvironmentVariableW(L"AGENTTERM_TEST_MARK", L"here");
+    const OwnedHandle started = StartToStay(L"C:\\Windows\\System32\\cmd.exe", {L"/d", L"/c", L"ping -n 2 127.0.0.1 >nul & if defined AGENTTERM_TEST_MARK exit 7"}, L"C:\\");
+    if (!started) return 3;
+    if (IsGuarded(started.Get())) return 4;
+    DWORD status = 0;
+    WaitForSingleObject(started.Get(), 10'000);
+    return GetExitCodeProcess(started.Get(), &status) && status == 7 ? 0 : 5;
+}
+
 }
 
 int main(int count, char** arguments) {
+    if (count == 2 && std::string(arguments[1]) == "--guarded") return StartGuarded();
     if (count == 4 && std::string(arguments[1]) == "--crash") return CrashAs(arguments[2], arguments[3]);
     SetConsoleOutputCP(CP_UTF8);
     int ran = 0, failed = 0;

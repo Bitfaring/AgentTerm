@@ -25,6 +25,47 @@ std::wstring CommandLine(const std::wstring& program, const std::vector<std::wst
     return line;
 }
 
+bool IsGuarded(HANDLE process) {
+    PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY policy{};
+    // A Windows that does not know of it has none.
+    return GetProcessMitigationPolicy(process, ProcessRedirectionTrustPolicy, &policy, sizeof policy) && policy.EnforceRedirectionTrust;
+}
+
+OwnedHandle StartToStay(const std::wstring& program, const std::vector<std::wstring>& arguments, const std::wstring& folder) {
+    std::wstring line = CommandLine(program, arguments);
+    STARTUPINFOEXW how{};
+    how.StartupInfo.cb = sizeof how;
+    PROCESS_INFORMATION made{};
+    // What Windows takes for the parent hands the guard on: Explorer, which has none.
+    OwnedHandle parent;
+    std::vector<uint8_t> storage;
+    if (DWORD shell = 0; IsGuarded(GetCurrentProcess()) && GetWindowThreadProcessId(GetShellWindow(), &shell)) parent = OwnedHandle(OpenProcess(PROCESS_CREATE_PROCESS, FALSE, shell));
+    HANDLE handed = parent.Get();
+    if (handed) {
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        storage.resize(size);
+        const auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+        if (InitializeProcThreadAttributeList(list, 1, 0, &size)) {
+            how.lpAttributeList = list;
+            UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &handed, sizeof handed, nullptr, nullptr);
+        }
+    }
+    const auto start = [&](DWORD flags) {
+        flags |= CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS | EXTENDED_STARTUPINFO_PRESENT;
+        if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, flags, nullptr, folder.c_str(), &how.StartupInfo, &made)) return false;
+        CloseHandle(made.hThread);
+        return true;
+    };
+    bool isStarted = start(CREATE_BREAKAWAY_FROM_JOB) || start(0);
+    if (how.lpAttributeList) {
+        DeleteProcThreadAttributeList(std::exchange(how.lpAttributeList, nullptr));
+        // Guarded is better than not at all.
+        if (!isStarted) isStarted = start(CREATE_BREAKAWAY_FROM_JOB) || start(0);
+    }
+    return isStarted ? OwnedHandle(made.hProcess) : OwnedHandle();
+}
+
 std::optional<Ran> Run(const std::wstring& program, const std::vector<std::wstring>& arguments, std::chrono::milliseconds patience) {
     return RunLine(program, CommandLine(program, arguments), patience);
 }

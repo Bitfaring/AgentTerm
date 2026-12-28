@@ -379,6 +379,9 @@ void RestartTheHost() {
     const DWORD before = app.Host();
     CHECK(before != 0);
     CHECK(app.PickInTray(L"Restart Host…"));
+    CHECK(app.Find(UIA_ButtonControlTypeId, "Cancel").has_value());
+    // Beside the question there is nothing to press.
+    app.Click({app.Px(20), app.Px(200)});
     CHECK(app.Press("Cancel"));
     CHECK(app.HasTabs(1, 0));
     CHECK_EQUAL(app.Host(), before);
