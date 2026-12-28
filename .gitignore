@@ -26,3 +26,9 @@ relay/.dev.vars
 # Windows: its build, and the native libraries clients/windows/scripts/fetch-native.ps1 downloads.
 clients/windows/build/
 .native/
+
+# Where the apps were before clients/: what was built there stays behind when
+# a checkout moves on, and is not to be committed.
+/ios/
+/windows/
+/assets/
