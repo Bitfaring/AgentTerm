@@ -114,8 +114,10 @@ final class PerformanceMeasurements: XCTestCase {
             try lines.joined(separator: "\n").write(to: folder.appendingPathComponent("\(UUID().uuidString).jsonl"), atomically: true, encoding: .utf8)
         }
         var found: [Conversation] = []
-        let listed = time { found = AgentHistory.conversations(in: project.path, home: home.path) }
+        let listed = time(1) { found = AgentHistory.conversations(in: project.path, home: home.path) }
         report("a long history, 400 conversations of 80 lines: listed in", "\(ms(listed)), \(found.count) listed")
+        let again = time { found = AgentHistory.conversations(in: project.path, home: home.path) }
+        report("the same again, no file changed", "\(ms(again)), \(found.count) listed")
     }
 
     // MARK: Memory

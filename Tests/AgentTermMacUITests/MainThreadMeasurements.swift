@@ -143,6 +143,49 @@ final class MainThreadMeasurements: MacUITestCase {
         try weigh("the one on show writing 500 lines a second")
     }
 
+    /// PERF-21: what the app holds while agents work for long: three
+    /// sessions that draw as an agent does, their titles turning ten times a
+    /// second, looked at in turn. What it holds must not follow how long.
+    func testWhatTheAppHoldsWhileAgentsWork() throws {
+        try relaunchApp()
+        let phone = try device()
+        app.wait(for: .text("project, folder"), timeout: 20)
+        let script = root.appendingPathComponent("works.sh")
+        try """
+        i=0
+        while :; do i=$((i+1))
+        printf '\\033]2;%s Working on the parser\\007' $i
+        printf '\\033[s\\033[1;1H\\033[38;5;%dmStep %d: thinking about the tests\\033[0m\\033[K\\033[u' $((i%200+16)) $i
+        [ $((i%5)) = 0 ] && printf 'line %d of what the agent writes, with a few more words on it\\r\\n' $i
+        sleep 0.1; done
+        """.write(to: script, atomically: true, encoding: .utf8)
+        var ids: [SessionID] = []
+        for index in 1...3 {
+            let title = "works \(index)"
+            phone.send(.create(CreateRequest(command: "sh '\(script.path)'", cwd: project.path, title: title)))
+            wait(title, timeout: 20) { phone.sessions.count == index }
+            ids = phone.sessions.map(\.id)
+        }
+        let start = Date()
+        for round in 0..<7 {
+            let row = try XCTUnwrap(app.wait(for: .id("session-\(ids[round % 3])"), timeout: 20))
+            AXUIElementPerformAction(row.element, kAXPressAction as CFString)
+            Thread.sleep(forTimeInterval: 10)
+            print(
+                String(
+                    format: "MEASURE agents at work, after %.0f s: the app %.1f MB, the host %.1f MB", Date().timeIntervalSince(start), try weight().megabytes,
+                    try weight(of: try XCTUnwrap(listeners(on: port).first)).megabytes))
+            if let folder = ProcessInfo.processInfo.environment["AGENTTERM_HEAP_DIR"], round == 0 || round == 6 {
+                let heap = Process()
+                heap.executableURL = URL(fileURLWithPath: "/bin/sh")
+                heap.arguments = ["-c", "heap -s \(app.pid) > '\(folder)/soak-\(round).txt' 2>/dev/null"]
+                try heap.run()
+                heap.waitUntilExit()
+            }
+        }
+        try weigh("agents at work, one on show")
+    }
+
     // MARK: The figures to meet (PERF-16)
 
     /// How often the app and the host woke the processor so far.

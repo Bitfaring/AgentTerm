@@ -191,6 +191,43 @@ PERF-20). The two were measured in turn on the same day.
   the rest is what SwiftUI and AppKit take for a window, its toolbar, menus
   and symbols. With no session at all the app takes 34 MB.
 
+## Beside macOS's Terminal
+
+Taken on 2026-12-28, macOS 27.3, Terminal 2.15 with its own default profile,
+AgentTerm a release build. Memory as Activity Monitor counts it, the shells
+and programs not counted on either side; AgentTerm's is the app and the host
+together. The windows were not of one size, which display each was on (of one or two
+pixels a point) was not noted, and a time of `cat` is until the
+program was done writing, not until the last line was drawn.
+
+| Case | Terminal | AgentTerm |
+|---|---|---|
+| One empty window | 45 MB | 42 MB |
+| Six empty sessions | 187 MB in tabs, 119 in windows | 46 MB |
+| Ten sessions of 20,000 lines | 306 MB in tabs, 187 in windows | 69 MB |
+| One on show writing 500 lines a second, after those | 232 MB, 7.7% of a core (windows) | 84 MB, 3.6% |
+| `cat` of 100,000 lines | 0.22 to 0.23 s | 0.07 to 0.09 s |
+| Wake-ups a second, one empty session at rest | 1.4 to 1.8 | 0.7 |
+
+Of an empty window: one made with AppKit alone takes 14 MB, one of SwiftUI
+with a line of text 19. The app takes 33 with no session.
+
+Three sessions that draw as an agent does, looked at in turn (PERF-21): 43 MB
+after 10 s, 45 after 21, 45 after 72.
+
+## The agents' files, looked at every 6 seconds (PERF-22)
+
+While an agent runs, the host lists its folder's conversations to name the
+session. It read every file each time: on a Mac with 140 sessions of Codex
+198 ms of work every 6 seconds, some 2% of a core for as long as the agent
+was open. What was read of a file is now kept until the file changes
+(`FileCache`).
+
+| Case, release build, 2026-12-28 | Read each time | Nothing changed since |
+|---|---|---|
+| 400 conversations of 80 lines | 135 ms | 4 ms |
+| A real history, 140 files of Codex, 101 of Claude Code | 198 ms | 1 to 2 ms |
+
 ## Not measured yet
 
 These need what a test on this Mac does not have, and are still to do for

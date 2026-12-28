@@ -17,7 +17,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # None of the installed app's variables reaches the tests (#207).
 source scripts/lib-own-environment.sh
-own_environment AGENTTERM_REAL_AGENTS AGENTTERM_MAC_UI_PORT AGENTTERM_FLOOD_FILE
+own_environment AGENTTERM_REAL_AGENTS AGENTTERM_MAC_UI_PORT AGENTTERM_FLOOD_FILE AGENTTERM_HEAP_DIR
 swift build --build-tests
 export AGENTTERM_MAC_UI=1
 # Some tests need the app bundle (HostReleaseTests): built here, never into

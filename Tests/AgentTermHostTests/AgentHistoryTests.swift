@@ -102,6 +102,32 @@ final class AgentHistoryTests: XCTestCase {
         XCTAssertEqual(nested.cwd, project + "/packages/web")
     }
 
+    /// HIST-28: the host asks every 6 seconds while an agent runs. A file
+    /// that did not change is not read again, which a file that can no
+    /// longer be read shows; one that changed is.
+    func testAFileThatDidNotChangeIsNotReadAgain() throws {
+        let claude = ".claude/projects/\(AgentHistory.claudeProjectName(for: project))/one.jsonl"
+        let codex = ".codex/sessions/2026/12/28/rollout-1-two.jsonl"
+        try write(claude, [#"{"type":"ai-title","aiTitle":"Fix the parser"}"#])
+        try write(
+            codex,
+            [
+                #"{"type":"session_meta","payload":{"id":"two","cwd":"\#(project)"}}"#,
+                #"{"type":"event_msg","payload":{"type":"user_message","message":"Add tests"}}"#,
+            ])
+        try write(".codex/history.jsonl", [#"{"session_id":"three","text":"Another"}"#])
+        XCTAssertEqual(Set(history().map(\.title)), ["Fix the parser", "Add tests"])
+
+        let files = [claude, codex, ".codex/history.jsonl"].map { home.appendingPathComponent($0).path }
+        for file in files { try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file) }
+        XCTAssertEqual(Set(history().map(\.title)), ["Fix the parser", "Add tests"], "a file that did not change was read again")
+
+        for file in files { try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file) }
+        try write(claude, [#"{"type":"ai-title","aiTitle":"Fix the parser and its tests"}"#])
+        try write(".codex/history.jsonl", [#"{"session_id":"two","text":"Add tests for it"}"#])
+        XCTAssertEqual(Set(history().map(\.title)), ["Fix the parser and its tests", "Add tests for it"], "a file that changed was not read")
+    }
+
     func testAntigravityReadsTheMetadataCache() throws {
         try write(
             ".gemini/antigravity-cli/cache/conversation_metadata.json",
