@@ -112,7 +112,7 @@ for (points, scale) in [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2), 
     let name = scale == 1 ? "icon_\(points)x\(points).png" : "icon_\(points)x\(points)@2x.png"
     try png(draw(size: CGFloat(points * scale), forMac: true), opaque: false).write(to: URL(fileURLWithPath: iconset + "/" + name))
 }
-try fm.createDirectory(atPath: "assets", withIntermediateDirectories: true)
+try fm.createDirectory(atPath: "packaging/mac", withIntermediateDirectories: true)
 let iconutil = Process()
 iconutil.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
 iconutil.arguments = ["-c", "icns", iconset, "-o", "packaging/mac/AppIcon.icns"]

@@ -92,7 +92,7 @@ jobs:
       - name: Build, watched
         shell: bash
         run: |
-          find Sources -type f \( -name '*.swift' -o -name '*.c' -o -name '*.h' \) -exec touch {} +
+          find clients/Sources clients/mac -type f \( -name '*.swift' -o -name '*.c' -o -name '*.h' \) -exec touch {} +
           swift build
 
       # Only from main: what a pull request keeps cannot be used by another,

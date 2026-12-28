@@ -114,7 +114,7 @@ platform :ios do
     firebase = File.join(ROOT, "clients/ios/AgentTerm/GoogleService-Info.plist")
     FileUtils.rm_f(firebase)
     FileUtils.cp(ENV["FIREBASE_CONFIG_IOS"], firebase) unless ENV["FIREBASE_CONFIG_IOS"].to_s.empty?
-    Dir.chdir(File.join(ROOT, "iOS")) { sh("xcodegen", "generate") }
+    Dir.chdir(File.join(ROOT, "clients", "ios")) { sh("xcodegen", "generate") }
 
     # `create:true` lets match make the provisioning profile the first time.
     # Otherwise it only reads what the match repository already holds.
