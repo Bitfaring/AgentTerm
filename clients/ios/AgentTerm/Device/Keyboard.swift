@@ -38,8 +38,15 @@ struct HideKeyboardButton: View {
         Button {
             KeyboardWatcher.dismiss()
         } label: {
+            // The room around the sign is the button's own: outside of the
+            // label it is drawn, and a finger on it does nothing.
             Image(systemName: "keyboard.chevron.compact.down")
+                .font(.system(size: 17, weight: .medium))
+                .frame(minWidth: 44, minHeight: 36)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.raised))
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Hide Keyboard")
         .accessibilityIdentifier("hide-keyboard")
     }

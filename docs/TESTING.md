@@ -568,7 +568,7 @@ A second host stands in for the other Mac, with a project of its own.
 |---|---|---|---|---|
 | IOS-1 | A shell with a command in its history | Press Up, then Return, in the key bar | The command runs again | P |
 | IOS-2 | A shell open | Write `echo Xin chào tiếng Việt: ờ ữ ẩ đ` in the message field, press Send | The terminal shows the text as written | P, H |
-| IOS-3 | Text in the message field, the keyboard up | Press the hide keyboard button | The keyboard goes; the text stays | P, L |
+| IOS-3 | Text in the message field, the keyboard up | Press the hide keyboard button, at its edge too | The keyboard goes; the text stays. Before the fix only the sign in its middle took the finger | P, L |
 | IOS-4 | A session open, the phone on its side | Bring up the keyboard | There is still terminal to see, and a way back without the navigation bar | L |
 | IOS-5 | The Mac's home with folders | Open Another Folder, pick one, start a shell | The shell starts in that folder | H, P |
 | IOS-6 | The Settings tab in front | The Mac answers with an error | The message shows over whichever tab is in front | P |

@@ -271,12 +271,7 @@ private struct KeyBar: View {
                 // Stays in place at the end of the bar while the keys
                 // scroll: the keyboard covers half of the terminal, and
                 // this is the way to have it back.
-                HideKeyboardButton()
-                    .font(.system(size: 17, weight: .medium))
-                    .frame(minWidth: 44, minHeight: 36)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.raised))
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 8)
+                HideKeyboardButton().padding(.horizontal, 8)
             }
         }
         .background(Palette.panel)

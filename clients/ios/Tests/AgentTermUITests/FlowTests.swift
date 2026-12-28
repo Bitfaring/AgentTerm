@@ -713,7 +713,11 @@ final class FlowTests: XCTestCase {
         // the key bar puts it away, and what was written stays.
         if app.keyboards.firstMatch.exists {
             XCTAssertTrue(app.buttons["hide-keyboard"].firstMatch.waitForExistence(timeout: 3), "no button to hide the keyboard")
-            app.buttons["hide-keyboard"].firstMatch.tap()
+            // All of what is drawn takes the finger, to its edge.
+            let hide = app.buttons["hide-keyboard"].firstMatch
+            XCTAssertGreaterThanOrEqual(hide.frame.width, 44, "less of the button takes a finger than is drawn")
+            XCTAssertGreaterThanOrEqual(hide.frame.height, 36, "less of the button takes a finger than is drawn")
+            hide.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.12)).tap()
             sleep(1)
             XCTAssertFalse(app.keyboards.firstMatch.exists, "the keyboard stayed up")
             XCTAssertEqual(compose.value as? String, "not sent yet")
