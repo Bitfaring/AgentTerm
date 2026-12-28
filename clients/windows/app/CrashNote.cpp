@@ -35,31 +35,68 @@ struct Line {
     }
 };
 
+/// The places in this program up the stack, each from where it is loaded.
+struct Places {
+    Line* line;
+    int count = 0;
+    void Add(DWORD64 address) {
+        if (address < begins_ || address >= ends_ || count >= kMostPlaces) return;
+        if (count++) line->Add(".");
+        line->AddHex(address - begins_, 1);
+    }
+};
+
+/// Follows the stack from where it crashed. False when that is not to be done: it crashed itself.
+bool Follow(CONTEXT& context, Places& places) {
+    __try {
+        for (int depth = 0; depth < 64 && context.Rip && places.count < kMostPlaces; ++depth) {
+            places.Add(context.Rip);
+            DWORD64 image = 0, frame = 0;
+            void* data = nullptr;
+            if (const auto* entry = RtlLookupFunctionEntry(context.Rip, &image, nullptr)) {
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, context.Rip, const_cast<PRUNTIME_FUNCTION>(entry), &context, &data, &frame, nullptr);
+            } else {
+                // A function that calls no other: what called it is on top of the stack.
+                MEMORY_BASIC_INFORMATION stack{};
+                if (!VirtualQuery(reinterpret_cast<void*>(context.Rsp), &stack, sizeof stack) || stack.State != MEM_COMMIT || (stack.Protect & (PAGE_NOACCESS | PAGE_GUARD))) break;
+                context.Rip = *reinterpret_cast<DWORD64*>(context.Rsp);
+                context.Rsp += 8;
+            }
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+/// Follows the stack from here as Windows does, and adds what is above `crashed`. On Windows for ARM
+/// its own libraries are not x64 code: what `Follow` reads of how to leave one, as the one every C++
+/// exception is raised in, is not what is there (#379).
+void FollowAsWindows(DWORD64 crashed, Places& places) {
+    __try {
+        void* stack[62];
+        const int count = RtlCaptureStackBackTrace(0, ARRAYSIZE(stack), stack, nullptr);
+        bool isAbove = false;
+        for (int at = 0; at < count; ++at) {
+            const auto address = reinterpret_cast<DWORD64>(stack[at]);
+            if (address == crashed) isAbove = true;
+            if (isAbove) places.Add(address);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        // The note is written with what there is.
+    }
+}
+
 void Note(DWORD code, CONTEXT context) {
     // One that crashes in here is not noted again.
     if (InterlockedExchange(&isNoted_, 1)) return;
     Line line{};
     line.AddHex(code, 8);
     line.Add(" ");
-    int places = 0;
-    for (int depth = 0; depth < 64 && context.Rip && places < kMostPlaces; ++depth) {
-        if (context.Rip >= begins_ && context.Rip < ends_) {
-            if (places++) line.Add(".");
-            line.AddHex(context.Rip - begins_, 1);
-        }
-        DWORD64 image = 0, frame = 0;
-        void* data = nullptr;
-        if (const auto* entry = RtlLookupFunctionEntry(context.Rip, &image, nullptr)) {
-            RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, context.Rip, const_cast<PRUNTIME_FUNCTION>(entry), &context, &data, &frame, nullptr);
-        } else {
-            // A function that calls no other: what called it is on top of the stack.
-            MEMORY_BASIC_INFORMATION stack{};
-            if (!VirtualQuery(reinterpret_cast<void*>(context.Rsp), &stack, sizeof stack) || stack.State != MEM_COMMIT || (stack.Protect & (PAGE_NOACCESS | PAGE_GUARD))) break;
-            context.Rip = *reinterpret_cast<DWORD64*>(context.Rsp);
-            context.Rsp += 8;
-        }
-    }
-    if (!places) line.Add("0");
+    Places places{&line};
+    const DWORD64 crashed = context.Rip;
+    if (!Follow(context, places) && !places.count) FollowAsWindows(crashed, places);
+    if (!places.count) line.Add("0");
     line.Add(" ");
     line.Add(channel::kVersion.data());
     const HANDLE file = CreateFileW(file_, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
