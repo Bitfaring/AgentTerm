@@ -6,13 +6,17 @@
 #include <iterator>
 #include <stdexcept>
 
+#include "SentText.h"
+
 namespace agentterm {
 
 namespace {
 
 /// The most a program may put in the clipboard at once.
 constexpr size_t kLargestCopy = 8 * 1024 * 1024;
-constexpr uint64_t kDoubleClick = 500'000'000;
+/// The bytes of a page of the library's memory, and of a cell. A row takes one cell's more.
+constexpr int kPage = 512 * 1024, kCell = 8;
+constexpr uint16_t kSynchronizedOutput = 2026;
 constexpr uint32_t kAroundLinks[] = {0, ' ', '\t', 0xA0, '"', '`', '<', '>', '|', 0x2502, 0x2503, 0x2551, 0x201C, 0x201D};
 
 template <typename Value>
@@ -69,12 +73,12 @@ std::optional<std::string> AddressIn(std::string_view word) {
     return std::string(link);
 }
 
-Terminal::Terminal(TermSize size, int scrollback) : size_(size) {
+Terminal::Terminal(TermSize size, int scrollback) : size_(size), scrollback_(scrollback) {
     if (ghostty_terminal_new(nullptr, &terminal_, Cells(size.cols), Cells(size.rows)) != GHOSTTY_SUCCESS || ghostty_render_state_new(nullptr, &state_) != GHOSTTY_SUCCESS ||
         ghostty_render_state_row_iterator_new(nullptr, &rows_) != GHOSTTY_SUCCESS || ghostty_render_state_row_cells_new(nullptr, &cells_) != GHOSTTY_SUCCESS ||
         ghostty_key_encoder_new(nullptr, &keys_) != GHOSTTY_SUCCESS || ghostty_mouse_encoder_new(nullptr, &mouse_) != GHOSTTY_SUCCESS || ghostty_selection_gesture_new(nullptr, &gesture_) != GHOSTTY_SUCCESS)
         throw std::runtime_error("libghostty-vt made no terminal");
-    Set(terminal_, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, size_t(scrollback));
+    LimitLines(size.cols);
     // Lines are what is counted, not the bytes they take.
     Set(terminal_, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, size_t(PTRDIFF_MAX));
     // An emoji of several characters takes the columns of one, as in the host's copy.
@@ -87,6 +91,11 @@ Terminal::Terminal(TermSize size, int scrollback) : size_(size) {
     for (size_t index = 0; index < std::size(theme::kPalette); ++index) palette[index] = Native(Color::Rgb(theme::kPalette[index]));
     ghostty_terminal_set(terminal_, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, palette.data());
     ghostty_terminal_set(terminal_, GHOSTTY_TERMINAL_OPT_USERDATA, this);
+    colors_.size = sizeof colors_;
+    const GhosttyRenderStateOverscan above{.above = 1, .below = 0};
+    ghostty_render_state_set(state_, GHOSTTY_RENDER_STATE_OPT_OVERSCAN, &above);
+    const GhosttyTerminalRenderHoldFn hold = [](GhosttyTerminal, void* self, bool isHeld) { static_cast<Terminal*>(self)->Hold(isHeld); };
+    ghostty_terminal_set(terminal_, GHOSTTY_TERMINAL_OPT_RENDER_HOLD, reinterpret_cast<const void*>(hold));
     const GhosttyTerminalWritePtyFn answer = [](GhosttyTerminal, void* self, const uint8_t* data, size_t count) { Append(static_cast<Terminal*>(self)->replies_, {data, count}); };
     ghostty_terminal_set(terminal_, GHOSTTY_TERMINAL_OPT_WRITE_PTY, reinterpret_cast<const void*>(answer));
     const GhosttyTerminalClipboardWriteFn copy = [](GhosttyTerminal, void* self, const GhosttyClipboardWrite* write) {
@@ -119,7 +128,42 @@ Terminal::~Terminal() {
 
 void Terminal::Feed(ByteView data) {
     ghostty_terminal_vt_write(terminal_, data.data(), data.size());
+    if (IsAlternate()) shift_ = 0;
     isChanged_ = true;
+}
+
+void Terminal::Hold(bool isHeld) {
+    isHeld_ = isHeld;
+    isChanged_ = true;
+    if (!isHeld) return;
+    ++holds_;
+    // Only taken here, in the middle of what is fed; it is read when it is drawn.
+    isTaken_ = ghostty_render_state_update(state_, terminal_) == GHOSTTY_SUCCESS;
+}
+
+void Terminal::EndHold() {
+    if (!isHeld_) return;
+    Set(terminal_, GHOSTTY_TERMINAL_OPT_MODE, GhosttyTerminalModeConfig{ghostty_mode_new(kSynchronizedOutput, false), false});
+    Hold(false);
+}
+
+void Terminal::KeepLines(int count) {
+    if (count == scrollback_) return;
+    scrollback_ = count;
+    LimitLines(size_.cols);
+    isChanged_ = true;
+}
+
+void Terminal::LimitLines(int cols) {
+    // Past its limit the library drops the oldest lines a whole page at a time and is left with
+    // fewer than the limit, so it is told a page more, as the host's is.
+    narrowest_ = std::min(narrowest_, std::max(1, cols));
+    Set(terminal_, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, size_t(scrollback_ + kPage / (kCell * (narrowest_ + 1)) + 1));
+}
+
+void Terminal::Compress() {
+    GhosttyTerminalCompressionResult outcome{};
+    ghostty_terminal_compress(terminal_, GHOSTTY_TERMINAL_COMPRESSION_MODE_FULL, &outcome);
 }
 
 void Terminal::Reset() {
@@ -128,6 +172,9 @@ void Terminal::Reset() {
 }
 
 void Terminal::Resize(TermSize size, int cellWidth, int cellHeight) {
+    // Before it: narrower, the lines take more rows at once.
+    LimitLines(size.cols);
+    shift_ = 0;
     if (ghostty_terminal_resize(terminal_, Cells(size.cols), Cells(size.rows), uint32_t(cellWidth), uint32_t(cellHeight)) == GHOSTTY_SUCCESS) size_ = size;
     isChanged_ = true;
 }
@@ -142,13 +189,22 @@ void Terminal::SetLooks(CursorStyle style, bool blinks) {
 }
 
 bool Terminal::Update() {
-    if (!std::exchange(isChanged_, false)) return false;
-    if (ghostty_render_state_update(state_, terminal_) != GHOSTTY_SUCCESS) return false;
+    if (isHeld_) {
+        if (!std::exchange(isTaken_, false)) return false;
+    } else {
+        if (!std::exchange(isChanged_, false)) return false;
+        isTaken_ = false;
+        if (ghostty_render_state_update(state_, terminal_) != GHOSTTY_SUCCESS) return false;
+    }
     uint16_t cols = 0, rows = 0;
     ghostty_render_state_get(state_, GHOSTTY_RENDER_STATE_DATA_COLS, &cols);
     ghostty_render_state_get(state_, GHOSTTY_RENDER_STATE_DATA_ROWS, &rows);
     screen_.cols = cols, screen_.rows = rows;
-    screen_.cells.assign(size_t(cols) * rows, Cell());
+    // The row above the first comes last.
+    screen_.cells.assign(size_t(cols) * (rows + 1), Cell());
+    screen_.hasRowAbove = false;
+    if (ghostty_render_state_get(state_, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors_) == GHOSTTY_SUCCESS)
+        screen_.text = Of(colors_.foreground), screen_.ground = Of(colors_.background), screen_.cursorColor = colors_.cursor_has_value ? Of(colors_.cursor) : theme::kCursor;
     screen_.clusters.clear();
     screen_.cursor.reset();
     GhosttyRenderStateCursor cursor{};
@@ -158,15 +214,22 @@ bool Terminal::Update() {
     const auto bar = Get(GHOSTTY_TERMINAL_DATA_SCROLLBAR, GhosttyTerminalScrollbar{});
     screen_.total = bar.total, screen_.above = bar.offset, screen_.inView = bar.len;
     if (ghostty_render_state_get(state_, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &rows_) == GHOSTTY_SUCCESS)
-        for (int row = 0; row < rows && ghostty_render_state_row_iterator_next(rows_); ++row) ReadRow(row);
+        while (ghostty_render_state_row_iterator_next(rows_)) {
+            int32_t row = 0;
+            ghostty_render_state_row_get(rows_, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &row);
+            if (row < -1 || row >= rows) continue;
+            if (row == -1) screen_.hasRowAbove = true;
+            ReadRow(uint32_t(row == -1 ? rows : row) * cols);
+        }
+    std::stable_sort(screen_.clusters.begin(), screen_.clusters.end(), [](const auto& one, const auto& other) { return one.first < other.first; });
+    screen_.shift = screen_.hasRowAbove ? shift_ : 0;
     MarkFound();
     ghostty_render_state_clean(state_);
     return true;
 }
 
-void Terminal::ReadRow(int row) {
+void Terminal::ReadRow(uint32_t start) {
     if (ghostty_render_state_row_get(rows_, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &cells_) != GHOSTTY_SUCCESS) return;
-    const uint32_t start = uint32_t(row * screen_.cols);
     for (int x = 0; x < screen_.cols && ghostty_render_state_row_cells_next(cells_); ++x) screen_.cells[start + x] = ReadCell(start + x);
     GhosttyRenderStateRowSelection selected{};
     selected.size = sizeof selected;
@@ -189,9 +252,12 @@ Cell Terminal::ReadCell(uint32_t index) {
     if (ghostty_render_state_row_cells_get(cells_, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &color) == GHOSTTY_SUCCESS) cell.background = Of(color), cell.flags |= Cell::kHasBackground;
     bool isStyled = false;
     if (ghostty_render_state_row_cells_get(cells_, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_HAS_STYLING, &isStyled) != GHOSTTY_SUCCESS || isStyled) {
-        if (ghostty_render_state_row_cells_get(cells_, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &color) == GHOSTTY_SUCCESS) cell.foreground = Of(color), cell.flags |= Cell::kHasForeground;
         GhosttyStyle style{};
-        if (ghostty_render_state_row_cells_get(cells_, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style) == GHOSTTY_SUCCESS) cell.flags |= style.flags;
+        if (ghostty_render_state_row_cells_get(cells_, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style) == GHOSTTY_SUCCESS) {
+            cell.flags |= style.flags;
+            if (const auto own = ColorOf(style.fg_color, style.flags & GHOSTTY_STYLE_FLAG_BOLD)) cell.foreground = *own, cell.flags |= Cell::kHasForeground;
+            if (const auto own = ColorOf(style.underline_color, false)) cell.line = *own, cell.flags |= Cell::kHasLineColor;
+        }
     }
     GhosttyCell raw{};
     GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
@@ -199,6 +265,13 @@ Cell Terminal::ReadCell(uint32_t index) {
         wide == GHOSTTY_CELL_WIDE_WIDE)
         cell.flags |= Cell::kWide;
     return cell;
+}
+
+std::optional<Color> Terminal::ColorOf(const GhosttyStyleColor& color, bool isBrighter) const {
+    // The first eight colors are the bright ones for bold text, as in the Mac's app.
+    if (color.tag == GHOSTTY_STYLE_COLOR_PALETTE) return Of(colors_.palette[isBrighter && color.value.palette < 8 ? color.value.palette + 8 : color.value.palette]);
+    if (color.tag == GHOSTTY_STYLE_COLOR_RGB) return Of(color.value.rgb);
+    return std::nullopt;
 }
 
 bool Terminal::IsAlternate() const { return Get(GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, GHOSTTY_TERMINAL_SCREEN_PRIMARY) == GHOSTTY_TERMINAL_SCREEN_ALTERNATE; }
@@ -213,6 +286,7 @@ void Terminal::Scroll(int lines) {
     to.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA;
     to.value.delta = lines;
     ghostty_terminal_scroll_viewport(terminal_, to);
+    shift_ = 0;
     isChanged_ = true;
 }
 
@@ -221,6 +295,18 @@ void Terminal::ScrollToRow(uint64_t row) {
     to.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW;
     to.value.row = size_t(row);
     ghostty_terminal_scroll_viewport(terminal_, to);
+    shift_ = 0;
+    isChanged_ = true;
+}
+
+void Terminal::ScrollByPixels(int pixels, int cellHeight) {
+    const auto bar = Get(GHOSTTY_TERMINAL_DATA_SCROLLBAR, GhosttyTerminalScrollbar{});
+    // From the first line's top, as if all lines were in one long picture.
+    const int64_t height = std::max(1, cellHeight), last = int64_t(bar.total - bar.len) * height;
+    const int64_t place = std::clamp(int64_t(bar.offset) * height - shift_ - pixels, int64_t(0), std::max(int64_t(0), last));
+    const int64_t row = (place + height - 1) / height;
+    if (uint64_t(row) != bar.offset) ScrollToRow(uint64_t(row));
+    shift_ = int(row * height - place);
     isChanged_ = true;
 }
 
@@ -228,12 +314,13 @@ void Terminal::ScrollToBottom() {
     GhosttyTerminalScrollViewport to{};
     to.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM;
     ghostty_terminal_scroll_viewport(terminal_, to);
+    shift_ = 0;
     isChanged_ = true;
 }
 
 bool Terminal::IsAtBottom() const {
     const auto bar = Get(GHOSTTY_TERMINAL_DATA_SCROLLBAR, GhosttyTerminalScrollbar{});
-    return bar.offset + bar.len >= bar.total;
+    return shift_ == 0 && bar.offset + bar.len >= bar.total;
 }
 
 Bytes Terminal::Encode(const KeyPress& press) {
@@ -246,15 +333,14 @@ Bytes Terminal::Encode(const KeyPress& press) {
     ghostty_key_encoder_set(keys_, GHOSTTY_KEY_ENCODER_OPT_WIN32_INPUT, &isWindowsConsole);
     GhosttyKeyEvent event = nullptr;
     if (ghostty_key_event_new(nullptr, &event) != GHOSTTY_SUCCESS) return {};
-    ghostty_key_event_set_action(event, press.isRepeat ? GHOSTTY_KEY_ACTION_REPEAT : GHOSTTY_KEY_ACTION_PRESS);
+    ghostty_key_event_set_action(event, press.isRelease ? GHOSTTY_KEY_ACTION_RELEASE : press.isRepeat ? GHOSTTY_KEY_ACTION_REPEAT : GHOSTTY_KEY_ACTION_PRESS);
     ghostty_key_event_set_key(event, press.key);
     ghostty_key_event_set_mods(event, press.mods);
-    char text[4];
-    if (press.plain >= 0x20 && press.plain < 0x7F) {
-        text[0] = char(press.plain);
-        if ((press.mods & GHOSTTY_MODS_SHIFT) && text[0] >= 'a' && text[0] <= 'z') text[0] = char(text[0] - 32);
-        ghostty_key_event_set_utf8(event, {reinterpret_cast<const uint8_t*>(text), 1});
-        ghostty_key_event_set_unshifted_codepoint(event, press.plain);
+    if (press.plain >= 0x20) ghostty_key_event_set_unshifted_codepoint(event, press.plain);
+    if (!press.text.empty()) {
+        ghostty_key_event_set_utf8(event, {reinterpret_cast<const uint8_t*>(press.text.data()), press.text.size()});
+        // Shift is what made the text, and not a part of the key any more. With Control it is.
+        if ((press.mods & GHOSTTY_MODS_SHIFT) && !(press.mods & GHOSTTY_MODS_CTRL)) ghostty_key_event_set_consumed_mods(event, GHOSTTY_MODS_SHIFT);
     }
     GhosttyKeyEventWin32 windows{};
     windows.virtual_key = press.virtualKey;
@@ -269,21 +355,7 @@ Bytes Terminal::Encode(const KeyPress& press) {
     return encoded;
 }
 
-Bytes Terminal::EncodePaste(std::string_view text) const {
-    // The library changes what it is given: what could end the paste early is taken out.
-    std::string safe(text);
-    const bool isBracketed = IsOn(2004);
-    Bytes encoded(safe.size() + 64);
-    size_t count = 0;
-    GhosttyResult result = ghostty_paste_encode(safe.data(), safe.size(), isBracketed, encoded.data(), encoded.size(), &count);
-    if (result == GHOSTTY_OUT_OF_SPACE) {
-        encoded.resize(count);
-        safe = text;
-        result = ghostty_paste_encode(safe.data(), safe.size(), isBracketed, encoded.data(), encoded.size(), &count);
-    }
-    encoded.resize(result == GHOSTTY_SUCCESS ? count : 0);
-    return encoded;
-}
+Bytes Terminal::EncodePaste(std::string_view text) const { return ToBytes(SentText(std::string(text), IsOn(2004))); }
 
 Bytes Terminal::EncodeFocus(bool isFocused) const {
     if (!IsOn(1004)) return {};
@@ -340,7 +412,7 @@ void Terminal::Choose(const std::optional<GhosttySelection>& selection) {
     isChanged_ = true;
 }
 
-void Terminal::SelectFrom(const TerminalPoint& at, uint64_t nanoseconds) {
+void Terminal::SelectFrom(const TerminalPoint& at, uint64_t nanoseconds, uint64_t repeatWithin) {
     const auto cell = CellAt(at);
     if (!cell) return;
     GestureEvent event(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS);
@@ -348,7 +420,7 @@ void Terminal::SelectFrom(const TerminalPoint& at, uint64_t nanoseconds) {
     event.Set(GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, Position(at));
     event.Set(GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_DISTANCE, at.cellWidth);
     event.Set(GHOSTTY_SELECTION_GESTURE_EVENT_OPT_TIME_NS, nanoseconds);
-    event.Set(GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_INTERVAL_NS, kDoubleClick);
+    event.Set(GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_INTERVAL_NS, repeatWithin);
     Choose(Gesture(event.Get()));
 }
 
@@ -489,7 +561,7 @@ void Terminal::MarkFound() {
         };
         const auto first = place(match.start), last = place(match.end);
         if (!first || !last) return;
-        for (int64_t index = std::max<int64_t>(0, std::min(*first, *last)); index <= std::max(*first, *last) && index < int64_t(screen_.cells.size()); ++index) screen_.cells[size_t(index)].flags |= flag;
+        for (int64_t index = std::max<int64_t>(0, std::min(*first, *last)); index <= std::max(*first, *last) && index < int64_t(screen_.cols) * screen_.rows; ++index) screen_.cells[size_t(index)].flags |= flag;
     };
     for (size_t index = 0; index < std::min(buffer.len, matches.size()); ++index) mark(matches[index], Cell::kFound);
     GhosttySelection chosen{};

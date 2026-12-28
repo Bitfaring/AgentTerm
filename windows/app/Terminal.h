@@ -21,6 +21,7 @@ struct Cell {
         kInverse = GHOSTTY_STYLE_FLAG_INVERSE,
         kInvisible = GHOSTTY_STYLE_FLAG_INVISIBLE,
         kStrikethrough = GHOSTTY_STYLE_FLAG_STRIKETHROUGH,
+        kOverline = GHOSTTY_STYLE_FLAG_OVERLINE,
         kUnderline = GHOSTTY_STYLE_UNDERLINE_MASK,
         kWide = 1 << 16,
         kSelected = 1 << 17,
@@ -29,9 +30,11 @@ struct Cell {
         kHasBackground = 1 << 20,
         /// Its text is in `Screen::clusters`: more than one character.
         kCluster = 1 << 21,
+        kHasLineColor = 1 << 22,
     };
     char32_t character = 0;
-    Color foreground, background;
+    /// `line` is that of its underline, when it has its own.
+    Color foreground, background, line;
     uint32_t flags = 0;
     int UnderlineKind() const { return int((flags & kUnderline) >> GHOSTTY_STYLE_UNDERLINE_SHIFT); }
 };
@@ -46,7 +49,14 @@ struct Cursor {
 /// What of a terminal is in view, to be drawn.
 struct Screen {
     int cols = 0, rows = 0;
+    /// Row by row, and after the last the one above the first, where there is one: it is partly in
+    /// sight while the lines are between two rows.
     std::vector<Cell> cells;
+    bool hasRowAbove = false;
+    /// How many pixels further down the rows are than their places.
+    int shift = 0;
+    /// The colors without any of a cell's own, which a program may change.
+    Color text = theme::kTerminalText, ground = theme::kTerminal, cursorColor = theme::kCursor;
     /// By the place of their cell, in order.
     std::vector<std::pair<uint32_t, std::u32string>> clusters;
     std::optional<Cursor> cursor;
@@ -66,8 +76,10 @@ struct KeyPress {
     GhosttyMods mods = 0;
     /// The character the key would type without any modifier.
     char32_t plain = 0;
+    /// What it types, but for control characters.
+    std::string text;
     uint16_t virtualKey = 0, scanCode = 0;
-    bool isExtended = false, isRepeat = false;
+    bool isExtended = false, isRepeat = false, isRelease = false;
 };
 
 enum class CursorStyle { Block, Underline, Bar };
@@ -91,14 +103,30 @@ public:
     void Resize(TermSize size, int cellWidth, int cellHeight);
     TermSize Size() const { return size_; }
     void SetLooks(CursorStyle style, bool blinks);
+    /// Keeps at least so many lines above the screen, and at most a page of memory more.
+    void KeepLines(int count);
+    int LinesAbove() const { return int(Get(GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS, size_t(0))); }
+    /// Packs the lines above the screen: for a terminal that is quiet.
+    void Compress();
 
-    /// Reads the screen; false when nothing of it changed.
+    /// Reads the screen; false when nothing of it changed. While a program draws a picture in steps
+    /// (`IsHeld`), the screen stays the one before.
     bool Update();
+    /// The program asked to wait with drawing.
+    bool IsHeld() const { return isHeld_; }
+    /// How many times one asked.
+    int Holds() const { return holds_; }
+    /// Waits no longer for a program that never says it is done.
+    void EndHold();
     const Screen& View() const { return screen_; }
 
     bool IsAlternate() const;
     bool IsOn(uint16_t mode) const;
+    /// Whether the program takes keys the old way, not by Kitty's protocol.
+    bool TakesPlainKeys() const { return Get(GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, uint8_t(0)) == 0; }
     void Scroll(int lines);
+    /// To earlier lines for more than zero.
+    void ScrollByPixels(int pixels, int cellHeight);
     void ScrollToRow(uint64_t row);
     void ScrollToBottom();
     bool IsAtBottom() const;
@@ -112,7 +140,9 @@ public:
     bool WantsMouse() const;
     Bytes EncodeMouse(MouseAction action, GhosttyMouseButton button, const TerminalPoint& at, GhosttyMods mods);
 
-    void SelectFrom(const TerminalPoint& at, uint64_t nanoseconds);
+    static constexpr uint64_t kDoubleClick = 500'000'000;
+    /// Pressed again within `repeatWithin` it takes the word, and then the line.
+    void SelectFrom(const TerminalPoint& at, uint64_t nanoseconds, uint64_t repeatWithin = kDoubleClick);
     void SelectTo(const TerminalPoint& at, bool isBlock);
     /// While the pointer is held above or below the screen: scrolls on. False when it is not there.
     bool SelectOnward(const TerminalPoint& at, bool isBlock);
@@ -140,8 +170,11 @@ private:
         Value read = value;
         return ghostty_terminal_get(terminal_, data, &read) == GHOSTTY_SUCCESS ? read : value;
     }
-    void ReadRow(int row);
+    void Hold(bool isHeld);
+    void LimitLines(int cols);
+    void ReadRow(uint32_t start);
     Cell ReadCell(uint32_t index);
+    std::optional<Color> ColorOf(const GhosttyStyleColor& color, bool isBrighter) const;
     void MarkFound();
     std::optional<GhosttyGridRef> CellAt(const TerminalPoint& at) const;
     std::optional<GhosttySelection> Gesture(GhosttySelectionGestureEvent event);
@@ -158,7 +191,13 @@ private:
     GhosttySearch search_ = nullptr;
     TermSize size_;
     Screen screen_;
-    bool isChanged_ = true;
+    GhosttyRenderStateColors colors_{};
+    bool isChanged_ = true, isHeld_ = false;
+    /// The screen before a hold was taken, and not read yet.
+    bool isTaken_ = false;
+    int holds_ = 0;
+    int shift_ = 0;
+    int scrollback_ = 0, narrowest_ = 65535;
     Bytes replies_;
     std::optional<std::string> copied_;
 };

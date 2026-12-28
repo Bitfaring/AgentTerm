@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "SentText.h"
 #include "Text.h"
 
 namespace agentterm {
@@ -9,19 +10,6 @@ namespace agentterm {
 namespace {
 
 constexpr const char* kCommandMark = "\n$ ";
-
-/// Each character of a text by its number.
-template <typename Each>
-void ForEachCharacter(std::string_view text, Each each) {
-    for (size_t at = 0; at < text.size();) {
-        const uint8_t first = uint8_t(text[at]);
-        const size_t length = first < 0x80 ? 1 : first < 0xE0 ? 2 : first < 0xF0 ? 3 : 4;
-        uint32_t character = length == 1 ? first : first & (0x7F >> length);
-        for (size_t next = 1; next < length && at + next < text.size(); ++next) character = character << 6 | (uint8_t(text[at + next]) & 0x3F);
-        each(character, text.substr(at, length));
-        at += length;
-    }
-}
 
 /// One that hides others or changes their order: Unicode's controls, formats and separators of lines.
 bool Hides(uint32_t character) {
@@ -87,19 +75,6 @@ std::optional<std::string> Picked(const std::string& text, const AgentState& sta
     return std::nullopt;
 }
 
-}
-
-std::string SentText(const std::string& text, bool takesPaste) {
-    constexpr size_t kTypedLength = 64;
-    std::string kept = ReplaceAll(ReplaceAll(text, "\r\n", "\r"), "\n", "\r");
-    // Neither the end of a paste nor a key may be in it.
-    while (kept.find("\x1b[201~") != std::string::npos) kept = ReplaceAll(kept, "\x1b[201~", "");
-    std::string typed;
-    ForEachCharacter(kept, [&](uint32_t character, std::string_view bytes) {
-        if (character == '\t' || character == '\r' || (character >= 0x20 && !(character >= 0x7F && character <= 0x9F))) typed += bytes;
-    });
-    if (!takesPaste || (typed.find('\r') == std::string::npos && Length(typed) <= kTypedLength)) return typed;
-    return "\x1b[200~" + typed + "\x1b[201~";
 }
 
 namespace answer {

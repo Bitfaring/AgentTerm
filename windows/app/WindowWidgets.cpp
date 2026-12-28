@@ -193,6 +193,39 @@ void Window::CopyFrom(const std::string& text) {
     Changed();
 }
 
+void Window::Loading(const std::string& name, const std::string& words, const Rect& area, std::optional<Color> cover, std::function<void()> retry) {
+    constexpr ULONGLONG kDelay = 300, kSlowAfter = 10'000, kForgotten = 500;
+    constexpr UINT kEvery = 60;
+    const ULONGLONG now = GetTickCount64();
+    std::erase_if(waits_, [now](const auto& one) { return now - one.second.second > kForgotten; });
+    auto& [since, drawn] = waits_.try_emplace(name, now, now).first->second;
+    drawn = now;
+    SetTimer(window_, kMotionTimer, kEvery, nullptr);
+    if (now - since < kDelay) return;
+    const bool isSlow = now - since >= kDelay + kSlowAfter;
+    if (cover) canvas_->Fill(area, *cover);
+    const Point middle{area.Center().x, area.Center().y - Px(isSlow ? 34.0f : 14.0f)};
+    // As the Mac's: lines around, the brightest going on.
+    constexpr int kLines = 8;
+    for (int index = 0; index < kLines; ++index) {
+        const float angle = float(index) / kLines * 6.2831853f, x = std::sin(angle), y = -std::cos(angle);
+        const int behind = (int(now / 100 % kLines) - index + kLines) % kLines;
+        canvas_->Line({middle.x + x * Px(4.5f), middle.y + y * Px(4.5f)}, {middle.x + x * Px(9), middle.y + y * Px(9)}, Px(2), Color::White(0.6f - 0.07f * float(behind)));
+    }
+    Rect line{area.x, middle.y + Px(20), area.w, Px(18)};
+    canvas_->Text(words, line, Style(12).Aligned(Align::Middle), theme::kDim);
+    if (!isSlow) return;
+    line.y += Px(22);
+    canvas_->Text("This is taking longer than usual.", line, Style(12).Aligned(Align::Middle), theme::kFaint);
+    if (!retry) return;
+    const ButtonWords again{.label = "Try Again"};
+    const float width = ButtonWidth(again);
+    Button({std::round(area.Center().x - width / 2), line.Bottom() + Px(8), width, ButtonHeight(Size::Usual)}, again, Look::Raised, [this, name, retry] {
+        waits_.erase(name);
+        retry();
+    });
+}
+
 // ---- Text fields
 
 LRESULT CALLBACK Window::FieldReceive(HWND field, UINT message, WPARAM first, LPARAM second, UINT_PTR id, DWORD_PTR self) {
@@ -206,7 +239,7 @@ LRESULT CALLBACK Window::FieldReceive(HWND field, UINT message, WPARAM first, LP
             else SetFocus(window.window_);
             return 0;
         }
-        if (first == VK_RETURN && Field(id) == Field::Find) {
+        if ((first == VK_RETURN || first == VK_F3) && Field(id) == Field::Find) {
             if (OpenTerminal* open = window.Front()) open->terminal.FindNext(!isShift);
             window.Changed();
             return 0;

@@ -35,6 +35,9 @@ std::optional<HostModel::Told> ToldOf(const Json& notice, const std::optional<st
 
 }
 
+/// Of a terminal nobody looks at, how many lines above its screen are kept.
+constexpr int kLinesOutOfSight = 500;
+
 OpenTerminal::OpenTerminal(const SessionInfo& info, const Preferences& looks) : id(info.id), layoutId(info.LayoutId()), terminal(info.size, looks.scrollback) {
     terminal.SetLooks(looks.cursor, looks.cursorBlinks);
 }
@@ -358,7 +361,7 @@ void HostModel::Attached(const Json& body) {
     for (auto& [project, split] : splits_) split.Launched(*request, info.LayoutId());
     if (launched_.erase(*request) == 0) return;
     // Started by this window: it is looked at.
-    open.asked = info.size;
+    open.asked = open.fitting = info.size;
     if (const SessionInfo* session = Find(info.LayoutId())) {
         tabs_.Sync([this] {
             std::vector<std::string> live;
@@ -373,6 +376,8 @@ void HostModel::Output(SessionId id, const Bytes& data) {
     OpenTerminal* open = OpenOf(id);
     if (!open) return;
     open->terminal.Feed(data);
+    open->fedAt = GetTickCount64();
+    open->isPacked = false;
     if (open->have) *open->have += int64_t(data.size());
     const Bytes replies = open->terminal.TakeReplies();
     const auto copied = open->terminal.TakeCopied();
@@ -417,15 +422,67 @@ void HostModel::Follow(const std::string& layoutId, TermSize size, int cellWidth
     const SessionInfo* session = Find(layoutId);
     if (!session || state_ != HostLink::State::Connected) return;
     OpenTerminal& open = Open(*session);
+    open.seenAt = GetTickCount64();
+    if (std::exchange(open.fitting, size) != size) open.fittingSince = open.seenAt;
+    if (std::exchange(open.keepsFewLines, false)) {
+        // What is behind a program that has the whole screen is not counted.
+        const bool isFull = open.terminal.IsAlternate() || open.terminal.LinesAbove() >= kLinesOutOfSight;
+        open.terminal.KeepLines(looks_.scrollback);
+        // The host may have some that are not here: they are asked for, over what is shown.
+        if (isFull) open.have.reset(), open.isAttached = false;
+    }
     if (!open.isAttached) {
         open.isAttached = true;
         open.asked = size;
         Json body = {{"session", open.id}, {"size", size}};
         SetOptional(body, "have", open.have);
         Send("attach", body);
-    } else if (open.asked != size) {
-        open.asked = size;
-        Send("resize", {{"session", open.id}, {"size", size}});
+    }
+}
+
+bool HostModel::HasSizesToTell() const {
+    return state_ == HostLink::State::Connected && std::any_of(terminals_.begin(), terminals_.end(), [](const auto& one) { return one.second->isAttached && one.second->asked != one.second->fitting; });
+}
+
+bool HostModel::TellSizes(uint64_t stayed) {
+    if (state_ != HostLink::State::Connected) return false;
+    const uint64_t now = GetTickCount64();
+    // A timer may come a tick early.
+    constexpr uint64_t kTick = 16;
+    bool isLeft = false;
+    for (auto& [layoutId, open] : terminals_) {
+        if (!open->isAttached || open->asked == open->fitting) continue;
+        if (now - open->fittingSince + kTick < stayed) {
+            isLeft = true;
+            continue;
+        }
+        open->asked = open->fitting;
+        Send("resize", {{"session", open->id}, {"size", open->fitting}});
+    }
+    return isLeft;
+}
+
+void HostModel::TellFocus(bool hasKeyboard) {
+    for (auto& [layoutId, open] : terminals_) {
+        const bool isFocused = hasKeyboard && layoutId == selected_;
+        if (!open->terminal.IsOn(1004)) open->isToldFocused = false;
+        else if (!open->isReplaying && state_ == HostLink::State::Connected && std::exchange(open->isToldFocused, isFocused) != isFocused) TypeTo(*open, open->terminal.EncodeFocus(isFocused));
+    }
+}
+
+void HostModel::Rest(bool isShown) {
+    static const uint64_t kKept = uint64_t(1000 * std::max(0.1, std::atof(Variable("AGENTTERM_KEPT_OUT_OF_SIGHT").value_or("300").c_str())));
+    constexpr uint64_t kQuiet = 1500;
+    const uint64_t now = GetTickCount64();
+    for (auto& [layoutId, open] : terminals_) {
+        if (isShown && std::find(onShow_.begin(), onShow_.end(), layoutId) != onShow_.end()) open->seenAt = now;
+        // One left scrolled up stays where it was being read.
+        if (!open->keepsFewLines && now - open->seenAt >= kKept && !open->isReplaying && open->terminal.IsAtBottom() && state_ == HostLink::State::Connected) {
+            open->keepsFewLines = true;
+            open->isPacked = false;
+            open->terminal.KeepLines(kLinesOutOfSight);
+        }
+        if (!open->isPacked && now - open->fedAt >= kQuiet) open->isPacked = true, open->terminal.Compress();
     }
 }
 
@@ -515,7 +572,10 @@ void HostModel::SetDown(double share) { splits_[project_].SetDown(share), events
 
 void HostModel::SetLooks(const Preferences& looks) {
     looks_ = looks;
-    for (auto& [id, open] : terminals_) open->terminal.SetLooks(looks.cursor, looks.cursorBlinks);
+    for (auto& [id, open] : terminals_) {
+        open->terminal.SetLooks(looks.cursor, looks.cursorBlinks);
+        if (!open->keepsFewLines) open->terminal.KeepLines(looks.scrollback);
+    }
 }
 
 bool HostModel::CanStart() {
@@ -560,7 +620,7 @@ void HostModel::TypeTo(const OpenTerminal& open, const Bytes& data) {
 }
 
 void HostModel::TakeControl(const std::string& layoutId) {
-    if (const OpenTerminal* open = ShownIn(layoutId)) Send("takeControl", {{"session", open->id}, {"size", open->asked}});
+    if (const OpenTerminal* open = ShownIn(layoutId)) Send("takeControl", {{"session", open->id}, {"size", open->fitting}});
 }
 
 void HostModel::SeeFront() {

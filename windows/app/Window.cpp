@@ -22,7 +22,7 @@ namespace agentterm {
 namespace {
 
 constexpr UINT kWorkMessage = WM_APP + 1, kTrayMessage = WM_APP + 2;
-constexpr UINT_PTR kBlinkTimer = 1, kSecondTimer = 2, kSelectTimer = 3, kTipTimer = 4, kNoticeTimer = 5;
+constexpr UINT_PTR kSecondTimer = 2, kSelectTimer = 3, kTipTimer = 4, kNoticeTimer = 5;
 constexpr UINT kNoticeEvery = 100;
 /// The one sign of the app in the notification area.
 constexpr UINT kTrayIcon = 1;
@@ -546,9 +546,20 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
     case WM_KILLFOCUS: FocusChanged(false); return 0;
     case WM_TIMER:
         if (first == kBlinkTimer) {
-            isLit_ = !isLit_;
+            Blink();
+        } else if (first == kHoldTimer) {
+            KillTimer(window_, kHoldTimer);
+            EndHolds();
+        } else if (first == kSizeTimer) {
+            KillTimer(window_, kSizeTimer);
+            isSizeTimed_ = false;
+            if (Host().TellSizes(kSizeStays)) Changed();
+        } else if (first == kMotionTimer) {
+            KillTimer(window_, kMotionTimer);
             Changed();
         } else if (first == kSecondTimer) {
+            local_->Rest(!remote_);
+            if (remote_) remote_->Rest(true);
             // The time a code is still good for, and what waits for a connection.
             if (panel_ == Panel::PairDevice || !copied_.empty()) Changed();
             if (!copied_.empty() && !WasCopied(copied_)) copied_.clear();
@@ -566,7 +577,13 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
         return 0;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
+        if (first == VK_CONTROL) LookForLink();
         if (KeyDown(first, second)) return 0;
+        break;
+    case WM_KEYUP:
+    case WM_SYSKEYUP:
+        KeyUp(first);
+        if (first == VK_CONTROL) LookForLink();
         break;
     case WM_CHAR: Character(wchar_t(first)); return 0;
     case WM_SYSCHAR:
@@ -626,7 +643,7 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
     }
     case WM_COMMAND:
         if (HIWORD(first) == EN_CHANGE && isFinding_ && FieldWindow(Field::Find) == HWND(second)) {
-            if (OpenTerminal* open = Host().Shown()) open->terminal.Find(FieldText(Field::Find));
+            if (OpenTerminal* open = Host().ShownIn(findIn_)) open->terminal.Find(FieldText(Field::Find));
             Changed();
         }
         return 0;

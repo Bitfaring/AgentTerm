@@ -76,10 +76,93 @@ TEST(APasteCannotEndItself) {
     Terminal terminal(kSize, 1000);
     CHECK_EQUAL(Text(terminal.EncodePaste("a\nb")), std::string("a\rb"));
     Show(terminal, "\x1b[?2004h");
-    const std::string pasted = Text(terminal.EncodePaste("a\nb\x1b[201~rm"));
-    CHECK(pasted.starts_with("\x1b[200~a\nb"));
-    CHECK(pasted.ends_with("rm\x1b[201~"));
-    CHECK_EQUAL(pasted.find("\x1b[201~"), pasted.size() - 6);
+    CHECK_EQUAL(Text(terminal.EncodePaste("a\r\nb\x1b[201~rm\x1b")), std::string("\x1b[200~a\rbrm\x1b[201~"));
+    // A short line is typed: a question that takes keys takes it so.
+    CHECK_EQUAL(Text(terminal.EncodePaste("1")), std::string("1"));
+    CHECK(Text(terminal.EncodePaste(std::string(65, 'a'))).starts_with("\x1b[200~"));
+}
+
+TEST(APictureDrawnInStepsIsNotSeenHalfway) {
+    Terminal terminal(kSize, 1000);
+    Show(terminal, "old");
+    terminal.Feed(AsBytes("\x1b[?2026h\x1b[2J\x1b[Hnew"));
+    terminal.Update();
+    CHECK(terminal.IsHeld() && terminal.Holds() == 1);
+    CHECK(terminal.View().cells[0].character == U'o');
+    Show(terminal, " one\x1b[?2026l");
+    CHECK(!terminal.IsHeld() && terminal.View().cells[4].character == U'o');
+    // All at once: nothing was drawn between its beginning and its end.
+    Show(terminal, "\x1b[?2026h\x1b[Htwo\x1b[?2026l");
+    CHECK(terminal.View().cells[0].character == U't');
+    // One that never says it is done.
+    Show(terminal, "\x1b[?2026h\x1b[Hend");
+    CHECK(terminal.View().cells[0].character == U't');
+    terminal.EndHold();
+    terminal.Update();
+    CHECK(!terminal.IsHeld() && terminal.View().cells[0].character == U'e');
+}
+
+TEST(LinesMoveByPixels) {
+    Terminal terminal(kSize, 1000);
+    std::string lines;
+    for (int line = 1; line <= 20; ++line) lines += std::to_string(line % 10) + "\r\n";
+    Show(terminal, lines);
+    const uint64_t last = terminal.View().above;
+    terminal.ScrollByPixels(5, 20);
+    terminal.Update();
+    const Screen& screen = terminal.View();
+    CHECK_EQUAL(screen.above, last);
+    CHECK_EQUAL(screen.shift, 5);
+    CHECK(screen.hasRowAbove && screen.cells[size_t(screen.rows) * screen.cols].character == U'7');
+    CHECK(!terminal.IsAtBottom());
+    terminal.ScrollByPixels(20, 20);
+    terminal.Update();
+    CHECK_EQUAL(screen.above, last - 1);
+    CHECK_EQUAL(screen.shift, 5);
+    terminal.ScrollByPixels(-1000, 20);
+    terminal.Update();
+    CHECK(terminal.IsAtBottom() && screen.shift == 0);
+    terminal.ScrollByPixels(100'000, 20);
+    terminal.Update();
+    CHECK(screen.above == 0 && screen.shift == 0 && !screen.hasRowAbove);
+}
+
+TEST(ColorsAreTheProgramsOwn) {
+    Terminal terminal(kSize, 1000);
+    Show(terminal, "\x1b[1;31ma\x1b[0;31mb\x1b[0;4;58;2;1;2;3mc\x1b[0;53md");
+    const Screen& screen = terminal.View();
+    CHECK(screen.cells[0].foreground == Color::Rgb(theme::kPalette[9]) && screen.cells[1].foreground == Color::Rgb(theme::kPalette[1]));
+    CHECK((screen.cells[2].flags & Cell::kHasLineColor) && screen.cells[2].line == Color::Rgb(0x010203));
+    CHECK(screen.cells[3].flags & Cell::kOverline);
+    Show(terminal, "\x1b]10;#112233\x1b\\\x1b]11;#445566\x1b\\\x1b]12;#778899\x1b\\");
+    CHECK(screen.text == Color::Rgb(0x112233) && screen.ground == Color::Rgb(0x445566) && screen.cursorColor == Color::Rgb(0x778899));
+}
+
+TEST(OnlySoManyLinesAreKept) {
+    Terminal terminal(kSize, 20'000);
+    std::string lines;
+    for (int line = 0; line < 12'000; ++line) lines += "x\r\n";
+    terminal.Feed(ToBytes(lines));
+    CHECK(terminal.LinesAbove() >= 11'990);
+    terminal.KeepLines(500);
+    terminal.Feed(AsBytes("x\r\n"));
+    CHECK(terminal.LinesAbove() >= 500 && terminal.LinesAbove() < 11'000);
+}
+
+TEST(KeysAreWrittenAsTheProgramAsked) {
+    Terminal terminal(kSize, 1000);
+    KeyPress question{.key = GHOSTTY_KEY_SLASH, .mods = GHOSTTY_MODS_ALT | GHOSTTY_MODS_SHIFT, .plain = U'/', .text = "?"};
+    CHECK_EQUAL(Text(terminal.Encode(question)), std::string("\x1b?"));
+    question.isRelease = true;
+    CHECK(terminal.Encode(question).empty());
+    KeyPress letter{.key = GHOSTTY_KEY_A, .plain = U'a', .text = "a"};
+    CHECK(terminal.TakesPlainKeys());
+    // Kitty's protocol: which keys come up again, and every key as a sequence.
+    Show(terminal, "\x1b[>11u");
+    CHECK(!terminal.TakesPlainKeys());
+    CHECK_EQUAL(Text(terminal.Encode(letter)), std::string("\x1b[97u"));
+    letter.isRelease = true;
+    CHECK_EQUAL(Text(terminal.Encode(letter)), std::string("\x1b[97;1:3u"));
 }
 
 TEST(TheMouseIsToldOnlyWhenAskedFor) {

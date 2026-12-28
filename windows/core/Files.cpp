@@ -168,4 +168,16 @@ bool IsFolder(std::string_view path) {
     return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
 }
 
+std::string QuotedPath(const std::string& path) {
+    const auto isPlain = [](char character) { return std::isalnum(uint8_t(character)) || std::string_view("/\\._-+%:").find(character) != std::string_view::npos; };
+    if (std::all_of(path.begin(), path.end(), isPlain)) return path;
+    bool isRead = path.find_first_of("$`") != std::string::npos;
+    // PowerShell takes the quotes of printed text for its own.
+    for (const char* quote : {"\u201C", "\u201D", "\u201E"}) isRead = isRead || path.find(quote) != std::string::npos;
+    if (!isRead) return "\"" + path + "\"";
+    std::string kept = path;
+    for (const std::string quote : {"'", "\u2018", "\u2019", "\u201A", "\u201B"}) kept = ReplaceAll(kept, quote, quote + quote);
+    return "'" + kept + "'";
+}
+
 }

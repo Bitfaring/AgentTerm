@@ -67,6 +67,11 @@ TEST(AFirstPromptIsSeen) {
     CHECK(!pasted.Submits(AsBytes("\x1b[200~two\rlines\x1b[201~")));
     CHECK(pasted.Submits(AsBytes("\r")));
     CHECK(hooks::MayStopATurn(AsBytes("\x1b")) && hooks::MayStopATurn(AsBytes("\x03")) && !hooks::MayStopATurn(AsBytes("\x1b[A")));
+    // The same keys as this app sends them to a console of Windows.
+    hooks::FirstPrompt recorded;
+    CHECK(!recorded.Submits(AsBytes("hi\x1b[13;28;13;1;16;1_")) && !recorded.Submits(AsBytes("\x1b[13;28;13;0;0;1_")));
+    CHECK(recorded.Submits(AsBytes("\x1b[13;28;13;1;0;1_")));
+    CHECK(hooks::MayStopATurn(AsBytes("\x1b[27;1;27;1;0;1_")) && hooks::MayStopATurn(AsBytes("\x1b[67;46;3;1;8;1_")) && !hooks::MayStopATurn(AsBytes("\x1b[27;1;27;0;0;1_")));
 }
 
 TEST(OnlyWhatIsReadWholeIsAllowedFromAway) {

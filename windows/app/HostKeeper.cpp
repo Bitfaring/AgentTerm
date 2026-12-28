@@ -1,5 +1,11 @@
 #include "HostKeeper.h"
 
+#include <winsock2.h>
+
+#include <iphlpapi.h>
+
+#include <vector>
+
 #include "Files.h"
 #include "HostSignal.h"
 #include "Log.h"
@@ -13,6 +19,26 @@ constexpr auto kStartPatience = std::chrono::seconds(15);
 
 std::string KeepsDyingWords() {
     return "The part of AgentTerm that keeps the sessions stopped unexpectedly again and again, so it is not started again by itself. Its log is " + FromPath(StateDirectory() / "host.log") + ".";
+}
+
+/// The name of the program that listens on a port of this PC, when Windows tells.
+std::string ProgramOnPort(uint16_t port) {
+    ULONG size = 0;
+    GetExtendedTcpTable(nullptr, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+    // Some may have come since it said how large it is.
+    std::vector<uint8_t> memory(size + 4096);
+    size = ULONG(memory.size());
+    if (GetExtendedTcpTable(memory.data(), &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0) != NO_ERROR) return {};
+    const auto* table = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(memory.data());
+    for (DWORD index = 0; index < table->dwNumEntries; ++index) {
+        const auto& row = table->table[index];
+        if (ntohs(uint16_t(row.dwLocalPort)) != port) continue;
+        const OwnedHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, row.dwOwningPid));
+        wchar_t path[1024];
+        DWORD length = DWORD(std::size(path));
+        if (process && QueryFullProcessImageNameW(process.Get(), 0, path, &length)) return FromPath(std::filesystem::path(std::wstring_view(path, length)).filename());
+    }
+    return {};
 }
 
 bool IsRunning() { return IsHostRunning(LocalPort()); }
@@ -46,7 +72,10 @@ std::string HostKeeper::EnsureRunning() {
             keepsDying_ = true;
             return KeepsDyingWords();
         }
-        if (status == host_exit::kPortInUse) return "Another program uses port " + std::to_string(LocalPort()) + ", which AgentTerm needs. Close that program, then try again.";
+        if (status == host_exit::kPortInUse) {
+            const std::string name = ProgramOnPort(LocalPort());
+            return (name.empty() ? std::string("Another program") : name) + " uses port " + std::to_string(LocalPort()) + ", which AgentTerm needs. Close that program, then try again.";
+        }
         return "The part of AgentTerm that keeps the sessions stopped as it was started. Its log is " + FromPath(StateDirectory() / "host.log") + ".";
     }
     return {};

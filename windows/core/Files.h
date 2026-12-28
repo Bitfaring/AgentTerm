@@ -46,5 +46,8 @@ std::string LastPart(std::string_view path);
 /// With the home folder as "~".
 std::string ShortPath(std::string_view path, std::string_view home);
 bool IsFolder(std::string_view path);
+/// A path as an argument, for PowerShell, cmd and the agents: quoted when it has to be. PowerShell
+/// reads more in double quotes than cmd does, so what it would read goes in single ones.
+std::string QuotedPath(const std::string& path);
 
 }

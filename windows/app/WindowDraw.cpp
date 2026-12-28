@@ -86,6 +86,9 @@ void Window::Draw() {
     if (menu_) DrawMenu();
     DrawTip();
     HideFields();
+    TellFocus();
+    KeepBlinking();
+    if (host.HasSizesToTell() && !std::exchange(isSizeTimed_, true)) SetTimer(window_, kSizeTimer, kSizeStays, nullptr);
 }
 
 void Window::DrawStateMark(const SessionInfo& session, const Rect& at, float size, Color ground) {

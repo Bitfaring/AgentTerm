@@ -29,6 +29,8 @@ Bytes ScreenMirror::Snapshot(std::optional<int> wanted) const {
     std::string state;
     if (emulator_.IsOn(1)) state += "\x1b[?1h";
     if (emulator_.IsOn(66)) state += "\x1b=";
+    // A console of Windows asks for keys as Windows has them, once, as it starts.
+    if (emulator_.IsOn(9001)) state += "\x1b[?9001h";
     // Pastes and the focus reported, the mouse, and how it is reported.
     for (const int mode : {2004, 1004, 9, 1000, 1002, 1003, 1005, 1006, 1015, 1016})
         if (emulator_.IsOn(uint16_t(mode))) state += "\x1b[?" + std::to_string(mode) + "h";

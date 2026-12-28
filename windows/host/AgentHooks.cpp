@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <cstdio>
 #include <fstream>
 #include <map>
 
@@ -178,7 +179,27 @@ std::string Reply(const std::string& agent, const std::string& event) {
     return event == "PreToolUse" ? R"({"decision":"allow"})" : "{}";
 }
 
+namespace {
+
+/// A key as a console of Windows has it: `Vk;Sc;Uc;Kd;Cs;Rc`, between "ESC [" and "_".
+struct KeyRecord {
+    int key = 0, place = 0, character = 0, isDown = 0, held = 0;
+    static constexpr int kShift = 0x10;
+
+    static std::optional<KeyRecord> Of(const std::string& text) {
+        KeyRecord record;
+        if (std::sscanf(text.c_str(), "%d;%d;%d;%d;%d", &record.key, &record.place, &record.character, &record.isDown, &record.held) != 5) return std::nullopt;
+        return record;
+    }
+};
+
+}
+
 bool MayStopATurn(ByteView input) {
+    if (input.size() > 3 && input[0] == 0x1B && input[1] == '[' && input.back() == '_') {
+        const auto record = KeyRecord::Of(std::string(input.begin() + 2, input.end() - 1));
+        return record && record->isDown && (record->character == 0x1B || record->character == 0x03);
+    }
     return (input.size() == 1 && input[0] == 0x1B) || std::find(input.begin(), input.end(), uint8_t(0x03)) != input.end();
 }
 
@@ -188,8 +209,14 @@ bool FirstPrompt::Submits(ByteView input) {
             if (byte >= 0x40 && byte <= 0x7E) {
                 if (byte == '~' && *sequence_ == "200") isPasting_ = true;
                 if (byte == '~' && *sequence_ == "201") isPasting_ = false;
+                // Return as a console of Windows has it: pressed, and without Shift.
+                if (const auto record = byte == '_' ? KeyRecord::Of(*sequence_) : std::nullopt; record && record->isDown) {
+                    if (record->key == '\r' && !(record->held & KeyRecord::kShift) && !isPasting_ && characters_ > 0) return true;
+                    if (record->character == 0x03 || record->character == 0x15) characters_ = 0;
+                    if (record->key == '\b') characters_ = std::max(0, characters_ - 1);
+                }
                 sequence_.reset();
-            } else if (sequence_->size() < 16) {
+            } else if (sequence_->size() < 32) {
                 *sequence_ += char(byte);
             }
         } else if (isEscaped_) {

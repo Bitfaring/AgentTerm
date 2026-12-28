@@ -34,4 +34,17 @@ size_t Length(std::string_view text);
 bool SameIgnoringCase(std::string_view a, std::string_view b);
 std::string ReplaceAll(std::string text, std::string_view from, std::string_view to);
 
+/// Each character of a text by its number.
+template <typename Each>
+void ForEachCharacter(std::string_view text, Each each) {
+    for (size_t at = 0; at < text.size();) {
+        const uint8_t first = uint8_t(text[at]);
+        const size_t length = first < 0x80 ? 1 : first < 0xE0 ? 2 : first < 0xF0 ? 3 : 4;
+        uint32_t character = length == 1 ? first : first & (0x7F >> length);
+        for (size_t next = 1; next < length && at + next < text.size(); ++next) character = character << 6 | (uint8_t(text[at + next]) & 0x3F);
+        each(character, text.substr(at, length));
+        at += length;
+    }
+}
+
 }

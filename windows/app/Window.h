@@ -153,6 +153,9 @@ private:
     void DrawTerminal(OpenTerminal& open, Pane& pane, Rect area);
     Grid* GridFor(const Screen& screen, const Rect& area);
     void DrawFindBar(const Rect& area);
+    /// A terminal that waits with drawing is waited for only so long.
+    void LimitHold(OpenTerminal& open);
+    void EndHolds();
     void DrawUsageBand(const SessionInfo& session, Rect band);
     void DrawMeter(const Rect& at, double part, double used);
     void UsageDetails(Rect& at, SessionId id);
@@ -232,6 +235,10 @@ private:
     void SignLabel(Rect& at, const wchar_t* sign, const std::string& text, float size, Color signColor, Color color, float gap = 0);
     void Choice(const Rect& at, const std::string& label, std::function<std::vector<MenuItem>()> items);
     void Line(Rect& at, float around = 0);
+    /// What is waited for, by a name of its own. Out of sight for a moment, as most answers are
+    /// there at once; a long wait is called one, and can be tried again when `retry` is given.
+    /// `cover` goes behind it.
+    void Loading(const std::string& name, const std::string& words, const Rect& area, std::optional<Color> cover, std::function<void()> retry = {});
     /// How high something drawn from the top down is at a width: it is drawn without being seen.
     float HeightOf(float width, const std::function<void(Rect&)>& draw);
     Rect Whole() const;
@@ -267,6 +274,9 @@ private:
     // WindowInput.cpp
     bool KeyDown(WPARAM key, LPARAM about);
     bool Shortcut(WPARAM key, bool isControl, bool isShift, bool isAlt);
+    void KeyUp(WPARAM key);
+    /// What was typed, pasted or dropped in a terminal, which is brought back to its last lines.
+    void SendTyped(OpenTerminal& open, const Bytes& typed);
     void Character(wchar_t unit);
     void TypeText(const std::string& text);
     void Composing(LPARAM what);
@@ -285,6 +295,11 @@ private:
     bool HasModal() const { return menu_ || popover_ || question_ || panel_ != Panel::None; }
     void Copy();
     void Paste();
+    void PastePicture(OpenTerminal& open);
+    void TypePaths(OpenTerminal& open, const std::vector<std::string>& paths);
+    /// The hand over what Ctrl+Click opens.
+    void LookForLink();
+    void TellFocus();
     void PutInClipboard(const std::string& text);
     void OpenFind();
     void CloseFind();
@@ -293,6 +308,9 @@ private:
     void TerminalMenu(Point at);
     void DropFiles(HDROP drop);
     void RestartBlink();
+    /// Starts or stops the blinking, as the cursor last drawn asks.
+    void KeepBlinking();
+    void Blink();
 
     HWND window_ = nullptr;
     HostKeeper& keeper_;
@@ -354,8 +372,23 @@ private:
     bool isDragMoved_ = false;
     float scrollGrab_ = 0;
     int wheelRest_ = 0;
+    double wheelPixels_ = 0;
+    /// The keys that went to a program, by which session's it was: they come up there too.
+    std::map<WPARAM, std::pair<std::string, KeyPress>> pressed_;
 
-    bool hasFocus_ = false, isLit_ = true;
+    static constexpr UINT_PTR kBlinkTimer = 1, kHoldTimer = 6, kSizeTimer = 7, kMotionTimer = 8;
+    /// How many times the cursor goes on or off before it stays.
+    static constexpr int kBlinks = 500;
+    bool hasFocus_ = false, isLit_ = true, isBlinking_ = false;
+    int blinksLeft_ = kBlinks;
+    /// The terminals whose programs asked to wait with drawing: how many times, and since when.
+    std::map<std::string, std::pair<int, ULONGLONG>> holds_;
+    static constexpr UINT kLongestHold = 500;
+    /// How long a size has to stay before a host is told.
+    static constexpr UINT kSizeStays = 120;
+    bool isHoldTimed_ = false, isSizeTimed_ = false;
+    /// What is waited for on screen: since when, and when it was last drawn.
+    std::map<std::string, std::pair<ULONGLONG, ULONGLONG>> waits_;
     std::wstring composing_;
     wchar_t highSurrogate_ = 0;
 
@@ -405,6 +438,7 @@ private:
     std::unique_ptr<HostModel> pairing_;
     std::string pairProblem_;
     bool isFinding_ = false;
+    std::string findIn_;
 
     bool isFullScreen_ = false;
     WINDOWPLACEMENT beforeFull_{sizeof(WINDOWPLACEMENT)};

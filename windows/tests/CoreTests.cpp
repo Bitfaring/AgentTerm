@@ -290,3 +290,12 @@ TEST(FailuresAreSaidAsTheOtherAppsSayThem) {
     failure = PartFailure::Make("listener", "Local Network 192.168.1.3", std::nullopt);
     CHECK_EQUAL(failure.Headline(), "Other devices cannot reach the host: it could not listen on its Local Network address 192.168.1.3 " + when + ".");
 }
+
+TEST(PathsAreQuotedForAShell) {
+    CHECK_EQUAL(QuotedPath("C:\\Users\\a\\b-1.txt"), std::string("C:\\Users\\a\\b-1.txt"));
+    CHECK_EQUAL(QuotedPath("C:\\My Files\\it's.txt"), std::string("\"C:\\My Files\\it's.txt\""));
+    CHECK_EQUAL(QuotedPath("C:\\\u1EA3nh.png"), std::string("\"C:\\\u1EA3nh.png\""));
+    // PowerShell would run what is in these.
+    CHECK_EQUAL(QuotedPath("C:\\$(calc).txt"), std::string("'C:\\$(calc).txt'"));
+    CHECK_EQUAL(QuotedPath("C:\\a\u201D; calc '.txt"), std::string("'C:\\a\u201D; calc ''.txt'"));
+}

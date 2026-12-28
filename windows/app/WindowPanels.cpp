@@ -509,7 +509,7 @@ void Window::AddFolderPanel(Rect& at) {
     Label(at, listing ? listing->path : std::string(" "), Style(11).Code().Wrapped(), theme::kDim, Px(10));
     Line(at);
     at.CutTop(Px(6));
-    if (!listing) return Label(at, "Loading the folders…", Style(12).Wrapped(), theme::kDim, Px(240));
+    if (!listing) return Loading("folders", "Loading the folders…", at.CutTop(Px(250)), std::nullopt, [this] { Host().Browse(std::nullopt); });
     const float from = at.y;
     const auto folder = [&](const std::string& name, const wchar_t* sign, const std::string& path) {
         Rect row = at.CutTop(Px(28));

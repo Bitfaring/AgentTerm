@@ -17,7 +17,7 @@ struct Preferences {
     int fontSize = kUsualFont;
     CursorStyle cursor = CursorStyle::Block;
     bool cursorBlinks = true;
-    int scrollback = 10'000;
+    int scrollback = 20'000;
     bool showsFolders = true;
     int foldersWidth = 250;
     /// Closing the window leaves the app in the notification area.

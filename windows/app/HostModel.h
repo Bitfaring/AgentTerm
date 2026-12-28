@@ -28,14 +28,20 @@ struct OpenTerminal {
     Terminal terminal;
     /// How much of the session's output is here, counted as the host counts it.
     std::optional<int64_t> have;
-    /// What this window last asked for.
-    TermSize asked;
+    /// What this window last asked for, and what fits it now.
+    TermSize asked, fitting;
     bool isAttached = false;
     /// The screen is being sent: what the emulator answers to it was answered long ago.
     bool isReplaying = false;
     /// Whether this window decides the size, and if not, which device does.
     bool isDriver = true;
     std::optional<SizeDriver> by;
+    /// Whether its program was told that it has the keyboard.
+    bool isToldFocused = false;
+    /// Out of sight for long, it keeps only its last lines until it is looked at.
+    bool keepsFewLines = false;
+    uint64_t seenAt = 0, fedAt = 0, fittingSince = 0;
+    bool isPacked = false;
 };
 
 /// One host as the window sees it: what it says, kept, and what the user asks of it. On the window's
@@ -156,6 +162,16 @@ public:
     void Follow(const std::string& layoutId, TermSize size, int cellWidth, int cellHeight);
     /// The sessions on show, all of them.
     void SetOnShow(std::vector<std::string> layoutIds) { onShow_ = std::move(layoutIds); }
+    /// Whether a terminal does not have the size yet that fits it.
+    bool HasSizesToTell() const;
+    /// Those that stayed as they are for so many milliseconds: a size on the way there is of no
+    /// use. Returns whether some did not yet.
+    bool TellSizes(uint64_t stayed);
+    /// Tells the programs that ask which of them has the keyboard: the one in front, or none.
+    void TellFocus(bool hasKeyboard);
+    /// Every second or so. Packs the lines of terminals that are quiet, and drops most of those out
+    /// of sight for long: the host has them all.
+    void Rest(bool isShown);
     void SetLooks(const Preferences& looks);
 
     // What the user asks.
@@ -167,6 +183,8 @@ public:
     void End(const SessionInfo& session);
     void Type(const Bytes& data);
     void TypeTo(const OpenTerminal& open, const Bytes& data);
+    /// Something the user should know of what was typed.
+    void Fail(const std::string& words) { events_.failed(words); }
     void TakeControl(const std::string& layoutId);
     /// Typed in the window or clicked: someone is there.
     void SayUsed();

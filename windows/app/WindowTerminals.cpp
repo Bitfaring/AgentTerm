@@ -57,6 +57,10 @@ void Window::DrawPanes(Rect area) {
     const auto parts = split.Parts(members);
     const float gutter = Px(kGutter);
     splitArea_ = area;
+    // It belongs to one terminal: with another in front it is of no use.
+    if (isFinding_ && (!host.Selected() || host.Selected()->LayoutId() != findIn_)) Post([this] {
+        if (const SessionInfo* front = Host().Selected(); !front || front->LayoutId() != findIn_) CloseFind();
+    });
     std::vector<std::string> onShow;
     const bool isWhole = isFullScreen_;
     const auto draw = [&](SplitPart part, const Rect& place) {
@@ -112,7 +116,7 @@ void Window::DrawPane(SplitPart part, const std::string& id, Rect area) {
     const SessionInfo* session = host.Find(id);
     if (!session) {
         // The shell launched for it has not come yet.
-        canvas_->Text("Loading the session…", area, Style(12).Aligned(Align::Middle), theme::kDim);
+        Loading("session " + id, "Loading the session…", area, std::nullopt);
         panes_.push_back(pane);
         return;
     }
@@ -125,7 +129,7 @@ void Window::DrawPane(SplitPart part, const std::string& id, Rect area) {
     pane.isForeign = !open->isDriver;
     DrawTerminal(*open, pane, area);
     panes_.push_back(pane);
-    if (isFinding_ && host.Selected() == session) DrawFindBar(pane.terminal);
+    if (isFinding_ && findIn_ == id) DrawFindBar(pane.terminal);
 }
 
 void Window::DrawTerminal(OpenTerminal& open, Pane& pane, Rect area) {
@@ -140,7 +144,9 @@ void Window::DrawTerminal(OpenTerminal& open, Pane& pane, Rect area) {
     }
     pane.terminal = area;
     open.terminal.Update();
+    LimitHold(open);
     const Screen& screen = open.terminal.View();
+    canvas_->Fill(area, screen.ground);
     Rect inside{area.x + Px(kSides), area.y + Px(kTop), area.w - Px(kSides * 2), area.h - Px(kTop + kBottom)};
     if (pane.isForeign) inside = area.Inset(Px(kForeignGap));
     pane.grid = GridFor(screen, inside);
@@ -151,24 +157,53 @@ void Window::DrawTerminal(OpenTerminal& open, Pane& pane, Rect area) {
         drawn.x += std::floor(std::max(0.0f, inside.w - drawn.w) / 2), drawn.y += std::floor(std::max(0.0f, inside.h - drawn.h) / 2);
         const Rect frame = drawn.Inset(-Px(10));
         canvas_->Fill(area, Color::Argb(0x6B000000));
-        canvas_->Round(frame, Px(10), theme::kTerminal);
+        canvas_->Round(frame, Px(10), screen.ground);
         canvas_->Outline(frame, Px(10), 1, Color::White(0.22f));
     }
-    pane.origin = {drawn.x, drawn.y};
+    pane.origin = {drawn.x, drawn.y + float(screen.shift)};
+    const bool isBetweenRows = screen.shift > 0;
+    if (isBetweenRows) canvas_->Clip({area.x, drawn.y, area.w, pane.isForeign ? drawn.h : area.Bottom() - drawn.y});
     const bool isFront = Host().Selected() && Host().Selected()->LayoutId() == pane.session;
     pane.grid->Draw(*canvas_, screen, pane.origin,
-        {.hasFocus = isFront && hasFocus_ && !HasModal(), .isLit = !isFront || isLit_ || !(screen.cursor && screen.cursor->isBlinking), .composing = isFront ? composing_ : std::wstring()});
+        {.hasFocus = isFront && hasFocus_ && !HasModal(), .isLit = !isFront || isLit_ || !(screen.cursor && screen.cursor->isBlinking), .composing = isFront ? composing_ : std::wstring(), .isComposingMarked = PRIMARYLANGID(LOWORD(GetKeyboardLayout(0))) != LANG_VIETNAMESE});
+    if (isBetweenRows) canvas_->Unclip();
     canvas_->Unclip();
-    if (open.isReplaying && screen.total <= screen.inView && !open.have) canvas_->Text("Loading the session…", area, Style(12).Aligned(Align::Middle), theme::kDim);
+    // Its earlier output is on its way: a terminal racing through that says less than a word.
+    if (open.isReplaying) Loading("session " + open.layoutId, "Loading the session…", area, theme::kTerminal.Faded(0.92f));
 
     if (screen.total > screen.inView && screen.inView > 0) {
         pane.scrollTrack = {area.Right() - Px(10), area.y + Px(2), Px(10), area.h - Px(4)};
         const float height = std::max(Px(28), pane.scrollTrack.h * float(screen.inView) / float(screen.total));
-        const float down = (pane.scrollTrack.h - height) * float(screen.above) / float(screen.total - screen.inView);
+        const float down = (pane.scrollTrack.h - height) * (float(screen.above) - float(screen.shift) / pane.grid->CellHeight()) / float(screen.total - screen.inView);
         const bool isNear = (drag_ == Drag::Scroll && isFront) || pane.scrollTrack.Contains(pointer_);
         if (screen.above + screen.inView < screen.total || isNear || area.Contains(pointer_))
             canvas_->Round({pane.scrollTrack.x + Px(isNear ? 2.0f : 4.0f), pane.scrollTrack.y + down, Px(isNear ? 6.0f : 4.0f), height}, Px(3), Color::Argb(isNear ? 0x66FFFFFF : 0x30FFFFFF));
     }
+}
+
+void Window::LimitHold(OpenTerminal& open) {
+    if (!open.terminal.IsHeld()) return void(holds_.erase(open.layoutId));
+    auto& [count, since] = holds_[open.layoutId];
+    if (count == open.terminal.Holds()) return;
+    count = open.terminal.Holds(), since = GetTickCount64();
+    // One that runs already looks at this one too.
+    if (!std::exchange(isHoldTimed_, true)) SetTimer(window_, kHoldTimer, kLongestHold, nullptr);
+}
+
+void Window::EndHolds() {
+    const ULONGLONG now = GetTickCount64();
+    // A timer may come a tick early.
+    constexpr ULONGLONG kTick = 16;
+    std::erase_if(holds_, [&](const auto& hold) {
+        OpenTerminal* open = Host().ShownIn(hold.first);
+        if (!open) return true;
+        if (now - hold.second.second + kTick < kLongestHold) return false;
+        open->terminal.EndHold();
+        return true;
+    });
+    isHoldTimed_ = !holds_.empty();
+    if (isHoldTimed_) SetTimer(window_, kHoldTimer, kLongestHold / 5, nullptr);
+    Changed();
 }
 
 Grid* Window::GridFor(const Screen& screen, const Rect& area) {
@@ -196,11 +231,11 @@ void Window::DrawFindBar(const Rect& area) {
     AddHit({.area = bar});
     bar = bar.Inset(Px(8), Px(6));
     IconButton(bar.CutRight(Px(28)), icons::kClose, 10, "Close (Esc)", [this] { CloseFind(); });
-    IconButton(bar.CutRight(Px(28)), icons::kDown, 11, "Next (Shift+Return)", [this] { if (OpenTerminal* open = Front()) open->terminal.FindNext(false), Changed(); });
-    IconButton(bar.CutRight(Px(28)), icons::kUp, 11, "Previous (Return)", [this] { if (OpenTerminal* open = Front()) open->terminal.FindNext(true), Changed(); });
+    IconButton(bar.CutRight(Px(28)), icons::kDown, 11, "Later (Shift+Return)", [this] { if (OpenTerminal* open = Front()) open->terminal.FindNext(false), Changed(); });
+    IconButton(bar.CutRight(Px(28)), icons::kUp, 11, "Earlier (Return)", [this] { if (OpenTerminal* open = Front()) open->terminal.FindNext(true), Changed(); });
     OpenTerminal* open = Host().Shown();
     const auto found = open ? open->terminal.WhatIsFound() : Terminal::Found{};
-    const std::string words = FieldText(Field::Find).empty() ? "" : found.count == 0 ? "Not found" : std::to_string(found.chosen) + " of " + std::to_string(found.count);
+    const std::string words = FieldText(Field::Find).empty() ? "" : found.count == 0 ? "None" : (found.chosen ? std::to_string(found.chosen) + " of " : "") + std::to_string(found.count);
     canvas_->Text(words, bar.CutRight(Px(84)), Style(12).Aligned(Align::Middle), theme::kDim);
     PlaceField(Field::Find, bar);
 }

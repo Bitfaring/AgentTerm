@@ -24,10 +24,6 @@ std::optional<std::string> Picked(const std::string& text, const AgentState& sta
 
 }
 
-/// Text sent in place of a person's typing, without the Return that submits it: a long one, or one
-/// of several lines, as a paste where the program takes one. As Sources/AgentTermProtocol/SentText.swift.
-std::string SentText(const std::string& text, bool takesPaste);
-
 /// How an answer given away from the session is typed into the agent's terminal. As
 /// Sources/AgentTermHost/AgentAnswer.swift, where what each agent's list takes was tried.
 namespace answer {

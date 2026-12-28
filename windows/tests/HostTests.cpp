@@ -98,6 +98,13 @@ TEST(AScreenIsWrittenOutAgain) {
     CHECK_EQUAL(client.Text(), mirror.Text());
 }
 
+TEST(AWindowsConsoleStillAsksForItsKeys) {
+    ScreenMirror mirror({20, 4}, 100);
+    CHECK(AsText(mirror.Snapshot()).find("9001") == std::string_view::npos);
+    Feed(mirror, "\x1b[?9001h$ ");
+    CHECK(AsText(mirror.Snapshot()).find("\x1b[?9001h") != std::string_view::npos);
+}
+
 TEST(AFullScreenProgramIsWrittenOutWithWhatIsBehindIt) {
     ScreenMirror mirror(kSize, 1000);
     Feed(mirror, "before the program\r\n$ agent\r\n\x1b[?1049h\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[2;3H\x1b[7m title \x1b[0m\x1b[4;1H> ask anything");
