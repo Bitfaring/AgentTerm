@@ -2,7 +2,9 @@ name: AgentTerm
 
 # Only this repository's own code is reported on. The dependencies SwiftPM
 # checks out are other projects' code, some of it build tooling that never
-# ships in the app; findings there are theirs to act on.
+# ships in the app; findings there are theirs to act on. The Windows app keeps
+# such code beside its own: Monocypher, nlohmann/json and a QR code encoder.
 paths-ignore:
   - .build
   - iOS/build
+  - windows/third_party
