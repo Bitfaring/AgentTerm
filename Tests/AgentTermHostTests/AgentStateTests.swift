@@ -49,6 +49,50 @@ final class AgentStateTests: XCTestCase {
             .set(.done(said: "You picked red, and I ran touch probe2.txt.")))
     }
 
+    /// The names of the states a session goes through, from what Claude
+    /// Code tells its hooks.
+    private func states(_ events: [(String, String)]) -> [String?] {
+        var turn = ClaudeTurn()
+        var state: AgentState?
+        return events.map { event, json in
+            let input = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+            if case .set(let next) = turn.change(event: event, input: input, from: state, now: at) { state = next }
+            return state?.name
+        }
+    }
+
+    /// AGENT-21 (#373): a command left running when the user goes on, a
+    /// server say, keeps the turn that started it from being told as done,
+    /// and none after it; a subagent does until it is over.
+    func testWhatIsLeftRunningKeepsNoLaterTurnFromBeingDone() {
+        let server = #"{"id":"b1","type":"shell","status":"running","command":"npm run dev"}"#
+        let subagent = #"{"id":"a1","type":"subagent","status":"running"}"#
+        func stop(_ tasks: String...) -> (String, String) { ("Stop", #"{"last_assistant_message":"ok","background_tasks":[\#(tasks.joined(separator: ","))]}"#) }
+        let prompt = ("UserPromptSubmit", #"{"prompt":"next"}"#)
+        let woken = ("UserPromptSubmit", #"{"prompt":"<task-notification>\n<task-id>a1</task-id>"}"#)
+        XCTAssertEqual(states([prompt, stop(server), prompt, stop(server)]), ["working", "working", "working", "done"])
+        XCTAssertEqual(states([prompt, stop(server, subagent), woken, stop(server)]).last, "working", "its own prompt is not the user's")
+        XCTAssertEqual(states([prompt, stop(subagent), prompt, stop(subagent), woken, stop()]).suffix(3), ["working", "working", "done"])
+        XCTAssertEqual(states([prompt, ("Stop", #"{"last_assistant_message":"ok"}"#)]).last, "done", "a release that does not say what runs")
+    }
+
+    /// AGENT-22 (#373): the wait of one, a subagent or the main
+    /// conversation, is over by what it does itself, not by the others.
+    func testAWaitIsOverByTheOneThatWaits() {
+        func ask(_ agent: String?) -> (String, String) {
+            ("PermissionRequest", #"{\#(agent.map { #""agent_id":"\#($0)","# } ?? "")"tool_name":"Bash","tool_input":{"command":"make test"}}"#)
+        }
+        func used(_ agent: String?) -> (String, String) { ("PostToolUse", #"{\#(agent.map { #""agent_id":"\#($0)","# } ?? "")"tool_name":"Bash"}"#) }
+        func over(_ agent: String) -> (String, String) { ("PostToolUse", #"{"tool_name":"Agent","tool_response":{"status":"completed","agentId":"\#(agent)"}}"#) }
+        let waiting = "waiting for permission"
+        XCTAssertEqual(states([ask("a1"), used("a2"), used(nil), used("a1")]), [waiting, waiting, waiting, "working"])
+        XCTAssertEqual(states([ask(nil), used("a2"), used(nil)]), [waiting, waiting, "working"])
+        XCTAssertEqual(states([ask("a1"), over("a2"), over("a1")]), [waiting, waiting, "working"], "refused, it ended without a tool")
+        let stop = ("Stop", #"{"background_tasks":[{"id":"a1","type":"subagent","status":"running"}]}"#)
+        XCTAssertEqual(states([ask("a1"), stop, used("a1")]), [waiting, waiting, "working"], "the turn ended while it waits")
+        XCTAssertEqual(states([ask("a1"), ("UserPromptSubmit", #"{"prompt":"next"}"#)]).last, "working")
+    }
+
     /// NOTE-22: only a shell command is offered with Allow and Deny: what an
     /// edit changes is not told.
     func testAnEditIsNotAllowedAwayFromItsSession() {
@@ -399,6 +443,47 @@ final class AgentStateHostTests: XCTestCase {
         step(.working(since: Date()), "working once more")
         mac.connection.sendInput(Data([0x1b]), to: agent.id)
         waitUntil("not known after Escape") { mac.sessions.first { $0.id == agent.id }.map { $0.state == nil } ?? false }
+    }
+
+    /// AGENT-20 (#373): a turn that ended with work of its own still in the
+    /// background is not over: Claude Code goes on by itself when that work
+    /// ends. It is told as done once, after the last of it; and a subagent
+    /// at work does not hide that another waits for permission. What is
+    /// said is what Claude Code 2.1.358 was recorded to say.
+    func testAnAgentIsDoneOnceWhatItLeftInTheBackgroundIs() throws {
+        let script = root.appendingPathComponent("claude")
+        let shell = #"{"id":"b1","type":"shell","status":"running","description":"Tests","command":"make test"}"#
+        let subagent = #"{"id":"a1","type":"subagent","status":"running","description":"Review","agent_type":"general-purpose"}"#
+        let other = #"{"id":"a2","type":"subagent","status":"running","description":"Docs","agent_type":"general-purpose"}"#
+        let steps: [(event: String, input: String)] = [
+            ("UserPromptSubmit", #"{"prompt":"go"}"#),
+            ("Stop", #"{"last_assistant_message":"started","background_tasks":[\#(shell),\#(subagent),\#(other)]}"#),
+            ("PermissionRequest", #"{"agent_id":"a1","tool_name":"Bash","tool_input":{"command":"make test"}}"#),
+            ("PostToolUse", #"{"agent_id":"a2","tool_name":"Bash"}"#),
+            ("PostToolUse", #"{"agent_id":"a1","tool_name":"Bash"}"#),
+            ("UserPromptSubmit", #"{"prompt":"<task-notification>\\n<task-id>a1</task-id>"}"#),
+            ("Stop", #"{"last_assistant_message":"noted","background_tasks":[\#(shell)]}"#),
+            ("UserPromptSubmit", #"{"prompt":"<task-notification>\\n<task-id>b1</task-id>"}"#),
+            ("Stop", #"{"last_assistant_message":"All of it is done.","background_tasks":[]}"#),
+        ]
+        let lines = steps.map { "read line; printf '%s' '\($0.input)' | \(shellQuote(tool.path)) hook claude \($0.event); echo told" }
+        try (["#!/bin/sh"] + lines + ["exec sleep 600"]).joined(separator: "\n").write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let mac = Client(port: port, token: token, name: "mac")
+        waitUntil("connected") { !mac.messages.isEmpty }
+        mac.connection.send(.create(CreateRequest(command: script.path, cwd: root.path, title: "agent")))
+        waitUntil("the session") { mac.sessions.count == 1 }
+        let id = try XCTUnwrap(mac.sessions.first?.id)
+        mac.connection.send(.attach(session: id, size: TermSize(cols: 80, rows: 24)))
+
+        for index in steps.indices {
+            mac.connection.sendInput(Data("\n".utf8), to: id)
+            waitUntil("step \(index + 1) to be told") { mac.text(id).components(separatedBy: "told").count - 1 == index + 1 }
+            // Longer than the host takes to read what a hook saved.
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        }
+        waitUntil("done") { mac.sessions.first?.state == .done(said: "All of it is done.") }
+        XCTAssertEqual(mac.states(of: "agent").map { $0?.name }, [nil, "working", "waiting for permission", "working", "done"])
     }
 
     /// AGENT-8: a Codex session says, until its hooks first report, that

@@ -215,6 +215,15 @@ the text.
 | Copilot CLI | `userPromptSubmitted` (`preToolUse`, `permissionRequest`, `postToolUse`) `agentStop` | Esc did nothing; Ctrl+C while a command ran sent it to the background, and the turn waited for it | When a background command ended, Copilot **started a turn by itself** (`userPromptSubmitted` `agentStop`, nobody typing) |
 | Antigravity | `PreInvocation` for **each call of the model** (again after its tools), `PreToolUse` `PostToolUse`, `Stop` | **No `Stop`**: "Interrupted · What should Antigravity CLI do instead?" | `PreInvocation` is not "the user sent a prompt" |
 
+Claude Code 2.1.358 with work in the background (recorded 2026-12-28, `-p`,
+#373): `Stop` comes while it runs and lists each task with its `id`, `type`
+(`shell`, `subagent`), `status` and `description`, a subagent's `id` being the
+`agent_id` its own hooks carry, `PermissionRequest` too. When one ends, Claude
+Code begins a turn by itself: `UserPromptSubmit` with a prompt that starts
+with `<task-notification>`, then `Stop` again with what is left. A subagent
+that was waited for ends with the main conversation's `PostToolUse` of
+`Agent`, whose `tool_response` has its `agentId`.
+
 So the end of a turn is told by every agent, an interruption only by Codex;
 for the others it has to be taken from the key that interrupted
 (`AgentHooks.mayStopATurn`). Copilot can begin a turn of its own after one

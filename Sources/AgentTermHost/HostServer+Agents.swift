@@ -75,8 +75,12 @@ extension HostServer {
             // Its hooks are heard (#129); in a shell, the agent typed in it.
             if hooksHeard(from: session, agent: agent) { changed = true }
             let at = (record["at"] as? Double).map(Date.init(timeIntervalSince1970:)) ?? Date()
-            guard case .set(var state) = AgentHooks.change(agent: agent, event: event, input: record["input"] as? [String: Any] ?? [:], now: at)
-            else { continue }
+            let input = record["input"] as? [String: Any] ?? [:]
+            let change =
+                agent == "claude"
+                ? session.claudeTurn.change(event: event, input: input, from: session.info.state, now: at)
+                : AgentHooks.change(agent: agent, event: event, input: input, now: at)
+            guard case .set(var state) = change else { continue }
             // Still working is working since it began.
             if case .working = state, case .working(let since)? = session.info.state { state = .working(since: since) }
             let note = AgentHooks.note(agent: session.info.agent, beforeAnyEvent: false)

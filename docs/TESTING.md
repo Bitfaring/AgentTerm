@@ -602,6 +602,9 @@ A second host stands in for the other Mac, with a project of its own.
 | AGENT-14 (#124, #129, #142) | Codex's config.toml with the user's own; the hooks of a released build and of a development build | Added, added again; one build's taken out, then the other's | Each build's hooks its own, each under a comment that names the build, after the user's, once each; taking one out leaves the other's and the user's as they were | U |
 | AGENT-18 (#129) | Each agent | Started from its button | Nothing of AgentTerm's on its command line; what its hooks and its status line need to reach the host is in the session's environment. `AgentShellsTests` | H |
 | AGENT-19 | The four real agents, signed in in the user's home | Each asked to run a command and answer, another session in front (`AGENTTERM_REAL_AGENTS=1 scripts/test-mac.sh RealAgentsTests`) | Each is told of in a notice, done or asking, with what it said | hand |
+| AGENT-20 (#373) | A stand-in Claude Code that says what 2.1.358 was recorded to say | Its turn ends with a command and two subagents in the background; one subagent waits for permission while the other works; each ends and wakes it | Working, waiting for permission, working, done: each told once, done only after the last of them | H |
+| AGENT-21 (#373) | A command left running in the background, a subagent | The user sends another prompt, and the turn ends | Done, the command running or not; still working while the subagent is. A prompt of Claude Code's own (`<task-notification>`) is not the user's | H |
+| AGENT-22 (#373) | A subagent, or the main conversation, waits for permission | Another uses a tool; the turn ends; then the one that waits goes on, or its `Agent` tool is over | Waiting until then | H |
 
 ### When an agent is done or needs you
 

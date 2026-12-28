@@ -721,6 +721,14 @@ Antigravity's `PreToolUse` the hook answers `{"decision":"allow"}`, which
 leaves the decision to its own rules. The start's event changes no state:
 it says the hooks are there.
 
+A turn of Claude Code's that ended is not always over (#373). Its `Stop`
+says what of it still runs in the background, and it goes on by itself when
+that ends; until then the session works, and is told as done once. A command
+that ran already when the user sent their prompt, a server say, is not waited
+for; a subagent always is. While one of them waits for permission, what
+another does leaves the session waiting: each hook of a subagent's names it.
+What the host has to keep for this from one hook to the next is `ClaudeTurn`.
+
 **An agent in no terminal is no session's** (#140). A session's variables
 are in the environment of everything started from it, and stay in a program
 that goes on in the background and works for other terminals after: Codex

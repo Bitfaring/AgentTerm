@@ -34,6 +34,8 @@ extension HostServer {
         var usageFailureReported = false
         /// The last event its agent's hooks saved, as read.
         var lastEvent: Data?
+        /// What Claude Code has under way in it, in the background too.
+        var claudeTurn = ClaudeTurn()
         /// Since when its agent runs: the session's start, or when one typed
         /// in it was found (#129). Its hooks have until a grace after
         /// it to be heard from.
