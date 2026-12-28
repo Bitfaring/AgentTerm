@@ -323,7 +323,7 @@
     {
       "welcome" : {
         "host" : "Studio",
-        "release" : "0.16.0",
+        "release" : "1.0.0",
         "revision" : "abc123",
         "version" : 47
       }

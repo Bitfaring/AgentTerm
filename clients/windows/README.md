@@ -1,6 +1,6 @@
 # AgentTerm for Windows
 
-A native Windows app and host in C++20. It speaks the same protocol as the Mac and iPhone apps (version 47, 0.16.0), so
+A native Windows app and host in C++20. It speaks the same protocol as the Mac and iPhone apps (version 47), so
 an iPhone or a Mac pairs with a PC, and a PC pairs with a Mac or another PC.
 
 ## Build and run

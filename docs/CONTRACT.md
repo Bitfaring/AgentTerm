@@ -266,7 +266,7 @@ device.
 
 | Message | Fields | Means |
 |---|---|---|
-| `welcome` | `version`, `host`, `release?`, `revision?` | Signed in. `version` is the protocol, `host` the computer's name, `release` "0.16.0" |
+| `welcome` | `version`, `host`, `release?`, `revision?` | Signed in. `version` is the protocol, `host` the computer's name, `release` "1.0.0" |
 | `sessions` | `_0`: [`SessionInfo`] | All of them, whenever one changes |
 | `agents` | `_0`: [`AgentInfo`] | |
 | `folders` | `_0`: [text] | The project folders, in order |
