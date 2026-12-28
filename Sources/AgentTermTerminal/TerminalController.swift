@@ -78,6 +78,15 @@ public final class TerminalController: NSObject {
         }
     }
 
+    #if os(iOS)
+    /// Not as soon as the app leaves the session: the terminal is still seen
+    /// while its screen slides away, and what shows it holds this till then.
+    deinit {
+        let view = view
+        DispatchQueue.main.async { view.close() }
+    }
+    #endif
+
     /// The exact size in points of the grid the emulator currently draws,
     /// which is smaller than the view while another device's size is shown.
     public var gridPixelSize: CGSize {

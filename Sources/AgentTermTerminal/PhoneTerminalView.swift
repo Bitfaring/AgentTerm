@@ -57,6 +57,15 @@ public final class PhoneTerminalView: TerminalView, TerminalViewDelegate {
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// No one shows it any more. Without this the screen's clock and the
+    /// notification center keep what SwiftTerm gave them for each terminal
+    /// there ever was (#376). While the GPU still draws a frame it cannot be
+    /// closed, and is a moment later.
+    func close() {
+        guard !updateUiClosed() else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.close() }
+    }
+
     private var sizeLaidOut = CGSize.zero
 
     /// The emulator scrolls to its last row only when the room gives another

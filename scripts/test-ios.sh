@@ -99,12 +99,13 @@ SECOND_DAEMON=$!
 GONE_WATCH=$!
 TAKEOVER_PID=""
 OFFLINE_WATCH=""
+LEAK_LOOKS=""
 cleanup() {
     local status=$?
     release_simulator
     # It answers the watch on a port the next run needs.
     if [ "${WATCH:-}" = only ]; then xcrun simctl terminate "$DEVICE" com.manhpham.agentterm.dev 2>/dev/null || true; fi
-    stop_then_remove "$DAEMON $SECOND_DAEMON $GONE_WATCH $TAKEOVER_PID $OFFLINE_WATCH"
+    stop_then_remove "$DAEMON $SECOND_DAEMON $GONE_WATCH $TAKEOVER_PID $OFFLINE_WATCH $LEAK_LOOKS"
     # Whatever else is on the hosts' ports or runs from their folders (#221).
     stop_what_is_left "$PORT $SECOND_PORT" "$STATE" "$SECOND_STATE"
     stop_then_remove "" "$STATE" "$SECOND_STATE"
@@ -226,6 +227,29 @@ xcrun simctl uninstall "$DEVICE" com.manhpham.agentterm.dev || true
 if [ "${NOTNOW:-}" = only ]; then
     export TEST_RUNNER_AGENTTERM_ONLY_NOT_NOW=1
 fi
+# LEAK=only opens and closes every screen, twice and then LEAK_ROUNDS times
+# more (5 by default), and compares what the app holds after each (PERF-25),
+# and nothing else. LEAK_DIR=/some/folder keeps what `heap` and `leaks` said, and a
+# memory graph of each.
+if [ "${LEAK:-}" = only ]; then
+    MARKS="$STATE/marks"
+    LOOKS="${LEAK_DIR:-$MARKS}"
+    mkdir -p "$MARKS" "$LOOKS"
+    (
+        for name in first last; do
+            while [ ! -f "$MARKS/$name" ]; do sleep 0.2; done
+            # The app in this simulator, not the one in another.
+            pid="$(pgrep -f "/Devices/$DEVICE/.*/AgentTerm\.app/AgentTerm( |\$)" | head -1)"
+            heap -s "$pid" > "$LOOKS/heap-$name.txt" 2>/dev/null || true
+            leaks "$pid" > "$LOOKS/leaks-$name.txt" 2>/dev/null || true
+            # Who holds what stayed: leaks --trace=<address> on this.
+            [ -z "${LEAK_DIR:-}" ] || leaks --outputGraph="$LOOKS/$name.memgraph" "$pid" >/dev/null 2>&1 || true
+            touch "$MARKS/$name.done"
+        done
+    ) &
+    LEAK_LOOKS=$!
+    export TEST_RUNNER_AGENTTERM_LEAK_MARKS="$MARKS" TEST_RUNNER_AGENTTERM_LEAK_ROUNDS="${LEAK_ROUNDS:-5}"
+fi
 # PAGES=only checks that a long session's earlier lines come a page at a time.
 if [ "${PAGES:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_HISTORY=1; fi
 # TAKEOVER=1 has something play the Mac: once the phone has a session open,
@@ -304,6 +328,10 @@ if "${XCODEBUILD[@]}" test-without-building > "$LOG" 2>&1; then
             exit 1
         fi
         echo "iOS UI test passed (prompt and answer only)."; rm -f "$LOG"; exit 0
+    fi
+    if [ "${LEAK:-}" = only ]; then
+        python3 scripts/compare-heaps.py "$LOOKS/heap-first.txt" "$LOOKS/heap-last.txt" "$LOOKS/leaks-last.txt" "${LEAK_ROUNDS:-5}"
+        echo "iOS UI test passed (nothing stays of what was closed only)."; rm -f "$LOG"; exit 0
     fi
     if [ "${NARROW:-}" = only ]; then grep -E "MEASURE narrow" "$LOG" | sed 's/^.*MEASURE //'; echo "iOS UI test passed (the window narrowed only)."; rm -f "$LOG"; exit 0; fi
     if [ -n "${MENU:-}" ]; then grep -E "MEASURE menu" "$LOG" | sed 's/^.*MEASURE //' | cut -c1-200; echo "iOS UI test passed (menu touches counted)."; rm -f "$LOG"; exit 0; fi

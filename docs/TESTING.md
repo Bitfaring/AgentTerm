@@ -86,6 +86,7 @@ full log is.
 | The iPhone app | `scripts/test-ios.sh "iPhone Air"` | 5 minutes |
 | The iPhone app on an iPad (#88) | `scripts/test-ios.sh "iPad Pro 13-inch (M5)"` | 7 minutes |
 | The iPhone app on its side | `LANDSCAPE=only scripts/test-ios.sh "iPhone Air"` | a few minutes |
+| What the iPhone app keeps of what was closed | `LEAK=only scripts/test-ios.sh "iPhone Air"` | 7 minutes |
 | Both apps on one host | `scripts/test-both.sh "iPhone Air"` | 5 minutes |
 
 **A menu held the iPhone's test up for a minute at each step** (#65). A
@@ -454,6 +455,7 @@ stays. What makes each kind of bug show:
 | PERF-22 | 400 conversations of an agent, listed once | Listed again, none changed (`scripts/measure.sh`) | Measured; the figures are in PERFORMANCE.md | P |
 | PERF-23 | An app connected to its host | The connection is closed, and let go of | It is freed, with the messages it brought last (#374). `ConnectionLeakTests` | H |
 | PERF-24 | The Mac app, which lost its host once | An agent's notice, its tab, a split, Settings, the pairing sheet and the window itself opened and closed, 3 rounds and then 6 more | None of the app's own kinds of object grows with each round (`heap`), and none is leaked (`leaks`). `LeakTests`; with `AGENTTERM_HEAP_DIR` the app's memory is written there, to compare | M |
+| PERF-25 | The iPhone app, connected to two Macs | A terminal opened, left, opened again and its session ended, a folder looked for, Settings' screens and the Macs switched, 2 rounds and then 5 more (`LEAK=only scripts/test-ios.sh`) | None of the app's own kinds of object grows with each round (`heap`), and none is leaked (`leaks`); what iOS itself keeps is named in `scripts/compare-heaps.py`. A terminal that was left is closed (#376): `testATerminalThatWasLeftIsClosed` (T) | P, T |
 
 ### Keeping the Mac awake, starting at login
 

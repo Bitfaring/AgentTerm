@@ -59,6 +59,8 @@ public enum TerminalMetrics {
         let key = "\(TerminalStyle.fontName ?? "") \(fontSize)"
         if let known = cache[key] { return known }
         let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 800, height: 500))
+        // Never drawn, so it can always be closed at once.
+        defer { view.updateUiClosed() }
         view.font = TerminalStyle.font(size: fontSize)
         // Two widths tell the cell width apart from the fixed extra.
         view.resize(cols: 80, rows: 20)

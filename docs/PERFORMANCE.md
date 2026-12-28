@@ -267,6 +267,26 @@ a split, Settings, the pairing sheet, the window itself), a debug build:
   them as long as the app runs; the code was drawn again every second. It is
   now drawn once, into memory of the app's own.
 
+### The same on the iPhone (PERF-25, #376)
+
+Every screen opened and closed (two terminals each round, a folder looked
+for, Settings, the Macs switched), a debug build in the simulator "iPhone
+Air", iOS 27.3:
+
+| After | The app holds | Allocated (`heap`) |
+|---|---|---|
+| 2 rounds | 52.5 MB | 34.0 MB |
+| 12 rounds | 51.8 MB | 33.8 MB |
+
+Each terminal used to leave the clock SwiftTerm draws by, five observers and
+what they hold: SwiftTerm is to be told when a terminal is let go of for good,
+and was not.
+
+What is left is Apple's, some KB for each terminal opened: SwiftUI's
+`userActivity` leaves 1.8 KB (`leaks`: 3.6 KB after 2 rounds, 42.8 KB after
+12), and iOS frees no `UIInputView`, one of which SwiftTerm makes for each
+terminal.
+
 ## The agents' files, looked at every 6 seconds (PERF-22)
 
 While an agent runs, the host lists its folder's conversations to name the

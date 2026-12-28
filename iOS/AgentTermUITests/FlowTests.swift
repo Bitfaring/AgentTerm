@@ -361,6 +361,73 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(noPush.waitForExistence(timeout: 5), "Settings does not say why Also While the App Is Closed is off")
     }
 
+    /// PERF-25: every screen opened and closed again, a session started and
+    /// ended and the Mac switched each round. The script looks at what the
+    /// app holds after the first rounds and after the last, when a file with
+    /// that name is there, and says so with another.
+    private func openAndCloseEverything(_ app: XCUIApplication, launchButton: String, marks: String) {
+        let compose = app.descendants(matching: .any)["compose"].firstMatch
+        let start = app.buttons[launchButton].firstMatch
+        func tap(_ element: XCUIElement, _ what: String) {
+            XCTAssertTrue(element.waitForExistence(timeout: 15), what)
+            element.tap()
+        }
+        func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }
+        func look(_ name: String) {
+            // What the last round let go of late: the animations.
+            sleep(3)
+            FileManager.default.createFile(atPath: "\(marks)/\(name)", contents: nil)
+            let isDone = NSPredicate { _, _ in FileManager.default.fileExists(atPath: "\(marks)/\(name).done") }
+            XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: isDone, object: nil)], timeout: 90), .completed, "no one looked at the app")
+        }
+        func switchMac(to name: String) {
+            IdleWaits.skipped {
+                tap(app.buttons["mac-menu"], "no menu of Macs")
+                tap(app.buttons[name], "\(name) is not in the menu")
+            }
+            XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 15), "\(name) is not on screen")
+            XCTAssertTrue(start.waitForExistence(timeout: 15), "not connected to \(name)")
+        }
+        func round() {
+            tap(start, "no button to start a shell")
+            XCTAssertTrue(compose.waitForExistence(timeout: 15), "no terminal")
+            compose.tap()
+            compose.typeText("seq 1 200")
+            app.buttons["Send"].tap()
+            // Left and come back to, then ended.
+            back()
+            tap(app.staticTexts["zsh"].firstMatch, "the session is not listed")
+            XCTAssertTrue(compose.waitForExistence(timeout: 15), "no terminal")
+            IdleWaits.skipped {
+                tap(app.buttons["session-menu"], "no menu of the session")
+                tap(app.buttons["End Session"], "no End Session in the menu")
+            }
+            tap(app.buttons["End Session"].firstMatch, "ending the session did not ask")
+            XCTAssertTrue(start.waitForExistence(timeout: 15), "ending the session did not return to the list")
+
+            tap(app.buttons["Open Another Folder…"].firstMatch, "no way to another folder")
+            tap(app.buttons["Cancel"], "the folders have no Cancel")
+
+            app.tab("Settings").tap()
+            for name in ["settings-hooks", "settings-shell"] {
+                let row = app.buttons[name].firstMatch
+                for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+                tap(row, "Settings has no \(name)")
+                back()
+            }
+            app.tab("Sessions").tap()
+
+            // Each switch closes a connection and makes another.
+            switchMac(to: "Second Mac")
+            switchMac(to: "First Mac")
+        }
+        let rounds = Int(environment["AGENTTERM_LEAK_ROUNDS"] ?? "") ?? 5
+        for _ in 0..<2 { round() }
+        look("first")
+        for _ in 0..<rounds { round() }
+        look("last")
+    }
+
     func testPairStartSessionAndType() throws {
         let link = try XCTUnwrap(environment["AGENTTERM_PAIR_URL"], "run this test through scripts/test-ios.sh")
         let launchButton = environment["AGENTTERM_LAUNCH"] ?? "Start Shell"
@@ -436,6 +503,7 @@ final class FlowTests: XCTestCase {
             XCTAssertTrue(another.waitForExistence(timeout: 10))
             XCTAssertLessThanOrEqual(another.frame.width, 760, "the list is as wide as the screen")
         }
+        if let marks = environment["AGENTTERM_LEAK_MARKS"] { return openAndCloseEverything(app, launchButton: launchButton, marks: marks) }
         start.tap()
 
         // The terminal opens with the key bar and the compose field.
