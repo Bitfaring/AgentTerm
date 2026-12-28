@@ -14,7 +14,6 @@ import SwiftUI
 struct PairingView: View {
     @EnvironmentObject private var model: AppModel
     let port: UInt16
-    @Environment(\.dismiss) private var dismiss
     @State private var counted = false
     /// The device whose removal waits to be confirmed (#308).
     @State private var removing: DeviceInfo?
@@ -50,7 +49,7 @@ struct PairingView: View {
             .frame(height: min(contentHeight, Self.roomForContent()))
             .accessibilityIdentifier("pairing-content")
 
-            Button("Done") { dismiss() }
+            Button("Done") { model.showPairing = false }
                 .keyboardShortcut(.defaultAction)
         }
         .padding(.vertical, Self.margin)

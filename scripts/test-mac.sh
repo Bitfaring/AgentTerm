@@ -6,6 +6,8 @@
 #   ./scripts/test-mac.sh TabsTests      # one class, or any name `swift test --filter` takes
 #   SHOTS=/some/folder ./scripts/test-mac.sh   # a picture of the window for each test that fails
 #   SHOTS=/some/folder ALL_SHOTS=1 ./scripts/test-mac.sh   # one for each test, at its end
+#   BEHIND=1 ./scripts/test-mac.sh       # while someone works at this Mac: the app takes neither
+#                                        # the keyboard nor their display; tests that need it in front are skipped
 #
 # The terminal this runs in has to be allowed under System Settings >
 # Privacy & Security > Accessibility. No pointer is moved and no key is sent:
@@ -29,6 +31,7 @@ CONFIG=debug OUT="$TEST_BUNDLE_DIR" IDENTIFIER=com.manhpham.agentterm.uitest ./s
 export AGENTTERM_TEST_BUNDLE="$TEST_BUNDLE_DIR/AgentTerm Dev.app"
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS"; export AGENTTERM_SHOT_DIR="$SHOTS"; fi
 if [ -n "${ALL_SHOTS:-}" ]; then export AGENTTERM_SHOT_ALWAYS=1; fi
+if [ -n "${BEHIND:-}" ]; then export AGENTTERM_UI_BEHIND=1; fi
 # MEASURE=1 runs the measurements of the app's main thread (#21), which the
 # tests otherwise skip, and prints their figures: nothing fails on a figure.
 if [ -n "${MEASURE:-}" ]; then export AGENTTERM_MEASURE_UI=1; fi

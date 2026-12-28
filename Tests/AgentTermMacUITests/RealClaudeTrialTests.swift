@@ -55,7 +55,7 @@ final class RealClaudeTrialTests: MacUITestCase {
         let id = try XCTUnwrap(phone.sessions.first { $0.title == "real-claude" }?.id)
         // Its screen, to read what Claude Code shows.
         phone.send(.attach(session: id, size: .default))
-        bringAppToFront()
+        try bringAppToFront()
         app.press(.id("session-\(id)"), timeout: 15)
 
         // The user answers the folder's trust question in the window.

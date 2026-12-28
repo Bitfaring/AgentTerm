@@ -255,6 +255,19 @@ public class MacTerminalView: NSView, @preconcurrency NSTextInputClient, NSUserI
         redraw()
     }
 
+    // Hidden with what it is in: Settings are shown over the terminals.
+    public override func viewDidHide() {
+        super.viewDidHide()
+        forgetPictures()
+    }
+
+    /// Drawn at once, so that no empty terminal is seen first.
+    public override func viewDidUnhide() {
+        super.viewDidUnhide()
+        redraw()
+        drawFrame(isEcho: false)
+    }
+
     private func sightChanged() {
         TerminalTiming.seen(window?.occlusionState.contains(.visible) == true)
         if isInSight { redraw() } else { forgetPictures() }

@@ -179,7 +179,7 @@ final class SessionTests: MacUITestCase {
     func testABannerHidesWhenItsSessionIsOpenedFromTheList() throws {
         let phone = try device()
         let (shell, agent) = try aBannerForAnAgentBehindAShell(phone)
-        bringAppToFront()
+        try bringAppToFront()
 
         // Not the banner's Open: the session's own row.
         app.press(.id("session-\(agent)"))
@@ -211,7 +211,7 @@ final class SessionTests: MacUITestCase {
         app.wait(for: .containing("needs permission"))
         XCTAssertNil(phone.last { if case .noticeSeen(let session, _) = $0 { return session } else { return nil } }, "not seen yet")
 
-        bringAppToFront()
+        try bringAppToFront()
         app.waitGone(.containing("needs permission"))
     }
 
@@ -248,7 +248,7 @@ final class SessionTests: MacUITestCase {
         phone.send(.create(CreateRequest(command: script.path, cwd: project.path, title: "build")))
         wait("the agent's session") { phone.sessions.count == 1 }
         let agent = try XCTUnwrap(phone.sessions.first?.id)
-        bringAppToFront()
+        try bringAppToFront()
         app.press(.id("session-\(agent)"))
         app.wait(for: .id("terminal-\(agent)"))
         func rows() -> Int? { phone.sessions.first { $0.id == agent }?.size.rows }
@@ -298,7 +298,7 @@ final class SessionTests: MacUITestCase {
         wait("the agents' sessions") { phone.sessions.count == 3 }
         let tests = try XCTUnwrap(phone.sessions.first { $0.title == "tests" }?.id)
         let docs = try XCTUnwrap(phone.sessions.first { $0.title == "docs" }?.id)
-        bringAppToFront()
+        try bringAppToFront()
         app.press(.id("session-\(shell)"))
 
         app.wait(for: .id("floating-notice-\(tests)"), timeout: 20)
@@ -341,7 +341,7 @@ final class SessionTests: MacUITestCase {
         wait("the agents' sessions") { phone.sessions.count == 3 }
         let deploy = try XCTUnwrap(phone.sessions.first { $0.title == "deploy" }?.id)
         let tests = try XCTUnwrap(phone.sessions.first { $0.title == "tests" }?.id)
-        bringAppToFront()
+        try bringAppToFront()
         app.press(.id("session-\(shell)"))
 
         app.wait(for: .id("floating-notice-\(deploy)"), timeout: 20)

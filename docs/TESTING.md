@@ -172,6 +172,9 @@ swift test --filter testAStringEndsWhereAnotherSequenceBegins
 scripts/test-mac.sh RemoteMacTests                        # a class of the Mac app's
 scripts/test-mac.sh "TabsTests/testClosing"                # tests whose name starts so
 scripts/test-mac.sh "TabsTests/test(Closing|TheBar)"       # a pattern, as --filter takes
+BEHIND=1 scripts/test-mac.sh                              # while someone works at this Mac: the app opens on its
+                                                          # own display and never takes the keyboard; the tests that
+                                                          # need it in front are skipped, to be run another time
 ```
 
 When a Mac test fails, its message ends with everything that was on screen
@@ -341,6 +344,7 @@ stays. What makes each kind of bug show:
 | SIZE-5 | A session at the size that fits | Make the text four steps larger, then back to the actual size | Fewer columns while it is larger; the same number again afterwards | P, M |
 | SIZE-6 | A session open on the iPhone | Turn the phone on its side, bring up the keyboard | The terminal keeps a usable height; one row holds back, the keys, the message field and the menu | L |
 | SIZE-7 | The Mac's launch screen | Start a shell | It starts at the size its pane shows it at, not one it is made smaller to afterwards | M |
+| SIZE-21 (#370) | A display of one pixel a point and one of two | The grid of an area worked out before a terminal is there | The one the terminal then has, on each. `testTheGridWorkedOutBeforehandIsTheViews` | U |
 | SIZE-8 | A session the Mac and the iPhone show, the iPhone using it | The iPhone goes; the Mac's window is resized; the Mac app is used; the Mac types in it | The session stays at the iPhone's size and nobody drives until the Mac types, then it takes the Mac's; an iPhone coming back takes its own at once, without a button | H |
 | SIZE-9 | A session started on the Mac, in a pane smaller than an iPad's grid | A second device takes control at 300 × 100 | The Mac shows the whole grid, scaled down to fit its pane, as the iPhone shows the Mac's: the last rows, where the prompt is, are not cut off; taken back, it fills the pane again | M |
 | SIZE-12 (#167) | A phone takes a shell at 45×120: narrower than the pane, taller | The Mac shows it | In the middle, scaled down to fit, the first row and the last in sight | M |
@@ -377,6 +381,7 @@ stays. What makes each kind of bug show:
 | WIN-4 | The window on Sessions, with a session | Press Settings, then Sessions | Settings lists its panes at the left and shows General in the middle, the terminal hidden; back on Sessions the folders and the session's terminal are there again | M |
 | WIN-5 | The window on Settings | Start a shell or an agent from the header | It is shown in Sessions | M |
 | WIN-6 | The app staying in the menu bar (on by default), its window closed (#182) | Open the app again, from the Dock, Launchpad or the Finder | Its window is shown, in front | M |
+| WIN-7 (#372) | A window with no session, then with two terminals beside each other | Look for SwiftUI views in it; open Settings; leave them | None before; some while Settings is shown; none after | M |
 | TAB-1 | A shell and two agents | Pick the shell in the sidebar | Each of the three has a tab, at one level, and the shell's terminal is shown | M |
 | TAB-2 | The same | Pin an agent's tab | The host has the pin | H, M |
 | TAB-3 | The arrangement from TAB-2 | Quit the Mac app and open it again; look on a second device | The same arrangement on both, also after the restart | H, M |
@@ -779,6 +784,7 @@ read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
 | TERM-4 | The sixteen colors programs name, other colors, blocks, box lines, Vietnamese capitals with two marks, Japanese, Korean, emoji | Drawn; some rows changed and drawn again | The sixteen as the iPhone has them; each in its place and with ink, box lines meeting between cells; the rows drawn again make the same picture as all of them drawn at once | U |
 | TERM-5 | A program that marks a frame as one (mode 2026) | Half of it written | The picture before it stays until it is whole, half a second at most | U |
 | TERM-6 | The cursor as a block | With the keyboard in the terminal, without it, and hidden by the program | In the cell it is in, filled; hollow; not shown | U |
+| TERM-7 (#372) | A terminal hidden with what it is in, as while Settings are on show | Output comes; it is shown again | No pictures while it is hidden; then what came is drawn, with nothing more having to come | U |
 
 ### Vietnamese input
 

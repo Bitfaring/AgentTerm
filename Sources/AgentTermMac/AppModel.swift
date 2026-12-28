@@ -239,6 +239,8 @@ final class AppModel: ObservableObject {
 
     /// The room the terminal has in the window, measured by the view.
     var terminalArea: CGSize = .zero
+    /// How many pixels a point has on the display the window is on.
+    var terminalScale: CGFloat = 2
     /// The strip of tabs' height, as last shown: it is not there before the
     /// first session, which has less room than the launch screen once it is.
     var tabStripHeight: CGFloat = 37

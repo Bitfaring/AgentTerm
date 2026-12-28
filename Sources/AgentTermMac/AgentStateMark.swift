@@ -1,39 +1,8 @@
 import AgentTermProtocol
-import SwiftUI
+import Foundation
 
-/// What the agent in a session is doing, as a mark next to its name (#3):
-/// working, waiting for permission or for an answer, done. Nothing when it
-/// is not known. When something keeps it from being known, a mark that says
-/// why when the pointer rests on it.
-struct AgentStateMark: View {
-    let session: SessionInfo
-
-    var body: some View {
-        if let state = session.state {
-            Image(systemName: state.symbol)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Self.color(for: state))
-                .help(Self.help(for: state))
-                .accessibilityLabel(state.name)
-                .accessibilityIdentifier("state-\(session.id)")
-        } else if let note = session.stateNote {
-            Image(systemName: "exclamationmark.circle")
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .help(note)
-                .accessibilityLabel(note)
-                .accessibilityIdentifier("state-note-\(session.id)")
-        }
-    }
-
-    static func color(for state: AgentState) -> Color {
-        switch state {
-        case .working: return .blue
-        case .waitingForPermission, .waitingForAnswer: return .orange
-        case .done: return .green
-        }
-    }
-
+/// What is said of an agent's state (#3), in the list and on its tab.
+enum AgentStateMark {
     /// What the agent asks, or said last, under its state's name.
     static func help(for state: AgentState) -> String {
         switch state {

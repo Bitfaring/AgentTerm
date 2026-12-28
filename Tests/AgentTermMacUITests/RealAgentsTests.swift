@@ -92,7 +92,7 @@ final class RealAgentsTests: MacUITestCase {
         app.press(.button("Shell"))
         wait("the shell") { phone.sessions.count == 1 }
         let shell = try XCTUnwrap(phone.sessions.first?.id)
-        bringAppToFront()
+        try bringAppToFront()
         app.press(.id("session-\(shell)"))
 
         let folder = Self.repository.path

@@ -128,7 +128,7 @@ paired there has to pair again.
 | `Sources/AgentTermTerminal` | Terminal view bound to a session: the app's own on the Mac ([libghostty-vt](https://github.com/ghostty-org/ghostty)), [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) on the iPhone |
 | `Sources/AgentTermTelemetry` | The closed list of events the apps may report, and the user's choices about it; links no service |
 | `Sources/AgentTermFirebase` | Firebase behind it, used only by a released build that was given a config file |
-| `Sources/AgentTermMac` | The macOS app (SwiftUI) |
+| `Sources/AgentTermMac` | The macOS app: its window with AppKit (`Window/`), Settings and the sheets with SwiftUI |
 | `iOS/` | The iPhone app (SwiftUI) and its UI test; the Xcode project is generated from `project.yml` |
 | `scripts/` | Build, run, test and release scripts |
 | `packaging/homebrew/` | The Homebrew cask, published to [Bitfaring/homebrew-tap](https://github.com/Bitfaring/homebrew-tap) by each release |

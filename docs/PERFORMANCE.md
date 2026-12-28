@@ -180,8 +180,8 @@ PERF-20). The two were measured in turn on the same day.
 
 - An echo is "drawn" when the picture with it was handed to macOS, not when
   the display lit up; PR #348 took the time the display was given it.
-- **The start is not as fast as PR #348's**, and cannot be while the window
-  is SwiftUI's: an app with an empty window of the same kind takes 133 ms to
+- **The start was not as fast as PR #348's**, and could not be while the window
+  was SwiftUI's (it is AppKit's since 0.17.0, #372): an app with an empty window of the same kind takes 133 ms to
   show it here, one with AppKit alone 81. Leaving out any one part of the
   window (the toolbar, the list, the menus) changed little.
 - **A full screen of long lines takes what it took**: every strip then has
@@ -210,7 +210,17 @@ program was done writing, not until the last line was drawn.
 | Wake-ups a second, one empty session at rest | 1.4 to 1.8 | 0.7 |
 
 Of an empty window: one made with AppKit alone takes 14 MB, one of SwiftUI
-with a line of text 19. The app takes 33 with no session.
+with a line of text 19. The app took 33 with no session while its window was
+SwiftUI's.
+
+Since 0.17.0 the window is AppKit's (#372). The app with one empty session, a
+release build on the same day: 26.5 MB, and the host 4.0, 30.5 together
+where it was 42; with no session the app takes 24. The window was on the
+MacBook's own display and not in front. Most of what is left is macOS's: of
+the 28 MB weighed on two displays, some 12 were its tables for converting
+colours to a display (84 of 140 KB each). Giving the window one colour space
+halved their number and saved nothing, and
+`malloc_zone_pressure_relief` had nothing to give back.
 
 Three sessions that draw as an agent does, looked at in turn (PERF-21): 43 MB
 after 10 s, 45 after 21, 45 after 72.

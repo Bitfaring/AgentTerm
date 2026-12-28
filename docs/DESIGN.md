@@ -26,7 +26,7 @@ iPhone can do too, and the protocol is exercised every time the Mac app is used.
 | `agenttermd` | macOS | Command line entry point around `HostServer`. |
 | `AgentTermClient` | macOS, iOS | `AgentTermConnection`, a WebSocket client built on Network.framework. |
 | `AgentTermTerminal` | macOS, iOS | `TerminalController`: a terminal view bound to one session, plus shared colors. The view is the app's own on the Mac (`MacTerminalView`) and SwiftTerm's on the iPhone (`PhoneTerminalView`), behind the same calls. |
-| `AgentTermMac` | macOS | SwiftUI app. |
+| `AgentTermMac` | macOS | AppKit app; Settings and the sheets are SwiftUI (#372). |
 | `iOS/AgentTerm` | iOS | SwiftUI app. Not part of the package. |
 | `iOS/AgentTermWatch`, `iOS/AgentTermWatchWidgets` | watchOS | The watch's app and its complications. Not part of the package; they use `AgentTermProtocol` alone. |
 
@@ -256,8 +256,7 @@ the find bar and the layers.
 
 The app has the session it opens with on show before the session's lines are
 there (`showFirstSession`), so the window is built once. The lines mostly
-come while macOS and SwiftUI put the window together, which keeps the main
-thread. They are taken in when that is done and before the first picture
+come while macOS puts the window together, which keeps the main thread. They are taken in when that is done and before the first picture
 (`AgentTermConnection.deliverWaiting`), not after it, so one picture is drawn
 and not two.
 
@@ -1428,6 +1427,30 @@ only its stand-in agents, in its own home, and never the user's.
 - If the app cannot connect, it starts the `agenttermd` that sits next to its
   own executable, in a new session so it outlives the app, and retries.
 
+### The window
+
+The window, its menus, header, list, tabs and terminals are AppKit's (#372):
+SwiftUI holds megabytes from its first view on, and more with every view.
+Settings, the sheets and what the marks of a session open are SwiftUI, made
+when they are opened and let go of when they are closed.
+
+`MainWindow` watches the model (`ModelObserver`) and tells its parts to
+`update()`, at most once in a turn of the run loop however much changed. Each
+part compares what it shows with what it is told, and draws only what differs.
+What is in front is watched apart (`FrontState`, #178): only the list and the
+place of the terminals follow it. A closed window lets go of all of its views;
+the terminals belong to the model and stay.
+
+The parts, in `Sources/AgentTermMac/Window/`:
+
+- `WindowContent`: the bar of places (`PlacesBar`), the list (`FolderList`)
+  and the middle, with what stopped (`BannerStack`) above it and the agents'
+  notices (`FloatingNoticeStack`) over it.
+- `ProjectPlace`: the tabs (`TabStrip`), and a `PartPlace` for each on show.
+- `PressView`: what is drawn and pressed as one, with its name for VoiceOver,
+  its menu and what may be dragged. A row, a tab and a button are each one
+  view with one layer, not a tree of them.
+
 ### Panes
 
 The middle of the window shows the project on show's one pane (#69). The
@@ -1485,8 +1508,8 @@ the tab before the one that ended, else the first not on show, else the
 right's or the one below's. The pane's `front` follows the split's focused
 tab. `splits` is told by `FrontState` only, as what is in front is (#178).
 As the window opens, the session asked for in full first is
-the one the keyboard was in (`leftInFront`). `TabSplitView` draws the parts; a click finds its part by the frames
-`PaneFrameReader` reports (`paneClicked`).
+the one the keyboard was in (`leftInFront`). `ProjectPlace` lays the parts out (`PartPlace` each); a click finds its part by the frames
+they report (`paneClicked`).
 
 A part turned on with no tab left to show is a `Wait` for the shell launched
 for it, known by its identity (#189): the Mac numbers that launch

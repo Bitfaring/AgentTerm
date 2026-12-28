@@ -18,11 +18,20 @@ public enum TerminalMetrics {
     /// By font and size: a font picked anew is measured anew.
     private static var cache: [String: (cell: CGSize, extraWidth: CGFloat)] = [:]
 
+    #if os(macOS)
+    /// The grid a terminal with this font would pick for an area this large,
+    /// on a display of so many pixels a point: letters are whole pixels
+    /// wide, so the same area holds another grid on another display (#370).
+    public static func grid(for area: CGSize, fontSize: CGFloat, scale: CGFloat) -> TermSize? {
+        grid(for: area, metrics: measure(fontSize: fontSize, scale: scale))
+    }
+    #else
     /// The grid a terminal with this font would pick for an area this large.
-    public static func grid(for area: CGSize, fontSize: CGFloat) -> TermSize? {
-        guard area.width > 0, area.height > 0 else { return nil }
-        let metrics = measure(fontSize: fontSize)
-        guard metrics.cell.width > 0, metrics.cell.height > 0 else { return nil }
+    public static func grid(for area: CGSize, fontSize: CGFloat) -> TermSize? { grid(for: area, metrics: measure(fontSize: fontSize)) }
+    #endif
+
+    private static func grid(for area: CGSize, metrics: (cell: CGSize, extraWidth: CGFloat)) -> TermSize? {
+        guard area.width > 0, area.height > 0, metrics.cell.width > 0, metrics.cell.height > 0 else { return nil }
         return grid(for: CGSize(width: area.width - metrics.extraWidth, height: area.height), cell: metrics.cell)
     }
 
@@ -34,8 +43,7 @@ public enum TerminalMetrics {
 
     #if os(macOS)
     /// The Mac's own terminal gives all of its width to the grid.
-    private static func measure(fontSize: CGFloat) -> (cell: CGSize, extraWidth: CGFloat) {
-        let scale = NSScreen.main?.backingScaleFactor ?? 2
+    private static func measure(fontSize: CGFloat, scale: CGFloat) -> (cell: CGSize, extraWidth: CGFloat) {
         let key = "\(TerminalStyle.fontName ?? "") \(fontSize) \(scale)"
         if let known = cache[key] { return known }
         let metrics = CellMetrics(font: GlyphAtlas.pixelFont(TerminalStyle.font(size: fontSize), scale: scale))
