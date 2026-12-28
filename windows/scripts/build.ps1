@@ -1,0 +1,56 @@
+<#
+.SYNOPSIS
+Builds AgentTerm for Windows and runs its tests.
+
+.DESCRIPTION
+    build.ps1                    the development build (AgentTerm Dev) into windows\build\dev, and the tests
+    build.ps1 -Channel release   the released app's name, port, link and data folder, into windows\build\release
+    build.ps1 -SkipTests         without the tests
+
+Needs Visual Studio 2022 or its Build Tools with the C++ workload, CMake and Ninja
+(winget install Kitware.CMake Ninja-build.Ninja).
+#>
+param(
+    [ValidateSet("dev", "release")] [string]$Channel = "dev",
+    [switch]$SkipTests
+)
+$ErrorActionPreference = "Stop"
+$windows = Split-Path -Parent $PSScriptRoot
+$build = Join-Path $windows "build\$Channel"
+
+function Add-DeveloperTools {
+    if (Get-Command cl.exe -ErrorAction SilentlyContinue) { return }
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (-not (Test-Path $vswhere)) { throw "Visual Studio 2022 or its Build Tools with the C++ workload is needed." }
+    $studio = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if (-not $studio) { throw "Visual Studio is installed without the C++ workload." }
+    # vcvars64 calls vswhere by its bare name.
+    $env:Path = (Split-Path -Parent $vswhere) + ";" + $env:Path
+    & cmd.exe /d /c "`"$studio\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+        $name, $value = $_ -split "=", 2
+        if ($name) { Set-Item -Path "env:$name" -Value $value }
+    }
+}
+
+function Add-FromRegistryPath {
+    # A tool winget has just installed is not on the PATH of a shell that was already open.
+    foreach ($tool in "cmake.exe", "ninja.exe") {
+        if (Get-Command $tool -ErrorAction SilentlyContinue) { continue }
+        $env:Path += ";" + [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+        if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is needed: winget install Kitware.CMake Ninja-build.Ninja" }
+    }
+}
+
+& (Join-Path $PSScriptRoot "fetch-native.ps1")
+Add-DeveloperTools
+Add-FromRegistryPath
+$version = (Get-Content (Join-Path (Split-Path -Parent $windows) "VERSION") -Raw).Trim()
+cmake -S $windows -B $build -G Ninja "-DCMAKE_BUILD_TYPE=RelWithDebInfo" "-DAGENTTERM_CHANNEL=$Channel" "-DAGENTTERM_VERSION=$version"
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+cmake --build $build
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+if (-not $SkipTests) {
+    ctest --test-dir $build --output-on-failure --parallel 4
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+}
+Write-Host "Built $build\bin"
