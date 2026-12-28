@@ -70,7 +70,7 @@ shows it again. Every control is reached with Tab where no terminal has the keyb
 through UI Automation (`app/Accessibility.cpp`): what the window draws and what it tells come from the same list.
 
 Closing it leaves the app in the notification area, by a switch in Settings > General; its menu there opens it, starts
-an agent and quits it. The sessions run in the host either way.
+an agent, restarts the host and quits it. The sessions run in the host either way.
 
 The microphone over the terminal opens Windows' voice typing, which writes at the cursor; the speaker reads the answer of
 an agent that is done, with the voices of Windows' own settings. Settings > Speech has the switch that reads each answer

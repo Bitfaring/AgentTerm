@@ -364,6 +364,8 @@ final class AppModel: ObservableObject {
     /// agent in the middle of its turn, or a command; a shell at its prompt
     /// or a done agent ends at once.
     @Published var pendingEnd: SessionInfo?
+    /// The user asked to restart this Mac's host, until that is confirmed.
+    @Published var isAskingToRestartHost = false
 
     // MARK: Folders of another Mac
 

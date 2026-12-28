@@ -31,6 +31,13 @@ extension AppModel {
         if host.replaceOther() { connectAttempts = 0 }
     }
 
+    /// Whichever of the two is meant by Restart Host, and a host that is
+    /// not there is started: nothing would by itself once it was given up on.
+    func restartHostInUse() {
+        if case .otherCopysHost = host.other { replaceOtherHost() } else if !host.isBroken { restartHost() }
+        if case .failed = status { reconnect() }
+    }
+
     func connect() {
         let connection: RoutedConnection
         if let remote {

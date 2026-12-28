@@ -410,7 +410,8 @@ void HostModel::RestartHost() {
     otherHost_.reset();
     isOld_ = false;
     keeper_->Stop();
-    keeper_->Forgive();
+    // One that is not there is started now, not when the next try is due.
+    TryAgain();
     events_.changed();
 }
 

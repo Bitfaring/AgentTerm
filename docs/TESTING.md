@@ -483,6 +483,7 @@ stays. What makes each kind of bug show:
 | ID | Input | Action or event | Expected response | Checked by |
 |---|---|---|---|---|
 | MENU-1 | The window open | Close it | The menu bar icon stays, and its menu opens the window again | hand |
+| MENU-3 | The Mac app on its host, a session running; then with another Mac on screen | Restart Host… in the menu bar icon's menu | The window comes and asks, with how many sessions end; Cancel leaves all as it is, Restart Host ends them and the app connects to a new host. With another Mac on screen the item is dimmed | hand |
 | MENU-2 | The app running | Choose File > New Shell, New Claude Code | A session of each kind starts | M |
 | PERM-1 | The app running | Open Settings > Permissions | Each permission is listed with whether it is allowed, Notifications among them (#180), and Files & Folders since macOS 27.3 | M |
 | PERM-2 | macOS 27.3, AgentTerm let to control one app only, then every app | Open Settings > Permissions | System & App Protection Override says "Some apps", then "Allowed"; Settings opens its pane | hand |
@@ -890,6 +891,7 @@ read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
 | WIN-55 | The window with two sessions, no agent installed, on a window station of its own | A tab is clicked, then a row of the list, then an agent on the bar; text is dragged over and Copy picked in the menu | Each is done, also after the others: the tab and the row come to the front, how to install the agent is told, the text is in the clipboard. Before the fix a click on a tab or a row was dropped and the pointer stayed taken, so that nothing after it answered | W (`TheWindowAnswersToThePointerAndTheKeys`) |
 | WIN-56 | The same window | Ctrl+1, Ctrl+2; Ctrl+Shift+[ and ]; Ctrl+T; Ctrl+W | That tab; the one before, the next; a third tab with a shell; it is gone again | W (`TheWindowAnswersToThePointerAndTheKeys`) |
 | WIN-57 | Codex installed behind a junction, as its own installer does it | The app is opened at the end of its installer; Codex is started | It is found and starts. Before the fix the app, the host and every session had Setup's RedirectionGuard, and Windows let none of them through the junction ("untrusted mount point") | hand (tried with two small installers that start a script either way) |
+| WIN-58 | The app with a session | Restart Host… in the menu of its sign in the notification area; Cancel; again, and Restart Host | It is asked first. Cancelled, the host is the same and the session stays; agreed to, another host runs, the session is gone and a new shell starts | W (`TheHostIsStartedAgainFromTheNotificationArea`) |
 | WIN-33 | The build with AddressSanitizer | Every W test | None stops at memory used wrongly | W (`build.ps1 -Sanitize`) |
 
 ### The tests themselves

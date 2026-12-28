@@ -31,12 +31,26 @@ final class WindowQuestions {
                 model.pendingCloseRequest = nil
                 if ends { model.closeTabsConfirmed(request) }
             }
+        } else if model.isAskingToRestartHost {
+            askToRestart { [model] in model.isAskingToRestartHost = false }
         } else if let notice = model.notice {
             let alert = NSAlert()
             alert.messageText = "AgentTerm"
             alert.informativeText = notice
             alert.addButton(withTitle: "OK")
             show(alert) { [model] _ in model.notice = nil }
+        }
+    }
+
+    /// Before the host that is running is stopped, and its sessions with it.
+    func askToRestart(answered: @escaping () -> Void = {}) {
+        let count = model.sessions.count
+        var question = "Restart the host?", which = "The running host"
+        if case .otherCopysHost = model.host.other { (question, which) = ("Restart the host with this app's own?", "The other host") }
+        if count > 0 { question = "Restart the host and end \(count) \(count == 1 ? "session" : "sessions")?" }
+        ask(question, "\(which) is stopped and this app's own is started. Whatever runs in its sessions stops.", "Restart Host") { [model] restarts in
+            answered()
+            if restarts { model.restartHostInUse() }
         }
     }
 

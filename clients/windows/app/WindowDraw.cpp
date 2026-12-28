@@ -433,13 +433,7 @@ void Window::DrawBanners(Rect& area) {
         if (!details.empty()) canvas_->Text(details, {inside.x, at.y + Px(10) + titleHeight, room, textHeight}, text, theme::kDim);
     };
     if (const auto& other = host.OtherHost()) {
-        banner(icons::kWarning, other->title, other->detail, theme::kYellow, other->action, {}, [this] {
-            const size_t count = Host().Sessions().size();
-            const bool isOtherCopy = Host().OtherHost() && Host().OtherHost()->isOtherCopy;
-            question_ = Question{count > 0 ? "Restart the host and end " + std::to_string(count) + (count == 1 ? " session?" : " sessions?") : isOtherCopy ? "Restart the host with this app's own?" : "Restart the host?",
-                std::string(isOtherCopy ? "The other host" : "The running host") + " is stopped and this app's own is started. Whatever runs in its sessions stops.", "Restart Host", [this] { Host().RestartHost(); }};
-            Changed();
-        });
+        banner(icons::kWarning, other->title, other->detail, theme::kYellow, other->action, {}, [this] { AskToRestartHost(); });
     }
     for (const PartFailure& failure : host.Failures())
         banner(icons::kAlert, failure.Headline(host.IsLocal() ? std::nullopt : std::optional(host.Name())), failure.Details(), theme::kOrange, "Dismiss", "Seen: no longer shown here or on the other devices", [this, id = failure.id] { Host().DismissFailure(id); });
@@ -650,6 +644,14 @@ void Window::AskToForget(const std::string& id, const std::string& name) {
         if (remote_ && remote_->Id() == id) ShowComputer({});
         if (const std::string problem = paired_.Remove(id); !problem.empty()) Fail(problem);
     }};
+    Changed();
+}
+
+void Window::AskToRestartHost() {
+    const size_t count = local_->Sessions().size();
+    const bool isOtherCopy = local_->OtherHost() && local_->OtherHost()->isOtherCopy;
+    question_ = Question{count > 0 ? "Restart the host and end " + std::to_string(count) + (count == 1 ? " session?" : " sessions?") : isOtherCopy ? "Restart the host with this app's own?" : "Restart the host?",
+        std::string(isOtherCopy ? "The other host" : "The running host") + " is stopped and this app's own is started. Whatever runs in its sessions stops.", "Restart Host", [this] { local_->RestartHost(); }};
     Changed();
 }
 

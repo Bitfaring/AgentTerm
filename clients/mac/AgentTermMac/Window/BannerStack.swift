@@ -81,9 +81,7 @@ final class BannerStack: Ground {
         }
         guard !model.isRemote else { return says }
         says.button = "Restart Host…"
-        says.press = { [weak self] in
-            self?.askToRestart("Restart the host?", "The running host is stopped and this app's own is started. Whatever runs in its sessions stops.") { $0.restartHost() }
-        }
+        says.press = { [weak self] in self?.questions.askToRestart() }
         return says
     }
 
@@ -92,18 +90,7 @@ final class BannerStack: Ground {
         .init(
             symbol: "exclamationmark.triangle.fill", color: .systemYellow, title: "These sessions are held by the host of another copy of AgentTerm.",
             detail: (path as NSString).abbreviatingWithTildeInPath + ". It may be another version, and things may not work as they should.", button: "Use This App's Host…", isPath: true
-        ) { [weak self] in
-            self?.askToRestart("Restart the host with this app's own?", "The other host is stopped and this app's own is started. Whatever runs in its sessions stops.") {
-                $0.replaceOtherHost()
-            }
-        }
-    }
-
-    private func askToRestart(_ question: String, _ detail: String, _ restart: @escaping (AppModel) -> Void) {
-        let count = model.sessions.count
-        questions.ask(count == 0 ? question : "Restart the host and end \(count) \(count == 1 ? "session" : "sessions")?", detail, "Restart Host") { [model] in
-            if $0 { restart(model) }
-        }
+        ) { [weak self] in self?.questions.askToRestart() }
     }
 
     /// A part of AgentTerm that stopped without being asked to: which part,

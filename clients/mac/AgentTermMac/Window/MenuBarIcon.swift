@@ -94,6 +94,8 @@ final class MenuBarIcon: NSObject, NSMenuDelegate {
             inWindow("Pair Device…", isOn: !model.isRemote) { model.showPairing = true },
             inWindow("Settings and Permissions…") { model.show(.settings, toggling: false) },
             .separator,
+            // Another Mac's host is restarted on that Mac.
+            inWindow("Restart Host…", isOn: !model.isRemote) { model.isAskingToRestartHost = true },
             MenuEntry(title: "Quit \(AppChannel.current.appName)", key: "q") { NSApp.terminate(nil) },
         ]
     }

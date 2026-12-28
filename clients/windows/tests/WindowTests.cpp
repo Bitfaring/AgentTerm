@@ -258,6 +258,33 @@ public:
         SetKeyboardState(const_cast<BYTE*>(none));
         AttachThreadInput(here, there, FALSE);
     }
+    /// Picks from the menu of the app's sign in the notification area. False when it has no such item.
+    bool PickInTray(const std::wstring& label) {
+        // As Window.cpp has it: what Windows sends when the sign is pressed with the right button.
+        constexpr UINT kTrayMessage = WM_APP + 2, kGetMenu = 0x01E1;
+        PostMessageW(window_, kTrayMessage, 0, WM_RBUTTONUP);
+        const HMENU menu = Until<HMENU>([] {
+            const HWND shown = FindWindowW(L"#32768", nullptr);
+            return shown ? reinterpret_cast<HMENU>(SendMessageW(shown, kGetMenu, 0, 0)) : nullptr;
+        });
+        if (!menu) return false;
+        // Up from none is the last, and lines between are passed over.
+        bool isThere = false;
+        for (int index = GetMenuItemCount(menu) - 1; index >= 0 && !isThere; --index) {
+            wchar_t text[128]{};
+            GetMenuStringW(menu, UINT(index), text, int(std::size(text)), MF_BYPOSITION);
+            if (!*text) continue;
+            PostMessageW(window_, WM_KEYDOWN, VK_UP, 0);
+            isThere = label == text;
+        }
+        PostMessageW(window_, WM_KEYDOWN, isThere ? VK_RETURN : VK_ESCAPE, 0);
+        return isThere;
+    }
+    /// The process of the host, as it tells the next one.
+    DWORD Host() const {
+        const auto marker = ParseJson(ReadText(folder_ / "state" / ("host-" + std::to_string(port_) + ".json")).value_or(""));
+        return marker && marker->is_object() ? marker->value("pid", DWORD(0)) : 0;
+    }
     LONG Px(float size) const { return LONG(std::lround(size * scale_)); }
 
 private:
@@ -341,9 +368,36 @@ void WorkTheWindow() {
     CHECK(Clipboard().starts_with("Microsoft Windows"));
 }
 
+void RestartTheHost() {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    App app;
+    CHECK(app.Find(UIA_ButtonControlTypeId, "Claude Code is not installed").has_value());
+    CHECK(app.Press("Shell"));
+    CHECK(app.HasTabs(1, 0));
+
+    const DWORD before = app.Host();
+    CHECK(before != 0);
+    CHECK(app.PickInTray(L"Restart Host…"));
+    CHECK(app.Press("Cancel"));
+    CHECK(app.HasTabs(1, 0));
+    CHECK_EQUAL(app.Host(), before);
+    CHECK(app.PickInTray(L"Restart Host…"));
+    CHECK(app.Press("Restart Host"));
+    CHECK(Until<bool>([&] { return app.Host() != 0 && app.Host() != before; }));
+    CHECK(Until<bool>([&] { return app.Tabs().empty(); }));
+    CHECK(app.Press("Shell"));
+    CHECK(app.HasTabs(1, 0));
+}
+
 }
 
 TEST(TheWindowAnswersToThePointerAndTheKeys) {
     if (GetEnvironmentVariableW(kIsInside, nullptr, 0)) WorkTheWindow();
     else RunUnseen("TheWindowAnswersToThePointerAndTheKeys");
+}
+
+TEST(TheHostIsStartedAgainFromTheNotificationArea) {
+    if (GetEnvironmentVariableW(kIsInside, nullptr, 0)) RestartTheHost();
+    else RunUnseen("TheHostIsStartedAgainFromTheNotificationArea");
 }

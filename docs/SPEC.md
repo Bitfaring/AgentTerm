@@ -776,7 +776,13 @@ AgentTerm keeps an icon in the menu bar, and closing its window does not quit
 it: the window and the Dock icon go, the menu bar icon stays. Its menu opens
 the window again, lists the running sessions (picking one opens it), starts
 an agent or a shell, switches Keep Computer Awake, opens pairing
-and Settings, and quits. Quit is there and ⌘Q.
+and Settings, restarts the host, and quits. Quit is there and ⌘Q.
+
+**Restart Host…** is in that menu, and in the one of the app's sign in
+Windows' notification area. It opens the window and asks first, with how
+many sessions end, then stops the host that is running and starts the app's
+own. While another computer is on screen it cannot be picked: that one's host
+is restarted there.
 
 Settings > General also links to the project's page on bitfaring.com and to
 the source on GitHub; the iPhone has the same two links in its Settings tab.

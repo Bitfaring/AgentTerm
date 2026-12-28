@@ -349,6 +349,7 @@ void Window::TrayMenu() {
     add("Pair Device…", remote_ ? nullptr : std::function<void()>([this] { ShowAgain(), OpenPanel(Panel::PairDevice); }));
     add("Settings and Permissions…", [this] { ShowAgain(), ShowPlace(Place::Settings, false); });
     divide();
+    add("Restart Host…", remote_ ? nullptr : std::function<void()>([this] { ShowAgain(), AskToRestartHost(); }));
     add("Quit " + name, [this] { Quit(); });
     POINT at{};
     GetCursorPos(&at);

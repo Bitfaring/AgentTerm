@@ -117,6 +117,8 @@ private:
     void ShowAgain();
     void AddTrayIcon();
     void TrayMenu();
+    /// Asks first: its sessions end with it.
+    void AskToRestartHost();
     /// Has Windows tell of an agent that is done or waits.
     void Alert(const std::string& computer, const HostModel::Told& told);
     /// What the user did with a notification.
