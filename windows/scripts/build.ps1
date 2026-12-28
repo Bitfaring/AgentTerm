@@ -48,7 +48,13 @@ $version = (Get-Content (Join-Path (Split-Path -Parent $windows) "VERSION") -Raw
 cmake -S $windows -B $build -G Ninja "-DCMAKE_BUILD_TYPE=RelWithDebInfo" "-DAGENTTERM_CHANNEL=$Channel" "-DAGENTTERM_VERSION=$version"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 cmake --build $build
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
+if ($LASTEXITCODE) {
+    $status = $LASTEXITCODE
+    # Windows does not let go of a program that runs, which the linker says as "cannot open file".
+    $running = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$build\bin\", [StringComparison]::OrdinalIgnoreCase) }
+    if ($running) { [Console]::Error.WriteLine("AgentTerm is running from $build\bin and may be in the way. Close its window and run 'make stop', which ends its sessions, then build again.") }
+    exit $status
+}
 if (-not $SkipTests) {
     ctest --test-dir $build --output-on-failure --parallel 4
     if ($LASTEXITCODE) { exit $LASTEXITCODE }

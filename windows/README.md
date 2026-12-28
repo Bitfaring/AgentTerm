@@ -14,6 +14,9 @@ windows\scripts\build.ps1 -Channel release   # the released name, port, link and
 windows\build\dev\bin\AgentTerm.exe
 ```
 
+With GNU make, `make` in the repository's folder lists the same as short commands: `make run`, `make test`,
+`make build-release`, `make stop`.
+
 The first build downloads libghostty-vt and Microsoft's ConPTY into `.native` (`fetch-native.ps1`).
 
 | | Development | Release |

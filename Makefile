@@ -1,12 +1,18 @@
 # Shortcuts for the scripts in scripts/. `make` alone lists them.
 # The version of both apps is the one line in VERSION.
 
+.DEFAULT_GOAL := help
+
+# Windows has its own app, and none of the Mac's tools.
+ifeq ($(OS),Windows_NT)
+include windows/windows.mk
+else
+
 VERSION := $(shell tr -d '[:space:]' < VERSION)
 SIM ?=
 # What the formatter and the linter look at.
 SWIFT_PATHS := Package.swift Sources Tests iOS/AgentTerm iOS/AgentTermUITests iOS/AgentTermNotifications iOS/NotificationShared iOS/AgentTermLiveActivity iOS/AgentTermPhoneTests iOS/AgentTermWatch iOS/AgentTermWatchWidgets iOS/AgentTermWatchUITests iOS/WatchShared iOS/WatchSimulated iOS/Shared
 
-.DEFAULT_GOAL := help
 .PHONY: help version bump build test test-ios test-all run run-ios pair-ios run-all bundle format lint quality check reset-permissions \
         release-check release-mac release-ios release store-metadata store-screenshots announce cask clean
 
@@ -94,3 +100,5 @@ reset-permissions: ## Take back the macOS permissions given to AgentTerm Dev, to
 
 clean: ## Remove build output
 	rm -rf .build dist iOS/AgentTerm.xcodeproj iOS/Version.xcconfig
+
+endif
