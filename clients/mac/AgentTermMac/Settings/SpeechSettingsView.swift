@@ -64,8 +64,6 @@ struct ReadAloudSettingsView: View {
                         Image(systemName: "tortoise.fill").foregroundStyle(.secondary)
                     } maximumValueLabel: {
                         Image(systemName: "hare.fill").foregroundStyle(.secondary)
-                    } onEditingChanged: { isMoving in
-                        if !isMoving { voices.sample(with: model.reader) }
                     }
                     .labelsHidden()
                     .frame(width: 260)
@@ -111,21 +109,5 @@ struct ReadAloudSettingsView: View {
                 SampleButton(voices: voices, reader: model.reader)
             }
         }
-    }
-}
-
-/// Reads an answer made up for it, as an agent's would be, or stops that.
-private struct SampleButton: View {
-    @ObservedObject var voices: VoiceSettings
-    @ObservedObject var reader: AnswerReader
-
-    var body: some View {
-        Button {
-            if reader.isReading { reader.stop() } else { voices.sample(with: reader) }
-        } label: {
-            Label(reader.isReading ? SpokenWords.stop : SpokenWords.sample, systemImage: reader.isReading ? "stop.fill" : "play.fill")
-        }
-        .disabled(voices.language.isEmpty)
-        .accessibilityIdentifier("voice-sample")
     }
 }

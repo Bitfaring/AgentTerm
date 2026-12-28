@@ -95,22 +95,22 @@ struct ReadAloudSettingsScreen: View {
                         Image(systemName: "tortoise.fill").foregroundStyle(.secondary)
                     } maximumValueLabel: {
                         Image(systemName: "hare.fill").foregroundStyle(.secondary)
-                    } onEditingChanged: { isMoving in
-                        if !isMoving { voices.sample(with: PhoneModel.shared.reader) }
                     }
                     .accessibilityIdentifier("speaking-rate")
                 }
                 NavigationLink(SpokenWords.voice) { VoiceScreen(voices: voices) }
                     .accessibilityIdentifier("speaking-voice")
+                SampleButton(voices: voices, reader: PhoneModel.shared.reader)
             }
         }
         .navigationTitle(SpokenWords.settings)
         .navigationBarTitleDisplayMode(.inline)
         .task { await voices.load() }
+        .onDisappear { PhoneModel.shared.reader.stop() }
     }
 }
 
-/// The voice each language is read in. A touch picks one and lets it be heard.
+/// The voice each language is read in. A touch picks one; the button lets it be heard.
 private struct VoiceScreen: View {
     @ObservedObject var voices: VoiceSettings
 
@@ -121,6 +121,7 @@ private struct VoiceScreen: View {
                     ForEach(voices.languages, id: \.self) { Text(VoiceSettings.name(of: $0)).tag($0) }
                 }
                 .accessibilityIdentifier("voice-language")
+                SampleButton(voices: voices, reader: PhoneModel.shared.reader)
             }
             Section {
                 row(SpokenWords.automaticVoice, id: "")
@@ -139,7 +140,6 @@ private struct VoiceScreen: View {
     private func row(_ title: String, id: String) -> some View {
         Button {
             voices.voice = id
-            voices.sample(with: PhoneModel.shared.reader)
         } label: {
             HStack {
                 Text(title).foregroundStyle(.primary)

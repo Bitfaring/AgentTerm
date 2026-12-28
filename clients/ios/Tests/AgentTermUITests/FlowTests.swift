@@ -816,6 +816,15 @@ final class FlowTests: XCTestCase {
             app.openSettings("read-aloud")
             XCTAssertTrue(app.buttons["speaking-voice"].firstMatch.waitForExistence(timeout: 5), "Read Aloud has no voice to pick")
             capture("7-settings-read-aloud")
+            // SPEECH-12: picking a voice makes no sound, only the button does.
+            app.buttons["speaking-voice"].firstMatch.tap()
+            let sample = app.buttons["voice-sample"].firstMatch
+            XCTAssertTrue(sample.waitForExistence(timeout: 5), "the voices have no Play Sample")
+            app.buttons["Automatic"].firstMatch.tap()
+            XCTAssertFalse(app.buttons["Stop Reading"].firstMatch.waitForExistence(timeout: 1), "picking a voice reads by itself")
+            XCTAssertEqual(sample.label, "Play Sample")
+            capture("7-settings-voice")
+            app.navigationBars.buttons.firstMatch.tap()
             app.leaveSettings()
             app.openSettings("hooks")
             let install = app.buttons["setup-install-claude"].firstMatch
