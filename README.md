@@ -26,16 +26,17 @@ when the window is closed. Your iPhone reaches the same sessions on your own net
 - **Light**: the Mac app draws its own terminals, only what changed in them, and does nothing while nothing happens
   ([figures](docs/PERFORMANCE.md)).
 - **iPhone remote**: pair with a QR code for the same sessions and folders, with a key bar made for prompts.
-- **Connects by itself**: scan one code. The iPhone reaches the Mac directly on your own network, and over Tailscale
+- **Connects by itself**: scan one code. The iPhone reaches the computer directly on your own network, and over Tailscale
   from anywhere else. No account with us, and encrypted from one device to the other.
 - **Told when an agent is done or needs you**, on the Mac and the iPhone at once, with Allow and Deny in the
   notification, widgets and a Live Activity.
 - **AgentTerm Pro**, bought in the iPhone app, adds the Apple Watch, widgets, Siri and Shortcuts, and more than one
-  Mac. Everything else is free.
+  computer. Everything else is free.
 - **Without opening the app**: ask Siri which agents are waiting and answer them, on the iPhone or the Apple Watch, and
   carry a session from one device to the other with Handoff.
 - **Talk and listen**: say what an agent is to do, and hear its answer. On the Mac and the iPhone (macOS 26, iOS 26)
-  what you say is turned into text on the device.
+  what you say is turned into text on the device, and the voice and its speed are yours to pick.
+- **Your terminal, your way**: font, size, cursor and scrollback, set on each device for itself.
 - **A second computer**, one click away, a Mac or a PC.
 
 <p>
@@ -103,7 +104,7 @@ Use the apps from the same row, and restart the host when the app on the compute
 
 - The host listens on `127.0.0.1`, on the local network and on Tailscale; each of the last two has a switch under
   Pair Device. Only paired devices get an answer. Each iPhone pairs with a one-time code and
-  gets its own token, which the Mac can revoke.
+  gets its own token, which the computer can revoke.
 - What your terminals show goes straight between your devices, encrypted from one to the other by AgentTerm. Push
   notifications go through a small relay, encrypted for your iPhone alone; the relay keeps nothing.
 - Account usage is read from each agent's sign-in and sent only to the service that issued it

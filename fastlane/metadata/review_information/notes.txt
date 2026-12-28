@@ -1,4 +1,4 @@
-AgentTerm for iPhone is a remote for terminal sessions that run on a computer the user owns. It connects directly to the AgentTerm host app on that computer. There is no account, no login and no server operated by the developer, so demo credentials do not apply. Programs and shell commands run on the user's computer, not on the iPhone.
+AgentTerm for iPhone is a remote for terminal sessions that run on a computer the user owns. It connects directly to the AgentTerm host app on that computer. There is no account and no login, so demo credentials do not apply. The developer runs one server, a small relay that passes notifications on to Apple's push service: it needs no sign-in, cannot read the notifications, which are encrypted for the iPhone, and keeps nothing. Programs and shell commands run on the user's computer, not on the iPhone.
 
 OWNERSHIP
 I, Manh Pham, independently develop the iPhone app and the hosts for macOS and Windows. All are open source (MIT): https://github.com/Bitfaring/AgentTerm . The repository includes LICENSE and THIRD_PARTY_NOTICES.md.
@@ -15,10 +15,10 @@ HOW TO TEST
 For use outside the local network the app relies on Tailscale, a separate VPN app of its maker; it is not needed for this test.
 
 MICROPHONE
-With iOS 26, the microphone beside the Message field turns what is said into text on the device. The text is put in the field and sent only with Send; the sound is not kept or sent.
+With iOS 26, the microphone beside the Message field turns what is said into text on the device. The text is put in the field and sent only with Send; the sound is not kept or sent. The language is picked in Settings > Dictation.
 
 AGENTTERM PRO
-Settings > Get AgentTerm Pro shows the offer: a monthly and a yearly subscription and a lifetime purchase, with Restore Purchases, the terms and the privacy policy. Pro adds the Apple Watch app, the widgets, Siri and Shortcuts, and pairing more than one computer. Everything in the steps above works without it.
+The button at the top left of the list of sessions shows the offer: a monthly and a yearly subscription and a lifetime purchase, with Restore Purchases, the terms and the privacy policy. Once Pro is bought the same button shows the plan, the others to change to and Manage Subscription. Pro adds the Apple Watch app, the widgets, Siri and Shortcuts, and pairing more than one computer. Everything in the steps above works without it.
 
 DATA
-The app sends crash reports through Firebase Crashlytics only after the user agrees in a prompt at first launch, and counts of feature use through Firebase Analytics, which can be switched off under Privacy in the app's menu. No terminal content, prompts or file names are sent. The advertising identifier is not used.
+The app sends crash reports through Firebase Crashlytics only after the user agrees in a prompt at first launch, and counts of feature use through Firebase Analytics, which can be switched off in Settings > Privacy. No terminal content, prompts or file names are sent. The advertising identifier is not used.

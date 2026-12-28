@@ -6,8 +6,8 @@ A REAL TERMINAL, MADE FOR A PHONE
 • The same live session you have on your computer, not a copy.
 • A key bar with Esc, Tab, Shift+Tab, Ctrl-C and the arrows.
 • A compose field to write prompts with the normal keyboard, dictation and autocorrect included, in any language.
-• With iOS 26, a microphone that turns what you say into text on the iPhone, and a speaker that reads an agent's answer aloud.
-• Text size you can change, and a terminal sized to the phone while you use it.
+• With iOS 26, a microphone that turns what you say into text on the iPhone, and a speaker that reads an agent's answer aloud, in the voice and at the speed you pick.
+• Your own font, text size, cursor and scrollback, and a terminal sized to the phone while you use it.
 
 START AND ARRANGE SESSIONS
 • One tap starts an agent or a shell in any of your project folders, or in any folder on the computer.
@@ -26,7 +26,7 @@ USAGE AT A GLANCE
 
 PAIRING AND PRIVACY
 • Pair by scanning one QR code shown on the computer. The app finds the way to it by itself.
-• What goes between them is encrypted from one to the other.
+• What goes between them is encrypted from one to the other. Notifications reach you through a small relay and Apple, encrypted for your iPhone; the relay keeps nothing.
 • More than one computer can be paired, with Pro.
 • Each phone gets its own token, which you can revoke on the computer.
 • What your terminals show, your prompts and your files stay on your devices. Crash reports are sent only if you agree, and usage statistics can be switched off.

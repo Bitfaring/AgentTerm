@@ -1,11 +1,12 @@
 # Releasing AgentTerm
 
-Two things are released: the iPhone app, through TestFlight, and the Mac
-app, as a notarized disk image to download. The Mac app cannot go on the
+Three things are released: the iPhone app, through TestFlight, the Mac app,
+as a notarized disk image to download, and the Windows app, as an installer
+(under Windows, below). The Mac app cannot go on the
 Mac App Store: it starts shells and other programs, which the App Sandbox
 the store requires does not allow.
 
-Both run through `scripts/release/release.sh`, which reads the secrets from the
+The first two run through `scripts/release/release.sh`, which reads the secrets from the
 private dotfiles repo and hands them to fastlane. Nothing secret is kept
 here.
 
