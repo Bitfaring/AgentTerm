@@ -265,7 +265,7 @@ void Window::DrawFolderRow(const std::string& folder, Rect& at) {
         Sign(icons::kNeedsLeave, mark, 12, theme::kOrange);
         AddHit({.area = mark, .act = [this, folder] { Host().SelectFolder(folder); }, .tip = waiting == 1 ? "A session waits for you" : std::to_string(waiting) + " sessions wait for you"});
     }
-    canvas_->Text(LastPart(folder), inside, Style(13).Medium(), theme::kText);
+    canvas_->Text(CutMiddle(LastPart(folder), Style(13).Medium(), inside.w), inside, Style(13).Medium(), theme::kText);
 }
 
 void Window::DrawSessionRow(const SessionInfo& session, Rect& at, bool isLoose) {
@@ -282,7 +282,6 @@ void Window::DrawSessionRow(const SessionInfo& session, Rect& at, bool isLoose) 
         .menu = [this, id](Point point) { if (const SessionInfo* one = Host().Find(id)) SessionMenu(*one, point, false); },
         .tip = session.summary ? session.title + ": " + *session.summary : session.title,
         .tab = id,
-        .isRow = true,
         .role = Role::Item,
         .name = session.DisplayName() + ", session" + (session.state ? ", " + session.state->Help() : ""),
         .isOn = isChosen});

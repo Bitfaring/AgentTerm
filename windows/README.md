@@ -34,7 +34,7 @@ The first build downloads libghostty-vt and Microsoft's ConPTY into `.native` (`
 |---|---|
 | `core/` | What both programs share: the protocol, the encrypted channel, WebSocket, pairing links, files, the firewall |
 | `host/` | `agenttermd.exe`: the sessions (ConPTY), the devices, folders, tabs and settings. It outlives the window |
-| `tool/` | `agenttermd-cli.exe`: what the agents' hooks and Claude Code's status line run, and `setup`, which puts them there. A console program beside the host, which is none |
+| `tool/` | `agenttermd-cli.exe`: what the agents' hooks and Claude Code's status line run, `setup`, which puts them there, and `pairing-link`. A console program beside the host, which is none |
 | `app/` | `AgentTerm.exe`: the window, drawn with Direct2D; its terminal is libghostty-vt. It is a client of a host, this PC's or another's |
 | `tests/` | `agentterm-tests` for the parts, and `*.test.mjs`, which play an iPhone against a real `agenttermd`; `agent.mjs` stands in for the agents |
 | `third_party/` | Monocypher, nlohmann/json, and a QR code encoder |
@@ -43,6 +43,8 @@ The first build downloads libghostty-vt and Microsoft's ConPTY into `.native` (`
 
 Other devices reach the PC only after **Pair Device** > **Allow in Windows Firewall…**, which adds one inbound rule
 for `agenttermd.exe` with an administrator's consent. Until that rule exists the host listens on `127.0.0.1` alone. The
+link under the code can be copied into another computer's AgentTerm; `agenttermd-cli pairing-link` prints one in a
+terminal, for a PC reached without its window. It works once and for five minutes. The
 connection is encrypted by AgentTerm on both ways, the local network and Tailscale. The keys of the computers this PC is
 paired with are kept encrypted for the Windows user (DPAPI).
 

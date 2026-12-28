@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -143,4 +144,31 @@ test('a phone and the window share a terminal, and the one in use decides its si
   const missed = other.output.get(info.id).toString();
   assert.ok(missed.includes('while away') && !missed.includes('from the phone'));
   await other.close();
+});
+
+test('a link printed in a terminal pairs a device', async () => {
+  const print = (words, port = host.port) =>
+    new Promise((resolve) => {
+      const environment = { ...process.env, AGENTTERM_STATE_DIR: host.state, AGENTTERM_PORT: String(port) };
+      execFile(path.join(path.dirname(process.env.AGENTTERMD), 'agenttermd-cli.exe'), ['pairing-link', ...words], { env: environment }, (error, out, problem) => resolve({ status: error?.code ?? 0, out: out.trim(), problem }));
+    });
+  const [whole, local] = [await print(['--name', 'Máy bàn']), await print(['--way', 'local'])];
+  assert.equal(whole.status, 0, whole.problem);
+  const link = new URL(whole.out);
+  assert.deepEqual([link.searchParams.get('host'), link.searchParams.get('way'), link.searchParams.get('also')], [kLocal, 'local', `tailscale:${kTailscale}`]);
+  assert.equal(link.searchParams.get('name'), 'Máy bàn');
+  const last = new URL(local.out).searchParams;
+  assert.equal(last.get('also'), null);
+
+  // The code goes on once the one that asked for it has left.
+  const code = last.get('code');
+  const phone = await Client.open(host.port, { host: kLocal, secret: code });
+  phone.send('pair', { code, device: 'By link', kind: 'iphone' });
+  await phone.next('welcome');
+  await phone.close();
+
+  const [away, unknown] = await Promise.all([print([], 9), print(['--what', 'x'])]);
+  assert.equal(away.status, 1);
+  assert.match(away.problem, /does not run on this PC, or not on port 9/);
+  assert.equal(unknown.status, 2);
 });

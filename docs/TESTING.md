@@ -820,6 +820,8 @@ read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
 | WIN-30 | A program that reads windows through UI Automation, as Narrator does | It lists the window and presses New Shell | Each control has its name, kind and state, the terminal its text; the shell opens | hand (with a UI Automation client) |
 | WIN-31 | An agent that is done and said much | Its notice is on show; Show All | The end of what it said, then all of it, which scrolls | hand, with pictures |
 | WIN-32 | Three tabs, the first on show without having been picked | It is moved to the right; pinned | It stays on show | W (`TheTabOnShowStaysWhenTheirOrderChanges`), hand |
+| WIN-34 | A host that runs; none; `--way local` | `agenttermd-cli pairing-link` | A link with the ways that are ready, which pairs a device after the command has ended; the reason and a status that is not 0 | W (`pairing.test.mjs`) |
+| WIN-35 | A tab, its row in the list | Each is dragged into the other's place | A mark says where it goes; the order is the same in both | hand, with pictures |
 | WIN-33 | The build with AddressSanitizer | Every W test | None stops at memory used wrongly | W (`build.ps1 -Sanitize`) |
 
 ### The tests themselves

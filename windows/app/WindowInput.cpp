@@ -419,7 +419,6 @@ void Window::MouseDown(Point at, GhosttyMouseButton button, WPARAM keys) {
         if (!hit->tab.empty() || !hit->folder.empty()) {
             drag_ = hit->tab.empty() ? Drag::Folder : Drag::Tab;
             dragged_ = hit->tab.empty() ? hit->folder : hit->tab;
-            isRowDragged_ = hit->isRow;
             dragFrom_ = at;
             isDragMoved_ = false;
             SetCapture(window_);
@@ -579,8 +578,10 @@ void Window::AimDrag(Point at) {
                 if (std::find(members.begin(), members.end(), dragged_) != members.end()) target_ = Target{.part = pane.part, .mark = pane.whole};
                 return Changed();
             }
-    if (drag_ == Drag::Tab && !isRowDragged_) {
-        if (!stripArea_.Contains(at) || tabPlaces_.empty()) return Changed();
+    // Its order is the same in both: a tab goes into the list too, and a row into the strip.
+    if (drag_ == Drag::Tab && stripArea_.Contains(at)) {
+        const auto members = Host().Members();
+        if (tabPlaces_.empty() || std::find(members.begin(), members.end(), dragged_) == members.end()) return Changed();
         // Before the one whose first half it is over, or after all.
         const auto next = std::find_if(tabPlaces_.begin(), tabPlaces_.end(), [&](const auto& one) { return at.x < one.second.Center().x; });
         const bool isLast = next == tabPlaces_.end();

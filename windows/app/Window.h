@@ -289,9 +289,8 @@ private:
         std::function<void()> act;
         std::function<void(Point)> menu;
         std::string tip;
-        /// The tab or the folder that is dragged by it, and whether by its row in the list.
+        /// The tab or the folder that is dragged by it.
         std::string tab, folder;
-        bool isRow = false;
         /// What it is to the keyboard and to a screen reader; nothing where it is only more room
         /// around something else.
         Role role = Role::None;
@@ -426,7 +425,6 @@ private:
     Drag drag_ = Drag::None;
     GhosttyMouseButton dragButton_ = GHOSTTY_MOUSE_BUTTON_UNKNOWN;
     std::string dragged_;
-    bool isRowDragged_ = false;
     struct Target {
         /// Over a part of the split; or else before one of the strip or the list, or after all.
         std::optional<SplitPart> part;

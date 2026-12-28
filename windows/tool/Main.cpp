@@ -11,6 +11,7 @@
 #include "AgentSetup.h"
 #include "Channel.h"
 #include "Files.h"
+#include "PairingLink.h"
 #include "StatusLine.h"
 #include "Text.h"
 #include "UserPrograms.h"
@@ -107,7 +108,8 @@ int Run(const std::vector<std::string>& words) {
         return 0;
     }
     if (!words.empty() && words[0] == "setup") return SetUp({words.begin() + 1, words.end()});
-    fprintf(stderr, "agenttermd-cli setup [claude|codex|copilot|agy|all] [--remove]\n  Adds %s's hooks to the agents' own configuration, or takes them out.\nagenttermd-cli setup status\n  Says what each has.\n", std::string(channel::kAppName).c_str());
+    if (!words.empty() && words[0] == "pairing-link") return PrintPairingLink({words.begin() + 1, words.end()});
+    fprintf(stderr, "agenttermd-cli setup [claude|codex|copilot|agy|all] [--remove]\n  Adds %s's hooks to the agents' own configuration, or takes them out.\nagenttermd-cli setup status\n  Says what each has.\nagenttermd-cli pairing-link [--way local|tailscale] [--host NAME] [--name LABEL]\n  Prints a link that pairs one device with this PC. It works once and for five minutes: whoever has it can pair.\n", std::string(channel::kAppName).c_str());
     return kNotUnderstood;
 }
 
@@ -121,6 +123,6 @@ int wmain(int count, wchar_t** arguments) {
         return Run(words);
     } catch (const std::exception& error) {
         fprintf(stderr, "%s\n", error.what());
-        return words.empty() || words[0] != "setup" ? 0 : 1;
+        return words.empty() || (words[0] != "setup" && words[0] != "pairing-link") ? 0 : 1;
     }
 }

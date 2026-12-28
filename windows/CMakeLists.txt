@@ -63,7 +63,7 @@ add_executable(agenttermd WIN32 host/Main.cpp host/host.rc app/app.manifest)
 target_link_libraries(agenttermd PRIVATE hostlib)
 
 # What the agents run: their hooks, and Claude Code's status line.
-add_executable(agenttermd-cli tool/Main.cpp tool/tool.rc app/app.manifest)
+add_executable(agenttermd-cli tool/Main.cpp tool/PairingLink.cpp tool/tool.rc app/app.manifest)
 target_link_libraries(agenttermd-cli PRIVATE hostlib)
 add_dependencies(agenttermd agenttermd-cli)
 
