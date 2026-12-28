@@ -1,5 +1,5 @@
 ; The installer of AgentTerm for Windows: for one user, with no administrator. Built by
-; windows/scripts/package.ps1, which says where the programs are; see docs/RELEASE.md.
+; clients/windows/scripts/package.ps1, which says where the programs are; see docs/RELEASE.md.
 ;
 ; /DTrial makes one that shares no name, link or place with the user's own, to try it with.
 
@@ -38,7 +38,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputBaseFilename=AgentTerm-{#AppVersion}-windows-setup
-SetupIconFile=..\..\windows\app\app.ico
+SetupIconFile=..\..\clients\windows\app\app.ico
 UninstallDisplayIcon={app}\AgentTerm.exe
 LicenseFile=..\..\LICENSE
 Compression=lzma2

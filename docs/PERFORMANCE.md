@@ -6,12 +6,12 @@ thresholds each has to meet.
 
 ## How they are taken
 
-`scripts/measure.sh` runs `Tests/AgentTermHostTests/PerformanceMeasurements.swift`,
+`scripts/test/measure.sh` runs `clients/Tests/AgentTermHostTests/PerformanceMeasurements.swift`,
 which makes each case in a folder of its own (a session of 10,000 lines, 400
 conversations of an agent, a host with a state folder and port of its own),
 times each the shortest of
 three tries, and prints `MEASURE <case>: <figure>`. Nothing fails on a
-figure. `CONFIGURATION=release scripts/measure.sh` measures the build users
+figure. `CONFIGURATION=release scripts/test/measure.sh` measures the build users
 run. The figures below were taken on 2026-11-13 on the owner's MacBook Pro
 (Apple silicon), with other work running. The
 cases of git, files and the editor went with those parts of the app in 0.16.0;
@@ -77,7 +77,7 @@ decided, is on what is allocated (`heap`), not on those pages (PERF-8).
 ## Scrolling on the iPhone
 
 Taken on 2026-11-13 on the simulator "iPhone Air" (`SCROLL=only
-scripts/test-ios.sh "iPhone Air"`, PERF-6): a terminal of 5,000 lines, a fast
+scripts/test/test-ios.sh "iPhone Air"`, PERF-6): a terminal of 5,000 lines, a fast
 swipe, and the app's processor work while it coasts, five times. The
 simulator does not report late frames; a phone does.
 
@@ -92,7 +92,7 @@ it, and the rest comes a page at a time as it is scrolled up (HIST-6).
 
 ## The Mac app's main thread
 
-Taken on 2026-11-14 with a debug build (`MEASURE=1 scripts/test-mac.sh
+Taken on 2026-11-14 with a debug build (`MEASURE=1 scripts/test/test-mac.sh
 MainThreadMeasurements`, PERF-10). The app notes each time its main thread
 took longer than a frame, 16 ms, to answer (`MainThreadWatch`, which runs
 only when measuring); the test does one thing, leaves the app alone, and
@@ -110,7 +110,7 @@ iPhone app's main thread was not measured.
 ## What the Mac app and its host weigh
 
 Taken on 2026-12-26, a release build of the app and a debug build of the
-host, with nothing else running (`MEASURE=1 RELEASE_APP=1 scripts/test-mac.sh
+host, with nothing else running (`MEASURE=1 RELEASE_APP=1 scripts/test/test-mac.sh
 testWhatTheAppWeighs`, PERF-14). Memory is what Activity Monitor shows; the
 processor is the share of one core. "Before" is 0.16.0 without PERF-15.
 
@@ -218,7 +218,7 @@ SwiftUI's.
 Two release builds of 2026-12-28, one after the other on the MacBook's own
 display, not in front: the last one with SwiftUI's window (`5dcc234`) and the
 one with AppKit's. One run each, of `MEASURE=1 RELEASE_APP=1 BEHIND=1
-scripts/test-mac.sh MainThreadMeasurements`. Memory is the app and the host
+scripts/test/test-mac.sh MainThreadMeasurements`. Memory is the app and the host
 together; Terminal's is that of the table above.
 
 | Case | Terminal | SwiftUI's window | AppKit's window |

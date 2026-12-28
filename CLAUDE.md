@@ -42,5 +42,6 @@ Whatever a principle says, these are asked first and done only when asked; being
 ## Conventions
 
 - Code, comments, commit messages and everything under `docs/` are in English. Commit messages follow Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`).
+- A change to the protocol changes `docs/CONTRACT.md` and its samples in the same commit: other clients are written from them.
 - No force push, no rewriting of history, no deleting of branches.
 - Work happens on the milestone's branch and reaches `main` through a pull request.

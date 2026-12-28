@@ -1,0 +1,837 @@
+{
+  "client" : [
+    {
+      "hello" : {
+        "client" : "My phone",
+        "kind" : "iphone",
+        "token" : "token"
+      }
+    },
+    {
+      "hello" : {
+        "client" : "My phone",
+        "token" : "token"
+      }
+    },
+    {
+      "pair" : {
+        "code" : "code",
+        "device" : "My phone",
+        "kind" : "ipad"
+      }
+    },
+    {
+      "createPairingCode" : {
+
+      }
+    },
+    {
+      "cancelPairingCode" : {
+
+      }
+    },
+    {
+      "listDevices" : {
+
+      }
+    },
+    {
+      "revokeDevice" : {
+        "id" : "d-1"
+      }
+    },
+    {
+      "setRemoteWay" : {
+        "_0" : "local",
+        "on" : true
+      }
+    },
+    {
+      "checkRemoteWays" : {
+
+      }
+    },
+    {
+      "routes" : {
+
+      }
+    },
+    {
+      "list" : {
+
+      }
+    },
+    {
+      "agents" : {
+        "refresh" : false
+      }
+    },
+    {
+      "create" : {
+        "_0" : {
+          "command" : "claude",
+          "cwd" : "/Users/me/app",
+          "requestID" : 7,
+          "size" : {
+            "cols" : 80,
+            "rows" : 24
+          },
+          "title" : "claude",
+          "typed" : "hello"
+        }
+      }
+    },
+    {
+      "create" : {
+        "_0" : {
+          "size" : {
+            "cols" : 80,
+            "rows" : 24
+          }
+        }
+      }
+    },
+    {
+      "attach" : {
+        "have" : 1024,
+        "history" : 500,
+        "session" : 3,
+        "size" : {
+          "cols" : 80,
+          "rows" : 24
+        }
+      }
+    },
+    {
+      "attach" : {
+        "session" : 3,
+        "size" : {
+          "cols" : 80,
+          "rows" : 24
+        }
+      }
+    },
+    {
+      "detach" : {
+        "session" : 3
+      }
+    },
+    {
+      "resize" : {
+        "session" : 3,
+        "size" : {
+          "cols" : 80,
+          "rows" : 24
+        }
+      }
+    },
+    {
+      "takeControl" : {
+        "session" : 3,
+        "size" : {
+          "cols" : 80,
+          "rows" : 24
+        }
+      }
+    },
+    {
+      "kill" : {
+        "session" : 3
+      }
+    },
+    {
+      "addFolder" : {
+        "path" : "/Users/me/app"
+      }
+    },
+    {
+      "removeFolder" : {
+        "path" : "/Users/me/app"
+      }
+    },
+    {
+      "moveFolder" : {
+        "before" : "/Users/me/web",
+        "path" : "/Users/me/app"
+      }
+    },
+    {
+      "moveFolder" : {
+        "path" : "/Users/me/app"
+      }
+    },
+    {
+      "accountUsage" : {
+        "refresh" : true
+      }
+    },
+    {
+      "setTabLayout" : {
+        "_0" : {
+          "order" : [
+            "s:3:1766900000",
+            "s:4:1766900100"
+          ],
+          "pinned" : [
+            "s:3:1766900000"
+          ]
+        }
+      }
+    },
+    {
+      "setStartAtLogin" : {
+        "_0" : true
+      }
+    },
+    {
+      "setKeepAwake" : {
+        "_0" : true
+      }
+    },
+    {
+      "setKeepAwakeOptions" : {
+        "_0" : {
+          "display" : true,
+          "minutes" : 60,
+          "onlyOnPower" : true,
+          "onlyWhileWorking" : true,
+          "until" : 1766900000
+        }
+      }
+    },
+    {
+      "agentSetupStatus" : {
+
+      }
+    },
+    {
+      "runAgentSetup" : {
+        "agent" : "claude",
+        "remove" : false
+      }
+    },
+    {
+      "runAgentSetup" : {
+        "remove" : true
+      }
+    },
+    {
+      "listDirectory" : {
+        "path" : "/Users/me"
+      }
+    },
+    {
+      "listDirectory" : {
+
+      }
+    },
+    {
+      "dismissFailure" : {
+        "id" : "f-1"
+      }
+    },
+    {
+      "setShellSettings" : {
+        "_0" : {
+          "program" : "/bin/zsh",
+          "startup" : "ls"
+        }
+      }
+    },
+    {
+      "answer" : {
+        "session" : 3,
+        "text" : "Red",
+        "to" : {
+          "waitingForAnswer" : {
+            "_0" : {
+              "choices" : [
+                "Red",
+                "Blue"
+              ],
+              "text" : "Which one?"
+            }
+          }
+        }
+      }
+    },
+    {
+      "appInFront" : {
+        "_0" : true
+      }
+    },
+    {
+      "deviceInBackground" : {
+        "_0" : true
+      }
+    },
+    {
+      "noticeSeen" : {
+        "session" : 3,
+        "state" : {
+          "done" : {
+            "said" : "Done."
+          }
+        }
+      }
+    },
+    {
+      "used" : {
+
+      }
+    },
+    {
+      "pushRegister" : {
+        "_0" : {
+          "key" : "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+          "mac" : "mac-1",
+          "token" : "abcd"
+        }
+      }
+    },
+    {
+      "pushUnregister" : {
+
+      }
+    },
+    {
+      "handleNotice" : {
+        "how" : "dismissed",
+        "id" : 12
+      }
+    },
+    {
+      "liveActivity" : {
+        "startToken" : "ef01",
+        "token" : "abcd"
+      }
+    },
+    {
+      "liveActivity" : {
+
+      }
+    }
+  ],
+  "host" : [
+    {
+      "welcome" : {
+        "host" : "Studio",
+        "release" : "0.16.0",
+        "revision" : "abc123",
+        "version" : 47
+      }
+    },
+    {
+      "sessions" : {
+        "_0" : [
+          {
+            "agent" : "claude",
+            "conversationID" : "c-1",
+            "createdAt" : 1766900000,
+            "cwd" : "/Users/me/app",
+            "id" : 3,
+            "link" : {
+              "hooks" : true
+            },
+            "running" : true,
+            "size" : {
+              "cols" : 80,
+              "rows" : 24
+            },
+            "state" : {
+              "working" : {
+                "since" : 1766900000
+              }
+            },
+            "stateNote" : "A note.",
+            "summary" : "Fix the build",
+            "title" : "claude",
+            "typedAgent" : "codex",
+            "unseen" : false,
+            "usage" : {
+              "contextTokens" : 42000,
+              "contextWindow" : 200000,
+              "effort" : "high",
+              "limits" : [
+                {
+                  "resetsAt" : 1766900000,
+                  "usedPercent" : 12.5,
+                  "windowMinutes" : 300
+                }
+              ],
+              "model" : "Opus",
+              "premiumRequests" : 2
+            }
+          },
+          {
+            "createdAt" : 1766900000,
+            "cwd" : "/Users/me",
+            "id" : 4,
+            "size" : {
+              "cols" : 80,
+              "rows" : 24
+            },
+            "title" : "zsh"
+          }
+        ]
+      }
+    },
+    {
+      "agents" : {
+        "_0" : [
+          {
+            "id" : "claude",
+            "name" : "Claude Code",
+            "path" : "/opt/homebrew/bin/claude"
+          },
+          {
+            "id" : "codex",
+            "name" : "Codex"
+          }
+        ]
+      }
+    },
+    {
+      "folders" : {
+        "_0" : [
+          "/Users/me/app"
+        ]
+      }
+    },
+    {
+      "attached" : {
+        "_0" : {
+          "createdAt" : 1766900000,
+          "cwd" : "/Users/me",
+          "id" : 4,
+          "size" : {
+            "cols" : 80,
+            "rows" : 24
+          },
+          "title" : "zsh"
+        },
+        "request" : 7
+      }
+    },
+    {
+      "attached" : {
+        "_0" : {
+          "createdAt" : 1766900000,
+          "cwd" : "/Users/me",
+          "id" : 4,
+          "size" : {
+            "cols" : 80,
+            "rows" : 24
+          },
+          "title" : "zsh"
+        }
+      }
+    },
+    {
+      "replaying" : {
+        "above" : 2000,
+        "from" : 1024,
+        "session" : 3
+      }
+    },
+    {
+      "replayed" : {
+        "session" : 3
+      }
+    },
+    {
+      "resized" : {
+        "by" : {
+          "kind" : "mac",
+          "name" : "Studio"
+        },
+        "driver" : false,
+        "session" : 3,
+        "size" : {
+          "cols" : 80,
+          "rows" : 24
+        }
+      }
+    },
+    {
+      "resized" : {
+        "driver" : true,
+        "session" : 3,
+        "size" : {
+          "cols" : 80,
+          "rows" : 24
+        }
+      }
+    },
+    {
+      "exited" : {
+        "session" : 3,
+        "status" : 0
+      }
+    },
+    {
+      "error" : {
+        "_0" : "no such session"
+      }
+    },
+    {
+      "error" : {
+        "_0" : "no such folder",
+        "request" : 7
+      }
+    },
+    {
+      "paired" : {
+        "device" : "d-1",
+        "token" : "token"
+      }
+    },
+    {
+      "pairingCode" : {
+        "code" : "code",
+        "expiresAt" : 1766900000
+      }
+    },
+    {
+      "remoteWays" : {
+        "_0" : [
+          {
+            "host" : "studio.local",
+            "on" : true,
+            "readiness" : "ready",
+            "way" : "local"
+          },
+          {
+            "on" : false,
+            "readiness" : "needsLogin",
+            "way" : "tailscale"
+          }
+        ]
+      }
+    },
+    {
+      "routes" : {
+        "_0" : [
+          {
+            "host" : "studio.local",
+            "way" : "local"
+          },
+          {
+            "host" : "100.101.102.103",
+            "way" : "tailscale"
+          }
+        ]
+      }
+    },
+    {
+      "devices" : {
+        "_0" : [
+          {
+            "id" : "d-1",
+            "isConnected" : true,
+            "kind" : "iphone",
+            "lastSeenAt" : 1766900000,
+            "name" : "My phone",
+            "pairedAt" : 1766900000
+          }
+        ]
+      }
+    },
+    {
+      "directory" : {
+        "_0" : {
+          "folders" : [
+            "app"
+          ],
+          "isHome" : true,
+          "parent" : "/Users",
+          "path" : "/Users/me"
+        }
+      }
+    },
+    {
+      "accountUsage" : {
+        "_0" : [
+          {
+            "agent" : "claude",
+            "fetchedAt" : 1766900000,
+            "groups" : [
+              {
+                "limits" : [
+                  {
+                    "detail" : "A detail.",
+                    "id" : "week",
+                    "resetsAt" : 1766900000,
+                    "shortTitle" : "Week",
+                    "title" : "Current week",
+                    "usedPercent" : 55
+                  }
+                ],
+                "note" : "A note.",
+                "title" : "All models"
+              }
+            ],
+            "notes" : [
+              {
+                "label" : "Reset credits",
+                "value" : "2 available"
+              }
+            ],
+            "plan" : "Max 5x",
+            "problem" : "A problem.",
+            "showsRemaining" : false
+          }
+        ]
+      }
+    },
+    {
+      "tabLayout" : {
+        "_0" : {
+          "order" : [
+            "s:3:1766900000",
+            "s:4:1766900100"
+          ],
+          "pinned" : [
+            "s:3:1766900000"
+          ]
+        }
+      }
+    },
+    {
+      "keepAwake" : {
+        "_0" : true
+      }
+    },
+    {
+      "keepAwakeOptions" : {
+        "_0" : {
+          "display" : false,
+          "onlyOnPower" : false,
+          "onlyWhileWorking" : false
+        }
+      }
+    },
+    {
+      "agentSetup" : {
+        "_0" : {
+          "agents" : [
+            {
+              "agent" : "claude",
+              "hooks" : true,
+              "installed" : true,
+              "name" : "Claude Code",
+              "note" : "A note.",
+              "oldServer" : false,
+              "problem" : "A problem.",
+              "removeSteps" : [
+                {
+                  "command" : "agenttermd setup claude --remove",
+                  "title" : "Its hooks:"
+                }
+              ],
+              "sharedServerOff" : true,
+              "statusLine" : true,
+              "steps" : [
+                {
+                  "command" : "agenttermd setup claude",
+                  "title" : "Its hooks:"
+                }
+              ]
+            }
+          ],
+          "busy" : [
+            "codex"
+          ]
+        }
+      }
+    },
+    {
+      "startAtLogin" : {
+        "_0" : true
+      }
+    },
+    {
+      "failures" : {
+        "_0" : [
+          {
+            "at" : 1766900000,
+            "broken" : false,
+            "ended" : [
+              {
+                "agent" : "claude",
+                "cwd" : "/Users/me/app",
+                "name" : "Fix the build"
+              }
+            ],
+            "id" : "f-1",
+            "name" : "Fix the build",
+            "part" : "session",
+            "reason" : "It was killed.",
+            "restarted" : false
+          }
+        ]
+      }
+    },
+    {
+      "shellSettings" : {
+        "_0" : {
+          "startup" : ""
+        },
+        "loginShell" : "/bin/zsh",
+        "shells" : [
+          "/bin/zsh",
+          "/bin/bash"
+        ]
+      }
+    },
+    {
+      "macInUse" : {
+        "_0" : true
+      }
+    },
+    {
+      "noticeSeen" : {
+        "session" : 3,
+        "state" : {
+          "waitingForPermission" : {
+            "_0" : {
+              "choices" : [
+                "Allow",
+                "Deny"
+              ],
+              "text" : "rm -rf build"
+            }
+          }
+        }
+      }
+    },
+    {
+      "pushState" : {
+        "_0" : {
+          "on" : {
+
+          }
+        }
+      }
+    },
+    {
+      "pushState" : {
+        "_0" : {
+          "off" : {
+
+          }
+        }
+      }
+    },
+    {
+      "pushState" : {
+        "_0" : {
+          "unavailable" : {
+            "reason" : "No relay."
+          }
+        }
+      }
+    },
+    {
+      "notice" : {
+        "_0" : {
+          "at" : 1766900000,
+          "folder" : "/Users/me/app",
+          "handled" : {
+            "at" : 1766900000,
+            "how" : "answered"
+          },
+          "id" : 12,
+          "kind" : {
+            "agent" : {
+              "_0" : {
+                "waitingForAnswer" : {
+                  "_0" : {
+                    "choices" : [
+                      "Red",
+                      "Blue"
+                    ],
+                    "text" : "Which one?"
+                  }
+                }
+              }
+            }
+          },
+          "name" : "Fix the build",
+          "session" : 3
+        }
+      }
+    },
+    {
+      "notice" : {
+        "_0" : {
+          "at" : 1766900000,
+          "folder" : "",
+          "id" : 13,
+          "kind" : {
+            "failure" : {
+              "_0" : {
+                "at" : 1766900000,
+                "broken" : false,
+                "ended" : [
+                  {
+                    "agent" : "claude",
+                    "cwd" : "/Users/me/app",
+                    "name" : "Fix the build"
+                  }
+                ],
+                "id" : "f-1",
+                "name" : "Fix the build",
+                "part" : "session",
+                "reason" : "It was killed.",
+                "restarted" : false
+              }
+            }
+          },
+          "name" : "session"
+        }
+      }
+    },
+    {
+      "noticeAlert" : {
+        "id" : 12,
+        "notice" : {
+          "at" : 1766900000,
+          "folder" : "/Users/me/app",
+          "handled" : {
+            "at" : 1766900000,
+            "how" : "answered"
+          },
+          "id" : 12,
+          "kind" : {
+            "agent" : {
+              "_0" : {
+                "waitingForAnswer" : {
+                  "_0" : {
+                    "choices" : [
+                      "Red",
+                      "Blue"
+                    ],
+                    "text" : "Which one?"
+                  }
+                }
+              }
+            }
+          },
+          "name" : "Fix the build",
+          "session" : 3
+        }
+      }
+    },
+    {
+      "noticeHandled" : {
+        "handled" : {
+          "at" : 1766900000,
+          "how" : "movedOn"
+        },
+        "id" : 12
+      }
+    }
+  ],
+  "protocol" : 47
+}

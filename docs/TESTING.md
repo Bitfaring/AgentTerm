@@ -16,13 +16,13 @@ by nothing automatic, which is where a bug can sit unnoticed.
 | Mark | Layer | Run with | Runs in CI |
 |---|---|---|---|
 | H | Host and protocol: a real host over a loopback WebSocket | `swift test` | yes |
-| T | The iPhone's terminal on its own, in the simulator | `scripts/test-phone-terminal.sh` | yes |
-| P | iPhone app in the simulator, against two throwaway hosts | `scripts/test-ios.sh` | no |
-| L | iPhone app on its side | `LANDSCAPE=only scripts/test-ios.sh` | no |
-| P (watch) | Apple Watch app in the simulator paired with that iPhone's | `WATCH=only scripts/test-ios.sh` | no |
-| M | Mac app, driven through accessibility, against a throwaway host | `scripts/test-mac.sh` | no |
-| X | Mac app and iPhone app together on one host | `scripts/test-both.sh` | no |
-| W | The Windows app and host: their parts, and a client in Node.js against a real `agenttermd` | `windows/scripts/build.ps1` | yes |
+| T | The iPhone's terminal on its own, in the simulator | `scripts/test/test-phone-terminal.sh` | yes |
+| P | iPhone app in the simulator, against two throwaway hosts | `scripts/test/test-ios.sh` | no |
+| L | iPhone app on its side | `LANDSCAPE=only scripts/test/test-ios.sh` | no |
+| P (watch) | Apple Watch app in the simulator paired with that iPhone's | `WATCH=only scripts/test/test-ios.sh` | no |
+| M | Mac app, driven through accessibility, against a throwaway host | `scripts/test/test-mac.sh` | no |
+| X | Mac app and iPhone app together on one host | `scripts/test/test-both.sh` | no |
+| W | The Windows app and host: their parts, and a client in Node.js against a real `agenttermd` | `clients/windows/scripts/build.ps1` | yes |
 | hand | Only by hand so far | | |
 
 In M a second device, a phone say, is played by a client that speaks the
@@ -36,7 +36,7 @@ Mac is left alone while they run: the app under test is in front, and when
 another app comes to the front a menu it has open closes (#135), and what
 it does only while in front stops. What was on screen when a test failed
 names the app in front first, and says so when it is not the one under
-test. A run of `scripts/test-mac.sh` stopped in the middle, by Control-C or by
+test. A run of `scripts/test/test-mac.sh` stopped in the middle, by Control-C or by
 `kill`, ends every app, host and helper its tests started (#179): left
 behind, they kept a test's port, and a later run of that test met them.
 When the tests are over, the script looks for anything of theirs still
@@ -64,7 +64,7 @@ offers nothing that stops it (HOST-13). Run from a session of the installed app,
 session's own variables (`AGENTTERM_EVENTS`, `AGENTTERM_USAGE`), which reached every host, app and session they started
 (#207). The test scripts now take every `AGENTTERM_` variable out of their
 environment first, but the settings they document
-(`scripts/lib-own-environment.sh`); what a test starts is given none of
+(`scripts/lib/own-environment.sh`); what a test starts is given none of
 the test runner's `AGENTTERM_` variables, only those the test sets
 (`withoutAgentTerms`); and a host gives its sessions none of the session
 it was started from (TEST-10, TEST-11). All
@@ -82,13 +82,13 @@ full log is.
 | To check | Run | Takes about |
 |---|---|---|
 | The host, the protocol and the shared code | `swift test` | 2 minutes |
-| The Mac app | `scripts/test-mac.sh` | 5 minutes |
-| The iPhone's terminal on its own | `scripts/test-phone-terminal.sh` | half a minute |
-| The iPhone app | `scripts/test-ios.sh "iPhone Air"` | 5 minutes |
-| The iPhone app on an iPad (#88) | `scripts/test-ios.sh "iPad Pro 13-inch (M5)"` | 7 minutes |
-| The iPhone app on its side | `LANDSCAPE=only scripts/test-ios.sh "iPhone Air"` | a few minutes |
-| What the iPhone app keeps of what was closed | `LEAK=only scripts/test-ios.sh "iPhone Air"` | 7 minutes |
-| Both apps on one host | `scripts/test-both.sh "iPhone Air"` | 5 minutes |
+| The Mac app | `scripts/test/test-mac.sh` | 5 minutes |
+| The iPhone's terminal on its own | `scripts/test/test-phone-terminal.sh` | half a minute |
+| The iPhone app | `scripts/test/test-ios.sh "iPhone Air"` | 5 minutes |
+| The iPhone app on an iPad (#88) | `scripts/test/test-ios.sh "iPad Pro 13-inch (M5)"` | 7 minutes |
+| The iPhone app on its side | `LANDSCAPE=only scripts/test/test-ios.sh "iPhone Air"` | a few minutes |
+| What the iPhone app keeps of what was closed | `LEAK=only scripts/test/test-ios.sh "iPhone Air"` | 7 minutes |
+| Both apps on one host | `scripts/test/test-both.sh "iPhone Air"` | 5 minutes |
 
 **A menu held the iPhone's test up for a minute at each step** (#65). A
 row of the sessions' list can be dragged and has a menu, and for as long as
@@ -99,11 +99,11 @@ it. With the row not draggable the same steps take two seconds; where the
 drag is put (on the row or inside it, `onDrag` or `draggable`) makes no
 difference. It is how iOS pairs a drag with a menu, not something the app
 does, so the app is as it was and the test does not wait: its steps
-around a menu run inside `IdleWaits.skipped` (`iOS/AgentTermUITests`),
+around a menu run inside `IdleWaits.skipped` (`clients/ios/Tests/AgentTermUITests`),
 which replaces the test runner's own wait while they run. The test went
 from 13 minutes to 5. Should a later Xcode name that wait otherwise,
 nothing is replaced and the steps wait as before; `IDLE=only
-scripts/test-ios.sh` says which waits it found. Made once, a drag onto a
+scripts/test/test-ios.sh` says which waits it found. Made once, a drag onto a
 session of a group was lost in 2 of 10 runs on 2026-11-15; the groups,
 and the steps that made their gestures again (`gesture`), were taken away
 with them (#127). On the iPad, with the keyboard up, a
@@ -117,7 +117,7 @@ simulator's keychain and launch the app again. Two of them on one simulator,
 started from two sessions at once, killed each other's app at whatever step
 it was ("Test crashed with signal kill"), a different one each run, and on
 `main` too. Each now holds the simulator it uses for as long as it runs
-(`hold_simulator`, `scripts/lib-simulator.sh`, a folder under `$TMPDIR` with
+(`hold_simulator`, `scripts/lib/simulator.sh`, a folder under `$TMPDIR` with
 its pid): a second run is refused at once, naming the first, and a hold left
 by a run that is gone is taken over. A run that fails says where its full log
 is, also when nothing in the log matches what is looked for: before, with
@@ -132,7 +132,7 @@ yet could start its bundle's host, which went on listening on the script's
 port (and, started without `AGENTTERM_LOCAL_ONLY`, on the Tailscale
 address) after a run that had passed, and the next run failed inside its
 first test. Now `test-both.sh`, `test-ios.sh` and `screenshots.sh`
-(`scripts/lib-cleanup.sh`):
+(`scripts/lib/cleanup.sh`):
 
 - check before they start anything that their ports are free (7795 and
   7796, 7798 and 7799, 7790 and 7791), and otherwise stop with the port and
@@ -162,7 +162,7 @@ What they need, once:
   iPad), and `brew install xcodegen`. Name the simulator: the test resets its keychain, and
   `test-ios.sh` installs the app in it afresh for every run (#236: a Live
   Activity an earlier run left on had iOS launch the app before the test
-  did), so it should not be the one an app you use is paired in. `scripts/test-ios.sh --list`
+  did), so it should not be the one an app you use is paired in. `scripts/test/test-ios.sh --list`
   shows the simulators.
 
 One test, or a few:
@@ -171,13 +171,13 @@ One test, or a few:
 swift test --filter OutputTrackerTests                    # a class
 swift test --filter "ScreenMirrorTests|LoginItemTests"    # several
 swift test --filter testAStringEndsWhereAnotherSequenceBegins
-scripts/test-mac.sh RemoteMacTests                        # a class of the Mac app's
-scripts/test-mac.sh "TabsTests/testClosing"                # tests whose name starts so
-scripts/test-mac.sh "TabsTests/test(Closing|TheBar)"       # a pattern, as --filter takes
-BEHIND=1 scripts/test-mac.sh                              # while someone works at this Mac: the app opens on its
+scripts/test/test-mac.sh RemoteMacTests                        # a class of the Mac app's
+scripts/test/test-mac.sh "TabsTests/testClosing"                # tests whose name starts so
+scripts/test/test-mac.sh "TabsTests/test(Closing|TheBar)"       # a pattern, as --filter takes
+BEHIND=1 scripts/test/test-mac.sh                              # while someone works at this Mac: the app opens on its
                                                           # own display and never takes the keyboard; the tests that
                                                           # need it in front are skipped, to be run another time
-BEHIND=1 scripts/test-both.sh "iPhone Air"                 # the same, for the two apps together
+BEHIND=1 scripts/test/test-both.sh "iPhone Air"                 # the same, for the two apps together
 ```
 
 When a Mac test fails, its message ends with everything that was on screen
@@ -185,8 +185,8 @@ at that moment, element by element: most often that says what went wrong.
 For a picture of the window as well:
 
 ```sh
-SHOTS=/tmp/shots scripts/test-mac.sh RemoteMacTests               # of each test that fails
-SHOTS=/tmp/shots ALL_SHOTS=1 scripts/test-mac.sh RemoteMacTests   # of every test, at its end
+SHOTS=/tmp/shots scripts/test/test-mac.sh RemoteMacTests               # of each test that fails
+SHOTS=/tmp/shots ALL_SHOTS=1 scripts/test/test-mac.sh RemoteMacTests   # of every test, at its end
 ```
 
 `ALL_SHOTS=1` is also the way to look at a change to the window without
@@ -195,7 +195,7 @@ its picture. The iPhone scripts take `SHOTS` the same way.
 
 ### The figures
 
-`scripts/measure.sh` (`CONFIGURATION=release` for the build users run)
+`scripts/test/measure.sh` (`CONFIGURATION=release` for the build users run)
 takes the figures of `docs/PERFORMANCE.md` again: heavy cases made in a
 folder of its own, each timed or weighed. Nothing fails on a figure;
 compare with the table there after a change that may make AgentTerm
@@ -205,19 +205,19 @@ slower or larger.
 
 The pictures of both apps, in the README, on the product page and in the
 App Store, are taken the same way the apps are tested, by
-`scripts/screenshots.sh`:
+`scripts/test/screenshots.sh`:
 
 ```sh
-KEEP=/tmp/pictures scripts/screenshots.sh   # take them there, to look at first
-scripts/screenshots.sh                      # put them where the pages take them from
-ONLY=mac scripts/screenshots.sh             # only the Mac's one
-ONLY=ios scripts/screenshots.sh             # only the iPhone app's: four on the iPhone, three on the iPad
-ONLY=iphone scripts/screenshots.sh          # or ONLY=ipad: on one of them
-ONLY=duo scripts/screenshots.sh             # three on the iPhone Duo, three on the watch paired with it
+KEEP=/tmp/pictures scripts/test/screenshots.sh   # take them there, to look at first
+scripts/test/screenshots.sh                      # put them where the pages take them from
+ONLY=mac scripts/test/screenshots.sh             # only the Mac's one
+ONLY=ios scripts/test/screenshots.sh             # only the iPhone app's: four on the iPhone, three on the iPad
+ONLY=iphone scripts/test/screenshots.sh          # or ONLY=ipad: on one of them
+ONLY=duo scripts/test/screenshots.sh             # three on the iPhone Duo, three on the watch paired with it
 ```
 
 It builds the app into a folder of its own, starts a host with a demo
-project, a second folder and stand-in agents (`scripts/demo-agent.py`,
+project, a second folder and stand-in agents (`scripts/test/demo-agent.py`,
 which draws an agent's screen and reports usage without any account),
 then runs `ScreenshotTests` of the Mac app and of the iPhone app, the
 latter on the iPhone Air and on the iPad Pro 13-inch (`IPAD=` names
@@ -242,14 +242,14 @@ says the version and the protocol at its foot.
 
 | What is tested | Where | Start from |
 |---|---|---|
-| What the host answers, what a client is sent | `Tests/AgentTermHostTests/EndToEndTests.swift` | a test there that connects a client |
-| What a client is sent on attach | `Tests/AgentTermHostTests/ScreenMirrorTests.swift` | `session(_:)` and `attach(to:)`, which give the session's own terminal and a client's to compare |
-| The connection itself | `Tests/AgentTermHostTests/SlowLinkTests.swift` | a host on a port of its own and a real `AgentTermConnection` |
-| What one host leaves for the next: a host that died | `Tests/AgentTermHostTests/HostDeathTests.swift` | `startHost()`, which runs the real `agenttermd` on the test's own state folder and port, and `kill` |
-| The host as launchd runs it | `Tests/AgentTermHostTests/LaunchdHostTests.swift` | a launch agent of the test's own: a label no app uses (`com.example.agentterm-test.…`), its property list in the test's folder, never `~/Library/LaunchAgents`, loaded into the user's launchd and unloaded after |
-| The Mac app | a class under `Tests/AgentTermMacUITests` | `MacUITestCase`: `app.press`, `app.write`, `app.menu`, `app.wait(for:)`, and `device()` for a second device |
+| What the host answers, what a client is sent | `clients/Tests/AgentTermHostTests/Server/EndToEndTests.swift` | a test there that connects a client |
+| What a client is sent on attach | `clients/Tests/AgentTermHostTests/Sessions/ScreenMirrorTests.swift` | `session(_:)` and `attach(to:)`, which give the session's own terminal and a client's to compare |
+| The connection itself | `clients/Tests/AgentTermHostTests/Server/SlowLinkTests.swift` | a host on a port of its own and a real `AgentTermConnection` |
+| What one host leaves for the next: a host that died | `clients/Tests/AgentTermHostTests/Server/HostDeathTests.swift` | `startHost()`, which runs the real `agenttermd` on the test's own state folder and port, and `kill` |
+| The host as launchd runs it | `clients/Tests/AgentTermHostTests/Server/LaunchdHostTests.swift` | a launch agent of the test's own: a label no app uses (`com.example.agentterm-test.…`), its property list in the test's folder, never `~/Library/LaunchAgents`, loaded into the user's launchd and unloaded after |
+| The Mac app | a class under `clients/mac/Tests/AgentTermMacUITests` | `MacUITestCase`: `app.press`, `app.write`, `app.menu`, `app.wait(for:)`, and `device()` for a second device |
 | The Mac app on another Mac | `RemoteMacTests` | `startOtherMac()` and `pair()` |
-| The iPhone app | `iOS/AgentTermUITests` | the test `scripts/test-ios.sh` runs |
+| The iPhone app | `clients/ios/Tests/AgentTermUITests` | the test `scripts/test/test-ios.sh` runs |
 
 A Mac test finds an element by what VoiceOver would say of it:
 `.button("Pair Device")`, `.containing("could not read its settings")`,
@@ -355,7 +355,7 @@ stays. What makes each kind of bug show:
 | REMOTE-23 (#167) | Another Mac on show; a phone takes one of its shells at 45×120 | This Mac shows it | As SIZE-12 | M |
 | SIZE-14 (#167) | A shell below an agent, its part lower than 35 rows; a phone takes it at 45×35, as the owner saw it | The Mac shows it | In the middle of its part, whole: none of it cut off | M |
 | SIZE-15 | The iPhone, with more lines than fit | The room for the terminal gets a little lower, less than a row; the session is taken back from a Mac with a larger grid | The last row is whole and in sight, at once and not only when something is written; whoever reads further up stays there. Before, up to a row was cut off in the first case and some twenty in the second. `PhoneTerminalViewTests` | T |
-| SIZE-16 | The iPhone, with a full screen program that draws its last rows by their place, as Claude Code does | A bar over the terminal ("Reconnecting…") comes and goes while the program writes; the room stays smaller | No row is lost and none is drawn over another: the terminal keeps the session's size, and takes the new one once the host says so, with the modes the program set. Before, "auto mode on" was drawn over the line under the prompt. `PhoneTerminalViewTests` | P (`scripts/test-phone-terminal.sh`) |
+| SIZE-16 | The iPhone, with a full screen program that draws its last rows by their place, as Claude Code does | A bar over the terminal ("Reconnecting…") comes and goes while the program writes; the room stays smaller | No row is lost and none is drawn over another: the terminal keeps the session's size, and takes the new one once the host says so, with the modes the program set. Before, "auto mode on" was drawn over the line under the prompt. `PhoneTerminalViewTests` | P (`scripts/test/test-phone-terminal.sh`) |
 | SIZE-17 | A session an iPhone uses, as tall as its pane on the Mac, and one larger than it | The Mac shows it | The frame around it stays off the pane's edges, the usage band under it too. `FramedGridTests` | U |
 | SIZE-18 | A session of more rows than its pane on the Mac, its prompt in the first | The Mac app opens, and lays the terminal out while the session's lines are on their way | They are drawn at the size they were made for, the prompt with them; then the terminal takes the pane's size. Before, the lines pushed the prompt out of the screen: seen failing, then passing. `ReplayTests` | U |
 | SIZE-19 | A session another device has at 80×24, the size taken for the Mac's own until it is laid out | The Mac app opens | It is shown in its frame as at any other size, "In use on" over it. Before, it filled the pane: seen failing, then passing. `ReplayTests` | U |
@@ -439,24 +439,24 @@ stays. What makes each kind of bug show:
 | HIST-28 | A conversation of Claude Code, one of Codex, and Codex's list of prompts, listed once | Listed again when none can be read any longer; then when one title and one prompt changed | The same titles: a file that did not change is not read again; the changed ones are read. `AgentHistoryTests.testAFileThatDidNotChangeIsNotReadAgain` | U |
 | PERF-1 (#201) | A message of 1,000 bytes; one larger than a frame may be | Sent | The small one in one frame; the large one in pieces of no more than 256 KB, joined whole | H |
 | PERF-2 (#201) | A folder of 25,000 entries with long names, whose list is larger than a message could hold | Listed by a client | It arrives whole, in pieces | H |
-| PERF-6 | A terminal of 5,000 lines on the iPhone | A fast swipe, five times (`SCROLL=only scripts/test-ios.sh`) | The app's processor work while it coasts is measured; the figures are in PERFORMANCE.md | P |
-| PERF-7 | A session of 10,000 lines | A client attaches; another asks something meanwhile; the session writes meanwhile | The other is answered at once (measured: `scripts/measure.sh`); what was written follows the screen | H |
-| PERF-8 | The real host, on a state folder of its own | Twenty sessions opened and ended, then 180 more (`scripts/measure.sh`) | `leaks` finds nothing; what it has allocated (`heap`) after 200 is within 15% of what it was after the first 20 | H |
-| PERF-9 | The iPhone app, two agents' sessions listed (a shell's menu has no Pin since #127) | A session's menu opened and an entry picked, each step timed, as XCUITest does them and with its wait for the app to be idle left out (`IDLE=only scripts/test-ios.sh`) | The figures: 61 s for the press and 61 s for the pick while the menu is open, 1.5 s and 0.4 s without the wait; a tap with no menu about takes 2 s either way (measured 2026-11-14, #65) | P |
-| PERF-13 | The iPhone app, two listed folders; then the same at the end of the whole test, after the second Mac | "Move Down" chosen in the first folder's menu again and again, the order looked at each time (`MENU=only` or `MENU=after scripts/test-ios.sh`, `MENU_ROUNDS` times) | How many touches were lost. 0 of 30 alone and 0 of 20 at the end of the whole test, each round 3.1 to 3.3 s (measured 2026-11-15, #83). The two losses of ten runs made with the repeated gestures taken out were not seen again | P |
-| PERF-10 | The Mac app, told to note when its main thread is held up; a session writing 12,000 lines | At rest, then while it writes, the app left alone meanwhile (`MEASURE=1 scripts/test-mac.sh MainThreadMeasurements`) | The figures: how often its main thread took longer than 16 ms to answer, and the longest; in PERFORMANCE.md. Skipped unless asked for | M |
-| PERF-14 | The Mac app and its host, with no session; ten sessions of 20,000 lines, one on show; each looked at in turn; one writing 500 lines a second, out of sight and on show | Left alone meanwhile (`MEASURE=1 RELEASE_APP=1 scripts/test-mac.sh testWhatTheAppWeighs`) | The figures: the memory and the share of a processor core of each; in PERFORMANCE.md. Skipped unless asked for | M |
+| PERF-6 | A terminal of 5,000 lines on the iPhone | A fast swipe, five times (`SCROLL=only scripts/test/test-ios.sh`) | The app's processor work while it coasts is measured; the figures are in PERFORMANCE.md | P |
+| PERF-7 | A session of 10,000 lines | A client attaches; another asks something meanwhile; the session writes meanwhile | The other is answered at once (measured: `scripts/test/measure.sh`); what was written follows the screen | H |
+| PERF-8 | The real host, on a state folder of its own | Twenty sessions opened and ended, then 180 more (`scripts/test/measure.sh`) | `leaks` finds nothing; what it has allocated (`heap`) after 200 is within 15% of what it was after the first 20 | H |
+| PERF-9 | The iPhone app, two agents' sessions listed (a shell's menu has no Pin since #127) | A session's menu opened and an entry picked, each step timed, as XCUITest does them and with its wait for the app to be idle left out (`IDLE=only scripts/test/test-ios.sh`) | The figures: 61 s for the press and 61 s for the pick while the menu is open, 1.5 s and 0.4 s without the wait; a tap with no menu about takes 2 s either way (measured 2026-11-14, #65) | P |
+| PERF-13 | The iPhone app, two listed folders; then the same at the end of the whole test, after the second Mac | "Move Down" chosen in the first folder's menu again and again, the order looked at each time (`MENU=only` or `MENU=after scripts/test/test-ios.sh`, `MENU_ROUNDS` times) | How many touches were lost. 0 of 30 alone and 0 of 20 at the end of the whole test, each round 3.1 to 3.3 s (measured 2026-11-15, #83). The two losses of ten runs made with the repeated gestures taken out were not seen again | P |
+| PERF-10 | The Mac app, told to note when its main thread is held up; a session writing 12,000 lines | At rest, then while it writes, the app left alone meanwhile (`MEASURE=1 scripts/test/test-mac.sh MainThreadMeasurements`) | The figures: how often its main thread took longer than 16 ms to answer, and the longest; in PERFORMANCE.md. Skipped unless asked for | M |
+| PERF-14 | The Mac app and its host, with no session; ten sessions of 20,000 lines, one on show; each looked at in turn; one writing 500 lines a second, out of sight and on show | Left alone meanwhile (`MEASURE=1 RELEASE_APP=1 scripts/test/test-mac.sh testWhatTheAppWeighs`) | The figures: the memory and the share of a processor core of each; in PERFORMANCE.md. Skipped unless asked for | M |
 | PERF-15 | A session of 2,000 lines that was never looked at; a terminal given 3,000; a short one | It is looked at; it goes out of sight and writes on; a setting changes how far terminals scroll | Out of sight only the last 500 lines are kept, whatever the setting; looked at, or on show when the app opens, all of them are there, asked of the host only when some may be missing, and not again when going back and forth | U, M |
-| PERF-16 | The Mac app and its host, release builds; a file of 100,000 lines | One empty session on show, then more out of sight; 10,000 lines on show; `cat` of the file; 200 tabs opened and closed; the file with all its lines kept (`AGENTTERM_FLOOD_FILE=<file> MEASURE=1 RELEASE_APP=1 scripts/test-mac.sh testTheFiguresToMeet`, `testWhatLongSessionsAndClosedTabsLeave`) | The figures: memory, wake-ups a second at rest, and how long `cat` takes; in PERFORMANCE.md. Skipped unless asked for | M |
-| PERF-17 | The Mac app, told to note when it draws, on a host with a session | Opened seven times; then the app presses 300 keys of its own in the terminal, nothing going through the Mac's keyboard (`MEASURE=1 RELEASE_APP=1 scripts/test-mac.sh testHowSoonAKey`) | The figures: from the start of the process to the terminal drawn in a window on screen; from a key to the picture with its echo handed to macOS, and the app's share. In PERFORMANCE.md. Skipped unless asked for | M |
+| PERF-16 | The Mac app and its host, release builds; a file of 100,000 lines | One empty session on show, then more out of sight; 10,000 lines on show; `cat` of the file; 200 tabs opened and closed; the file with all its lines kept (`AGENTTERM_FLOOD_FILE=<file> MEASURE=1 RELEASE_APP=1 scripts/test/test-mac.sh testTheFiguresToMeet`, `testWhatLongSessionsAndClosedTabsLeave`) | The figures: memory, wake-ups a second at rest, and how long `cat` takes; in PERFORMANCE.md. Skipped unless asked for | M |
+| PERF-17 | The Mac app, told to note when it draws, on a host with a session | Opened seven times; then the app presses 300 keys of its own in the terminal, nothing going through the Mac's keyboard (`MEASURE=1 RELEASE_APP=1 scripts/test/test-mac.sh testHowSoonAKey`) | The figures: from the start of the process to the terminal drawn in a window on screen; from a key to the picture with its echo handed to macOS, and the app's share. In PERFORMANCE.md. Skipped unless asked for | M |
 | PERF-18 | The last output of a session, given in pieces of many sizes | Its end asked for, short of the limit and past it | It is the end of what was written, byte for byte, and no fewer than the limit are kept. `RecentOutputTests` | U |
 | PERF-19 | A terminal on the Mac with a few short lines; one with many, scrolled | It is drawn; a line is written, taken away; it is scrolled by rows and by part of one | Only what is written has a picture, no wider than it needs; only the strip that changed is drawn again; scrolled, the strips drawn already are moved, and the picture is the one drawn from nothing. `MacTerminalViewTests` | U |
 | PERF-20 | An app whose main thread is busy while the host answers it | It takes what came (`deliverWaiting`), and then its main queue has its turn | All that came is there, in its order, and none of it twice. `SlowLinkTests` | H |
-| PERF-21 | The Mac app, three sessions that draw as an agent does, their titles turning ten times a second | Looked at in turn for 70 seconds (`MEASURE=1 RELEASE_APP=1 scripts/test-mac.sh testWhatTheAppHoldsWhileAgentsWork`) | What the app holds is measured every 10 seconds and does not follow how long; the figures are in PERFORMANCE.md | P |
-| PERF-22 | 400 conversations of an agent, listed once | Listed again, none changed (`scripts/measure.sh`) | Measured; the figures are in PERFORMANCE.md | P |
+| PERF-21 | The Mac app, three sessions that draw as an agent does, their titles turning ten times a second | Looked at in turn for 70 seconds (`MEASURE=1 RELEASE_APP=1 scripts/test/test-mac.sh testWhatTheAppHoldsWhileAgentsWork`) | What the app holds is measured every 10 seconds and does not follow how long; the figures are in PERFORMANCE.md | P |
+| PERF-22 | 400 conversations of an agent, listed once | Listed again, none changed (`scripts/test/measure.sh`) | Measured; the figures are in PERFORMANCE.md | P |
 | PERF-23 | An app connected to its host | The connection is closed, and let go of | It is freed, with the messages it brought last (#374). `ConnectionLeakTests` | H |
 | PERF-24 | The Mac app, which lost its host once | An agent's notice, its tab, a split, Settings, the pairing sheet and the window itself opened and closed, 3 rounds and then 6 more | None of the app's own kinds of object grows with each round (`heap`), and none is leaked (`leaks`). `LeakTests`; with `AGENTTERM_HEAP_DIR` the app's memory is written there, to compare | M |
-| PERF-25 | The iPhone app, connected to two Macs | A terminal opened, left, opened again and its session ended, a folder looked for, Settings' screens and the Macs switched, 2 rounds and then 5 more (`LEAK=only scripts/test-ios.sh`) | None of the app's own kinds of object grows with each round (`heap`), and none is leaked (`leaks`); what iOS itself keeps is named in `scripts/compare-heaps.py`. A terminal that was left is closed (#376): `testATerminalThatWasLeftIsClosed` (T) | P, T |
+| PERF-25 | The iPhone app, connected to two Macs | A terminal opened, left, opened again and its session ended, a folder looked for, Settings' screens and the Macs switched, 2 rounds and then 5 more (`LEAK=only scripts/test/test-ios.sh`) | None of the app's own kinds of object grows with each round (`heap`), and none is leaked (`leaks`); what iOS itself keeps is named in `scripts/test/compare-heaps.py`. A terminal that was left is closed (#376): `testATerminalThatWasLeftIsClosed` (T) | P, T |
 
 ### Keeping the Mac awake, starting at login
 
@@ -491,7 +491,7 @@ stays. What makes each kind of bug show:
 | HOST-2 | A host of another protocol version | Connect | Both apps say the versions differ | H, P |
 | HOST-14 (#214) | A host of protocol 32 (`protocolVersion`), which refuses what came after it as the real one does; then one of this release | A client connects and sends `deviceInBackground`, then asks for the agents | The earlier host is not sent it and answers no "malformed message"; the host of this release is sent it. Before the fix the earlier host answered "malformed message", which the Mac app showed as a notice on its first opening after an update. `EarlierHostTests`. On the Mac, `HostReleaseTests.testAHostOfAnEarlierProtocolIsSaidInTheBannerOnly`: the banner says the host is from an older version, the app is connected, no notice says it a second time, and Restart Host… takes the banner away. That a notice already there goes once a host of the app's own release answers is not reached by a test | H, M |
 | HOST-15 (#271) | A signed-in client that sends a count out of range: `attach` with `have` of `Int.min`, other counts below zero | The host answers | It goes on: the count is taken as none. Before the fix each stopped the host and every session with it. `ReviewCoreTrapTests` | H |
-| HOST-16 (#273) | `devices.json` or `settings.json` the host cannot read (a field of a later build, a file cut short) | The host starts | The file is put aside as `<name>.unreadable`, the host starts without what it held, and every client is told in the banner (`PartFailure.Part.savedState`), with where the file is. Before the fix the host took it for empty and wrote over it within a second, or at the next pairing, and said nothing. `PartFailureTests`, `ReviewSubHostStateTests`; the banner on the Mac `UnreadableStateTests`, on the iPhone `BADSTATE=only scripts/test-ios.sh "iPhone Air"` | H |
+| HOST-16 (#273) | `devices.json` or `settings.json` the host cannot read (a field of a later build, a file cut short) | The host starts | The file is put aside as `<name>.unreadable`, the host starts without what it held, and every client is told in the banner (`PartFailure.Part.savedState`), with where the file is. Before the fix the host took it for empty and wrote over it within a second, or at the next pairing, and said nothing. `PartFailureTests`, `ReviewSubHostStateTests`; the banner on the Mac `UnreadableStateTests`, on the iPhone `BADSTATE=only scripts/test/test-ios.sh "iPhone Air"` | H |
 | HOST-17 (#306) | The app's Restart Host, the port held by no host or by a program that is not one | Pressed | Nothing is stopped, and it is said why; the next time the host dies is counted as a death. Before the fix nothing was said, and the next death was taken for the restart. The button is offered only while the app's own host answers on the port (a program that is not one gets #204's banner first), so the other cases come only from a race: what Restart Host does with what it finds (`DaemonLauncher.restart`) is tested, its use in the app read. `RestartHostTests` | H |
 | HOST-12 (#121) | The app as shipped, its own host left running from an earlier release (`--app-version 0.0.1`): built from other sources (`--host-revision`), then from the same ones | Open the app | Other sources: a banner says the host is from AgentTerm 0.0.1, older than the app, and Restart Host… asks, then starts the app's own, and the banner goes. The same sources: nothing is said, a release that changes nothing of the host asks for no restart | M, P |
 | HOST-3 | A host with two sessions, `build` and `tests` | The host is killed (SIGKILL), and another is started on its state folder and port | Every client is told that the host stopped, about when, that `build` and `tests` ended with it, and that it was started again; so is a client that connects later, also after the host is restarted on purpose. Dismissed on one client, it is gone from all and not sent again | H |
@@ -517,7 +517,7 @@ stays. What makes each kind of bug show:
 | PAIR-9 (#279) | The iPhone pairing with a host from a link, another Mac paired already | The host answers anything but its pairing, or "invalid token" | Only `paired` or an error is taken while pairing; "invalid token" never forgets the Mac on screen. Before the fix a host that answered so made the iPhone forget its real Mac | hand |
 | PAIR-10 (#279) | A pairing link opened from elsewhere (a web page, another app, the tests' `open`) | Opened | Asked first, naming the Mac, its host and port (`PairingWords`); paired only on Pair, nothing on Cancel. A code scanned in the app's own Pair screen is not asked about. Before the fix any link paired at once and dropped the connection to the Mac on screen. Every iPhone UI test that pairs says Pair | P |
 | PAIR-11 (#308) | A paired device listed in the Mac's pairing window | Remove… pressed; Cancel; then Remove… and Remove | The question (`DeleteWords.deviceTitle`) comes first; Cancel keeps the device; Remove takes it away. Before the fix one click removed it. `MoreWindowTests.testRemovingADeviceAsksFirst` | M |
-| PAIR-12 (#279) | The iPhone on a paired Mac | A pairing link to it whose code the host refuses is opened, and Pair answered | Said in the host's words; nothing is paired or kept of it; the Mac that was paired is still connected and opens. `BADLINK=only scripts/test-ios.sh "iPhone Air"` | P |
+| PAIR-12 (#279) | The iPhone on a paired Mac | A pairing link to it whose code the host refuses is opened, and Pair answered | Said in the host's words; nothing is paired or kept of it; the Mac that was paired is still connected and opens. `BADLINK=only scripts/test/test-ios.sh "iPhone Air"` | P |
 | PAIR-13 | The iPhone with no Mac paired | Its pairing screen; Copy Link | It says a Mac with macOS 14 or later is needed, and nothing else on the same network, and offers to send or copy the Mac app's link and to get Tailscale; Copy Link says it was copied. `FlowTests.testPairStartSessionAndType` | P |
 | PAIR-14 | The Mac's pairing window, no way ever chosen (`AGENTTERM_LOCAL_ADDRESS=::1` stands in for its address on the local network, for the tests only) | It opens; Local Network, then every way turned off; one turned on again | One code is there at once, with nothing chosen, and under it each way with whether it is ready and a switch; with every way off there is no code, and it comes back by itself | M |
 | PAIR-15 | The iPhone, never asked whether AgentTerm may use the local network | It pairs over Local Network and iOS asks; Allow, or Don't Allow | The connection waits while the question is on screen and goes on by itself once allowed; refused, the app says where to allow it. A Mac that is off is still said at once. `LocalNetworkPermissionTests`; the question itself only a real iPhone asks, by hand | H |
@@ -571,22 +571,22 @@ A second host stands in for the other Mac, with a project of its own.
 | IOS-5 | The Mac's home with folders | Open Another Folder, pick one, start a shell | The shell starts in that folder | H, P |
 | IOS-6 | The Settings tab in front | The Mac answers with an error | The message shows over whichever tab is in front | P |
 | IOS-7 | Paired | Look at the two tabs | Sessions and Settings, with the settings the Mac's Settings has | P |
-| IPAD-1 | The app on an iPad Pro 13-inch simulator (#88) | The whole of the iPhone's test, `scripts/test-ios.sh "iPad Pro 13-inch (M5)"` | Everything the iPhone does, done the same; the tabs in the bar that floats at the top | P on the iPad |
-| IPAD-2 | The sessions' list on the iPad's screen; then the app narrowed by Split View | Look at it | The list and Settings keep a column of 760 points in the middle, their background and scroll bar at the edges; narrowed, they fill it as on the iPhone. A terminal takes the whole width. Narrowed by the window's handle from 1,032 points to 375, the list went from 728 to 343 (2026-11-15) | P on the iPad (the list's width); `NARROW=only scripts/test-ios.sh "iPad Pro 13-inch (M5)"` narrows the window by its handle, and makes it whole again |
+| IPAD-1 | The app on an iPad Pro 13-inch simulator (#88) | The whole of the iPhone's test, `scripts/test/test-ios.sh "iPad Pro 13-inch (M5)"` | Everything the iPhone does, done the same; the tabs in the bar that floats at the top | P on the iPad |
+| IPAD-2 | The sessions' list on the iPad's screen; then the app narrowed by Split View | Look at it | The list and Settings keep a column of 760 points in the middle, their background and scroll bar at the edges; narrowed, they fill it as on the iPhone. A terminal takes the whole width. Narrowed by the window's handle from 1,032 points to 375, the list went from 728 to 343 (2026-11-15) | P on the iPad (the list's width); `NARROW=only scripts/test/test-ios.sh "iPad Pro 13-inch (M5)"` narrows the window by its handle, and makes it whole again |
 | IPAD-3 | The app on an iPad | Read Settings, the pairing screen and the messages that name the device | "this iPad", not "this iPhone" | P on the iPad (Settings) |
 | IOS-9 | A stand-in Antigravity's session in the list, its state not known | Touch the mark on its row | A popover with the note in the Mac's words; the session does not open. Before the fix the words were only the mark's accessibility label (#87) | P |
 | IOS-10 (#83) | An entry of an open menu, the list drawn again meanwhile | Keep the finger on the entry 4 seconds, then lift it (`MENU=only MENU_HOLD=4` counts it again and again) | The entry is chosen and the menu goes. Before the fix the menu was made anew under the finger whenever the list was drawn meanwhile, and the entry was not chosen, the menu staying open | P |
 | IOS-11 | Three shells in the project, one in another folder | Look at the list | Each folder's shells are rows of it like any other session's, under no heading of their own | P |
 | IOS-8 | A program that asked for bracketed paste, and one that did not | Send a message of more than 64 characters, one of several lines, one of a few characters | The long and the multi-line one go inside bracketed paste, then Return 80 ms later, to the program that asked; everything else typed as it is, lines ended with Return. Before the fix Codex 0.169 kept a single line of 437 characters in its input, the Return a new line in it. An agent that asks is answered from the place to answer (IOS-12), typed as the host types an answer (`AgentAnswer`) | H (`SentTextTests`); with the real agents, the same bytes through a throwaway host, on 2026-11-15: 4,000 characters submitted in Claude Code 2.1.325, Codex 0.169.0, Copilot CLI 1.0.112 and Antigravity 1.5.8 |
 | IOS-14 (#248) | Text sent as a paste (a message, a file's name dropped in a terminal) holding an end of paste cut in two around another (`ESC[20` `ESC[201~` `1~`), an Escape, a Control C | Sent to a program that asked for bracketed paste | One paste, to its end: every end of paste is taken out until none is left, and no control character but a tab and the ends of lines goes in. Before the fix one pass made a new end of paste of the pieces, and what followed it, Returns included, was typed. To a program that did not ask for it, the text is typed with none of them either. `ReviewSentTextTests` | U |
-| IOS-12 (#232) | A prompt written in the message field of a stand-in Claude Code's session; the stand-in then asks a question with two choices | Press Send; press Answer the Agent, write in the answer's field, go back to the prompt and to the answer again; pick the second choice; once the agent is done, press Send | The button comes when the agent asks. Send does not send the prompt and says the agent is waiting for an answer; the prompt keeps its text. The place to answer shows the question and its choices; each text is kept while the other is shown. The choice goes in as the answer (the keys of the second choice), named with the state it answers; once the agent no longer asks, the place goes and the prompt is back as it was, and is sent then. Before the fix Send typed the prompt into the session, and the agent took it as its answer: seen failing in `ComposeSendTests` against a model of that behaviour (prompt always sent), then passing | H (`ComposeSendTests`); P (`ASK=only scripts/test-ios.sh`, which checks what the stand-in received: the answer while it asked, the prompt only after; not run yet) |
+| IOS-12 (#232) | A prompt written in the message field of a stand-in Claude Code's session; the stand-in then asks a question with two choices | Press Send; press Answer the Agent, write in the answer's field, go back to the prompt and to the answer again; pick the second choice; once the agent is done, press Send | The button comes when the agent asks. Send does not send the prompt and says the agent is waiting for an answer; the prompt keeps its text. The place to answer shows the question and its choices; each text is kept while the other is shown. The choice goes in as the answer (the keys of the second choice), named with the state it answers; once the agent no longer asks, the place goes and the prompt is back as it was, and is sent then. Before the fix Send typed the prompt into the session, and the agent took it as its answer: seen failing in `ComposeSendTests` against a model of that behaviour (prompt always sent), then passing | H (`ComposeSendTests`); P (`ASK=only scripts/test/test-ios.sh`, which checks what the stand-in received: the answer while it asked, the prompt only after; not run yet) |
 | IOS-15 (#276) | The iPhone app in the background, its connection held by iOS or closed | A reply or a press on a notification, or an answer from the app's own | Sent only after the Mac said its sessions again on a connection proved alive (`list`); a reply to what the agent no longer asks is said moved on then, not before. Before the fix it was judged against the sessions from before the app slept, and lost. By reading; a real iPhone with a TestFlight build | hand |
 | IOS-16 (#277) | A push with choices that arrives while the app is not running | A choice pressed, which launches the app | The choice is sent: its words are in the notification itself, the categories are added to what iOS keeps, and the notifications' delegate is made as the app finishes launching. Before the fix the app's start replaced the extension's categories and the press was dropped. A real iPhone with a TestFlight build | hand |
 | IOS-17 (#278) | The iPhone app in the background | A reply from the lock screen | Sent without saying the app is in front: the Mac goes on telling it through Apple. Before the fix the next notifications came only over the connection of the sleeping app. A real iPhone with a TestFlight build | hand |
 | IOS-18 (#280) | The Mac not reached (`OFFLINE=only`: the shell touches a file at which the host is stopped) | A message written and Send pressed in a shell; then Escape and Tab on the key bar | The message kept, `ComposeWords.notConnected` said under it; the keys dropped and `ComposeWords.keysNotSent` said once. Before the fix the note was shown only while an agent asked, and the keys went nowhere without a word | `typeWhileTheMacGoes` |
 | IOS-20 (#284) | Dismissals, answers and opens kept for a Mac not reached; another Mac picked | The other Mac connects | None of them is sent to it; dismissals wait for their own Mac. Before the fix they went to the next Mac, whose notice of the same number was handled | hand |
-| IOS-24 (#328) | Two banners on show on the iPhone (the host died; its settings could not be read) | The Sessions tab looked at | The banners are above every tab, in room of their own: the list starts under the last of them, and the Mac's name in the navigation bar shows. Before the fix they floated over the tab, hiding its title and the top of its list. `BADSTATE=only scripts/test-ios.sh "iPhone Air"` | P |
-| IOS-25 (#283) | A Mac paired on the iPhone, its host gone; another paired | The first forgotten from the list of Macs | It is tried over a connection of its own, to stop its pushes, and when it cannot be reached in 8 seconds `PushWords.notToldToStop` says so, with what to do on that Mac. One reachable is told (`pushUnregister`) whether or not it is on screen; pairing a Mac again removes what was kept under its former id. Before the fix only the Mac on screen with its pushes on was told, and nothing was said. `UNANSWERED=only scripts/test-ios.sh "iPhone Air"` | P |
+| IOS-24 (#328) | Two banners on show on the iPhone (the host died; its settings could not be read) | The Sessions tab looked at | The banners are above every tab, in room of their own: the list starts under the last of them, and the Mac's name in the navigation bar shows. Before the fix they floated over the tab, hiding its title and the top of its list. `BADSTATE=only scripts/test/test-ios.sh "iPhone Air"` | P |
+| IOS-25 (#283) | A Mac paired on the iPhone, its host gone; another paired | The first forgotten from the list of Macs | It is tried over a connection of its own, to stop its pushes, and when it cannot be reached in 8 seconds `PushWords.notToldToStop` says so, with what to do on that Mac. One reachable is told (`pushUnregister`) whether or not it is on screen; pairing a Mac again removes what was kept under its former id. Before the fix only the Mac on screen with its pushes on was told, and nothing was said. `UNANSWERED=only scripts/test/test-ios.sh "iPhone Air"` | P |
 | IOS-26a (#320) | A notification for a question with nine choices | Build its action category | The first action accepts a written reply and the nine choices follow in order | `NoticeActionTests` | I |
 | IOS-22 (#287) | The drafts of messages on the iPhone; the paired Macs in the Keychain | Kept; the Macs saved; the Keychain not readable as the app starts | The drafts in files of the app's own, protected until the first unlock and out of the backups; the Macs changed in place, never deleted first, and not written over while they could not be read. Before the fix the drafts were in the preferences, in every backup, and a failed save or an unreadable Keychain lost every paired Mac. The Keychain part with a Keychain of the test's own, `PairingStoreTests` (`PairingStore` is in `AgentTermClient` for it); where the drafts are kept, by reading | H |
 
@@ -614,7 +614,7 @@ A second host stands in for the other Mac, with a project of its own.
 | AGENT-11 | A host that does not refresh during the test, a stand-in Claude Code | It saves that it works, then that it is done | Each state is told within two seconds, through the watch of the hooks' folder | H |
 | AGENT-14 (#124, #129, #142) | Codex's config.toml with the user's own; the hooks of a released build and of a development build | Added, added again; one build's taken out, then the other's | Each build's hooks its own, each under a comment that names the build, after the user's, once each; taking one out leaves the other's and the user's as they were | U |
 | AGENT-18 (#129) | Each agent | Started from its button | Nothing of AgentTerm's on its command line; what its hooks and its status line need to reach the host is in the session's environment. `AgentShellsTests` | H |
-| AGENT-19 | The four real agents, signed in in the user's home | Each asked to run a command and answer, another session in front (`AGENTTERM_REAL_AGENTS=1 scripts/test-mac.sh RealAgentsTests`) | Each is told of in a notice, done or asking, with what it said | hand |
+| AGENT-19 | The four real agents, signed in in the user's home | Each asked to run a command and answer, another session in front (`AGENTTERM_REAL_AGENTS=1 scripts/test/test-mac.sh RealAgentsTests`) | Each is told of in a notice, done or asking, with what it said | hand |
 | AGENT-20 (#373) | A stand-in Claude Code that says what 2.1.358 was recorded to say | Its turn ends with a command and two subagents in the background; one subagent waits for permission while the other works; each ends and wakes it | Working, waiting for permission, working, done: each told once, done only after the last of them | H |
 | AGENT-21 (#373) | A command left running in the background, a subagent | The user sends another prompt, and the turn ends | Done, the command running or not; still working while the subagent is. A prompt of Claude Code's own (`<task-notification>`) is not the user's | H |
 | AGENT-22 (#373) | A subagent, or the main conversation, waits for permission | Another uses a tool; the turn ends; then the one that waits goes on, or its `Agent` tool is over | Waiting until then | H |
@@ -681,7 +681,7 @@ A second host stands in for the other Mac, with a project of its own.
 | NOTICE-7b (#321) | The host, with the Mac's app and the iPhone's connected, a session whose agent asks | Its question answered by Return typed into the session from the iPhone; then it asks, asks something else in place of that, is done, and its session is ended | Each of the four notices is handled as moved on on both devices, and read, and a device that comes later is shown none of them. Before the fix all four stayed unread on both. `PushTests` | H |
 | NOTICE-7a (#321, by hand) | The real Claude Code (2.1.331, Haiku, low effort), the user's own, in a folder of its own, its hooks given for the session (`--plugin-dir`) | Asked to ask a question with two choices; answered with Return in its terminal | The host takes the question and its two choices; the agent works again, and the question's notice is handled as `movedOn`, read on every device. Also seen: Claude Code offers "Type something." and "Chat about this" after the choices (#320) | `RealClaudeTrialTests` (`AGENTTERM_REAL_AGENTS=1`) | M |
 | NOTIFY-1 (#180) | The iPhone app at its first launch, told to ask (`AGENTTERM_ASK_NOTIFICATIONS`) | Opened; Allow Notifications | A screen of its own that asks only whether the app may notify, with Not Now; gone once answered | U |
-| NOTIFY-2 (#195) | The iPhone app installed afresh, iOS not asked, at its first launch | Not Now; the phone pairs; a stand-in Claude Code says it is done, and the notice is a notification at once (`noticeAlert`, #234) while it is unread; Settings; the switch turned on | iOS does not ask when it pairs, nor when the notice comes and is a notification ; "Tell me when an agent is done or needs me" is off, and "Also While the App Is Closed" under it shows off too (#211, NOTIFY-4), not only dimmed; iOS asks once it is turned on; "Also While the App Is Closed" stays off, and its footnote says this build has no push (NOTIFY-5, #212): that it shows again what it was kept at is NOTIFY-4's | P (`NOTNOW=only scripts/test-ios.sh`) |
+| NOTIFY-2 (#195) | The iPhone app installed afresh, iOS not asked, at its first launch | Not Now; the phone pairs; a stand-in Claude Code says it is done, and the notice is a notification at once (`noticeAlert`, #234) while it is unread; Settings; the switch turned on | iOS does not ask when it pairs, nor when the notice comes and is a notification ; "Tell me when an agent is done or needs me" is off, and "Also While the App Is Closed" under it shows off too (#211, NOTIFY-4), not only dimmed; iOS asks once it is turned on; "Also While the App Is Closed" stays off, and its footnote says this build has no push (NOTIFY-5, #212): that it shows again what it was kept at is NOTIFY-4's | P (`NOTNOW=only scripts/test/test-ios.sh`) |
 | NOTIFY-4 (#211) | A switch that depends on another (`DependentSwitch`), set on or off | The switch it depends on off, then on | While that one is off it shows off and cannot be changed, and what it was set to is kept; once that one is on it shows what it was set to. Before the fix "Also While the App Is Closed" showed on, dimmed, after Not Now. `DependentSwitchTests`; on the iPhone, NOTIFY-2 | H |
 | NOTIFY-5 (#212) | A switch that the system or the build stops (`DependentSwitch.stoppedBy`), set on; "Also While the App Is Closed" in a development build and in the released one | Shown | While something stops it, it shows off, cannot be changed and says why, and what it was set to is kept: in a development build, with notifications on, "Also While the App Is Closed" is off with `PushWords.notInThisBuild` in its footnote; in the released build it shows what it was set to. Before the fix it showed on, dimmed or not. `DependentSwitchTests`; on the iPhone, NOTIFY-2 | H |
 | NOTIFY-6 (#213) | "Also While the App Is Closed" in the released build, set on, notifications on | iOS has notifications turned off for the app; then on | It shows off, cannot be changed and says `PushWords.notAllowed`, and what it was set to is kept; a build with no push says that instead; allowed, it shows what it was set to. Before the fix it showed on. `DependentSwitchTests`; that the iPhone reads iOS's setting when it comes to the front is not reached by a test | H |
@@ -704,19 +704,19 @@ A second host stands in for the other Mac, with a project of its own.
 | LIVE-10 (#282) | A Live Activity of one Mac | Another Mac is picked, the Mac is forgotten, or another is paired | The activity ends, and the Mac left is told to stop sending it states. Before the fix it went on with the first Mac's name over the second's agents | hand |
 | WIDGET-1 | Two agents' accounts, one counting what is used and one what is left | The limits now, and after one of them reset | Each in its agent's words, the bar filled by what the words count; the one that reset says so, and is not the nearest its end. `WidgetSnapshotTests.testTheLimitsAtAMoment` | U |
 | WIDGET-2 | A snapshot; the same a minute later; one with another state | When it is drawn again; whether it says the same | Now and at each reset still to come; the time alone is no change, another state is. `WidgetSnapshotTests.testWhenItChanges` | U |
-| WIDGET-3 | The iPhone paired with a Mac | Both widgets are added from the home screen's gallery | Both are there; the one of the agents names the Mac and says from when (`WIDGET=only scripts/test-ios.sh`) | P |
+| WIDGET-3 | The iPhone paired with a Mac | Both widgets are added from the home screen's gallery | Both are there; the one of the agents names the Mac and says from when (`WIDGET=only scripts/test/test-ios.sh`) | P |
 | WIDGET-4 | An account whose service has not answered, or could not be asked, and sessions of its agent that recorded their limits | The widget of the limits is drawn | It shows the limits of the session whose limits end last, as the band under its terminal does; an account whose service answered is shown by that. `WidgetSnapshotTests.testLimitsTheServiceDidNotTellComeFromTheSessions` | U |
 | WIDGET-5 (#362) | Sessions that ask, that work, that are done and not seen, done and seen, and one that said nothing; a list kept by an earlier release | The widget of the agents is drawn, with room for all of them or not | Each of the first three kinds is listed once, with what it does, those that wait first; where not all fit, each kind keeps a row; a new title is drawn; without a list the counts are said. `WidgetSnapshotTests.testTheSessionsItLists`, `.testTheRowsThatFit`, `.testASnapshotOfAnEarlierReleaseIsRead` | U |
-| WIDGET-6 (#362) | The wide widget of the agents on the home screen, listing a session that asks; the app ended | The session is touched in the widget | The app opens on that session, not on the list of Macs (`WIDGET=only scripts/test-ios.sh`) | P |
+| WIDGET-6 (#362) | The wide widget of the agents on the home screen, listing a session that asks; the app ended | The session is touched in the widget | The app opens on that session, not on the list of Macs (`WIDGET=only scripts/test/test-ios.sh`) | P |
 
 ### AgentTerm Pro
 
 | ID | Input | Action or event | Expected response | Checked by |
 |---|---|---|---|---|
 | PRO-1 | No Mac paired, one, two from before; Pro or not | One is paired: new, or paired already | The first is free, one paired already pairs again, another takes Pro. `ProPlanTests` | U |
-| PRO-2 | An iPhone without Pro paired with a Mac, a store of the test's own (`iOS/Pro.storekit`) | A second Mac's link is opened; yearly is bought; the link is opened again | The offer comes up with the store's prices; it closes once bought; the second Mac pairs; Settings says Pro is on (`PRO=only scripts/test-ios.sh`) | P |
+| PRO-2 | An iPhone without Pro paired with a Mac, a store of the test's own (`clients/ios/Pro.storekit`) | A second Mac's link is opened; yearly is bought; the link is opened again | The offer comes up with the store's prices; it closes once bought; the second Mac pairs; Settings says Pro is on (`PRO=only scripts/test/test-ios.sh`) | P |
 | PRO-3 | A TestFlight build, a sandbox account | Each of the three bought, restored on another device, one cancelled and run out | Pro is on, on both; off again once it ran out, the Macs paired still there | hand |
-| PRO-4 | An iPhone without Pro, its sessions on screen | The button across from the Macs' is pressed; Pro is bought | The offer comes up; the button is gone once Pro is on, and Settings keeps it (`PRO=only scripts/test-ios.sh`) | P |
+| PRO-4 | An iPhone without Pro, its sessions on screen | The button across from the Macs' is pressed; Pro is bought | The offer comes up; the button is gone once Pro is on, and Settings keeps it (`PRO=only scripts/test/test-ios.sh`) | P |
 
 ### Siri, the watch, Handoff and Focus
 
@@ -724,17 +724,17 @@ A second host stands in for the other Mac, with a project of its own.
 |---|---|---|---|---|
 | SIRI-1 | Sessions that work, wait, ask, are done and seen or not; a shell | Listed, and said | First those that wait, then what is done and not seen, what works, the rest; no shell; said in a sentence that names three at most. `AgentCardTests` | U |
 | SIRI-2 | A permission, a question, a finished agent, one at work, a command too long to be read | A word, a sentence, or nothing sent to each | A permission takes its own two words alone, a long command none; a question its choices or words; an agent at work nothing. `AgentCardTests.testWhatEachTakes` | U |
-| SIRI-3 | A stand-in Claude Code that asks a question, the iPhone's app not running | The app's intents are run by the system: which wait, send, open | It is the one that waits; the answer reaches it as the keys of its choice, the next instruction as text; the app opens on its session (`SIRI=only scripts/test-ios.sh`, iOS 27) | P |
+| SIRI-3 | A stand-in Claude Code that asks a question, the iPhone's app not running | The app's intents are run by the system: which wait, send, open | It is the one that waits; the answer reaches it as the keys of its choice, the next instruction as text; the app opens on its session (`SIRI=only scripts/test/test-ios.sh`, iOS 27) | P |
 | SIRI-4 | A real iPhone | "Which agents are waiting in AgentTerm" said to Siri; the button in Control Center | Said and done as SIRI-3 | hand |
 | SIRI-5 | The texts of the app's intents: titles, descriptions, short titles | Read from the source | None has "Mac" or another of Apple's names. App Store Connect refused build 1 of 0.16.0 for two descriptions with "Mac" (ITMS-90626), which it says by e-mail only once a build is uploaded. `IntentWordsTests` | U |
 | WATCH-1 | 200 agents with long words | They are told to the watch | The message is smaller than WatchConnectivity takes, and is read back the same. `AgentCardTests.testTheMessagesOfTheWatch` | U |
 | WATCH-2 | A watch paired with the iPhone, the iPhone's app closed | The watch's app is opened; Allow, a choice, a spoken message; the iPhone out of reach | The agents as they are now; each reaches its agent; it says the iPhone was not reached | hand: needs a real watch |
 | WATCH-3 | The complication on the watch face | An agent starts to wait while the iPhone's app runs | It shows one waiting | hand: needs a real watch |
-| WATCH-4 | The watch's simulator paired with the iPhone's, a stand-in Claude Code that asks | The watch's app is opened and a choice taken; then the Mac, Pro and the iPhone's app go, one after another | The agent gets the keys of the choice and is shown done, with an instruction to give; it is said each time what is out of reach or needed, never waited for without end (`WATCH=only scripts/test-ios.sh`). Over a stand-in link: the iOS 27.3 simulator has no `appconduitd`, so WatchConnectivity does not start in it | P |
+| WATCH-4 | The watch's simulator paired with the iPhone's, a stand-in Claude Code that asks | The watch's app is opened and a choice taken; then the Mac, Pro and the iPhone's app go, one after another | The agent gets the keys of the choice and is shown done, with an instruction to give; it is said each time what is out of reach or needed, never waited for without end (`WATCH=only scripts/test/test-ios.sh`). Over a stand-in link: the iOS 27.3 simulator has no `appconduitd`, so WatchConnectivity does not start in it | P |
 | HANDOFF-1 | A session's activity; a session of the same number started later | It is looked up on the other device | The first is found, the second is not. `SessionHandoffTests` | U |
 | HANDOFF-2 | A Mac and an iPhone of one iCloud account, released builds | A session in front on one, picked up on the other; one that ended; one of a Mac not paired | It opens; it says the session ended; it says the Mac is not paired | hand |
-| HANDOFF-3 | The Mac app as it is released | It is signed (`scripts/release.sh mac sign`) | It carries its identifier and team, its profile fits (`scripts/check-mac-signature.sh`), and it starts. Without them macOS offers its session under a name the iPhone's app does not have | P |
-| HANDOFF-4 | What `syspolicy_check` wrote of a signed app | It is judged (`scripts/check-mac-signature.sh --report`) | A profile that does not fit stops the release; an app not notarized yet does not, nor does XProtect failing on GitHub's runner, which is told. Before the fix the last one stopped the release of 0.16.0-beta.1. `MacSignatureReportTests` | H |
+| HANDOFF-3 | The Mac app as it is released | It is signed (`scripts/release/release.sh mac sign`) | It carries its identifier and team, its profile fits (`scripts/release/check-mac-signature.sh`), and it starts. Without them macOS offers its session under a name the iPhone's app does not have | P |
+| HANDOFF-4 | What `syspolicy_check` wrote of a signed app | It is judged (`scripts/release/check-mac-signature.sh --report`) | A profile that does not fit stops the release; an app not notarized yet does not, nor does XProtect failing on GitHub's runner, which is told. Before the fix the last one stopped the release of 0.16.0-beta.1. `MacSignatureReportTests` | H |
 | FOCUS-1 | A Focus with the filter "Only When an Agent Needs Me" | An agent is done; another asks for permission | Only the second is told during the Focus | hand |
 
 ### The agents' hooks, their shells, and the shells' settings
@@ -875,8 +875,8 @@ read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
 | TEST-9 (#203) | A Mac UI test over, all it started stopped | Any program of the build is still running with the test's state folder (a host the app started by itself on a proxy's port, the app, a helper) | It is named and ended, and the test fails. Before the fix `WaitingTests` stopped its `SlowProxy` before the app quit, and with `ALL_SHOTS` a host on the proxy's port outlived every run of it, unseen by `test-mac.sh` | M |
 | TEST-10 (#207) | The host's tests, run from a session of the installed app: its hooks' file, its status line's, and the MCP server's key a host before 0.16.0 gave, of either build, in the test runner's environment | A session of a test's host starts | It has none of them: those names have its own host's values, or none. Before the fix the other build's two came through | H |
 | TEST-11 (#207) | The Mac UI tests, with those variables and another of AgentTerm's in the test runner's environment | A test starts its host and its app, and a session in it | None of the three is given any of them. Before the fix `ownHome` passed every one on to the host and the app | M |
-| TEST-12 (#309) | A run of UI tests by `test-mac.sh`, or a part of `test-both.sh` or `screenshots.sh`, in which every test skipped itself, one skipped itself for want of Accessibility, or none was run | The run ends with a status of 0 | The script fails, saying nothing was checked and why (`nothing_checked` in `scripts/lib-test-log.sh`). Before the fix `test-mac.sh` took "Executed 3 tests, with 3 tests skipped" for a pass, and the other two asked nothing | H |
-| TEST-13 (#311) | Simulators with another one booted than "iPhone Air" | `test-ios.sh` or `test-both.sh` run with no simulator named, not from a terminal (by an agent, by another script) | It takes "iPhone Air", whose keychain it then resets, never the booted one (`choose_test_simulator` in `scripts/lib-simulator.sh`); a name given, or `SIMULATOR=`, is taken. Before the fix `test-both.sh` took the booted simulator | H |
+| TEST-12 (#309) | A run of UI tests by `test-mac.sh`, or a part of `test-both.sh` or `screenshots.sh`, in which every test skipped itself, one skipped itself for want of Accessibility, or none was run | The run ends with a status of 0 | The script fails, saying nothing was checked and why (`nothing_checked` in `scripts/lib/test-log.sh`). Before the fix `test-mac.sh` took "Executed 3 tests, with 3 tests skipped" for a pass, and the other two asked nothing | H |
+| TEST-13 (#311) | Simulators with another one booted than "iPhone Air" | `test-ios.sh` or `test-both.sh` run with no simulator named, not from a terminal (by an agent, by another script) | It takes "iPhone Air", whose keychain it then resets, never the booted one (`choose_test_simulator` in `scripts/lib/simulator.sh`); a name given, or `SIMULATOR=`, is taken. Before the fix `test-both.sh` took the booted simulator | H |
 | TEST-14 (#310) | The hosts `test-ios.sh`, `test-both.sh` and `screenshots.sh` start | Started | Each runs with the test's home as `HOME`, `--home` and its stand-in agents, and with `--no-account-usage`: none reads the sign-ins of the person running the tests or asks the agents' services. Before the fix both hosts of `test-ios.sh` could ask them, and the second ran in the real home | H |
 | TEST-15 (#319) | `test-ios.sh` in a mode that runs one step (`PAGES=only`, `NOTE=only`, …) | The step's test ran none, or skipped itself; `NARROW=only` on an iPhone | The script fails, saying nothing was checked; `NARROW=only` is refused on a simulator that is not an iPad, before anything is built. Before the fix each said "passed", and `NARROW=only` on an iPhone, whose test returns at once, passed having checked nothing | H |
 | TEST-16 (#261) | A command the host runs, or the user's status line, that ignores SIGTERM, or leaves a program behind that keeps its output open | Its time limit is reached | It and all it started are asked to end, killed a second later, and its output is read no longer: the call is over within its limit and a second and a half. Before the fix only the first process was signalled, and the output was read to its end: a call given half a second took 12. `ReviewSubTimeoutTests` | H |
@@ -979,7 +979,7 @@ Some of this cannot be automated here, and is checked before a release:
   was looked at once by capturing the simulator from outside.
 - What the Mac's terminal draws: accessibility does not give its text.
   What a session holds is checked through the host instead.
-- The real agents (AGENT-19, `AGENTTERM_REAL_AGENTS=1 scripts/test-mac.sh
+- The real agents (AGENT-19, `AGENTTERM_REAL_AGENTS=1 scripts/test/test-mac.sh
   RealAgentsTests`): they are signed in in the user's home, and run the
   hooks of the development build in `dist/`. It is not
   run while Codex's shared app server runs (the test says so and is

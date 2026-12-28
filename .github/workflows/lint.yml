@@ -18,12 +18,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install actionlint
-        run: scripts/install-tool.sh actionlint "$RUNNER_TEMP/tools"
+        run: scripts/check/install-tool.sh actionlint "$RUNNER_TEMP/tools"
       # With the runner's own shellcheck, for the workflows' scripts too.
       - name: Lint the workflows
         run: '"$RUNNER_TEMP/tools/actionlint" -color'
       - name: Lint the shell scripts
-        run: shellcheck --severity=warning scripts/*.sh
+        run: shellcheck --severity=warning scripts/*/*.sh
 
   swiftlint:
     name: SwiftLint
@@ -32,6 +32,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install SwiftLint
-        run: scripts/install-tool.sh swiftlint "$RUNNER_TEMP/tools"
+        run: scripts/check/install-tool.sh swiftlint "$RUNNER_TEMP/tools"
       - name: Look for mistakes (.swiftlint.yml)
         run: '"$RUNNER_TEMP/tools/swiftlint" lint --strict --reporter github-actions-logging'

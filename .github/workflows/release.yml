@@ -107,8 +107,8 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
-          scripts/check-version.sh "$VERSION"
-          echo "path=$(scripts/check-release-notes.sh "$VERSION")" >> "$GITHUB_OUTPUT"
+          scripts/release/check-version.sh "$VERSION"
+          echo "path=$(scripts/release/check-release-notes.sh "$VERSION")" >> "$GITHUB_OUTPUT"
 
       - name: Install fastlane
         run: command -v fastlane >/dev/null || brew install fastlane
@@ -172,7 +172,7 @@ jobs:
           # For the release's published checksum (#316).
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.value }}
-        run: scripts/publish-homebrew.sh "$VERSION"
+        run: scripts/release/publish-homebrew.sh "$VERSION"
 
       - name: Remove the signing files, whatever happened
         if: always()
@@ -208,8 +208,8 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
-          scripts/check-version.sh "$VERSION"
-          echo "path=$(scripts/check-release-notes.sh "$VERSION")" >> "$GITHUB_OUTPUT"
+          scripts/release/check-version.sh "$VERSION"
+          echo "path=$(scripts/release/check-release-notes.sh "$VERSION")" >> "$GITHUB_OUTPUT"
 
       - name: Install fastlane and XcodeGen
         run: |
@@ -281,7 +281,7 @@ jobs:
           $version = if ($env:TYPED_VERSION) { $env:TYPED_VERSION } else { $env:GITHUB_REF_NAME -replace '^v', '' }
           $words = @('-Version', $version)
           if ($env:REPORTS -eq 'true') { $words += '-Reports' }
-          powershell -NoProfile -ExecutionPolicy Bypass -File windows/scripts/package.ps1 @words
+          powershell -NoProfile -ExecutionPolicy Bypass -File clients/windows/scripts/package.ps1 @words
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "VERSION=$version" >> $env:GITHUB_ENV
 
@@ -319,4 +319,4 @@ jobs:
           if [ -z "$DISCORD_WEBHOOK_URL" ]; then echo "No DISCORD_WEBHOOK_URL secret: not announcing."; exit 0; fi
           if [ -n "$TYPED_VERSION" ]; then v="$TYPED_VERSION"; else v="${GITHUB_REF_NAME#v}"; fi
           grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?' <<< "$v" || { echo "Not a version: $v" >&2; exit 1; }
-          scripts/announce-discord.sh "$v"
+          scripts/release/announce-discord.sh "$v"
