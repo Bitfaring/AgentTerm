@@ -77,9 +77,9 @@ void Window::DrawSheet(const Rect& box, const Rect& whole, bool hasShade, std::f
     placed_.clear();
     controls_.clear();
     const std::function<void(Point)> menu = [beside](Point) { beside(); };
-    AddHit({.area = whole, .act = std::move(beside), .menu = hasShade ? nullptr : menu});
+    AddHit({.area = whole, .act = std::move(beside), .menu = hasShade ? nullptr : menu, .isInstant = true});
     // What is under it is drawn, and out of reach but for closing the window.
-    if (hasShade && !isFullScreen_) AddHit({.area = {whole.w - Px(kWindowButton), 0, Px(kWindowButton), Px(kTitleHeight)}, .act = [this] { PostMessageW(window_, WM_CLOSE, 0, 0); }});
+    if (hasShade) AddHit({.area = {whole.w - Px(kWindowButton), 0, Px(kWindowButton), Px(kTitleHeight)}, .act = [this] { PostMessageW(window_, WM_CLOSE, 0, 0); }});
     canvas_->Shadow(box, Px(10), Px(hasShade ? 16.0f : 10.0f));
     canvas_->Round(box, Px(10), theme::kSheet);
     canvas_->Outline(box, Px(10), 1, theme::kSheetEdge);
@@ -90,9 +90,13 @@ void Window::DrawPanel() {
     if (panel_ == Panel::Onboarding) return DrawOnboarding();
     const Rect whole = Whole();
     constexpr float kWidths[] = {0, 620, 460, 440, 540};
-    const float padding = Px(panel_ == Panel::PairDevice ? 28.0f : 22.0f), above = Px(18);
+    const bool isFolders = panel_ == Panel::AddFolder;
+    const float padding = Px(panel_ == Panel::PairDevice ? 28.0f : isFolders ? 18.0f : 22.0f), above = Px(isFolders ? 14.0f : 18.0f);
     const float width = std::min(Px(kWidths[size_t(panel_)]), whole.w - Px(24)), room = width - padding * 2;
     const float buttons = ButtonHeight(Size::Usual);
+    // What it is stays in sight, whatever is scrolled under it.
+    const auto title = [this](Rect& at) { PanelTitle(at); };
+    const float head = HeightOf(room, title);
     const auto draw = [this](Rect& at) {
         switch (panel_) {
         case Panel::PairDevice: return PairDevicePanel(at);
@@ -103,17 +107,49 @@ void Window::DrawPanel() {
         }
     };
     const float used = HeightOf(room, draw);
-    const float height = std::min(whole.h - Px(48), used + above + buttons + padding * 2);
+    // As large with few folders in it as with many.
+    const float height = std::min(whole.h - Px(48), isFolders ? Px(420) : head + used + above + buttons + padding * 2);
     const Rect box{std::round((whole.w - width) / 2), std::round((whole.h - height) / 2), width, height};
     // A click beside it is no way out: what was typed or shown would go by a slip.
     DrawSheet(box, whole, true, nullptr);
     // What is long scrolls between the edge and the buttons, which stay in sight.
-    const Rect inside{box.x, box.y + padding, box.w, height - padding * 2 - above - buttons};
+    Rect heading{box.x + padding, box.y + padding, room, head};
+    title(heading);
+    const Rect inside{box.x, box.y + padding + head, box.w, height - head - padding * 2 - above - buttons};
+    if (isFolders)
+        for (const float line : {inside.y, inside.Bottom()}) canvas_->Fill({box.x, std::round(line), box.w, 1}, theme::kHairline);
+    if (isFolders && !Host().Directory()) Loading("folders", "Loading the folders…", inside, std::nullopt, [this] { Host().Browse(std::nullopt); });
     ScrollIn(inside, used, panelScroll_, panelOverflow_, [&] {
         Rect at{box.x + padding, inside.y - panelScroll_, room, used};
         draw(at);
     });
     PanelButtons({box.x + padding, inside.Bottom() + above, room, buttons});
+}
+
+void Window::PanelTitle(Rect& at) {
+    switch (panel_) {
+    case Panel::PairDevice: return Label(at, "Pair a Device", Style(18).Strong().Wrapped().Aligned(Align::Middle), theme::kText, Px(18));
+    case Panel::PairComputer: return Label(at, "Pair with Another Computer", Style(17).Strong().Wrapped(), theme::kText, Px(10));
+    case Panel::AddFolder: {
+        Label(at, "Add a Folder on " + ComputerName(), Style(15).Strong().Wrapped(), theme::kText, Px(4));
+        const auto& listing = Host().Directory();
+        const TextStyle path = Style(11).Code();
+        const Rect line = at.CutTop(Px(16));
+        if (listing) Read(listing->path, line), canvas_->Text(CutStart(listing->path, path, line.w), line, path, theme::kDim);
+        return void(at.CutTop(Px(10)));
+    }
+    case Panel::Install: {
+        const std::string name = "Install " + Host().AgentName(installing_);
+        const auto look = icons::Agent(installing_);
+        Rect head = at.CutTop(Px(24));
+        Read(name, head);
+        Sign(look.icon, head.CutLeft(Px(20)), 19, look.color, theme::kSheet);
+        head.CutLeft(Px(10));
+        canvas_->Text(name, head, Style(16).Strong(), theme::kText);
+        return void(at.CutTop(Px(14)));
+    }
+    case Panel::Onboarding: case Panel::None: return;
+    }
 }
 
 void Window::DrawPopover() {
@@ -153,7 +189,25 @@ void Window::DrawQuestion() {
     };
     ButtonIn(row, {.label = question_->action}, question_->isDestructive ? Look::Destructive : Look::Main, act);
     ButtonIn(row, {.label = "Cancel"}, Look::Raised, cancel);
-    if (!question_->isDestructive) defaultAct_ = act;
+    defaultAct_ = question_->isDestructive ? nullptr : std::function<void()>(act);
+}
+
+void Window::DrawFailure() {
+    const Rect whole = Whole();
+    const float width = std::min(Px(400), whole.w - Px(24)), padding = Px(22);
+    const auto draw = [this](Rect& at) {
+        Label(at, "AgentTerm", Style(15).Strong().Wrapped(), theme::kText, Px(8));
+        Label(at, failure_, Style(12).Wrapped(), theme::kDim, Px(20));
+    };
+    const float height = HeightOf(width - padding * 2, draw) + ButtonHeight(Size::Usual) + padding * 2;
+    const Rect box{std::round((whole.w - width) / 2), std::round((whole.h - height) / 2), width, height};
+    DrawSheet(box, whole, true, nullptr);
+    Rect at = box.Inset(padding);
+    draw(at);
+    Rect row = at.CutTop(ButtonHeight(Size::Usual));
+    const auto close = [this] { failure_.clear(), Changed(); };
+    ButtonIn(row, {.label = "OK"}, Look::Main, close);
+    defaultAct_ = close;
 }
 
 void Window::DrawMenu() {
@@ -222,11 +276,11 @@ void Window::PanelButtons(Rect row) {
         return;
     }
     case Panel::PairComputer: {
-        const bool isTrying = pairing_ && pairing_->State() == HostLink::State::Connecting;
+        const bool isTrying = pairing_ && pairing_->State() == HostLink::State::Connecting, canPair = !isTrying && !Trim(FieldText(Field::Link)).empty();
         const auto pair = [this] { PairComputer(FieldText(Field::Link)); };
-        ButtonIn(row, {.label = "Pair"}, Look::Main, pair, !isTrying);
+        ButtonIn(row, {.label = "Pair"}, Look::Main, pair, canPair);
         ButtonIn(row, {.label = "Cancel"}, Look::Raised, close);
-        if (!isTrying) defaultAct_ = pair;
+        if (canPair) defaultAct_ = pair;
         return;
     }
     case Panel::AddFolder: {
@@ -265,7 +319,8 @@ void Window::PanelButtons(Rect row) {
             Host().LaunchTyped("Install " + guide.name, guide.command);
         };
         ButtonIn(row, {.label = "Install in a New Shell", .tip = "Open a shell on " + ComputerName() + " with the command typed in, not run: press Return there to run it"}, Look::Main, install, host.State() == HostLink::State::Connected);
-        ButtonIn(row, {.label = "Look Again", .tip = "Look for " + guide->name + " on " + ComputerName() + " again, once it is installed"}, Look::Raised, [this] { hasLookedAgain_ = true, Host().RefreshAgents(), Changed(); }, host.Agents().has_value());
+        if (host.State() == HostLink::State::Connected) defaultAct_ = install;
+        ButtonIn(row, {.label = "Look Again", .tip = "Look for " + guide->name + " on " + ComputerName() + " again, once it is installed"}, Look::Raised, [this] { hasLookedAgain_ = true, Host().RefreshAgents(), Changed(); }, !host.IsLookingForAgents());
         return;
     }
     case Panel::Onboarding: case Panel::None: return;
@@ -276,7 +331,6 @@ void Window::PanelButtons(Rect row) {
 
 void Window::PairDevicePanel(Rect& at) {
     HostModel& host = *local_;
-    Label(at, "Pair a Device", Style(18).Strong().Wrapped().Aligned(Align::Middle), theme::kText, Px(18));
     if (host.State() != HostLink::State::Connected) return Label(at, "Starting the AgentTerm host…", Style(13).Wrapped().Aligned(Align::Middle), theme::kDim, Px(8));
     // It cannot be reached at an address of its own: a code shown now may pair nothing.
     for (const PartFailure& failure : host.Failures()) {
@@ -327,8 +381,8 @@ void Window::PairDevicePanel(Rect& at) {
     } else {
         CodePart(at, *link);
     }
-    at.CutTop(Px(18));
-    WaysPart(at);
+    // Done with: how a device gets here is of no more use.
+    if (justPaired_.empty()) at.CutTop(Px(18)), WaysPart(at);
     DevicesPart(at);
 }
 
@@ -337,7 +391,8 @@ void Window::CodePart(Rect& at, const std::string& link) {
     // Beside each other, or in a narrow window one under the other.
     const bool isWide = at.w >= side + gap + Px(200);
     Rect left{at.x, at.y, isWide ? side : at.w, 0}, right = isWide ? Rect{at.x + side + gap, at.y, at.w - side - gap, 0} : Rect{};
-    if (const auto code = deskhub::EncodeQr(link)) {
+    if (qr_.first != link) qr_ = {link, deskhub::EncodeQr(link)};
+    if (const auto& code = qr_.second; code && !canvas_->IsMuted()) {
         const Rect paper{std::round(left.Center().x - side / 2), std::round(left.y), side, side};
         canvas_->Round(paper, Px(14), Color::Rgb(0xFFFFFF));
         const float module = std::max(1.0f, std::floor(picture / float(code->size))), all = module * float(code->size);
@@ -402,6 +457,7 @@ void Window::WaysPart(Rect& at) {
             const Rect row = inside.CutTop(Px(14) + Px(18) + height);
             Sign(isLocal ? icons::kWifi : icons::kGlobe, {row.x + Px(10), row.y, Px(16), row.h}, 14, isReady ? theme::kGreen : theme::kDim);
             Read(WayName(way.way) + ", " + detail, row);
+            if (isReady && way.host) AddHit({.area = row, .menu = CopyMenu(*way.host)});
             canvas_->Text(WayName(way.way), {row.x + Px(35), row.y + Px(6), room, Px(18)}, Style(12.5f), theme::kText);
             canvas_->Text(detail, {row.x + Px(35), row.y + Px(24), room, height}, Style(10.5f).Wrapped(), theme::kDim);
             Rect controls = row.Inset(Px(10), 0);
@@ -452,24 +508,30 @@ void Window::CheckFirewall() {
         isAllowed_ = true;
         return;
     }
-    isAllowed_.reset();
+    if (std::exchange(isCheckingFirewall_, true)) return;
     // Windows takes its time to say it.
-    std::thread([this] {
+    std::thread([this, post = Box()] {
         const bool isAllowed = firewall::IsAllowed(HostProgram());
-        Post([this, isAllowed] {
-            isAllowed_ = isAllowed;
-            Changed();
+        post([this, isAllowed] {
+            isCheckingFirewall_ = false;
+            if (std::exchange(isAllowed_, isAllowed) != isAllowed) Changed();
         });
     }).detach();
+}
+
+void Window::CheckPermissions() {
+    CheckFirewall();
+    const auto now = notifications_ ? notifications_->IsAllowed() : std::nullopt;
+    if (std::exchange(canNotify_, now) != now) Changed();
 }
 
 void Window::AllowDevices() {
     isAllowing_ = true;
     Changed();
-    std::thread([this] {
+    std::thread([this, post = Box()] {
         const std::string problem = firewall::AskToAllow(HostProgram());
         const bool isAllowed = firewall::IsAllowed(HostProgram());
-        Post([this, problem, isAllowed] {
+        post([this, problem, isAllowed] {
             isAllowing_ = false;
             isAllowed_ = isAllowed;
             allowProblem_ = isAllowed ? std::string() : problem.empty() ? "It was not allowed." : problem;
@@ -482,7 +544,6 @@ void Window::AllowDevices() {
 // ---- Pairing this PC with another computer
 
 void Window::PairComputerPanel(Rect& at) {
-    Label(at, "Pair with Another Computer", Style(17).Strong().Wrapped(), theme::kText, Px(10));
     Label(at, "On the other computer, open AgentTerm and choose Pair Device. Copy the link shown under the code and paste it here. This PC then shows that computer's sessions and folders, as the iPhone app does.", Style(12).Wrapped(), theme::kDim, Px(14));
     PlaceField(Field::Link, at.CutTop(Px(32)));
     at.CutTop(Px(14));
@@ -501,8 +562,8 @@ void Window::AddFolder() {
     ComPtr<IFileOpenDialog> dialog;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) return OpenPanel(Panel::AddFolder);
     dialog->SetOptions(FOS_PICKFOLDERS | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-    dialog->SetTitle(L"Add a Folder");
-    dialog->SetOkButtonLabel(L"Add This Folder");
+    dialog->SetTitle(L"Choose project folders to work in");
+    dialog->SetOkButtonLabel(L"Add");
     if (FAILED(dialog->Show(window_))) return;
     ComPtr<IShellItemArray> chosen;
     DWORD count = 0;
@@ -514,22 +575,17 @@ void Window::AddFolder() {
             Fail("That folder could not be added.");
             continue;
         }
-        AddFolderAt(ToUtf8(path));
+        AddFolderAt(ToUtf8(path), index == 0);
         CoTaskMemFree(path);
     }
 }
 
-void Window::AddFolderAt(const std::string& path) { local_->AddFolder(NormalizedPath(path)); }
+void Window::AddFolderAt(const std::string& path, bool isChosen) { local_->AddFolder(NormalizedPath(path), isChosen); }
 
 void Window::AddFolderPanel(Rect& at) {
-    HostModel& host = Host();
-    Label(at, "Add a Folder on " + ComputerName(), Style(15).Strong().Wrapped(), theme::kText, Px(4));
-    const auto& listing = host.Directory();
-    Label(at, listing ? listing->path : std::string(" "), Style(11).Code().Wrapped(), theme::kDim, Px(10));
-    Line(at);
+    const auto& listing = Host().Directory();
+    if (!listing) return;
     at.CutTop(Px(6));
-    if (!listing) return Loading("folders", "Loading the folders…", at.CutTop(Px(250)), std::nullopt, [this] { Host().Browse(std::nullopt); });
-    const float from = at.y;
     const auto folder = [&](const std::string& name, const wchar_t* sign, const std::string& path) {
         Rect row = at.CutTop(Px(28));
         if (IsOver(row)) canvas_->Round(row, Px(6), theme::kHover);
@@ -543,8 +599,7 @@ void Window::AddFolderPanel(Rect& at) {
     if (listing->parent) folder("Enclosing Folder", icons::kUpward, *listing->parent);
     for (const std::string& name : listing->folders) folder(name, icons::kFolder, listing->path.ends_with('/') ? listing->path + name : listing->path + "/" + name);
     if (listing->folders.empty()) at.CutTop(Px(10)), Label(at, "No folders in here.", Style(12).Wrapped(), theme::kFaint);
-    // As large with few folders in it as with many.
-    at.CutTop(std::max(0.0f, Px(250) - (at.y - from)));
+    at.CutTop(Px(6));
 }
 
 // ---- Installing an agent
@@ -564,12 +619,6 @@ void Window::CommandBox(Rect& at, const std::string& command) {
 void Window::InstallPanel(Rect& at) {
     HostModel& host = Host();
     const std::string name = host.AgentName(installing_);
-    const auto look = icons::Agent(installing_);
-    Rect head = at.CutTop(Px(24));
-    Sign(look.icon, head.CutLeft(Px(20)), 19, look.color, theme::kSheet);
-    head.CutLeft(Px(10));
-    canvas_->Text("Install " + name, head, Style(16).Strong(), theme::kText);
-    at.CutTop(Px(14));
     const auto guide = InstallGuide::For(installing_, name, host.IsWindows());
     if (!guide) return Label(at, "How " + name + " is installed is not known.", Style(13).Wrapped(), theme::kDim);
     Label(at, name + " is not installed on " + ComputerName() + ". Run its maker's install command in a terminal there, then look for it again.", Style(13).Wrapped(), theme::kText, Px(14));
@@ -593,7 +642,7 @@ void Window::InstallPanel(Rect& at) {
     if (!isFound && !hasLookedAgain_) return;
     at.CutTop(Px(14));
     if (isFound) SignLabel(at, icons::kDone, name + " is installed.", 13, theme::kGreen, theme::kGreen);
-    else if (!host.Agents()) SignLabel(at, icons::kWorking, "Looking for " + name + "…", 12, theme::kDim, theme::kDim);
+    else if (host.IsLookingForAgents()) SignLabel(at, icons::kWorking, "Looking for " + name + "…", 12, theme::kDim, theme::kDim);
     else Label(at, name + " is still not found. It is looked for where your PATH says: a command that changed your PATH counts once a new shell starts.", Style(12).Wrapped(), theme::kDim);
 }
 

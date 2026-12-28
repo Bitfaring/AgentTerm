@@ -10,7 +10,7 @@ namespace agentterm {
 
 /// How the window looks on this PC, kept from one start to the next.
 struct Preferences {
-    static constexpr int kSmallestFont = 8, kLargestFont = 36, kUsualFont = 14, kNarrowestList = 210, kWidestList = 380;
+    static constexpr int kSmallestFont = 9, kLargestFont = 24, kUsualFont = 14, kNarrowestList = 210, kWidestList = 380;
 
     /// Empty for the first of the usual ones that is installed.
     std::string font;

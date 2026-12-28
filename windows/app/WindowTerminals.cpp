@@ -62,18 +62,13 @@ void Window::DrawPanes(Rect area) {
         if (const SessionInfo* front = Host().Selected(); !front || front->LayoutId() != findIn_) CloseFind();
     });
     std::vector<std::string> onShow;
-    const bool isWhole = isFullScreen_;
     const auto draw = [&](SplitPart part, const Rect& place) {
         const std::string id = split.Tab(part, members);
         onShow.push_back(id);
         DrawPane(part, id, place);
         // The one with the keyboard is told apart, when there is another.
-        if (parts.size() > 1 && !isWhole && split.FocusedPart(members) == part) canvas_->Outline(place, 0, Px(2), theme::kAccent.Faded(0.85f));
+        if (parts.size() > 1 && split.FocusedPart(members) == part) canvas_->Outline(place, 0, Px(2), theme::kAccent.Faded(0.85f));
     };
-    if (isWhole) {
-        draw(split.FocusedPart(members), area);
-        return host.SetOnShow(std::move(onShow));
-    }
     if (split.Has(SplitPart::Below, members)) {
         const float top = std::floor((area.h - gutter) * float(split.Down()));
         Rect rest = area;
@@ -120,13 +115,14 @@ void Window::DrawPane(SplitPart part, const std::string& id, Rect area) {
         panes_.push_back(pane);
         return;
     }
-    if (!session->AgentId().empty() && !isFullScreen_ && area.h > Px(kUsageHeight * 3)) DrawUsageBand(*session, area.CutBottom(Px(kUsageHeight)));
+    if (!session->AgentId().empty()) DrawUsageBand(*session, area.CutBottom(Px(kUsageHeight)));
     const float cellWidth = grid_->CellWidth(), cellHeight = grid_->CellHeight();
     const TermSize room{std::max(20, int((area.w - Px(kSides * 2)) / cellWidth)), std::max(4, int((area.h - Px(kTop + kBottom)) / cellHeight))};
     host.Follow(id, room, int(cellWidth), int(cellHeight));
     OpenTerminal* open = host.ShownIn(id);
     if (!open) return;
-    pane.isForeign = !open->isDriver;
+    // Sized by another device, but as it would be here: nothing to say.
+    pane.isForeign = !open->isDriver && open->terminal.Size() != room;
     DrawTerminal(*open, pane, area);
     panes_.push_back(pane);
     AddControl({.role = Role::Terminal, .name = "Terminal, " + session->DisplayName(), .value = id, .isOn = host.Selected() == session, .area = pane.terminal});
@@ -146,6 +142,7 @@ void Window::DrawTerminal(OpenTerminal& open, Pane& pane, Rect area) {
     pane.terminal = area;
     open.terminal.Update();
     LimitHold(open);
+    if (open.terminal.IsSearchBehind()) Move(100);
     const Screen& screen = open.terminal.View();
     canvas_->Fill(area, screen.ground);
     Rect inside{area.x + Px(kSides), area.y + Px(kTop), area.w - Px(kSides * 2), area.h - Px(kTop + kBottom)};
@@ -176,8 +173,8 @@ void Window::DrawTerminal(OpenTerminal& open, Pane& pane, Rect area) {
         pane.scrollTrack = {area.Right() - Px(10), area.y + Px(2), Px(10), area.h - Px(4)};
         const float height = std::max(Px(28), pane.scrollTrack.h * float(screen.inView) / float(screen.total));
         const float down = (pane.scrollTrack.h - height) * (float(screen.above) - float(screen.shift) / pane.grid->CellHeight()) / float(screen.total - screen.inView);
-        const bool isNear = (drag_ == Drag::Scroll && isFront) || pane.scrollTrack.Contains(pointer_);
-        if (screen.above + screen.inView < screen.total || isNear || area.Contains(pointer_))
+        const bool isNear = IsPointerIn(pane.scrollTrack) || (drag_ == Drag::Scroll && isFront), isOver = IsPointerIn(area);
+        if (screen.above + screen.inView < screen.total || isNear || isOver)
             canvas_->Round({pane.scrollTrack.x + Px(isNear ? 2.0f : 4.0f), pane.scrollTrack.y + down, Px(isNear ? 6.0f : 4.0f), height}, Px(3), Color::Argb(isNear ? 0x66FFFFFF : 0x30FFFFFF));
     }
 }
@@ -226,6 +223,7 @@ Grid* Window::GridFor(const Screen& screen, const Rect& area) {
 void Window::DrawFindBar(const Rect& area) {
     const float width = std::min(Px(380), area.w - Px(20));
     Rect bar{area.Right() - width - Px(14), area.y + Px(10), width, Px(40)};
+    findBar_ = bar;
     canvas_->Shadow(bar, Px(8), Px(8));
     canvas_->Round(bar, Px(8), theme::kSheet);
     canvas_->Outline(bar, Px(8), 1, theme::kSheetEdge);
@@ -295,7 +293,7 @@ void Window::DrawUsageBand(const SessionInfo& session, Rect band) {
     AddHit({.area = band, .act = [this, band, id = session.id] {
         Host().RefreshAccounts();
         OpenPopover({band.x + Px(8), band.y, Px(380), band.h}, Px(380), [this, id](Rect& at) { UsageDetails(at, id); });
-    }, .tip = "What this session and the account have used", .role = Role::Button, .name = "Usage"});
+    }, .tip = "Show the account's usage", .role = Role::Button, .name = "Usage"});
     Sign(icons::kUp, band.CutRight(Px(38)), 9.5f, theme::kFaint);
     band.CutLeft(Px(14));
     Sign(look.icon, band.CutLeft(Px(13)), 12.5f, look.color);
@@ -425,25 +423,55 @@ void Window::LinkDetails(Rect& at, SessionId id) {
 // ---- What agents told
 
 void Window::DrawNotices(const Rect& area) {
+    // They come from above and go there, and those under them make room.
+    constexpr float kSlides = 200;
     const auto& all = Host().Notices().All();
+    const auto isIn = [](const auto& those, uint64_t id) { return std::any_of(those.begin(), those.end(), [id](const auto& one) { return one.notice.id == id; }); };
+    const ULONGLONG now = GetTickCount64();
+    BOOL moves = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &moves, 0);
+    for (auto& [shown, y] : drawnNotices_)
+        if (moves && !isIn(all, shown.notice.id)) goingNotices_.push_back({shown, y, now});
+    drawnNotices_.clear(), noticePlaces_.clear();
+    std::erase_if(goingNotices_, [&](const GoingNotice& one) { return float(now - one.since) >= kSlides || isIn(all, one.shown.notice.id); });
+    const float width = std::min(Px(560), area.w - Px(24)), x = std::round(area.Center().x - width / 2), 
+                // The bar one finds with stays free: it is being typed in.
+                top = std::max(area.y, findBar_.Bottom()) + Px(10);
+    for (const GoingNotice& one : goingNotices_) {
+        const float part = float(now - one.since) / kSlides;
+        canvas_->Fade(1 - part);
+        Rect at{x, top + one.y - part * Px(40), width, 0};
+        // On its way out it answers to nothing any more.
+        const size_t hits = hits_.size(), controls = controls_.size();
+        DrawNotice(one.shown, at);
+        hits_.resize(hits);
+        controls_.erase(controls_.begin() + ptrdiff_t(controls), controls_.end());
+        canvas_->Fade(1);
+        Move(10);
+    }
     if (all.empty()) {
         openNotices_.clear(), noticesScroll_ = 0;
         return;
     }
-    std::erase_if(openNotices_, [&](const auto& one) { return std::none_of(all.begin(), all.end(), [&](const auto& shown) { return shown.notice.id == one.first; }); });
-    const float width = std::min(Px(560), area.w - Px(24));
-    const auto draw = [&](Rect& at) {
-        for (const auto& shown : all) DrawNotice(shown, at), at.CutTop(Px(8));
-    };
-    const float height = HeightOf(width, draw), most = std::max(Px(80), area.h * 0.7f);
-    noticesArea_ = {std::round(area.Center().x - width / 2), area.y + Px(10), width, std::min(height, most)};
+    std::erase_if(openNotices_, [&](const auto& one) { return !isIn(all, one.first); });
+    std::vector<float> places;
+    float height = 0;
+    for (const auto& shown : all) places.push_back(height), height += NoticeHeight(shown, width) + Px(8);
+    const float most = std::max(Px(80), area.h * 0.7f);
+    noticesArea_ = {x, top, width, std::min(height, most)};
     noticesOverflow_ = std::max(0.0f, height - most);
     noticesScroll_ = std::clamp(noticesScroll_, 0.0f, noticesOverflow_);
     if (noticesOverflow_ > 0) canvas_->Clip(noticesArea_), hitClip_ = noticesArea_;
-    Rect at = noticesArea_;
-    at.y -= noticesScroll_;
-    draw(at);
-    if (noticesOverflow_ > 0) canvas_->Unclip(), hitClip_.reset();
+    for (size_t index = 0; index < all.size(); ++index) {
+        const std::string name = "notice " + std::to_string(all[index].notice.id);
+        const float y = Eased(name, places[index] - Px(40), places[index], kSlides);
+        canvas_->Fade(Eased(name + " shown", 0, 1, kSlides));
+        Rect at{x, top + y - noticesScroll_, width, 0};
+        DrawNotice(all[index], at);
+        canvas_->Fade(1);
+        drawnNotices_.emplace_back(all[index], y - noticesScroll_);
+    }
+    if (noticesOverflow_ > 0) canvas_->Unclip(), hitClip_.reset(), ScrollBar(noticesArea_, noticesScroll_, noticesOverflow_);
 }
 
 void Window::DrawNotice(const FloatingNotices::Shown& shown, Rect& at) {
@@ -473,6 +501,7 @@ void Window::DrawNotice(const FloatingNotices::Shown& shown, Rect& at) {
     const float detail = isOpened ? std::min(whole, Px(220)) : whole;
     const Rect card = at.CutTop(Px(9) * 2 + std::max(ButtonHeight(Size::Small), Px(18) + (detail > 0 ? detail + Px(2) : 0)));
     canvas_->Shadow(card, Px(10), Px(8));
+    if (!isMuted) covers_.push_back(card);
     canvas_->Round(card, Px(10), theme::kPanel);
     canvas_->Round(card, Px(10), color.Faded(0.14f));
     canvas_->Outline(card, Px(10), 1, color.Faded(0.45f));
@@ -480,7 +509,9 @@ void Window::DrawNotice(const FloatingNotices::Shown& shown, Rect& at) {
         if (const SessionInfo* session = Host().Find(id)) ShowPlace(Place::Sessions, false), Host().Select(*session);
     };
     const std::string headline = notice.name + " " + notice.Why();
-    AddHit({.area = card, .act = show});
+    if (!isMuted) noticePlaces_.emplace_back(notice.id, card), IsPointerIn(card);
+    // What it says can be copied: it cannot be marked, as everything here is drawn.
+    AddHit({.area = card, .act = show, .menu = CopyMenu(words.empty() ? headline : notice.Full())});
     Read(headline + (words.empty() ? "" : ". " + words), card);
 
     Rect inside = card.Inset(sides, Px(9));
@@ -488,6 +519,7 @@ void Window::DrawNotice(const FloatingNotices::Shown& shown, Rect& at) {
     inside.CutLeft(signs);
     const Rect head{inside.x, inside.y, room, Px(18)};
     canvas_->Text(CutMiddle(headline, title, room), head, title, theme::kText);
+    if (canvas_->Measure(headline, title).x > room) AddHit({.area = head, .act = show, .menu = CopyMenu(notice.Full()), .tip = headline});
     if (detail > 0) {
         const Rect said{inside.x, head.Bottom() + Px(2), room, detail};
         float scroll = 0;
@@ -504,7 +536,10 @@ void Window::DrawNotice(const FloatingNotices::Shown& shown, Rect& at) {
     ButtonIn(row, dismiss, Look::Raised, [this, id = notice.id] { Host().DismissNotice(id); }, true, Size::Small);
     ButtonIn(row, open, Look::Raised, show, true, Size::Small);
     if (shown.goes) {
-        canvas_->Text(std::to_string(std::max(0, int(std::ceil(*shown.goes - Now())))) + "s", row.CutRight(count), Style(11).Aligned(Align::End), theme::kDim);
+        const int left = std::max(0, int(std::ceil(*shown.goes - Now())));
+        const Rect seconds = row.CutRight(count);
+        canvas_->Text(std::to_string(left) + "s", seconds, Style(11).Aligned(Align::End), theme::kDim);
+        AddHit({.area = seconds, .act = show, .tip = "Closes in " + std::to_string(left) + (left == 1 ? " second" : " seconds")});
         row.CutRight(gap);
     }
     if (isCut)

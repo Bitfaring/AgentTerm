@@ -22,7 +22,6 @@ constexpr auto kFirstWait = std::chrono::milliseconds(250), kLongestWait = std::
 /// after. This PC's own is not on a network that could go.
 constexpr auto kQuiet = std::chrono::seconds(4), kQuietHere = std::chrono::seconds(9), kPatience = std::chrono::seconds(6);
 constexpr auto kLookEvery = std::chrono::seconds(1), kWasAsleep = std::chrono::seconds(5);
-constexpr const char* kNotKnown = "It does not know this PC any more. Pair with it again.";
 constexpr const char* kCodeIsOver = "The link is not good any more: each works once, for a few minutes. Copy a new one there.";
 
 }
@@ -67,6 +66,8 @@ void HostLink::Pass(std::function<void()> work, size_t size) {
 
 void HostLink::Send(Message message) {
     loop_.Post([this, message = std::move(message)] {
+        // Refused, it is not tried again by itself, and what waited would only be more and more.
+        if (isRefused_) return;
         if (!isIn_) return waiting_.push_back(message);
         const std::string text = message.Encoded();
         const auto frames = message_parts::Frames(AsBytes(text), nextMessage_);
@@ -97,6 +98,7 @@ void HostLink::SetRoutes(std::vector<Route> routes) {
 void HostLink::Dial() {
     if (isLeaving_ || isDialing_ || connection_) return;
     ++dial_;
+    isRefused_ = false;
     Tell(State::Connecting);
     std::vector<Route> routes = target_.routes;
     if (target_.keeper) {
@@ -139,21 +141,23 @@ void HostLink::Opened(uint64_t dial, size_t index, std::shared_ptr<Connection> c
     if (!connection) return Failed(index, problem);
     Attempt& attempt = attempts_[index];
     attempt.connection = connection;
+    // Its thread is not waited for: it may have something to tell when this has gone.
+    const Loop::Mailbox box = loop_.Box();
     connection->Start({
-        .message = [this, dial, index](Opcode opcode, Bytes data) {
-            loop_.Post([this, dial, index, opcode, data = std::move(data)] {
+        .message = [this, box, dial, index](Opcode opcode, Bytes data) {
+            box.Post([this, dial, index, opcode, data = std::move(data)] {
                 if (dial != dial_ || index >= attempts_.size() || !attempts_[index].connection) return;
                 if (attempts_[index].greeting) return Greeted(index, opcode, data);
                 if (attempts_[index].connection == connection_) Received(opcode, data);
             });
         },
         .sent = [](size_t) {},
-        .heard = [this, dial] {
-            loop_.Post([this, dial] {
+        .heard = [this, box, dial] {
+            box.Post([this, dial] {
                 if (dial == dial_) heardAt_ = Loop::Clock::now(), isPinged_ = false;
             });
         },
-        .closed = [this, dial, index](std::string reason) { loop_.Post([this, dial, index, reason = std::move(reason)] { Closed(dial, index, reason); }); },
+        .closed = [this, box, dial, index](std::string reason) { box.Post([this, dial, index, reason = std::move(reason)] { Closed(dial, index, reason); }); },
     });
     loop_.After(kSignInPatience, [this, dial, index] {
         if (dial != dial_ || isIn_ || !attempts_[index].connection) return;
@@ -208,7 +212,7 @@ void HostLink::Greeted(size_t index, Opcode opcode, const Bytes& data) {
     attempt.connection->Handled(data.size());
     // Said in the open: on a network with others one of them may have answered in its place, and
     // another way may still reach it.
-    if (opcode == Opcode::Binary && data.size() == 1 && data[0] == greeting::kUnknownKey) return Failed(index, target_.token.empty() ? kCodeIsOver : kNotKnown, true);
+    if (opcode == Opcode::Binary && data.size() == 1 && data[0] == greeting::kUnknownKey) return Failed(index, target_.token.empty() ? kCodeIsOver : kNotKnownThere, true);
     auto answered = attempt.greeting->ReadSecond(data);
     attempt.greeting.reset();
     if (!answered) return Failed(index, "A secure connection to it could not be made. Check that AgentTerm there is up to date, then try again.");
@@ -293,7 +297,7 @@ void HostLink::Take(ByteView data, bool isText) {
     if (message->name == "error" && !isIn_) {
         said_ = message->body.value("_0", std::string("It refused the connection."));
         connection_->Handled(held);
-        if (said_ == "invalid token") return Lost(kNotKnown, true);
+        if (said_ == "invalid token") return Lost(kNotKnownThere, true);
         if (!target_.code.empty()) return Lost(said_ == "invalid pairing code" ? kCodeIsOver : said_, true);
         return;
     }
@@ -312,6 +316,7 @@ void HostLink::Take(ByteView data, bool isText) {
 
 void HostLink::Lost(std::string reason, bool isRefused) {
     ++dial_;
+    isRefused_ = isRefused;
     for (Attempt& one : attempts_)
         if (one.connection) one.connection->Close();
     attempts_.clear();

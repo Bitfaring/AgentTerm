@@ -30,10 +30,12 @@ void Window::OfferOnboarding() {
 void Window::ShowStep(int step) {
     step_ = std::clamp(step, 0, kStepCount - 1);
     panelScroll_ = 0;
-    if (step_ == kPermissions) CheckFirewall();
+    if (IsAtPermissions()) CheckPermissions();
     if (step_ == kHooks) Host().AskForSetup();
     Changed();
 }
+
+bool Window::IsAtPermissions() const { return step_ == kPermissions; }
 
 void Window::FinishOnboarding() {
     if (hidesOnboarding_) looks_.hidesOnboarding = true, SavePreferences();
@@ -60,7 +62,7 @@ void Window::OnboardingPanel(Rect& at) {
     case kFolders:
         heading("Your projects", "Add the folders of your projects: their agents are kept together, and your iPhone lists them too.");
         if (host.Folders().empty()) Label(at, "No folders yet.", Style(13).Wrapped(), theme::kDim, Px(14));
-        for (const std::string& folder : host.Folders()) SignLabel(at, icons::kFolder, ShortPath(folder, host.IsLocal() ? HomeDirectory() : std::string()), 12.5f, theme::kAccent, theme::kText, Px(6));
+        for (const std::string& folder : host.Folders()) SignLabel(at, icons::kFolder, ShortPath(folder, host.IsLocal() ? HomeDirectory() : std::string()), 12.5f, theme::kText, theme::kText, Px(6));
         if (!host.Folders().empty()) at.CutTop(Px(8));
         return button("Add Folder…", [this] { AddFolder(); }, host.State() == HostLink::State::Connected);
     case kPermissions: return PermissionSettings(at);
@@ -83,6 +85,9 @@ void Window::DrawOnboarding() {
     const float head = Px(54), foot = Px(56), width = std::min(Px(720), whole.w - Px(24)), height = std::min(Px(460) + head + foot, whole.h - Px(24));
     Rect box{std::round((whole.w - width) / 2), std::round((whole.h - height) / 2), width, height};
     DrawSheet(box, whole, true, nullptr);
+    // On the window's own ground, as it is what the window will look like.
+    canvas_->Round(box, Px(10), theme::kTerminal);
+    canvas_->Outline(box, Px(10), 1, theme::kSheetEdge);
     Rect top = box.CutTop(head), bottom = box.CutBottom(foot);
     canvas_->Fill({top.x, top.Bottom() - 1, top.w, 1}, theme::kHairline);
     canvas_->Fill({bottom.x, bottom.y, bottom.w, 1}, theme::kHairline);

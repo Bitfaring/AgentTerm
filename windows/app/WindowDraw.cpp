@@ -42,25 +42,28 @@ bool HasMark(const SessionInfo& session) { return session.state || session.state
 void Window::Draw() {
     hits_.clear();
     controls_.clear();
+    askedOver_.clear();
     placed_.clear();
+    covers_.clear();
+    findBar_ = {};
     panes_.clear();
     tabPlaces_.clear(), rowPlaces_.clear(), folderPlaces_.clear();
     hitClip_.reset();
     defaultAct_ = nullptr;
+    movesIn_.reset();
+    ++pictures_;
     canvas_->Begin(theme::kTerminal);
     Rect area = Whole();
     titleBar_ = maximizeButton_ = sideEdge_ = acrossEdge_ = downEdge_ = splitArea_ = stripArea_ = listArea_ = settingsArea_ = noticesArea_ = {};
-    if (!isFullScreen_) {
-        titleBar_ = area.CutTop(Px(kTitleHeight));
-        DrawTitleBar(titleBar_);
-        DrawPlaces(area.CutLeft(Px(kPlacesWidth)));
-        if (looks_.showsFolders) {
-            // Never more than leaves the terminal the larger part.
-            const float width = std::min(Px(float(looks_.foldersWidth)), area.w * 0.45f);
-            listArea_ = area.CutLeft(width);
-            place_ == Place::Settings ? DrawSettingsList(listArea_) : DrawFolders(listArea_);
-            sideEdge_ = {listArea_.Right() - Px(4), listArea_.y, Px(8), listArea_.h};
-        }
+    titleBar_ = area.CutTop(Px(kTitleHeight));
+    DrawTitleBar(titleBar_);
+    DrawPlaces(area.CutLeft(Px(kPlacesWidth)));
+    if (looks_.showsFolders) {
+        // Never more than leaves the terminal the larger part.
+        const float width = std::min(Px(float(looks_.foldersWidth)), area.w * 0.45f);
+        listArea_ = area.CutLeft(width);
+        place_ == Place::Settings ? DrawSettingsList(listArea_) : DrawFolders(listArea_);
+        sideEdge_ = {listArea_.Right() - Px(4), listArea_.y, Px(8), listArea_.h};
     }
     HostModel& host = Host();
     DrawBanners(area);
@@ -70,7 +73,7 @@ void Window::Draw() {
     } else if (host.State() != HostLink::State::Connected && (host.Sessions().empty() || host.State() == HostLink::State::Refused)) {
         DrawAway(area);
     } else {
-        if (!host.Members().empty() && !isFullScreen_) {
+        if (!host.Members().empty()) {
             stripArea_ = area.CutTop(Px(kTabsHeight));
             DrawTabs(stripArea_);
         }
@@ -84,8 +87,11 @@ void Window::Draw() {
     if (panel_ != Panel::None) DrawPanel();
     if (popover_) DrawPopover();
     if (question_) DrawQuestion();
+    if (!failure_.empty()) DrawFailure();
     if (menu_) DrawMenu();
     DrawTip();
+    std::erase_if(motions_, [this](const auto& one) { return one.second.drawn != pictures_; });
+    if (movesIn_) SetTimer(window_, kMotionTimer, *movesIn_, nullptr);
     HideFields();
     accessible_->Drawn();
     TellFocus();
@@ -122,14 +128,15 @@ void Window::DrawTitleBar(Rect bar) {
     canvas_->Fill({bar.x, bar.Bottom() - 1, bar.w, 1}, Color::Argb(0x66000000));
     const auto windowButton = [&](const wchar_t* icon, const char* name, Color over, std::function<void()> act) {
         const Rect at = bar.CutRight(Px(kWindowButton));
-        const bool isOver = at.Contains(pointer_);
-        if (isOver) canvas_->Fill(at, over);
+        const bool isOver = IsPointerIn(at);
+        if (isOver) canvas_->Fill(at, IsPressed(at) ? over.Faded(0.7f) : over);
         Sign(icon, at, 10, isOver ? kWhite : theme::kDim);
         if (act) AddHit({.area = at, .act = std::move(act), .role = Role::Button, .name = name});
         return at;
     };
     windowButton(icons::kWindowClose, "Close", theme::kClose, [this] { PostMessageW(window_, WM_CLOSE, 0, 0); });
-    maximizeButton_ = windowButton(IsZoomed(window_) ? icons::kRestore : icons::kMaximize, "Maximize", Color::White(0.1f), nullptr);
+    if (isFullScreen_) windowButton(icons::kRestore, "Leave Full Screen", Color::White(0.1f), [this] { SetFullScreen(false); });
+    else maximizeButton_ = windowButton(IsZoomed(window_) ? icons::kRestore : icons::kMaximize, "Maximize", Color::White(0.1f), nullptr);
     windowButton(icons::kMinimize, "Minimize", Color::White(0.1f), [this] { ShowWindow(window_, SW_MINIMIZE); });
 
     HostModel& host = Host();
@@ -192,7 +199,7 @@ void Window::DrawPlaces(Rect strip) {
     strip = {strip.x, strip.y + Px(8), strip.w - 1, strip.h - Px(16)};
     const auto item = [&](const Rect& at, const wchar_t* sign, Place place, const std::string& title, const std::string& keys, const std::string& list) {
         const bool isChosen = place_ == place;
-        if (isChosen) canvas_->Fill({at.x, at.y + Px(6), Px(2), at.h - Px(12)}, theme::kAccent);
+        if (isChosen) canvas_->Fill({at.x, at.y, Px(2), at.h}, theme::kAccent);
         Sign(sign, at, 17, isChosen ? theme::kText : IsOver(at) ? theme::kText.Faded(0.85f) : theme::kDim);
         AddHit({.area = at, .act = [this, place] { ShowPlace(place, true); }, .tip = isChosen ? (looks_.showsFolders ? "Hide the list of " : "Show the list of ") + list : title + keys, .role = Role::Tab, .name = title, .isOn = isChosen});
     };
@@ -215,7 +222,8 @@ void Window::DrawFolders(Rect side) {
     at.y -= foldersScroll_;
     const float start = at.y;
     at.CutTop(Px(2));
-    if (host.Folders().empty() && host.State() == HostLink::State::Connected) {
+    const auto others = host.TabsIn({});
+    if (host.Folders().empty() && others.empty() && host.State() == HostLink::State::Connected) {
         Rect text = at.Inset(Px(6), 0);
         Label(text, "No folders yet.\nAdd one to keep its agents together.", Style(12).Wrapped(), theme::kDim, Px(8));
         at.CutTop(text.y - at.y);
@@ -227,13 +235,10 @@ void Window::DrawFolders(Rect side) {
         for (const SessionInfo* session : host.TabsIn(folder)) DrawSessionRow(*session, at, false);
         folderPlaces_.emplace_back(folder, Rect{at.x, from, at.w, at.y - from});
     }
-    const auto others = host.TabsIn({});
     if (!others.empty()) {
-        if (!host.Folders().empty()) {
-            at.CutTop(Px(14));
-            canvas_->Text("OTHER", at.CutTop(Px(16)).Inset(Px(6), 0), Style(11).Strong(), theme::kDim);
-            at.CutTop(Px(4));
-        }
+        at.CutTop(Px(14));
+        canvas_->Text("OTHER", at.CutTop(Px(16)).Inset(Px(6), 0), Style(11).Strong(), theme::kDim);
+        at.CutTop(Px(4));
         for (const SessionInfo* session : others) DrawSessionRow(*session, at, true);
     }
     at.CutTop(Px(8));
@@ -241,6 +246,7 @@ void Window::DrawFolders(Rect side) {
     if (foldersScroll_ > foldersOverflow_) foldersScroll_ = foldersOverflow_, Post([this] { Changed(); });
     canvas_->Unclip();
     hitClip_.reset();
+    ScrollBar(side, foldersScroll_, foldersOverflow_);
 }
 
 void Window::DrawFolderRow(const std::string& folder, Rect& at) {
@@ -303,7 +309,7 @@ void Window::DrawSessionRow(const SessionInfo& session, Rect& at, bool isLoose) 
     if (isLoose) {
         const Rect name = inside.CutTop(Px(24));
         canvas_->Text(session.DisplayName(), {name.x, name.y + Px(3), name.w, name.h - Px(3)}, Style(12.5f), theme::kText);
-        canvas_->Text(ShortPath(session.cwd, host.IsLocal() ? HomeDirectory() : std::string()), {inside.x, inside.y, inside.w, Px(14)}, Style(10.5f), theme::kDim);
+        canvas_->Text(CutStart(ShortPath(session.cwd, host.IsLocal() ? HomeDirectory() : std::string()), Style(10.5f), inside.w), {inside.x, inside.y, inside.w, Px(14)}, Style(10.5f), theme::kDim);
     } else {
         canvas_->Text(session.DisplayName(), inside, Style(12.5f), theme::kText);
     }
@@ -329,7 +335,11 @@ void Window::DrawTabs(Rect strip) {
         const bool isShown = host.Split().PartShowing(session.LayoutId(), host.Members()).has_value();
         const float name = std::min(Px(190), canvas_->Measure(session.DisplayName(), isShown ? Style(12).Medium() : Style(12)).x + 1);
         at.w = std::ceil(Px(10) + Px(12) + Px(6) + name + (HasMark(session) ? Px(17) : 0) + (SizedElsewhere(session) ? Px(16) : 0) + Px(6) + Px(place < 9 && !host.IsPinned(session) ? 48.0f : 22.0f) + Px(6));
-        DrawTab(session, at, place);
+        // One that comes to another place slides there.
+        constexpr float kSlides = 150;
+        const float slid = Eased("tab " + session.LayoutId(), at.x - start, at.x - start, kSlides);
+        tabPlaces_.emplace_back(session.LayoutId(), at);
+        DrawTab(session, {start + slid, at.y, at.w, at.h}, place);
         at.x = at.Right() + gap;
     }
     const float used = at.x - gap - start;
@@ -351,7 +361,6 @@ void Window::DrawTabs(Rect strip) {
 void Window::DrawTab(const SessionInfo& session, const Rect& at, size_t place) {
     HostModel& host = Host();
     const std::string id = session.LayoutId();
-    tabPlaces_.emplace_back(id, at);
     const auto members = host.Members();
     const bool isShown = host.Split().PartShowing(id, members).has_value(), isFront = host.Selected() == &session, isOver = IsOver(at);
     if (isShown || (drag_ == Drag::Tab && dragged_ == id && isDragMoved_)) canvas_->Round(at, Px(7), theme::kChosenTab);
@@ -374,7 +383,10 @@ void Window::DrawTab(const SessionInfo& session, const Rect& at, size_t place) {
     inside.CutRight(Px(6));
     // A pinned one is not ended by a slip.
     if (isOver && !isPinned) IconButton({end.Right() - Px(20), std::round(end.Center().y - Px(9)), Px(18), Px(18)}, icons::kClose, 9, "End this session", With(session, [this](const SessionInfo& one) { AskToEnd(one); }));
-    else if (isPinned) Sign(icons::kPin, end, 9.5f, theme::kFaint);
+    else if (isPinned) {
+        Sign(icons::kPin, end, 9.5f, theme::kFaint);
+        AddHit({.area = end, .act = With(session, [this](const SessionInfo& one) { Host().Select(one); }), .tip = "Pinned. Closing many tabs at once leaves it open.", .tab = id});
+    }
     else if (place < 9) canvas_->Text("Ctrl+Alt+" + std::to_string(place + 1), end.Inset(-Px(2), 0), Style(9).Aligned(Align::End), theme::kFaint);
     if (const wchar_t* sign = SizedElsewhere(session)) Sign(sign, inside.CutRight(Px(16)), 10, theme::kDim);
     if (HasMark(session)) DrawStateMark(session, inside.CutRight(Px(17)), 11, theme::kPanel);
@@ -396,7 +408,7 @@ void Window::DrawSplitToggles(Rect at) {
 
 void Window::DrawBanners(Rect& area) {
     HostModel& host = Host();
-    const auto banner = [&](const std::string& headline, const std::string& details, Color color, const std::string& action, const std::string& tip, std::function<void()> act) {
+    const auto banner = [&](const wchar_t* sign, const std::string& headline, const std::string& details, Color color, const std::string& action, const std::string& tip, std::function<void()> act) {
         const ButtonWords words{.label = action, .tip = tip};
         const TextStyle title = Style(12).Medium().Wrapped(), text = Style(11).Wrapped();
         const float room = area.w - Px(12 + 14 + 10 + 12 + 8) - (action.empty() ? 0 : ButtonWidth(words, Size::Small));
@@ -405,25 +417,25 @@ void Window::DrawBanners(Rect& area) {
         canvas_->Fill(at, theme::kTerminal);
         canvas_->Fill(at, color.Faded(0.12f));
         Rect inside = at.Inset(Px(12), 0);
-        Sign(icons::kAlert, inside.CutLeft(Px(14)), 14, color, Color::Rgb(0x2A241B));
+        Sign(sign, inside.CutLeft(Px(14)), 14, color, Color::Rgb(0x2A241B));
         inside.CutLeft(Px(10));
         if (!action.empty()) ButtonIn(inside, words, Look::Raised, std::move(act), true, Size::Small);
         canvas_->Text(headline, {inside.x, at.y + Px(8), room, titleHeight}, title, theme::kText);
         if (!details.empty()) canvas_->Text(details, {inside.x, at.y + Px(10) + titleHeight, room, textHeight}, text, theme::kDim);
     };
     if (const auto& other = host.OtherHost()) {
-        banner(other->title, other->detail, theme::kYellow, other->action, {}, [this] {
+        banner(icons::kWarning, other->title, other->detail, theme::kYellow, other->action, {}, [this] {
             const size_t count = Host().Sessions().size();
-            question_ = Question{count == 0 ? std::string("Restart the host?") : "Restart the host and end " + std::to_string(count) + (count == 1 ? " session?" : " sessions?"),
-                "The running host is stopped and this app's own is started. Whatever runs in its sessions stops.", "Restart Host", [this] { Host().RestartHost(); }};
+            const bool isOtherCopy = Host().OtherHost() && Host().OtherHost()->isOtherCopy;
+            question_ = Question{count > 0 ? "Restart the host and end " + std::to_string(count) + (count == 1 ? " session?" : " sessions?") : isOtherCopy ? "Restart the host with this app's own?" : "Restart the host?",
+                std::string(isOtherCopy ? "The other host" : "The running host") + " is stopped and this app's own is started. Whatever runs in its sessions stops.", "Restart Host", [this] { Host().RestartHost(); }};
             Changed();
         });
     }
-    if (!failure_.empty()) banner(failure_, {}, theme::kOrange, "Dismiss", {}, [this] { failure_.clear(), Changed(); });
     for (const PartFailure& failure : host.Failures())
-        banner(failure.Headline(host.IsLocal() ? std::nullopt : std::optional(host.Name())), failure.Details(), theme::kOrange, "Dismiss", "Seen: no longer shown here or on the other devices", [this, id = failure.id] { Host().DismissFailure(id); });
+        banner(icons::kAlert, failure.Headline(host.IsLocal() ? std::nullopt : std::optional(host.Name())), failure.Details(), theme::kOrange, "Dismiss", "Seen: no longer shown here or on the other devices", [this, id = failure.id] { Host().DismissFailure(id); });
     if (host.State() == HostLink::State::Away && !host.Sessions().empty())
-        banner("The connection to " + host.Name() + " was lost.", "It is tried again by itself.", theme::kYellow, "Try Now", {}, [this] { Host().TryAgain(); });
+        banner(icons::kWarning, "The connection to " + host.Name() + " was lost.", "It is tried again by itself.", theme::kYellow, "Try Now", {}, [this] { Host().TryAgain(); });
 }
 
 // ---- Nothing in front
@@ -453,10 +465,11 @@ void Window::DrawWelcome(const Rect& area) {
         Label(at, hasFolder ? "Start an agent in this folder." : "Add a project folder, then start an agent in it.", Style(13).Wrapped().Aligned(Align::Middle), theme::kDim, Px(22));
         if (!hasFolder) {
             const ButtonWords add{.label = "Add Folder…"};
-            const float width = ButtonWidth(add);
-            Button({std::round(at.Center().x - width / 2), at.y, width, ButtonHeight(Size::Usual)}, add, Look::Main, [this] { AddFolder(); }, isConnected);
-            defaultAct_ = nullptr;
-            at.CutTop(ButtonHeight(Size::Usual) + Px(22));
+            const float width = ButtonWidth(add, Size::Large);
+            const auto act = [this] { AddFolder(); };
+            Button({std::round(at.Center().x - width / 2), at.y, width, ButtonHeight(Size::Large)}, add, Look::Main, act, isConnected, Size::Large);
+            if (isConnected) defaultAct_ = act;
+            at.CutTop(ButtonHeight(Size::Large) + Px(22));
         }
         // In rows: in a narrow window they do not all fit in one.
         const float gap = Px(10), height = ButtonHeight(Size::Large);
@@ -478,7 +491,7 @@ void Window::DrawWelcome(const Rect& area) {
         Label(at, "No agent CLI was found on " + ComputerName() + ".", Style(12).Wrapped().Aligned(Align::Middle), theme::kDim, Px(6));
         const ButtonWords again{.label = "Check Again"};
         const float width = ButtonWidth(again, Size::Small);
-        Button({std::round(at.Center().x - width / 2), at.y, width, ButtonHeight(Size::Small)}, again, Look::Raised, [this] { Host().RefreshAgents(); }, true, Size::Small);
+        Button({std::round(at.Center().x - width / 2), at.y, width, ButtonHeight(Size::Small)}, again, Look::Raised, [this] { Host().RefreshAgents(), Changed(); }, !host.IsLookingForAgents(), Size::Small);
         at.CutTop(ButtonHeight(Size::Small));
     };
     const float width = std::max(Px(200), area.w - Px(80)), height = HeightOf(width, draw);
@@ -494,13 +507,13 @@ void Window::DrawAway(const Rect& area) {
     const bool isRefused = host.State() == HostLink::State::Refused, isStarting = !isRefused && host.Reason().empty();
     const auto draw = [&](Rect& at) {
         if (isStarting) {
-            Sign(icons::kWorking, at.CutTop(Px(18)), 16, theme::kDim);
+            Spinner(at.CutTop(Px(18)).Center(), 18);
             at.CutTop(Px(12));
             return Label(at, host.IsLocal() ? "Starting the AgentTerm host…" : "Connecting to " + host.Name() + "…", Style(13).Wrapped().Aligned(Align::Middle), theme::kDim);
         }
         Sign(icons::kUnreachable, at.CutTop(Px(36)), 32, theme::kDim);
         at.CutTop(Px(12));
-        Label(at, "Can't reach " + (host.IsLocal() ? std::string("the AgentTerm host") : host.Name()), Style(13).Strong().Wrapped().Aligned(Align::Middle), theme::kText, Px(12));
+        Label(at, host.IsLocal() && keeper_.KeepsDying() ? std::string("The AgentTerm host keeps stopping") : "Can't reach " + (host.IsLocal() ? std::string("the AgentTerm host") : host.Name()), Style(13).Strong().Wrapped().Aligned(Align::Middle), theme::kText, Px(12));
         if (!host.Reason().empty()) Label(at, host.Reason(), Style(12).Wrapped().Aligned(Align::Middle), theme::kDim, Px(12));
         if (!isRefused && !host.IsLocal()) Label(at, host.Advice(), Style(12).Wrapped().Aligned(Align::Middle), theme::kDim, Px(12));
         const auto button = [&](const std::string& label, std::function<void()> act) {
@@ -548,10 +561,10 @@ void Window::SessionMenu(const SessionInfo& session, Point at, bool isTab) {
         };
     };
     const MenuItem pin{.label = std::string(isPinned ? "Unpin" : "Pin") + (isTab ? " Tab" : ""), .act = With(session, [this, isPinned](const SessionInfo& one) { Host().Pin(one, !isPinned); })};
-    if (isTab) items.push_back(pin);
+    if (isTab) items.push_back(pin), items.push_back(MenuItem::Separator());
     items.push_back({.label = isTab ? "Move Left" : "Move Up", .act = move(-1), .keys = isTab ? "Ctrl+Shift+PgUp" : "", .isEnabled = place > 0});
     items.push_back({.label = isTab ? "Move Right" : "Move Down", .act = move(1), .keys = isTab ? "Ctrl+Shift+PgDn" : "", .isEnabled = place + 1 < members.size()});
-    if (!isTab) items.push_back(pin);
+    if (!isTab) items.push_back(MenuItem::Separator()), items.push_back(pin);
     items.push_back(MenuItem::Separator());
     if (isTab) {
         const auto shown = host.Split().PartShowing(id, host.Members());
@@ -559,7 +572,7 @@ void Window::SessionMenu(const SessionInfo& session, Point at, bool isTab) {
             items.push_back({.label = label, .act = [this, id, part = part] { Host().ShowIn(id, part); }, .isEnabled = shown != part});
         items.push_back(MenuItem::Separator());
     }
-    items.push_back({.label = "End Session", .act = With(session, [this](const SessionInfo& one) { AskToEnd(one); }), .keys = "Ctrl+Shift+W"});
+    items.push_back({.label = "End Session", .act = With(session, [this](const SessionInfo& one) { AskToEnd(one); }), .keys = host.Selected() == &session ? "Ctrl+Shift+W" : ""});
     if (isTab) {
         AddCloseItems(items, id);
     }
@@ -577,7 +590,9 @@ void Window::CloseTabs(const std::string& keep) {
     if (those.empty()) return;
     std::vector<std::string> ids;
     for (const SessionInfo* one : those) ids.push_back(one->LayoutId());
-    const auto end = [this, ids] {
+    const auto end = [this, ids, keep] {
+        // The one that stays comes to the front first, and not whichever was beside those that go.
+        if (const SessionInfo* one = Host().Find(keep)) Host().Select(*one);
         for (const std::string& id : ids)
             if (const SessionInfo* one = Host().Find(id)) Host().End(*one);
     };
@@ -612,7 +627,12 @@ void Window::ComputerMenu(const Rect& below) {
         items.push_back({host.name, [this, id = host.id] { ShowComputer(id); }, remote_ && remote_->Id() == host.id ? icons::kCheck : icons::kLaptop});
     items.push_back(MenuItem::Separator());
     items.push_back({"Pair with Another Computer…", [this] { OpenPanel(Panel::PairComputer); }, icons::kAdd});
-    for (const PairedHost& host : paired_.All()) items.push_back({"Forget " + host.name + "…", [this, id = host.id, name = host.name] { AskToForget(id, name); }});
+    if (!paired_.All().empty())
+        items.push_back({.label = "Forget", .act = [this, below] {
+            std::vector<MenuItem> names;
+            for (const PairedHost& host : paired_.All()) names.push_back({host.name, [this, id = host.id, name = host.name] { AskToForget(id, name); }});
+            OpenMenu(below, std::move(names), Px(260));
+        }, .keys = "›"});
     OpenMenu(below, std::move(items), Px(260));
 }
 

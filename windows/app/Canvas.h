@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -73,6 +74,8 @@ public:
     /// something takes before what is behind it is drawn. Returns whether it was.
     bool Mute(bool isMuted) { return std::exchange(isMuted_, isMuted); }
     bool IsMuted() const { return isMuted_; }
+    /// How much of what is drawn from now on is seen; all of it at 1.
+    void Fade(float part) { shown_ = part; }
 
     void Fill(const Rect& rect, Color color);
     void Round(const Rect& rect, float radius, Color color);
@@ -110,8 +113,12 @@ private:
     ComPtr<ID2D1SolidColorBrush> brush_;
     ComPtr<ID2D1Bitmap1> target_;
     std::map<TextStyle, ComPtr<IDWriteTextFormat>> formats_;
+    /// The sizes of texts that were asked for: every picture asks for the same again.
+    std::map<std::pair<TextStyle, float>, std::unordered_map<std::string, Point>> measured_;
+    size_t measuredCount_ = 0;
     std::wstring families_[3];
     bool isMuted_ = false;
+    float shown_ = 1;
 };
 
 /// The first of these that is installed, or the last.

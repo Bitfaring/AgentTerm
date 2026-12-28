@@ -20,7 +20,7 @@ namespace theme {
 inline constexpr Color kTerminal = Color::Rgb(0x131419);
 inline constexpr Color kTerminalText = Color::Rgb(0xDBDEE6);
 inline constexpr Color kCursor = Color::Rgb(0xDBDEE6);
-inline constexpr Color kSelection = Color::Rgb(0x3F638B);
+inline constexpr Color kSelection = Color::Rgb(0x3A4A6B);
 inline constexpr Color kFound = Color::Rgb(0x5C5226);
 /// The title bar, as macOS makes one.
 inline constexpr Color kBar = Color::Rgb(0x393839);

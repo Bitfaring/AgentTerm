@@ -33,6 +33,10 @@ struct OpenTerminal {
     bool isAttached = false;
     /// The screen is being sent: what the emulator answers to it was answered long ago.
     bool isReplaying = false;
+    /// The screen that comes does not go on from what is here: that is dropped first.
+    bool startsOver = false;
+    /// How many lines were above its screen when no program had all of it.
+    int linesAbove = 0;
     /// Whether this window decides the size, and if not, which device does.
     bool isDriver = true;
     std::optional<SizeDriver> by;
@@ -67,6 +71,10 @@ public:
         std::function<void(PairedHost)> paired;
         /// An agent is done or waits and nobody dealt with it, or work was stopped: Windows tells of it.
         std::function<void(const Told&)> alert;
+        /// An agent is done or waits, told in the window at once.
+        std::function<void(const std::string& words)> noticed;
+        /// The host does not know this device any more.
+        std::function<void()> unknown;
         /// It was dealt with, here or on another device.
         std::function<void(uint64_t id)> handled;
         /// What is on show of its projects changed: to be kept.
@@ -102,6 +110,8 @@ public:
     const std::vector<SessionInfo>& Sessions() const { return sessions_; }
     const std::vector<std::string>& Folders() const { return folders_; }
     const std::optional<std::vector<AgentInfo>>& Agents() const { return agents_; }
+    /// They were asked for again, and the host has not answered yet.
+    bool IsLookingForAgents() const { return isLooking_; }
     const std::vector<PartFailure>& Failures() const { return failures_; }
     const std::vector<DeviceInfo>& Devices() const { return devices_; }
     const std::vector<RemoteWayState>& Ways() const { return ways_; }
@@ -199,7 +209,8 @@ public:
     void Pin(const SessionInfo& session, bool isPinned);
     void MoveTab(const std::string& id, const std::optional<std::string>& before);
     void MoveTabAfter(const std::string& id, const std::string& target);
-    void AddFolder(const std::string& path);
+    /// `isChosen`: it is picked in the list once the host has it.
+    void AddFolder(const std::string& path, bool isChosen = true);
     void RemoveFolder(const std::string& path);
     void MoveFolder(const std::string& path, const std::optional<std::string>& before);
     void Browse(const std::optional<std::string>& path);
@@ -239,6 +250,8 @@ private:
     TabSplit::Members MembersOf(const std::string& project) const;
     /// After the sessions, the folders or the tabs changed. `before` are the tabs there were of
     /// each project.
+    /// Has the host send those that are not on show too, their last lines.
+    void AttachRest();
     void Tidy(const std::map<std::string, TabSplit::Members>& before);
     std::map<std::string, TabSplit::Members> AllMembers() const;
     /// The tabs are about to take another order: those on show stay on show.
@@ -262,13 +275,20 @@ private:
 
     HostLink::State state_ = HostLink::State::Connecting;
     std::string reason_;
+    /// The version of the protocol the host speaks, while connected to it.
+    std::optional<int> protocol_;
     std::optional<HostMatchWords> otherHost_;
     /// The host that runs is to give way to this app's own, once it holds no session.
     bool isOld_ = false;
     std::vector<SessionInfo> sessions_;
     std::vector<std::string> folders_;
     TabLayout tabs_;
+    /// The sessions in the order of their tabs, by their names there: asked for many times in every
+    /// picture. Made again after `sessions_` or `tabs_` changed.
+    mutable std::optional<std::vector<std::pair<std::string, const SessionInfo*>>> order_;
+    const std::vector<std::pair<std::string, const SessionInfo*>>& Order() const;
     std::optional<std::vector<AgentInfo>> agents_;
+    bool isLooking_ = false;
     std::vector<PartFailure> failures_;
     std::vector<DeviceInfo> devices_;
     std::vector<RemoteWayState> ways_;

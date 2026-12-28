@@ -58,6 +58,7 @@ inline constexpr const wchar_t* kShield = L"\uEA18";
 inline constexpr const wchar_t* kOpen = L"\uE8A7";
 inline constexpr const wchar_t* kPuzzle = L"\uEA86";
 inline constexpr const wchar_t* kPrivacy = L"\uE72E";
+inline constexpr const wchar_t* kHand = L"\uF8E7";
 inline constexpr const wchar_t* kWifi = L"\uE701";
 inline constexpr const wchar_t* kGlobe = L"\uE774";
 inline constexpr const wchar_t* kRefresh = L"\uE72C";

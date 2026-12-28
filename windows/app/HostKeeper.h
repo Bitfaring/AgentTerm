@@ -14,6 +14,7 @@ public:
     std::string EnsureRunning();
     /// The user asks for it again.
     void Forgive() { keepsDying_ = false; }
+    bool KeepsDying() const { return keepsDying_; }
 
     /// The program of the host that runs, when it is another copy of the app's.
     static std::optional<std::string> OtherCopy();

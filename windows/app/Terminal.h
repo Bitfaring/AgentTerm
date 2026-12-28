@@ -166,6 +166,8 @@ public:
         size_t chosen = 0;
     };
     Found WhatIsFound();
+    /// More came since it last looked: it does with the next picture that is not too soon after.
+    bool IsSearchBehind() const { return isSearchBehind_; }
 
 private:
     template <typename Value>
@@ -175,10 +177,14 @@ private:
     }
     void Hold(bool isHeld);
     void LimitLines(int cols);
+    /// All of it, or only the rows that changed since it was last read.
+    void ReadRows(bool isAll);
     void ReadRow(uint32_t start);
     Cell ReadCell(uint32_t index);
     std::optional<Color> ColorOf(const GhosttyStyleColor& color, bool isBrighter) const;
     void MarkFound();
+    void Search();
+    void SetNeedle(std::string_view text);
     std::optional<GhosttyGridRef> CellAt(const TerminalPoint& at) const;
     std::optional<GhosttySelection> Gesture(GhosttySelectionGestureEvent event);
     void Choose(const std::optional<GhosttySelection>& selection);
@@ -192,6 +198,7 @@ private:
     GhosttyMouseEncoder mouse_ = nullptr;
     GhosttySelectionGesture gesture_ = nullptr;
     GhosttySearch search_ = nullptr;
+    std::string needle_;
     TermSize size_;
     Screen screen_;
     GhosttyRenderStateColors colors_{};
@@ -199,6 +206,18 @@ private:
     /// The screen before a hold was taken, and not read yet.
     bool isTaken_ = false;
     int holds_ = 0;
+    /// Cells are marked as found, which are not those of rows that changed.
+    bool isMarked_ = false;
+    /// When the search last caught up, and how long that took, in milliseconds.
+    uint64_t searchedAt_ = 0, searchTook_ = 0;
+    bool isSearchBehind_ = false, isSearchAsked_ = false;
+    /// What it found then around the screen: from which cell to which, counted from the first line's
+    /// first, and how it is marked.
+    struct Mark {
+        int64_t first = 0, last = 0;
+        uint32_t flag = 0;
+    };
+    std::vector<Mark> marks_;
     int shift_ = 0;
     int scrollback_ = 0, narrowest_ = 65535;
     Bytes replies_;

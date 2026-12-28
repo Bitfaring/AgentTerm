@@ -1,5 +1,7 @@
 #include "Terminal.h"
 
+#include <windows.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -176,7 +178,21 @@ void Terminal::Resize(TermSize size, int cellWidth, int cellHeight) {
     // Before it: narrower, the lines take more rows at once.
     LimitLines(size.cols);
     shift_ = 0;
+    // A search holds on to the empty rows at the end. They could not go when the terminal gets lower,
+    // and the first lines would go instead, so it is taken up again after it.
+    const Found found = size == size_ ? Found{} : WhatIsFound();
+    const bool isAgain = search_ && size != size_;
+    if (isAgain) SetNeedle({});
     if (ghostty_terminal_resize(terminal_, Cells(size.cols), Cells(size.rows), uint32_t(cellWidth), uint32_t(cellHeight)) == GHOSTTY_SUCCESS) size_ = size;
+    if (isAgain) {
+        SetNeedle(needle_);
+        ghostty_search_run(search_);
+        const GhosttySearchScroll stays = GHOSTTY_SEARCH_SCROLL_NONE;
+        ghostty_search_set(search_, GHOSTTY_SEARCH_OPT_SELECT_SCROLL, &stays);
+        for (size_t place = 0; place < found.chosen; ++place) ghostty_search_select_next(search_);
+        ghostty_search_set(search_, GHOSTTY_SEARCH_OPT_SELECT_SCROLL, nullptr);
+        isSearchAsked_ = true;
+    }
     isChanged_ = true;
 }
 
@@ -193,20 +209,26 @@ bool Terminal::Update() {
     if (isHeld_) {
         if (!std::exchange(isTaken_, false)) return false;
     } else {
-        if (!std::exchange(isChanged_, false)) return false;
+        if (!std::exchange(isChanged_, false) && !isSearchBehind_) return false;
         isTaken_ = false;
         if (ghostty_render_state_update(state_, terminal_) != GHOSTTY_SUCCESS) return false;
     }
     uint16_t cols = 0, rows = 0;
     ghostty_render_state_get(state_, GHOSTTY_RENDER_STATE_DATA_COLS, &cols);
     ghostty_render_state_get(state_, GHOSTTY_RENDER_STATE_DATA_ROWS, &rows);
+    GhosttyRenderStateDirty dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
+    ghostty_render_state_get(state_, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty);
+    GhosttyRenderStateOverscan around{};
+    ghostty_render_state_get(state_, GHOSTTY_RENDER_STATE_DATA_OVERSCAN, &around);
+    // Colors of the palette are read into the cells.
+    const GhosttyRenderStateColors before = colors_;
+    const bool hasColors = ghostty_render_state_get(state_, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors_) == GHOSTTY_SUCCESS;
+    const bool isAll = dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL || screen_.cols != cols || screen_.rows != rows || screen_.hasRowAbove != (around.above > 0) || isMarked_ || search_ ||
+                       memcmp(&before.palette, &colors_.palette, sizeof before.palette) != 0;
     screen_.cols = cols, screen_.rows = rows;
-    // The row above the first comes last.
-    screen_.cells.assign(size_t(cols) * (rows + 1), Cell());
-    screen_.hasRowAbove = false;
-    if (ghostty_render_state_get(state_, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors_) == GHOSTTY_SUCCESS)
+    screen_.hasRowAbove = around.above > 0;
+    if (hasColors)
         screen_.text = Of(colors_.foreground), screen_.ground = Of(colors_.background), screen_.cursorColor = colors_.cursor_has_value ? Of(colors_.cursor) : theme::kCursor;
-    screen_.clusters.clear();
     screen_.cursor.reset();
     GhosttyRenderStateCursor cursor{};
     cursor.size = sizeof cursor;
@@ -214,19 +236,32 @@ bool Terminal::Update() {
         screen_.cursor = Cursor{cursor.viewport_x - (cursor.wide_tail ? 1 : 0), cursor.viewport_y, cursor.visual_style, cursor.blinking};
     const auto bar = Get(GHOSTTY_TERMINAL_DATA_SCROLLBAR, GhosttyTerminalScrollbar{});
     screen_.total = bar.total, screen_.above = bar.offset, screen_.inView = bar.len;
-    if (ghostty_render_state_get(state_, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &rows_) == GHOSTTY_SUCCESS)
-        while (ghostty_render_state_row_iterator_next(rows_)) {
-            int32_t row = 0;
-            ghostty_render_state_row_get(rows_, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &row);
-            if (row < -1 || row >= rows) continue;
-            if (row == -1) screen_.hasRowAbove = true;
-            ReadRow(uint32_t(row == -1 ? rows : row) * cols);
-        }
-    std::stable_sort(screen_.clusters.begin(), screen_.clusters.end(), [](const auto& one, const auto& other) { return one.first < other.first; });
+    if (isAll || dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE) ReadRows(isAll);
     screen_.shift = screen_.hasRowAbove ? shift_ : 0;
     MarkFound();
     ghostty_render_state_clean(state_);
     return true;
+}
+
+void Terminal::ReadRows(bool isAll) {
+    const size_t cols = size_t(screen_.cols);
+    // The row above the first comes last.
+    if (isAll) screen_.cells.assign(cols * size_t(screen_.rows + 1), Cell()), screen_.clusters.clear();
+    if (ghostty_render_state_get(state_, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &rows_) != GHOSTTY_SUCCESS) return;
+    const size_t kept = screen_.clusters.size();
+    uint16_t place = 0;
+    while (isAll ? ghostty_render_state_row_iterator_next(rows_) : ghostty_render_state_row_iterator_next_dirty(rows_, &place)) {
+        int32_t row = 0;
+        ghostty_render_state_row_get(rows_, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &row);
+        if (row < -1 || row >= screen_.rows) continue;
+        const size_t start = size_t(row == -1 ? screen_.rows : row) * cols;
+        if (!isAll) {
+            std::fill_n(screen_.cells.begin() + ptrdiff_t(start), cols, Cell());
+            std::erase_if(screen_.clusters, [&](const auto& one) { return one.first >= start && one.first < start + cols; });
+        }
+        ReadRow(uint32_t(start));
+    }
+    if (screen_.clusters.size() != kept || !isAll) std::stable_sort(screen_.clusters.begin(), screen_.clusters.end(), [](const auto& one, const auto& other) { return one.first < other.first; });
 }
 
 void Terminal::ReadRow(uint32_t start) {
@@ -516,7 +551,8 @@ std::optional<std::string> Terminal::LinkAt(const TerminalPoint& at) const {
 }
 
 void Terminal::Find(std::string_view text) {
-    isChanged_ = true;
+    isChanged_ = isSearchAsked_ = true;
+    isSearchBehind_ = false;
     if (text.empty()) {
         ghostty_search_free(std::exchange(search_, nullptr));
         return;
@@ -525,17 +561,26 @@ void Terminal::Find(std::string_view text) {
         search_ = nullptr;
         return;
     }
-    const GhosttyString needle{reinterpret_cast<const uint8_t*>(text.data()), text.size()};
-    ghostty_search_set(search_, GHOSTTY_SEARCH_OPT_NEEDLE, &needle);
+    needle_ = text;
+    SetNeedle(needle_);
     ghostty_search_run(search_);
     ghostty_search_select_next(search_);
+    shift_ = 0;
+}
+
+void Terminal::SetNeedle(std::string_view text) {
+    const GhosttyString needle{reinterpret_cast<const uint8_t*>(text.data()), text.size()};
+    ghostty_search_set(search_, GHOSTTY_SEARCH_OPT_NEEDLE, &needle);
 }
 
 void Terminal::FindNext(bool isUpward) {
     if (!search_) return;
+    isSearchAsked_ = true;
     ghostty_search_run(search_);
     // The library goes from the newest to the oldest, which is upward.
     isUpward ? ghostty_search_select_next(search_) : ghostty_search_select_prev(search_);
+    // It is brought into view on whole rows.
+    shift_ = 0;
     isChanged_ = true;
 }
 
@@ -549,8 +594,22 @@ Terminal::Found Terminal::WhatIsFound() {
 }
 
 void Terminal::MarkFound() {
+    isMarked_ = search_ != nullptr;
     if (!search_) return;
+    // With many places found catching up takes longer than a picture may, so it has a tenth of the
+    // time at most. Lines keep their places meanwhile, and what was found in them.
+    isSearchBehind_ = !isSearchAsked_ && GetTickCount64() - searchedAt_ < searchTook_ * 10;
+    if (!isSearchBehind_) Search();
+    const int64_t start = int64_t(screen_.above) * screen_.cols, count = int64_t(screen_.cols) * screen_.rows;
+    for (const Mark& mark : marks_)
+        for (int64_t index = std::max(start, mark.first); index <= mark.last && index < start + count; ++index) screen_.cells[size_t(index - start)].flags |= mark.flag;
+}
+
+void Terminal::Search() {
+    const uint64_t began = GetTickCount64();
+    isSearchAsked_ = false;
     ghostty_search_run(search_);
+    marks_.clear();
     std::vector<GhosttySelection> matches(size_t(screen_.cols * screen_.rows));
     GhosttySelectionBuffer buffer{matches.data(), matches.size(), 0};
     if (ghostty_search_get(search_, GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES, &buffer) != GHOSTTY_SUCCESS) buffer.len = 0;
@@ -558,15 +617,15 @@ void Terminal::MarkFound() {
         const auto place = [this](const GhosttyGridRef& cell) -> std::optional<int64_t> {
             GhosttyPointCoordinate at{};
             if (ghostty_terminal_point_from_grid_ref(terminal_, &cell, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) return std::nullopt;
-            return (int64_t(at.y) - int64_t(screen_.above)) * screen_.cols + at.x;
+            return int64_t(at.y) * screen_.cols + at.x;
         };
         const auto first = place(match.start), last = place(match.end);
-        if (!first || !last) return;
-        for (int64_t index = std::max<int64_t>(0, std::min(*first, *last)); index <= std::max(*first, *last) && index < int64_t(screen_.cols) * screen_.rows; ++index) screen_.cells[size_t(index)].flags |= flag;
+        if (first && last) marks_.push_back({std::min(*first, *last), std::max(*first, *last), flag});
     };
     for (size_t index = 0; index < std::min(buffer.len, matches.size()); ++index) mark(matches[index], Cell::kFound);
     GhosttySelection chosen{};
     if (ghostty_search_get(search_, GHOSTTY_SEARCH_DATA_SELECTED_MATCH, &chosen) == GHOSTTY_SUCCESS) mark(chosen, Cell::kSelected);
+    searchedAt_ = GetTickCount64(), searchTook_ = searchedAt_ - began;
 }
 
 std::string Screen::Text() const {

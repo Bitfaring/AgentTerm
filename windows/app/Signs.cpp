@@ -142,7 +142,7 @@ void DrawOwnSign(Canvas& to, const wchar_t* sign, const Rect& area, float size, 
         Exclamation(pen, 0.26f, 0.72f);
         break;
     case 15:  // Something is wrong
-        pen.Dot({0.5f, 0.5f}, 0.5f);
+        pen.Shape({{0.3f, 0}, {0.7f, 0}, {1, 0.3f}, {1, 0.7f}, {0.7f, 1}, {0.3f, 1}, {0, 0.7f}, {0, 0.3f}});
         Exclamation(under, 0.24f, 0.74f);
         break;
     case 16:  // Missing
@@ -176,6 +176,11 @@ void DrawOwnSign(Canvas& to, const wchar_t* sign, const Rect& area, float size, 
         pen.Ring(0.09f);
         pen.Path({{0.35f, 0.35f}, {0.65f, 0.65f}}, 0.09f);
         pen.Path({{0.65f, 0.35f}, {0.35f, 0.65f}}, 0.09f);
+        break;
+    case 23:  // A raised hand
+        for (const auto& [x, top] : {Point{0.3f, 0.2f}, Point{0.45f, 0.08f}, Point{0.6f, 0.13f}, Point{0.75f, 0.28f}}) pen.Path({{x, top}, {x, 0.6f}}, 0.12f);
+        pen.Path({{0.1f, 0.5f}, {0.32f, 0.76f}}, 0.12f);
+        pen.Filled({0.24f, 0.5f, 0.57f, 0.46f}, 0.2f);
         break;
     default: break;
     }

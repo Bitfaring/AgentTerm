@@ -3,6 +3,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,6 +35,8 @@ public:
     Notifications(ToWindow toWindow, std::function<void(const Response&)> answered);
     ~Notifications();
 
+    /// Whether Windows shows them; nothing when it does not say.
+    std::optional<bool> IsAllowed() const;
     /// False when Windows shows none for this app.
     bool Post(const Toast& toast);
     /// It was dealt with, here or on another device.

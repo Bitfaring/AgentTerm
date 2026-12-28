@@ -1,6 +1,8 @@
 // The app's terminal: what a person sees, chooses and types.
 #include "../app/Terminal.h"
 
+#include <windows.h>
+
 #include "Test.h"
 #include "Text.h"
 
@@ -100,6 +102,39 @@ TEST(APictureDrawnInStepsIsNotSeenHalfway) {
     terminal.EndHold();
     terminal.Update();
     CHECK(!terminal.IsHeld() && terminal.View().cells[0].character == U'e');
+}
+
+// Of a screen that changes only the rows that did are read again: it is what a whole reading gives.
+TEST(TheRowsThatChangedAreRead) {
+    const TermSize size{30, 8};
+    Terminal steps(size, 200);
+    const std::vector<std::string> parts = {"one\r\ntwo\r\n\x1b[31mthree\x1b[m\r\n", "\x1b[1;1Hhe\u0301llo \u65e5\u672c", "\x1b[4;5H\x1b[44mblue\x1b[K\x1b[m", "\x1b]4;1;rgb:12/34/56\x07", "\x1b[8;1H\r\n\r\nafter scrolling", "\x1b[2;1H\x1b[2L", "\x1b[1;1Hplain", "\x1b[?1049h\x1b[Hother screen", "\x1b[3;3Hx", "\x1b[?1049l", "\x1b[5;1H\x1b[J", "\x1b[?2026h\x1b[1;1Hhalf\x1b[2;1Hdone\x1b[?2026l", ""};
+    std::string fed;
+    for (const std::string& part : parts) {
+        steps.Feed(AsBytes(part));
+        steps.Update();
+        fed += part;
+        Terminal whole(size, 200);
+        whole.Feed(AsBytes(fed));
+        whole.Update();
+        const Screen &one = steps.View(), &other = whole.View();
+        CHECK(one.Text() == other.Text());
+        CHECK(one.clusters == other.clusters);
+        CHECK(one.cursor == other.cursor);
+        CHECK(one.hasRowAbove == other.hasRowAbove);
+        bool isSame = one.cells.size() == other.cells.size();
+        for (size_t index = 0; isSame && index < one.cells.size(); ++index) {
+            const Cell &left = one.cells[index], &right = other.cells[index];
+            const auto same = [](Color a, Color b) { return a.red == b.red && a.green == b.green && a.blue == b.blue; };
+            isSame = left.character == right.character && left.flags == right.flags && same(left.foreground, right.foreground) && same(left.background, right.background);
+        }
+        CHECK(isSame);
+    }
+    // What is marked with the pointer, and marked no more.
+    steps.SelectAll(), steps.Update();
+    CHECK(steps.View().cells[0].flags & Cell::kSelected);
+    steps.SelectNothing(), steps.Update();
+    CHECK(!(steps.View().cells[0].flags & Cell::kSelected));
 }
 
 TEST(LinesMoveByPixels) {
@@ -202,6 +237,38 @@ TEST(TextIsFound) {
     CHECK(terminal.View().cells[4].flags & Cell::kFound);
     terminal.Find({});
     CHECK_EQUAL(terminal.WhatIsFound().count, size_t(0));
+}
+
+TEST(WhatIsFoundStaysMarkedAsMoreComes) {
+    Terminal terminal(kSize, 1000);
+    Show(terminal, "a cat\r\nb\r\nc\r\n");
+    terminal.Find("cat");
+    terminal.Update();
+    CHECK(terminal.View().cells[2].flags & Cell::kFound);
+    Show(terminal, "a cat too\r\n");
+    // The first line is above the screen now, the other is in its third row.
+    CHECK_EQUAL(terminal.View().above, uint64_t(1));
+    for (int tries = 0; tries < 100 && terminal.IsSearchBehind(); ++tries) Sleep(5), terminal.Update();
+    CHECK(terminal.View().cells[2 * 20 + 2].flags & Cell::kFound);
+    CHECK_EQUAL(terminal.WhatIsFound().count, size_t(2));
+    terminal.Find("");
+    terminal.Update();
+    CHECK(!(terminal.View().cells[2 * 20 + 2].flags & Cell::kFound));
+}
+
+TEST(ASmallerSizeWhileOneFindsKeepsTheFirstLine) {
+    for (const bool isFinding : {false, true}) {
+        Terminal terminal({20, 10}, 1000);
+        Show(terminal, "a cat\r\nb\r\n");
+        if (isFinding) terminal.Find("cat");
+        terminal.Update();
+        terminal.Resize({20, 7}, 8, 16);
+        terminal.Update();
+        CHECK_EQUAL(terminal.View().above, uint64_t(0));
+        CHECK_EQUAL(terminal.View().cells[2].flags & Cell::kFound, isFinding ? uint32_t(Cell::kFound) : 0u);
+        CHECK_EQUAL(terminal.WhatIsFound().count, size_t(isFinding ? 1 : 0));
+        CHECK_EQUAL(terminal.WhatIsFound().chosen, size_t(isFinding ? 1 : 0));
+    }
 }
 
 TEST(AddressesAreFoundInText) {

@@ -825,6 +825,14 @@ read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
 | WIN-36 | A program that prints 60,000 lines; one key typed | The host passes it on | Lines that come right after one another go out together (597 messages instead of 58,729, 0.08 s of processor time instead of 2.9 s); the echo of a key goes at once (0.3 ms) | hand, measured |
 | WIN-37 | A host and a window, used the same way in rounds: sessions, clients, phones, output, menus, panels, tabs, splits, sizes | Memory, handles, threads and GDI objects after each round | They stay where they are after the first rounds | hand, measured |
 | WIN-38 | A released build with a state folder of its own | An iPhone registers for pushes | Told there are none: a trial never asks the relay | hand |
+| WIN-39 | A find bar that is open | The terminal gets lower; more is printed; it holds 100,000 lines with many places found | The first line stays, with the same place chosen (the library held on to the empty rows, so lines went off the top); what was found stays marked; a picture takes 0.1 ms, not 23 | W (`ASmallerSizeWhileOneFindsKeepsTheFirstLine`, `WhatIsFoundStaysMarkedAsMoreComes`), measured |
+| WIN-40 | A notice that comes while the find bar is open | It is looked at | The notice stands below the bar; no text field is seen through a notice or a hint | hand, with pictures |
+| WIN-41 | The window, with tabs, list and a notice | F11, and again | Everything stays in full screen, as on the Mac, and the window is back as it was | hand, with pictures |
+| WIN-42 | A button, a menu, a tab | Pressed and let go beside it; the menu pressed, pulled and let go on a choice | Nothing happens; the choice is made | hand, with pictures |
+| WIN-43 | Rows of a terminal of which one is written on | The next picture | Only that row is read again | W (`TheRowsThatChangedAreRead`) |
+| WIN-44 | A host killed the moment it wrote that it runs | Its watcher looks | It is started again: the watcher is there before the marker is | W (`lifetime.test.mjs`) |
+| WIN-45 | An event for a loop that has ended | It is posted | Dropped, and nothing of the loop is used | W (`ALoopThatHasGoneTakesNothing`) |
+| WIN-46 | A folder on a computer that does not answer | It is opened in the folder sheet, while a shell is typed in; the host is stopped meanwhile | The shell answers at once (3 ms); that the folder cannot be opened is said when Windows gives up (21 s); the host stops without waiting for it | hand, measured |
 | WIN-33 | The build with AddressSanitizer | Every W test | None stops at memory used wrongly | W (`build.ps1 -Sanitize`) |
 
 ### The tests themselves

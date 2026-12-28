@@ -24,7 +24,8 @@ namespace {
 
 constexpr UINT kWorkMessage = WM_APP + 1, kTrayMessage = WM_APP + 2;
 constexpr UINT_PTR kSecondTimer = 2, kSelectTimer = 3, kTipTimer = 4, kNoticeTimer = 5;
-constexpr UINT kNoticeEvery = 100;
+/// The line of the time they still stay goes smoothly.
+constexpr UINT kNoticeEvery = 50;
 /// The ways to this PC are looked at again after so many seconds.
 constexpr int kWaysEvery = 3;
 /// The one sign of the app in the notification area.
@@ -58,9 +59,10 @@ Window::Window(HINSTANCE instance, HostKeeper& keeper) : keeper_(keeper), looks_
     RegisterClassExW(&kind);
     fieldBrush_ = CreateSolidBrush(RGB(theme::kField.red, theme::kField.green, theme::kField.blue));
 
-    const auto toWindow = [this](std::function<void()> work) { Post(std::move(work)); };
+    const ToWindow toWindow = Box();
     CreateWindowExW(0, name.c_str(), ToWide(channel::kAppName).c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr, instance, this);
     if (!window_) throw std::runtime_error("the window could not be made: " + std::to_string(GetLastError()));
+    mailbox_->window = window_;
     SetScale(GetDpiForWindow(window_));
     const BOOL isDark = TRUE;
     DwmSetWindowAttribute(window_, DWMWA_USE_IMMERSIVE_DARK_MODE, &isDark, sizeof isDark);
@@ -87,6 +89,13 @@ Window::Window(HINSTANCE instance, HostKeeper& keeper) : keeper_(keeper), looks_
 }
 
 Window::~Window() {
+    WritePreferences();
+    std::deque<std::function<void()>> left;
+    {
+        const std::lock_guard lock(mailbox_->mutex);
+        mailbox_->window = nullptr;
+        left.swap(mailbox_->posted);
+    }
     if (window_) DestroyWindow(window_);
     if (fieldFont_) DeleteObject(fieldFont_);
     if (codeFont_) DeleteObject(codeFont_);
@@ -110,6 +119,8 @@ HostModel::Events Window::EventsOf(std::shared_ptr<std::string> computer) {
                 // It is the one shown from now on. Moved, not in the middle of its own event.
                 Post([this, id = host.id] {
                     if (!pairing_) return;
+                    CloseFind();
+                    ForgetToasts();
                     remote_ = std::move(pairing_);
                     looks_.host = id;
                     SavePreferences();
@@ -118,6 +129,14 @@ HostModel::Events Window::EventsOf(std::shared_ptr<std::string> computer) {
                 });
             },
         .alert = [this, computer](const HostModel::Told& told) { Alert(*computer, told); },
+        .noticed = [this](const std::string& words) {
+            if (accessible_) accessible_->Say(words);
+        },
+        .unknown = [this] {
+            // Where the app opens the next time: not at one that does not let it in.
+            looks_.host.clear();
+            SavePreferences();
+        },
         .handled = [this, computer](uint64_t id) {
             asked_.erase({*computer, id});
             if (notifications_) notifications_->Remove(*computer, id);
@@ -164,7 +183,7 @@ void Window::ShowSettings(SettingsTab tab) {
     settingsTab_ = tab;
     settingsScroll_ = 0;
     if (tab == SettingsTab::Hooks) Host().AskForSetup();
-    if (tab == SettingsTab::Permissions) CheckFirewall();
+    if (tab == SettingsTab::Permissions) CheckPermissions();
     Changed();
 }
 
@@ -184,7 +203,8 @@ void Window::AddTrayIcon() {
 }
 
 void Window::Alert(const std::string& computer, const HostModel::Told& told) {
-    if (accessible_) accessible_->Say(told.title);
+    // What an agent says was read out as its notice came.
+    if (accessible_ && !told.state) accessible_->Say(told.title);
     if (!looks_.notifies) return;
     const HostModel* host = ModelOf(computer);
     const std::string on = computer.empty() ? std::string("this PC") : host ? host->Name() : std::string("another computer");
@@ -211,8 +231,13 @@ void Window::Respond(const Notifications::Response& response) {
     const std::string& computer = response.toast.host;
     const auto kept = asked_.extract({computer, response.toast.id});
     HostModel* host = ModelOf(computer);
-    // Of a computer that is not connected to any more.
-    if (!host) return;
+    if (!host) {
+        // Of a computer that is not connected to any more.
+        if (response.kind == Notifications::Response::Kind::Dismissed) return;
+        const PairedHost* of = paired_.Find(computer);
+        ShowAgain();
+        return Fail("That notification is of " + (of ? of->name : std::string("another computer")) + ", which is not the computer on screen: switch to it to answer or open it.");
+    }
     if (response.kind == Notifications::Response::Kind::Dismissed) return host->DismissNotice(response.toast.id);
     if (response.kind == Notifications::Response::Kind::Answered && !kept.empty()) return host->Answer(kept.mapped().first, kept.mapped().second, response.text);
     ShowAgain();
@@ -279,6 +304,7 @@ void Window::TrayMenu() {
 void Window::CloseWindow() {
     KeepPlace();
     SavePreferences();
+    WritePreferences();
     // A window with nothing to bring it back would only be gone.
     if (looks_.staysInTray && isTrayShown_ && !isLeaving_) ShowWindow(window_, SW_HIDE);
     else Quit();
@@ -288,6 +314,7 @@ void Window::Quit() {
     isLeaving_ = true;
     KeepPlace();
     SavePreferences();
+    WritePreferences();
     // The sessions go on in the host.
     DestroyWindow(window_);
 }
@@ -298,7 +325,8 @@ void Window::WatchNotices() {
     const auto shown = notices.All();
     bool goesOn = false;
     for (const auto& one : shown) {
-        notices.Hover(one.notice.id, place_ == Place::Sessions && noticesArea_.Contains(pointer_), now);
+        const bool isOver = !HasModal() && noticesArea_.Contains(pointer_) && std::any_of(noticePlaces_.begin(), noticePlaces_.end(), [&](const auto& place) { return place.first == one.notice.id && place.second.Contains(pointer_); });
+        notices.Hover(one.notice.id, isOver, now);
         goesOn |= one.goes.has_value();
     }
     if (notices.Expire(now)) Changed();
@@ -306,16 +334,19 @@ void Window::WatchNotices() {
     else KillTimer(window_, kNoticeTimer);
 }
 
+void Window::ForgetToasts() {
+    if (!remote_) return;
+    // They could not be answered any more.
+    if (notifications_) notifications_->RemoveOf(remote_->Id());
+    std::erase_if(asked_, [&](const auto& one) { return one.first.first == remote_->Id(); });
+}
+
 void Window::ShowComputer(const std::string& id) {
     const PairedHost* host = id.empty() ? nullptr : paired_.Find(id);
     CloseFind();
-    if (remote_) {
-        // They could not be answered any more.
-        if (notifications_) notifications_->RemoveOf(remote_->Id());
-        std::erase_if(asked_, [&](const auto& one) { return one.first.first == remote_->Id(); });
-    }
+    ForgetToasts();
     remote_.reset();
-    if (host) remote_ = std::make_unique<HostModel>(*host, [this](std::function<void()> work) { Post(std::move(work)); }, looks_, EventsOf(std::make_shared<std::string>(id)));
+    if (host) remote_ = std::make_unique<HostModel>(*host, Box(), looks_, EventsOf(std::make_shared<std::string>(id)));
     looks_.host = host ? id : std::string();
     SavePreferences();
     UpdateLookedAt();
@@ -329,7 +360,7 @@ void Window::PairComputer(const std::string& link) {
         return Changed();
     }
     pairProblem_.clear();
-    pairing_ = std::make_unique<HostModel>(*info, [this](std::function<void()> work) { Post(std::move(work)); }, looks_, EventsOf(std::make_shared<std::string>()));
+    pairing_ = std::make_unique<HostModel>(*info, Box(), looks_, EventsOf(std::make_shared<std::string>()));
     Changed();
 }
 
@@ -345,19 +376,19 @@ void Window::OpenLink(const std::string& link) {
 
 void Window::Fail(const std::string& words) {
     failure_ = words;
+    if (accessible_) accessible_->Say(words);
     Changed();
 }
 
-void Window::SavePreferences() { looks_.Save(); }
+void Window::WritePreferences() {
+    if (std::exchange(isUnsaved_, false)) looks_.Save();
+}
 
-void Window::Post(std::function<void()> work) {
-    bool isFirst = false;
-    {
-        const std::lock_guard lock(mutex_);
-        posted_.push_back(std::move(work));
-        isFirst = !std::exchange(isWakeSent_, true);
-    }
-    if (isFirst) PostMessageW(window_, kWorkMessage, 0, 0);
+void Window::Mailbox::Post(std::function<void()> work) {
+    const std::lock_guard lock(mutex);
+    if (!window) return;
+    posted.push_back(std::move(work));
+    if (!std::exchange(isWakeSent, true)) PostMessageW(window, kWorkMessage, 0, 0);
 }
 
 void Window::DoPosted() {
@@ -365,13 +396,13 @@ void Window::DoPosted() {
     while (true) {
         std::function<void()> work;
         {
-            const std::lock_guard lock(mutex_);
-            if (posted_.empty()) {
-                isWakeSent_ = false;
+            const std::lock_guard lock(mailbox_->mutex);
+            if (mailbox_->posted.empty()) {
+                mailbox_->isWakeSent = false;
                 break;
             }
-            work = std::move(posted_.front());
-            posted_.pop_front();
+            work = std::move(mailbox_->posted.front());
+            mailbox_->posted.pop_front();
         }
         work();
         if (GetTickCount64() - start < kWorkFor) continue;
@@ -458,7 +489,7 @@ LRESULT Window::HitTest(LPARAM where) {
     if (menu_ || popover_) return HTCLIENT;
     // Told so that Windows shows its layouts over it.
     if (maximizeButton_.Contains(point)) return HTMAXBUTTON;
-    if (titleBar_.Contains(point) && !HitAt(point)) return HTCAPTION;
+    if (titleBar_.Contains(point) && !HitAt(point)) return isFullScreen_ ? HTCLIENT : HTCAPTION;
     return HTCLIENT;
 }
 
@@ -576,11 +607,14 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
         } else if (first == kSecondTimer) {
             local_->Rest(!remote_);
             if (remote_) remote_->Rest(true);
+            WritePreferences();
             // The time a code is still good for, and what waits for a connection.
             if (panel_ == Panel::PairDevice || !copied_.empty()) Changed();
             // A way may come or go while the code is on show.
             if (panel_ == Panel::PairDevice && ++pairingSeconds_ % kWaysEvery == 0) local_->CheckWays();
             if (!copied_.empty() && !WasCopied(copied_)) copied_.clear();
+            const bool showsPermissions = (place_ == Place::Settings && settingsTab_ == SettingsTab::Permissions) || (panel_ == Panel::Onboarding && IsAtPermissions());
+            if (showsPermissions && IsWindowVisible(window_) && !IsIconic(window_)) CheckPermissions();
         } else if (first == kNoticeTimer) {
             // The time each still stays, and those that went.
             WatchNotices();
@@ -635,6 +669,8 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
         pointer_ = {-1, -1};
         tip_.clear();
         isTipShown_ = false;
+        // One that stayed for the pointer over it goes on.
+        WatchNotices();
         Changed();
         return 0;
     case WM_MOUSEWHEEL: {
@@ -653,6 +689,7 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
     }
     case WM_CAPTURECHANGED:
         drag_ = Drag::None;
+        held_.reset();
         target_.reset();
         KillTimer(window_, kSelectTimer);
         return 0;
@@ -668,10 +705,11 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
         return LRESULT(fieldBrush_);
     }
     case WM_COMMAND:
-        if (HIWORD(first) == EN_CHANGE && isFinding_ && FieldWindow(Field::Find) == HWND(second)) {
+        if (HIWORD(first) != EN_CHANGE) return 0;
+        if (isFinding_ && FieldWindow(Field::Find) == HWND(second))
             if (OpenTerminal* open = Host().ShownIn(findIn_)) open->terminal.Find(FieldText(Field::Find));
-            Changed();
-        }
+        // What is beside a field may go by what is in it.
+        Changed();
         return 0;
     case WM_COPYDATA: {
         const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(second);
@@ -690,7 +728,7 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
     case WM_CLOSE: CloseWindow(); return 0;
     case WM_ENDSESSION:
         // Windows is being shut down.
-        if (first) KeepPlace(), SavePreferences();
+        if (first) KeepPlace(), SavePreferences(), WritePreferences();
         return 0;
     case WM_DESTROY:
         accessible_.reset();

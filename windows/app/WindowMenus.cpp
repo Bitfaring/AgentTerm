@@ -34,7 +34,7 @@ void Window::DrawMenus(const Rect& bar, float room) {
         if (IsOver(at)) canvas_->Round(at, Px(6), Color::White(0.09f));
         if (sign) Sign(sign, at, 14, theme::kDim);
         else canvas_->Text(name, at, Style(12.5f).Aligned(Align::Middle), IsOver(at) ? theme::kText : theme::kDim);
-        AddHit({.area = at, .act = std::move(act), .tip = sign ? "Menu (Ctrl+Shift+M)" : "", .role = Role::Button, .name = sign ? "Menu" : name + " menu"});
+        AddHit({.area = at, .act = std::move(act), .tip = sign ? "Menu (Ctrl+Shift+M)" : "", .role = Role::Button, .name = sign ? "Menu" : name + " menu", .isInstant = true});
     };
     if (MenusWidth() + Px(16) > room) {
         const Rect at{x, y, Px(kSignWidth), height};
@@ -50,8 +50,7 @@ void Window::DrawMenus(const Rect& bar, float room) {
 }
 
 void Window::OpenMenus() {
-    // Without the bar they stand at the window's corner.
-    if (menuPlaces_.empty() || isFullScreen_) menuPlaces_.assign(kMenuCount, Rect{Px(8), Px(8), 0, 0});
+    if (menuPlaces_.empty()) menuPlaces_.assign(kMenuCount, Rect{Px(8), Px(8), 0, 0});
     if (menuPlaces_.front().x != menuPlaces_.back().x) return OpenBarMenu(0);
     std::vector<MenuItem> items;
     for (int index = 0; index < kMenuCount; ++index) items.push_back({.label = kMenus[index], .act = [this, index] { OpenBarMenu(index); }, .keys = "›"});

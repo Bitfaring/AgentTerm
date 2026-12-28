@@ -205,6 +205,7 @@ bool Window::KeyDown(WPARAM key, LPARAM about) {
         if (MenuKey(key)) return true;
         if (key == VK_ESCAPE) {
             if (menu_) menu_.reset();
+            else if (!failure_.empty()) failure_.clear();
             else if (popover_) popover_.reset();
             else if (question_) question_.reset();
             else panel_ == Panel::Onboarding ? FinishOnboarding() : ClosePanel();
@@ -213,7 +214,7 @@ bool Window::KeyDown(WPARAM key, LPARAM about) {
         }
         if (key == VK_TAB && !isControl && !isAlt && !menu_) return MoveFocus(isShift ? -1 : 1), true;
         if ((key == VK_RETURN || key == VK_SPACE) && !menu_ && ActOnFocus()) return true;
-        if ((key == VK_PRIOR || key == VK_NEXT || key == VK_UP || key == VK_DOWN) && !menu_ && !question_) {
+        if ((key == VK_PRIOR || key == VK_NEXT || key == VK_UP || key == VK_DOWN) && !menu_ && !question_ && failure_.empty()) {
             const float by = Px(key == VK_PRIOR || key == VK_NEXT ? 300.0f : 60.0f) * (key == VK_PRIOR || key == VK_UP ? -1 : 1);
             float& scroll = popover_ ? popover_->scroll : panelScroll_;
             scroll = std::clamp(scroll + by, 0.0f, popover_ ? popover_->overflow : panelOverflow_);
@@ -229,6 +230,7 @@ bool Window::KeyDown(WPARAM key, LPARAM about) {
     if (!FrontPane() && !isControl && !isAlt) {
         if (key == VK_TAB) return MoveFocus(isShift ? -1 : 1), true;
         if ((key == VK_RETURN || key == VK_SPACE) && ActOnFocus()) return true;
+        if (key == VK_RETURN && defaultAct_) return Act(defaultAct_), true;
         if (place_ == Place::Settings && (key == VK_PRIOR || key == VK_NEXT || key == VK_UP || key == VK_DOWN)) {
             const float by = Px(key == VK_PRIOR || key == VK_NEXT ? 300.0f : 60.0f) * (key == VK_PRIOR || key == VK_UP ? -1 : 1);
             settingsScroll_ = std::clamp(settingsScroll_ + by, 0.0f, settingsOverflow_);
@@ -265,8 +267,11 @@ bool Window::KeyDown(WPARAM key, LPARAM about) {
             press.text = TypedWithShift(key, press.scanCode, isShift);
         }
     }
-    const Bytes typed = open->terminal.Encode(press);
+    // Alt and an arrow go by words, as in the Mac's terminal. A console of Windows gets the keys.
+    const bool isByWords = isAlt && !isControl && !isShift && (key == VK_LEFT || key == VK_RIGHT) && open->terminal.TakesPlainKeys() && !open->terminal.IsOn(9001);
+    const Bytes typed = isByWords ? ToBytes(key == VK_LEFT ? "\x1b" "b" : "\x1b" "f") : open->terminal.Encode(press);
     if (typed.empty()) return false;
+    if (isByWords) return SendTyped(*open, typed), true;
     press.isRelease = true, press.isRepeat = false;
     pressed_[key] = {open->layoutId, press};
     SendTyped(*open, typed);
@@ -423,9 +428,22 @@ void Window::MouseDown(Point at, GhosttyMouseButton button, WPARAM keys) {
             isDragMoved_ = false;
             SetCapture(window_);
         }
+        if (hit->scroll) {
+            // Beside the thumb it comes to the pointer.
+            const float height = std::max(Px(28), hit->whole.h * hit->whole.h / (hit->whole.h + hit->overflow));
+            const float top = hit->whole.y + (hit->whole.h - height) * *hit->scroll / hit->overflow;
+            scrollGrab_ = at.y >= top && at.y < top + height ? at.y - top : height / 2;
+            held_ = *hit, heldFrom_ = at;
+            drag_ = Drag::Bar;
+            SetCapture(window_);
+            return MouseMove(at, keys);
+        }
         // What it does may draw anew, and take the hit away with it.
-        if (hit->act) Act(hit->act);
-        return;
+        const Hit pressed = *hit;
+        if (pressed.isInstant) Act(pressed.act);
+        held_ = pressed, heldFrom_ = at;
+        SetCapture(window_);
+        return Changed();
     }
     if (HasModal()) return;
     if (button == GHOSTTY_MOUSE_BUTTON_LEFT) {
@@ -515,12 +533,18 @@ void Window::MouseMove(Point at, WPARAM keys) {
         return Changed();
     case Drag::Across: return Host().SetAcross(double(at.x - splitArea_.x) / std::max(1.0f, splitArea_.w));
     case Drag::Down: return Host().SetDown(double(at.y - splitArea_.y) / std::max(1.0f, splitArea_.h));
+    case Drag::Bar: {
+        const Rect& track = held_->whole;
+        const float height = std::max(Px(28), track.h * track.h / (track.h + held_->overflow));
+        *held_->scroll = std::clamp((at.y - scrollGrab_ - track.y) / std::max(1.0f, track.h - height), 0.0f, 1.0f) * held_->overflow;
+        return Changed();
+    }
     case Drag::None: break;
     }
     if (!isMoved) return;
-    if (menu_) menu_->chosen = -1;
+    const bool wasChosen = menu_ && std::exchange(menu_->chosen, -1) != -1;
     const Hit* hit = HitAt(at);
-    link_.reset();
+    const auto linkBefore = std::exchange(link_, std::nullopt);
     std::string tip = hit ? hit->tip : std::string();
     const Pane* under = !hit && !HasModal() ? PaneAt(at) : nullptr;
     if (OpenTerminal* there = TerminalAt(under)) {
@@ -529,7 +553,8 @@ void Window::MouseMove(Point at, WPARAM keys) {
         else if (there->terminal.WantsMouse() && !(keys & MK_SHIFT)) Host().TypeTo(*there, there->terminal.EncodeMouse(Terminal::MouseAction::Move, GHOSTTY_MOUSE_BUTTON_UNKNOWN, InTerminal(*under, at), Mods()));
     }
     WatchNotices();
-    if (tip != tip_) {
+    const bool isOtherTip = tip != tip_;
+    if (isOtherTip) {
         tip_ = tip;
         isTipShown_ = false;
         KillTimer(window_, kTipTimer);
@@ -537,13 +562,37 @@ void Window::MouseMove(Point at, WPARAM keys) {
     }
     if (!isTipShown_) tipAt_ = at;
     SetCursorShape();
+    // Drawn anew only when something looks other than it did: the pointer moves hundreds of times a
+    // second.
+    if (wasChosen || isOtherTip || link_ != linkBefore || std::any_of(askedOver_.begin(), askedOver_.end(), [at](const auto& one) { return one.first.Contains(at) != one.second; })) Changed();
+}
+
+void Window::LetGo(Point at) {
+    const Hit held = *std::exchange(held_, std::nullopt);
+    const bool isDragged = (drag_ == Drag::Tab || drag_ == Drag::Folder) && isDragMoved_;
+    if (drag_ == Drag::None) ReleaseCapture();
     Changed();
+    const Hit* under = isDragged ? nullptr : HitAt(at);
+    if (!under) return;
+    if (held.isInstant) {
+        // A menu that was pulled open: the item it is let go over is chosen.
+        const bool isPulled = std::hypot(at.x - heldFrom_.x, at.y - heldFrom_.y) >= Px(5);
+        if (menu_ && isPulled && under->role == Role::Item) Act(under->act);
+        return;
+    }
+    // Slid off it, nothing is done. Its words may have changed since; its place may not.
+    if (held.act && under->whole == held.whole && under->role == held.role && under->tab == held.tab && under->folder == held.folder) Act(under->act);
 }
 
 void Window::MouseUp(Point at, GhosttyMouseButton button) {
+    if (held_ && drag_ != Drag::Bar && button == GHOSTTY_MOUSE_BUTTON_LEFT) {
+        pointer_ = at;
+        LetGo(at);
+    }
     if (drag_ == Drag::None || (drag_ == Drag::Mouse && button != dragButton_) || (drag_ != Drag::Mouse && button != GHOSTTY_MOUSE_BUTTON_LEFT)) return;
     if (drag_ == Drag::Tab || drag_ == Drag::Folder) Drop();
     const Drag drag = std::exchange(drag_, Drag::None);
+    held_.reset();
     KillTimer(window_, kSelectTimer);
     ReleaseCapture();
     const Pane* pane = FrontPane();
@@ -621,8 +670,8 @@ void Window::Wheel(Point at, int delta, WPARAM keys) {
         wheelRest_ = 0;
         return Changed();
     }
-    if (panel_ != Panel::None || question_) {
-        if (!question_) panelScroll_ = std::clamp(panelScroll_ + pixels, 0.0f, panelOverflow_);
+    if (panel_ != Panel::None || question_ || !failure_.empty()) {
+        if (!question_ && failure_.empty()) panelScroll_ = std::clamp(panelScroll_ + pixels, 0.0f, panelOverflow_);
         wheelRest_ = 0;
         return Changed();
     }
@@ -773,10 +822,11 @@ void Window::DropFiles(HDROP drop) {
     if (HasModal() || paths.empty() || place_ != Place::Sessions) return;
     if (listArea_.Contains(at)) {
         if (!Host().IsLocal()) return Fail("Those folders are on this PC, and not on " + Host().Name() + ".");
-        // Onto the list: folders to work in.
+        // Onto the list: folders to work in, the first of them picked.
+        bool isFirst = true;
         for (const std::string& path : paths) {
             std::error_code problem;
-            if (std::filesystem::is_directory(ToPath(path), problem)) AddFolderAt(path);
+            if (std::filesystem::is_directory(ToPath(path), problem)) AddFolderAt(path, std::exchange(isFirst, false));
             else Fail(LastPart(NormalizedPath(path)) + " is not a folder, and was not added.");
         }
         return;

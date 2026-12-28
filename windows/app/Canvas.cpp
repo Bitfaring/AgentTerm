@@ -123,7 +123,7 @@ void Canvas::End() {
 }
 
 ID2D1SolidColorBrush* Canvas::Paint(Color color) {
-    brush_->SetColor(Native(color));
+    brush_->SetColor(Native(shown_ < 1 ? color.Faded(shown_) : color));
     return brush_.Get();
 }
 
@@ -210,12 +210,17 @@ void Canvas::Text(std::wstring_view text, const Rect& rect, const TextStyle& sty
 void Canvas::Text(std::string_view text, const Rect& rect, const TextStyle& style, Color color) { Text(std::wstring_view(ToWide(text)), rect, style, color); }
 
 Point Canvas::Measure(std::string_view text, const TextStyle& style, float width) {
+    constexpr size_t kMostMeasured = 5000;
+    if (measuredCount_ >= kMostMeasured) measured_.clear(), measuredCount_ = 0;
+    const auto [place, isNew] = measured_[{style, width}].try_emplace(std::string(text));
+    if (!isNew) return place->second;
+    ++measuredCount_;
     const std::wstring wide = ToWide(text);
     ComPtr<IDWriteTextLayout> layout;
     Check(write_->CreateTextLayout(wide.data(), UINT32(wide.size()), Format(style), width, 10'000, &layout));
     DWRITE_TEXT_METRICS metrics{};
     Check(layout->GetMetrics(&metrics));
-    return {std::ceil(metrics.widthIncludingTrailingWhitespace), std::ceil(metrics.height)};
+    return place->second = {std::ceil(metrics.widthIncludingTrailingWhitespace), std::ceil(metrics.height)};
 }
 
 IDWriteTextFormat* Canvas::Format(const TextStyle& style) {

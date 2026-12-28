@@ -94,6 +94,16 @@ Notifications::~Notifications() {
     if (IsTrial()) RegDeleteTreeW(HKEY_CURRENT_USER, (L"Software\\Classes\\AppUserModelId\\" + AppId()).c_str());
 }
 
+std::optional<bool> Notifications::IsAllowed() const {
+    if (!isReady_) return std::nullopt;
+    try {
+        return toasts::ToastNotificationManager::CreateToastNotifier(AppId()).Setting() == toasts::NotificationSetting::Enabled;
+    } catch (const winrt::hresult_error&) {
+        // Of an app that has shown none yet Windows may know nothing.
+        return std::nullopt;
+    }
+}
+
 bool Notifications::Post(const Toast& toast) {
     if (!isReady_) return false;
     try {

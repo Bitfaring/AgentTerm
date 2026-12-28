@@ -44,7 +44,7 @@ void Window::DrawSettingsList(Rect side) {
     };
     constexpr Section kSections[] = {
         {SettingsTab::General, "General", icons::kSettings}, {SettingsTab::Shell, "Shell", icons::kTerminal}, {SettingsTab::Hooks, "Agent Hooks", icons::kPuzzle},
-        {SettingsTab::Permissions, "Permissions", icons::kShield}, {SettingsTab::Privacy, "Privacy", icons::kPrivacy}};
+        {SettingsTab::Permissions, "Permissions", icons::kShield}, {SettingsTab::Privacy, "Privacy", icons::kHand}};
     for (const Section& section : kSections) {
         const Rect row = at.CutTop(Px(28));
         at.CutTop(Px(2));
@@ -78,6 +78,7 @@ void Window::DrawSettings(const Rect& area) {
     canvas_->Unclip();
     hitClip_.reset(), hitScroll_ = nullptr;
     settingsOverflow_ = std::max(0.0f, at.y - start + Px(48) - area.h);
+    ScrollBar(area, settingsScroll_, settingsOverflow_);
     if (settingsScroll_ > settingsOverflow_) settingsScroll_ = settingsOverflow_, Post([this] { Changed(); });
 }
 
@@ -177,7 +178,9 @@ void Window::GeneralSettings(Rect& at) {
         Rect row = in.CutTop(ButtonHeight(Size::Small));
         ButtonIn(row, {.label = "Source", .icon = icons::kCode, .tip = ToUtf8(kSource)}, Look::Raised, [this] { ShellExecuteW(window_, L"open", kSource, nullptr, nullptr, SW_SHOWNORMAL); }, true, Size::Small);
         ButtonIn(row, {.label = "Project page", .icon = icons::kGlobe, .tip = ToUtf8(kPage)}, Look::Raised, [this] { ShellExecuteW(window_, L"open", kPage, nullptr, nullptr, SW_SHOWNORMAL); }, true, Size::Small);
-        canvas_->Text(std::string(channel::kVersion) + " · protocol " + std::to_string(kProtocolVersion), row, Style(12).Code(), theme::kDim);
+        const std::string version = std::string(channel::kVersion) + " · protocol " + std::to_string(kProtocolVersion);
+        canvas_->Text(version, row, Style(12).Code(), theme::kDim);
+        AddHit({.area = row, .menu = CopyMenu(version)});
     });
 }
 
@@ -214,7 +217,7 @@ void Window::ShellSettingsPart(Rect& at) {
             if (!isOtherProgram_) return;
             in.CutTop(Px(8));
             Rect row = in.CutTop(Px(32));
-            ButtonIn(row, {.label = "Use"}, Look::Raised, [this, set] { if (const std::string program = Trim(FieldText(Field::Program)); !program.empty()) set(program); });
+            ButtonIn(row, {.label = "Use"}, Look::Raised, [this, set] { set(Trim(FieldText(Field::Program))); }, !Trim(FieldText(Field::Program)).empty());
             PlaceField(Field::Program, row);
         });
         Card(at, [&](Rect& in) {
@@ -335,7 +338,9 @@ void Window::AgentCard(Rect& at, const AgentSetupState& state, bool isBusy) {
     Sign(look.icon, head.CutLeft(Px(20)), 15, look.color);
     head.CutLeft(Px(10));
     if (isBusy) {
-        canvas_->Text("Working…", head, Style(11.5f).Aligned(Align::End), theme::kDim);
+        const Rect words = head.CutRight(canvas_->Measure("Working…", Style(11.5f)).x + 1);
+        canvas_->Text("Working…", words, Style(11.5f), theme::kDim);
+        Spinner({words.x - Px(13), words.Center().y}, 14);
     } else if (state.isInstalled && !state.steps.empty()) {
         const bool isSetUp = state.IsSetUp();
         ButtonIn(head, {.label = isSetUp ? "Install Again" : "Install", .spoken = (isSetUp ? "Install again for " : "Install for ") + state.name}, isSetUp ? Look::Raised : Look::Main, [this, id = state.agent] { Host().RunSetup(id, false); });
@@ -358,7 +363,12 @@ void Window::AgentCard(Rect& at, const AgentSetupState& state, bool isBusy) {
     const auto& sessions = host.Sessions();
     const auto running = std::find_if(sessions.rbegin(), sessions.rend(), [&](const SessionInfo& one) { return one.AgentId() == state.agent && one.link; });
     if (running != sessions.rend()) at.CutTop(Px(10)), Label(at, "In use now, " + running->DisplayName() + ": " + running->link->Summary() + ".", Style(11.5f).Wrapped(), running->link->hooks == false ? theme::kOrange : theme::kDim);
-    if (state.problem) at.CutTop(Px(10)), SignLabel(at, icons::kWarning, *state.problem, 11.5f, theme::kOrange, theme::kOrange);
+    if (state.problem) {
+        at.CutTop(Px(10));
+        const float from = at.y;
+        SignLabel(at, icons::kWarning, *state.problem, 11.5f, theme::kOrange, theme::kOrange);
+        AddHit({.area = {at.x, from, at.w, at.y - from}, .menu = CopyMenu(*state.problem)});
+    }
     if (state.note) at.CutTop(Px(10)), Label(at, *state.note, Style(11.5f).Wrapped(), theme::kDim);
     if (!host.IsLocal()) return;
     const auto commands = [&](const std::string& heading, const std::vector<AgentSetupStep>& steps) {
@@ -385,7 +395,8 @@ void Window::PermissionSettings(Rect& at) {
     };
     const auto open = [this](const wchar_t* page) { return [this, page] { ShellExecuteW(window_, L"open", page, nullptr, nullptr, SW_SHOWNORMAL); }; };
     std::vector<Row> rows;
-    rows.push_back({icons::kBell, kRedTint, "Notifications", "Tells you when an agent is done, asks something or needs your permission, on this device and your others at the same moment.", "", false, "Settings", open(L"ms-settings:notifications")});
+    const auto words = [](const std::optional<bool>& is) { return !is ? std::string() : *is ? std::string("Allowed") : std::string("Not allowed"); };
+    rows.push_back({icons::kBell, kRedTint, "Notifications", "Tells you when an agent is done, asks something or needs your permission, on this device and your others at the same moment.", words(canNotify_), canNotify_ == true, "Settings", open(L"ms-settings:notifications")});
     rows.push_back({icons::kWifi, kBlueTint, "Windows Firewall", "Lets the devices you paired reach this PC, from your own network and Tailscale only.", !isAllowed_ ? "Checking…" : *isAllowed_ ? "Allowed" : "Not allowed", isAllowed_ == true,
         isAllowed_ == false ? isAllowing_ ? "Waiting…" : "Allow" : "Settings", isAllowed_ == false ? std::function<void()>([this] { if (!isAllowing_) AllowDevices(); }) : open(L"windowsdefender://network/")});
     rows.push_back({icons::kMicrophone, kOrangeTint, "Microphone", "For agents that listen to you. Windows asks for it once for all desktop apps.", "", false, "Settings", open(L"ms-settings:privacy-microphone")});
@@ -422,7 +433,7 @@ void Window::PermissionSettings(Rect& at) {
 }
 
 void Window::PrivacySettings(Rect& at) {
-    SettingsHeader(at, icons::kPrivacy, kBlueTint, "Privacy", "What leaves this PC, and to whom.");
+    SettingsHeader(at, icons::kHand, kBlueTint, "Privacy", "What leaves this PC, and to whom.");
     Card(at, [&](Rect& in) {
         Label(in, std::string(channel::kAppName) + " for Windows reports nothing", Style(13).Strong().Wrapped(), theme::kText, Px(6));
         Label(in, "It sends no usage numbers and no reports of what went wrong, to anyone.", Style(12).Wrapped(), theme::kDim);

@@ -18,7 +18,7 @@ namespace {
 constexpr auto kStartPatience = std::chrono::seconds(15);
 
 std::string KeepsDyingWords() {
-    return "The part of AgentTerm that keeps the sessions stopped unexpectedly again and again, so it is not started again by itself. Its log is " + FromPath(StateDirectory() / "host.log") + ".";
+    return "It stopped unexpectedly " + std::to_string(host_exit::kDeathsThatBreak) + " times within a minute, so it is not started again by itself. Try Again starts it; its log is " + FromPath(StateDirectory() / "host.log") + ".";
 }
 
 /// The name of the program that listens on a port of this PC, when Windows tells.

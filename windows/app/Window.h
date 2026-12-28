@@ -19,6 +19,7 @@
 #include "Notifications.h"
 #include "PairedHosts.h"
 #include "Preferences.h"
+#include "QrCode.h"
 #include "Rect.h"
 
 namespace agentterm {
@@ -29,6 +30,14 @@ struct Question {
     std::function<void()> act;
     /// Return does not do what cannot be undone.
     bool isDestructive = true;
+};
+
+/// By name, over what is under it: a window redrawn often enough that it moves.
+struct Motion {
+    float from = 0, to = 0;
+    ULONGLONG since = 0;
+    /// The picture it was last in: one that was away does not come from where it was.
+    uint64_t drawn = 0;
 };
 
 struct MenuItem {
@@ -72,7 +81,9 @@ private:
     enum class SettingsTab { General, Shell, Hooks, Permissions, Privacy };
 
     // Window.cpp
-    void Post(std::function<void()> work);
+    void Post(std::function<void()> work) { mailbox_->Post(std::move(work)); }
+    /// For what may end after the window.
+    ToWindow Box() const { return [box = mailbox_](std::function<void()> work) { box->Post(std::move(work)); }; }
     void DoPosted();
     void Changed();
     void Paint();
@@ -80,12 +91,16 @@ private:
     void DropGrids();
     void KeepPlace();
     LRESULT HitTest(LPARAM where);
-    void SavePreferences();
+    /// Within a second, all changes at once.
+    void SavePreferences() { isUnsaved_ = true; }
+    void WritePreferences();
     /// `computer` is the number of the paired one it is of, empty for this PC; not known yet, it is
     /// filled in once it is paired with.
     HostModel::Events EventsOf(std::shared_ptr<std::string> computer);
     HostModel& Host() { return remote_ ? *remote_ : *local_; }
     void ShowComputer(const std::string& id);
+    /// Takes away what Windows shows of the other computer.
+    void ForgetToasts();
     void PairComputer(const std::string& link);
     void Fail(const std::string& words);
 
@@ -185,6 +200,7 @@ private:
     void LinkDetails(Rect& at, SessionId id);
     void DrawNotices(const Rect& area);
     void DrawNotice(const FloatingNotices::Shown& shown, Rect& at);
+    float NoticeHeight(const FloatingNotices::Shown& shown, float width) { return HeightOf(width, [&](Rect& at) { DrawNotice(shown, at); }); }
     const Pane* PaneAt(Point at) const;
     const Pane* FrontPane() const;
     OpenTerminal* TerminalAt(const Pane* pane) { return pane ? Host().ShownIn(pane->session) : nullptr; }
@@ -198,6 +214,8 @@ private:
     void DrawMenu();
     void DrawPopover();
     void DrawQuestion();
+    /// Something the user asked for went wrong: why, and OK.
+    void DrawFailure();
     /// What stands in front of all else, with a shadow around it, and what a click beside it does.
     void DrawSheet(const Rect& box, const Rect& whole, bool hasShade, std::function<void()> beside);
     void PairDevicePanel(Rect& at);
@@ -207,11 +225,16 @@ private:
     void PairComputerPanel(Rect& at);
     void AddFolderPanel(Rect& at);
     void InstallPanel(Rect& at);
+    void PanelTitle(Rect& at);
     void PanelButtons(Rect row);
+    /// A right click's menu that copies a text which cannot be marked.
+    std::function<void(Point)> CopyMenu(const std::string& text);
     void CommandBox(Rect& at, const std::string& command);
     void AddFolder();
-    void AddFolderAt(const std::string& path);
+    void AddFolderAt(const std::string& path, bool isChosen = true);
     void CheckFirewall();
+    /// What Windows allows may be changed in its settings while the page is open.
+    void CheckPermissions();
     void AllowDevices();
 
     // WindowSetup.cpp
@@ -220,6 +243,7 @@ private:
     void OnboardingPanel(Rect& at);
     void DrawOnboarding();
     void ShowStep(int step);
+    bool IsAtPermissions() const;
     void FinishOnboarding();
 
     // WindowSettings.cpp
@@ -281,6 +305,16 @@ private:
     void Read(const std::string& text, const Rect& at) { AddControl({.role = Role::Text, .name = text, .area = at}); }
     /// A name cut in its middle to fit: its end often tells it from the others.
     std::string CutMiddle(const std::string& text, const TextStyle& style, float width);
+    /// A path cut at its beginning to fit: its end says which it is.
+    std::string CutStart(const std::string& text, const TextStyle& style, float width);
+    /// Something is waited for: lines around, the brightest going on.
+    void Spinner(Point middle, float size, Color color = Color::White(0.6f));
+    /// Has the window drawn again so soon, for something that moves.
+    void Move(UINT every);
+    /// Where something that moves is now, on its way to `to`. The first time it is at `from`.
+    float Eased(const std::string& name, float from, float to, float milliseconds);
+    /// The thumb of a part that scrolls, while the pointer is over it.
+    void ScrollBar(const Rect& room, float& scroll, float overflow);
     /// Draws what may be taller than its room, which then scrolls.
     void ScrollIn(const Rect& room, float used, float& scroll, float& overflow, const std::function<void()>& draw);
 
@@ -296,11 +330,23 @@ private:
         Role role = Role::None;
         std::string name;
         bool isOn = false;
+        /// Done as it is pressed, as what opens a menu is; the rest once it is let go over it.
+        bool isInstant = false;
+        /// The thumb of a part that scrolls: what it moves, and how far.
+        float* scroll = nullptr;
+        float overflow = 0;
+        /// All of it, also what is cut off at the edge of a part that scrolls.
+        Rect whole{};
     };
     /// By a copy of it: what it does may draw anew, which drops the one it was called by.
     static void Act(std::function<void()> act) { act(); }
     void AddHit(Hit hit);
     bool IsOver(const Rect& area) const;
+    /// Asked while drawing: the picture is made anew when the answer is another.
+    bool IsPointerIn(Rect area) const;
+    /// Held down on it, and not yet let go.
+    bool IsPressed(const Rect& area) const { return held_ && held_->whole == area && IsOver(area); }
+    void LetGo(Point at);
     const Hit* HitAt(Point at) const;
     void OpenMenu(const Rect& below, std::vector<MenuItem> items, float width = 0);
     void OpenPopover(const Rect& above, float width, std::function<void(Rect&)> draw);
@@ -310,6 +356,7 @@ private:
     static bool IsLong(Field field) { return field == Field::Startup; }
     void PlaceField(Field field, const Rect& at);
     void HideFields();
+    void CutOut(Field field, HWND handle);
     HWND FieldWindow(Field field) const;
     std::string FieldText(Field field) const;
     void SetFieldText(Field field, const std::string& text);
@@ -352,7 +399,7 @@ private:
     void AimDrag(Point at);
     void Drop();
     static TerminalPoint InTerminal(const Pane& pane, Point at);
-    bool HasModal() const { return menu_ || popover_ || question_ || panel_ != Panel::None; }
+    bool HasModal() const { return menu_ || popover_ || question_ || !failure_.empty() || panel_ != Panel::None; }
     void Copy();
     void Paste();
     void PastePicture(OpenTerminal& open);
@@ -375,16 +422,26 @@ private:
     HWND window_ = nullptr;
     HostKeeper& keeper_;
     Preferences looks_;
+    bool isUnsaved_ = false;
     PairedHosts paired_;
     std::unique_ptr<HostModel> local_, remote_;
 
-    std::mutex mutex_;
-    std::deque<std::function<void()>> posted_;
-    bool isWakeSent_ = false;
+    /// What other threads have for the window's. Shared with them: some end after the window.
+    struct Mailbox {
+        std::mutex mutex;
+        std::deque<std::function<void()>> posted;
+        bool isWakeSent = false;
+        /// None once the window has gone: nothing is taken any more.
+        HWND window = nullptr;
+        void Post(std::function<void()> work);
+    };
+    const std::shared_ptr<Mailbox> mailbox_ = std::make_shared<Mailbox>();
     ULONGLONG paintedAt_ = 0;
     bool isDirty_ = true;
 
     std::unique_ptr<Canvas> canvas_;
+    /// The code on show, made once for each link.
+    std::pair<std::string, std::optional<deskhub::QrCode>> qr_;
     std::unique_ptr<Grid> grid_;
     /// For terminals another device made larger than their part of the window, by their letters.
     std::map<float, std::unique_ptr<Grid>> smallGrids_;
@@ -415,16 +472,21 @@ private:
     bool isActive_ = false;
 
     Point pointer_{-1, -1};
+    /// What of the picture asked whether the pointer is over it, and was told.
+    mutable std::vector<std::pair<Rect, bool>> askedOver_;
     bool isTracking_ = false;
     std::string tip_;
     Point tipAt_;
     bool isTipShown_ = false;
     std::optional<std::string> link_;
 
-    enum class Drag { None, Select, Mouse, Scroll, Tab, Folder, SideEdge, Across, Down };
+    enum class Drag { None, Select, Mouse, Scroll, Tab, Folder, SideEdge, Across, Down, Bar };
     Drag drag_ = Drag::None;
     GhosttyMouseButton dragButton_ = GHOSTTY_MOUSE_BUTTON_UNKNOWN;
     std::string dragged_;
+    /// What the button of the pointer went down on, and where.
+    std::optional<Hit> held_;
+    Point heldFrom_;
     struct Target {
         /// Over a part of the split; or else before one of the strip or the list, or after all.
         std::optional<SplitPart> part;
@@ -455,6 +517,10 @@ private:
     bool isHoldTimed_ = false, isSizeTimed_ = false;
     /// What is waited for on screen: since when, and when it was last drawn.
     std::map<std::string, std::pair<ULONGLONG, ULONGLONG>> waits_;
+    std::map<std::string, Motion> motions_;
+    uint64_t pictures_ = 0;
+    /// How soon what is on screen moves on; nothing while it stands still.
+    std::optional<UINT> movesIn_;
     std::wstring composing_;
     wchar_t highSurrogate_ = 0;
 
@@ -488,8 +554,22 @@ private:
     };
     std::map<uint64_t, OpenNotice> openNotices_;
     Rect noticesArea_;
+    /// Where the card of each notice is, by its number.
+    std::vector<std::pair<uint64_t, Rect>> noticePlaces_;
+    /// The cards as last drawn, and those that go: since when.
+    std::vector<std::pair<FloatingNotices::Shown, float>> drawnNotices_;
+    struct GoingNotice {
+        FloatingNotices::Shown shown;
+        float y = 0;
+        ULONGLONG since = 0;
+    };
+    std::vector<GoingNotice> goingNotices_;
     std::map<Field, HWND> fields_;
     std::vector<Field> placed_;
+    /// What stands over the rest, where the fields, which Windows draws itself, are to leave room.
+    std::vector<Rect> covers_;
+    Rect findBar_;
+    std::map<Field, std::vector<RECT>> cutOut_;
     HFONT fieldFont_ = nullptr, codeFont_ = nullptr;
     HBRUSH fieldBrush_ = nullptr;
 
@@ -500,6 +580,10 @@ private:
 
     std::string failure_;
     std::optional<bool> isAllowed_;
+    /// Whether Windows shows this app's notifications, when it says.
+    std::optional<bool> canNotify_;
+    /// Another look at the firewall is under way.
+    bool isCheckingFirewall_ = false;
     bool isAllowing_ = false;
     std::string allowProblem_;
     std::vector<std::string> knownDevices_;

@@ -25,6 +25,9 @@ using ToWindow = std::function<void(std::function<void()>)>;
 /// it can.
 inline constexpr const char* kUnreadableMessage = "unreadable message";
 
+/// Why a host refuses a device it was once paired with.
+inline constexpr const char* kNotKnownThere = "It does not know this PC any more. Pair with it again.";
+
 /// The connection to one host, this PC's or another computer's: finds a way to it, makes the secret
 /// channel, signs in, and comes back whenever it is lost. All it tells is told on the window's thread.
 class HostLink {
@@ -117,7 +120,7 @@ private:
     std::optional<SecureReceiver> receiver_;
     message_parts::Joiner joiner_;
     uint32_t nextMessage_ = 1;
-    bool isIn_ = false;
+    bool isIn_ = false, isRefused_ = false;
     /// Why the host is about to close, as it said.
     std::string said_;
     std::chrono::milliseconds wait_{0};

@@ -37,6 +37,17 @@ std::optional<HostModel::Told> ToldOf(const Json& notice, const std::optional<st
 
 /// Of a terminal nobody looks at, how many lines above its screen are kept.
 constexpr int kLinesOutOfSight = 500;
+/// How many the host keeps of each: a terminal that has more is the only one that has them.
+constexpr int kLinesOfHost = 10'000;
+
+/// The first protocol a message is in, of those added since 33. A host before it would answer
+/// "malformed message", which says nothing more than that it is an older one.
+static int ProtocolOf(const std::string& message) {
+    if (message == "deviceInBackground") return 36;
+    if (message == "setRemoteWay" || message == "checkRemoteWays") return 46;
+    if (message == "routes") return 47;
+    return 0;
+}
 
 OpenTerminal::OpenTerminal(const SessionInfo& info, const Preferences& looks) : id(info.id), layoutId(info.LayoutId()), terminal(info.size, looks.scrollback) {
     terminal.SetLooks(looks.cursor, looks.cursorBlinks);
@@ -74,8 +85,14 @@ void HostModel::TryAgain() {
     link_->TryNow();
 }
 
-void HostModel::Send(std::string name, Json body) { link_->Send({std::move(name), std::move(body)}); }
-void HostModel::SendUnnamed(std::string name, Json value) { link_->Send(Message::Of(std::move(name), std::move(value))); }
+void HostModel::Send(std::string name, Json body) {
+    if (protocol_ && *protocol_ < ProtocolOf(name)) return;
+    link_->Send({std::move(name), std::move(body)});
+}
+void HostModel::SendUnnamed(std::string name, Json value) {
+    Message message = Message::Of(std::move(name), std::move(value));
+    Send(std::move(message.name), std::move(message.body));
+}
 
 void HostModel::Changed(HostLink::State state, const std::string& reason) {
     // Trying again is not worth a flicker of what stands there.
@@ -83,7 +100,9 @@ void HostModel::Changed(HostLink::State state, const std::string& reason) {
     state_ = state;
     reason_ = reason;
     if (state == HostLink::State::Connected) saidKeysDropped_ = false;
+    if (state == HostLink::State::Refused && reason == kNotKnownThere) events_.unknown();
     if (state != HostLink::State::Connected) {
+        protocol_.reset();
         for (auto& [id, open] : terminals_) open->isAttached = false;
         code_.reset();
         setup_.reset();
@@ -108,6 +127,7 @@ void HostModel::Read(const Message& message) {
     const std::string& name = message.name;
     if (name == "welcome") {
         name_ = body.at("host").get<std::string>();
+        protocol_ = body.value("version", 0);
         Compare(body);
         saysInUse_ = true;
         Send("agents", {{"refresh", false}});
@@ -131,6 +151,7 @@ void HostModel::Read(const Message& message) {
     } else if (name == "tabLayout") {
         KeepShown();
         tabs_ = body.at("_0").get<TabLayout>();
+        order_.reset();
     } else if (name == "accountUsage") {
         accounts_.clear();
         for (AccountUsage& account : body.at("_0").get<std::vector<AccountUsage>>()) accounts_[account.agent] = std::move(account);
@@ -141,7 +162,11 @@ void HostModel::Read(const Message& message) {
         const Json& notice = body.at("_0");
         if (notice.contains("handled")) return;
         if (const auto told = ToldOf(notice, IsLocal() ? std::nullopt : std::optional(name_))) told_[told->id] = *told;
-        if (const auto agent = AgentNotice::Of(notice)) notices_.Show(*agent, Now());
+        if (const auto agent = AgentNotice::Of(notice)) {
+            notices_.Show(*agent, Now());
+            // Not of what is being looked at, which goes at once.
+            if (std::any_of(notices_.All().begin(), notices_.All().end(), [&](const auto& one) { return one.notice.id == agent->id; })) events_.noticed(agent->name + " " + agent->Why());
+        }
     } else if (name == "noticeAlert") {
         const auto own = Optional<Json>(body, "notice");
         const auto kept = told_.find(body.at("id").get<uint64_t>());
@@ -156,6 +181,7 @@ void HostModel::Read(const Message& message) {
         saysInUse_ = body.at("_0").get<bool>();
     } else if (name == "agents") {
         agents_ = body.at("_0").get<std::vector<AgentInfo>>();
+        isLooking_ = false;
     } else if (name == "failures") {
         failures_ = body.at("_0").get<std::vector<PartFailure>>();
     } else if (name == "devices") {
@@ -181,11 +207,13 @@ void HostModel::Read(const Message& message) {
         Attached(body);
     } else if (name == "replaying") {
         if (OpenTerminal* open = OpenOf(body.at("session"))) {
+            const auto from = body.at("from").get<int64_t>();
             open->isReplaying = true;
-            open->have = body.at("from").get<int64_t>();
+            open->startsOver = open->have != from;
+            open->have = from;
         }
     } else if (name == "replayed") {
-        if (OpenTerminal* open = OpenOf(body.at("session"))) open->isReplaying = false;
+        if (OpenTerminal* open = OpenOf(body.at("session"))) open->isReplaying = open->startsOver = false;
     } else if (name == "resized") {
         if (OpenTerminal* open = OpenOf(body.at("session"))) {
             const auto size = body.at("size").get<TermSize>();
@@ -219,6 +247,7 @@ void HostModel::TookSessions(std::vector<SessionInfo> sessions) {
     for (const SessionInfo& session : sessions) live.push_back(session.LayoutId());
     sessions_ = std::move(sessions);
     tabs_.Sync(live, IsSessionTab);
+    order_.reset();
     std::erase_if(terminals_, [this](const auto& one) { return !Find(one.first); });
     notices_.Keep([this](const AgentNotice& notice) {
         const SessionInfo* session = Find(notice.session);
@@ -233,12 +262,32 @@ void HostModel::TookSessions(std::vector<SessionInfo> sessions) {
     }
     // Which one is in front may have changed with them.
     if (selected_ != front) SeeFront();
+    AttachRest();
     ReplaceOldHost();
+}
+
+void HostModel::AttachRest() {
+    for (const SessionInfo& session : sessions_) {
+        const std::string layoutId = session.LayoutId();
+        // Those are asked for in the size they have here, as they are drawn.
+        if (layoutId == selected_ || std::find(onShow_.begin(), onShow_.end(), layoutId) != onShow_.end()) continue;
+        const bool isNew = !terminals_.contains(layoutId);
+        OpenTerminal& open = Open(session);
+        if (open.isAttached) continue;
+        open.isAttached = true;
+        open.asked = open.fitting = session.size;
+        // The last lines, so that it stands there at once when it is looked at.
+        if (isNew) open.keepsFewLines = true, open.terminal.KeepLines(kLinesOutOfSight);
+        Json body = {{"session", open.id}, {"size", session.size}};
+        SetOptional(body, "have", open.have);
+        if (open.keepsFewLines) body["history"] = kLinesOutOfSight;
+        Send("attach", body);
+    }
 }
 
 std::map<std::string, TabSplit::Members> HostModel::AllMembers() const {
     std::map<std::string, TabSplit::Members> all;
-    for (const SessionInfo* session : Tabs()) all[ProjectOf(*session)].push_back(session->LayoutId());
+    for (const auto& [id, session] : Order()) all[ProjectOf(*session)].push_back(id);
     return all;
 }
 
@@ -296,7 +345,8 @@ std::string HostModel::ProjectOf(const SessionInfo& session) const {
 
 TabSplit::Members HostModel::MembersOf(const std::string& project) const {
     TabSplit::Members members;
-    for (const SessionInfo* session : TabsIn(project)) members.push_back(session->LayoutId());
+    for (const auto& [id, session] : Order())
+        if (ProjectOf(*session) == project) members.push_back(id);
     return members;
 }
 
@@ -316,6 +366,8 @@ void HostModel::Refused(const std::string& words, std::optional<int64_t> request
     // The part that waits for the launch this refuses waits no more.
     if (request)
         for (auto& [project, split] : splits_) split.StopWaiting(*request);
+    // The window already says that it is an older one.
+    if (words == "malformed message" && protocol_ && *protocol_ < kProtocolVersion) return;
     events_.failed(ErrorWordsFor(words, Where()));
 }
 
@@ -359,7 +411,7 @@ void HostModel::RestartHost() {
 
 void HostModel::Attached(const Json& body) {
     const auto info = body.at("_0").get<SessionInfo>();
-    if (!Find(info.LayoutId())) sessions_.push_back(info);
+    if (!Find(info.LayoutId())) sessions_.push_back(info), order_.reset();
     OpenTerminal& open = Open(info);
     open.isAttached = true;
     if (info.size != open.terminal.Size()) open.terminal.Resize(info.size, cellWidth_, cellHeight_);
@@ -375,6 +427,7 @@ void HostModel::Attached(const Json& body) {
             for (const SessionInfo& one : sessions_) live.push_back(one.LayoutId());
             return live;
         }(), IsSessionTab);
+        order_.reset();
         Select(*session);
     }
 }
@@ -382,7 +435,9 @@ void HostModel::Attached(const Json& body) {
 void HostModel::Output(SessionId id, const Bytes& data) {
     OpenTerminal* open = OpenOf(id);
     if (!open) return;
+    if (std::exchange(open->startsOver, false)) open->terminal.Reset();
     open->terminal.Feed(data);
+    if (looks_.scrollback > kLinesOfHost && !open->terminal.IsAlternate()) open->linesAbove = open->terminal.LinesAbove();
     open->fedAt = GetTickCount64();
     open->isPacked = false;
     if (open->have) *open->have += int64_t(data.size());
@@ -396,8 +451,9 @@ void HostModel::Output(SessionId id, const Bytes& data) {
 }
 
 const SessionInfo* HostModel::Find(const std::string& layoutId) const {
-    const auto found = std::find_if(sessions_.begin(), sessions_.end(), [&](const SessionInfo& session) { return session.LayoutId() == layoutId; });
-    return found == sessions_.end() ? nullptr : &*found;
+    const auto& order = Order();
+    const auto found = std::find_if(order.begin(), order.end(), [&](const auto& one) { return one.first == layoutId; });
+    return found == order.end() ? nullptr : found->second;
 }
 
 const SessionInfo* HostModel::Find(SessionId id) const {
@@ -483,8 +539,9 @@ void HostModel::Rest(bool isShown) {
     const uint64_t now = GetTickCount64();
     for (auto& [layoutId, open] : terminals_) {
         if (isShown && std::find(onShow_.begin(), onShow_.end(), layoutId) != onShow_.end()) open->seenAt = now;
-        // One left scrolled up stays where it was being read.
-        if (!open->keepsFewLines && now - open->seenAt >= kKept && !open->isReplaying && open->terminal.IsAtBottom() && state_ == HostLink::State::Connected) {
+        // One left scrolled up stays where it was being read, and one with lines the host no longer
+        // has keeps them.
+        if (!open->keepsFewLines && open->linesAbove <= kLinesOfHost && now - open->seenAt >= kKept && !open->isReplaying && open->terminal.IsAtBottom() && state_ == HostLink::State::Connected) {
             open->keepsFewLines = true;
             open->isPacked = false;
             open->terminal.KeepLines(kLinesOutOfSight);
@@ -495,12 +552,21 @@ void HostModel::Rest(bool isShown) {
 
 std::vector<const SessionInfo*> HostModel::Tabs() const {
     std::vector<const SessionInfo*> tabs;
+    for (const auto& [id, session] : Order()) tabs.push_back(session);
+    return tabs;
+}
+
+const std::vector<std::pair<std::string, const SessionInfo*>>& HostModel::Order() const {
+    if (order_) return *order_;
+    std::map<std::string, const SessionInfo*> left;
+    for (const SessionInfo& session : sessions_) left.emplace(session.LayoutId(), &session);
+    order_.emplace();
     for (const std::string& id : tabs_.Order())
-        if (const SessionInfo* session = Find(id)) tabs.push_back(session);
+        if (auto one = left.extract(id)) order_->emplace_back(id, one.mapped());
     // One that just started is not in the layout yet.
     for (const SessionInfo& session : sessions_)
-        if (std::find(tabs.begin(), tabs.end(), &session) == tabs.end()) tabs.push_back(&session);
-    return tabs;
+        if (auto one = left.extract(session.LayoutId())) order_->emplace_back(one.key(), &session);
+    return *order_;
 }
 
 std::vector<const SessionInfo*> HostModel::TabsIn(const std::string& project) const {
@@ -659,6 +725,7 @@ void HostModel::RunSetup(const std::optional<std::string>& agent, bool isRemoval
 
 void HostModel::Pin(const SessionInfo& session, bool isPinned) {
     tabs_.SetPinned(session.LayoutId(), isPinned);
+    order_.reset();
     SendUnnamed("setTabLayout", tabs_);
     events_.changed();
 }
@@ -680,12 +747,13 @@ void HostModel::Arrange(const TabLayout& tabs) {
     if (tabs == tabs_) return;
     KeepShown();
     tabs_ = tabs;
+    order_.reset();
     SendUnnamed("setTabLayout", tabs_);
     events_.changed();
 }
 
-void HostModel::AddFolder(const std::string& path) {
-    adding_ = path;
+void HostModel::AddFolder(const std::string& path, bool isChosen) {
+    if (isChosen) adding_ = path;
     Send("addFolder", {{"path", path}});
 }
 
@@ -705,7 +773,7 @@ void HostModel::Browse(const std::optional<std::string>& path) {
 }
 
 void HostModel::RefreshAgents() {
-    agents_.reset();
+    isLooking_ = true;
     Send("agents", {{"refresh", true}});
 }
 

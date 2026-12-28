@@ -47,10 +47,27 @@ float Window::HeightOf(float width, const std::function<void(Rect&)>& draw) {
     return at.y;
 }
 
-bool Window::IsOver(const Rect& area) const { return !canvas_->IsMuted() && (!hitClip_ || hitClip_->Contains(pointer_)) && area.Contains(pointer_) && drag_ == Drag::None; }
+bool Window::IsPointerIn(Rect area) const {
+    if (hitClip_) {
+        const float right = std::min(area.Right(), hitClip_->Right()), bottom = std::min(area.Bottom(), hitClip_->Bottom());
+        area.x = std::max(area.x, hitClip_->x), area.y = std::max(area.y, hitClip_->y);
+        area.w = std::max(0.0f, right - area.x), area.h = std::max(0.0f, bottom - area.y);
+    }
+    const bool isIn = area.Contains(pointer_);
+    askedOver_.emplace_back(area, isIn);
+    return isIn;
+}
+
+bool Window::IsOver(const Rect& area) const {
+    if (canvas_->IsMuted() || !IsPointerIn(area)) return false;
+    // With the button held nothing else answers to the pointer.
+    if (held_ && !area.Contains(heldFrom_)) return false;
+    return drag_ == Drag::None || ((drag_ == Drag::Tab || drag_ == Drag::Folder) && !isDragMoved_);
+}
 
 void Window::AddHit(Hit hit) {
     if (hit.role != Role::None) AddControl({.role = hit.role, .name = hit.name.empty() ? hit.tip : hit.name, .help = hit.tip, .isOn = hit.isOn, .area = hit.area, .act = hit.act});
+    hit.whole = hit.area;
     if (hitClip_) {
         const float right = std::min(hit.area.Right(), hitClip_->Right()), bottom = std::min(hit.area.Bottom(), hitClip_->Bottom());
         hit.area.x = std::max(hit.area.x, hitClip_->x), hit.area.y = std::max(hit.area.y, hitClip_->y);
@@ -95,7 +112,8 @@ void Window::Button(const Rect& at, const ButtonWords& words, Look look, std::fu
     const float faded = isEnabled ? 1 : 0.4f;
     if (look != Look::Plain) canvas_->Round(at, radius, ground.Faded(faded));
     if (look == Look::Raised && (isBar || size == Size::Large)) canvas_->Outline(at, radius, 1, theme::kHairline);
-    if (isOver) canvas_->Round(at, radius, Color::White(look == Look::Raised ? 0.07f : 0.1f));
+    if (isEnabled && IsPressed(at)) canvas_->Round(at, radius, look == Look::Raised || look == Look::Plain ? Color::White(0.16f) : Color::Argb(0x38000000));
+    else if (isOver) canvas_->Round(at, radius, Color::White(look == Look::Raised ? 0.07f : 0.1f));
     text = text.Faded(words.isMissing ? 0.6f * faded : faded);
     Rect inside = at.Inset(Px(measures.side), 0);
     if (words.icon) {
@@ -109,7 +127,7 @@ void Window::Button(const Rect& at, const ButtonWords& words, Look look, std::fu
     const TextStyle style = isBar && look != Look::Raised ? Style(measures.text).Strong() : Style(measures.text).Medium();
     canvas_->Text(words.label, words.icon ? inside : at, style.Aligned(words.icon ? Align::Start : Align::Middle), text);
     const std::string& name = !words.spoken.empty() ? words.spoken : !words.label.empty() ? words.label : words.tip;
-    if (isEnabled) AddHit({.area = at, .act = std::move(act), .tip = words.tip, .role = Role::Button, .name = name});
+    if (isEnabled) AddHit({.area = at, .act = std::move(act), .tip = words.tip, .role = Role::Button, .name = name, .isInstant = words.hasMenu});
     else AddControl({.role = Role::Button, .name = name, .help = words.tip, .area = at});
 }
 
@@ -121,7 +139,8 @@ void Window::ButtonIn(Rect& row, const ButtonWords& words, Look look, std::funct
 }
 
 void Window::IconButton(const Rect& at, const wchar_t* icon, float size, const std::string& tip, std::function<void()> act, Color color) {
-    if (IsOver(at)) canvas_->Round(at, Px(5), Color::White(0.08f));
+    const bool isClose = icon == icons::kClose;
+    if (IsOver(at)) canvas_->Round(at, Px(isClose ? 4.0f : 5.0f), Color::White(IsPressed(at) ? 0.2f : isClose ? 0.14f : 0.08f));
     Sign(icon, at, size, IsOver(at) && color == theme::kDim ? theme::kText : color);
     AddHit({.area = at, .act = std::move(act), .tip = tip, .role = Role::Button, .name = tip});
 }
@@ -138,7 +157,8 @@ void Window::SignLabel(Rect& at, const wchar_t* sign, const std::string& text, f
     const Rect mark = words.CutLeft(Px(size + 1));
     words.CutLeft(Px(7));
     const float line = canvas_->Measure("A", Style(size).Wrapped()).y;
-    Sign(sign, {mark.x, mark.y, mark.w, line}, size, signColor, theme::kTerminal);
+    if (sign == icons::kWorking) Spinner({mark.x + mark.w / 2, mark.y + line / 2}, size, signColor);
+    else Sign(sign, {mark.x, mark.y, mark.w, line}, size, signColor, theme::kTerminal);
     Label(words, text, Style(size).Wrapped(), color, gap);
     at.CutTop(words.y - at.y);
 }
@@ -166,7 +186,17 @@ void Window::Choice(const Rect& at, const std::string& label, std::function<std:
     canvas_->Text(label, inside, Style(13), theme::kText);
     const auto open = [this, at, items = std::move(items)] { OpenMenu(at, items(), at.w); };
     AddControl({.role = Role::Choice, .name = name, .value = label, .area = at, .act = open});
-    AddHit({.area = at, .act = open});
+    AddHit({.area = at, .act = open, .isInstant = true});
+}
+
+std::string Window::CutStart(const std::string& text, const TextStyle& style, float width) {
+    if (canvas_->Measure(text, style).x <= width) return text;
+    size_t fits = 0, over = Length(text);
+    while (over - fits > 1) {
+        const size_t middle = (fits + over) / 2;
+        (canvas_->Measure("…" + Suffix(text, middle), style).x <= width ? fits : over) = middle;
+    }
+    return "…" + Suffix(text, fits);
 }
 
 std::string Window::CutMiddle(const std::string& text, const TextStyle& style, float width) {
@@ -196,6 +226,42 @@ void Window::ScrollIn(const Rect& room, float used, float& scroll, float& overfl
     draw();
     canvas_->Unclip();
     hitClip_.reset(), hitScroll_ = nullptr;
+    ScrollBar(room, scroll, overflow);
+}
+
+void Window::ScrollBar(const Rect& room, float& scroll, float overflow) {
+    const bool isHeld = drag_ == Drag::Bar && held_ && held_->scroll == &scroll;
+    if (canvas_->IsMuted() || overflow < 1 || !(IsPointerIn(room) || isHeld)) return;
+    const Rect track{room.Right() - Px(10), room.y + Px(2), Px(10), room.h - Px(4)};
+    const float height = std::max(Px(28), track.h * room.h / (room.h + overflow));
+    const bool isNear = isHeld || IsOver(track);
+    canvas_->Round({track.x + Px(isNear ? 2.0f : 4.0f), track.y + (track.h - height) * scroll / overflow, Px(isNear ? 6.0f : 4.0f), height}, Px(3), Color::Argb(isNear ? 0x66FFFFFF : 0x30FFFFFF));
+    AddHit({.area = track, .scroll = &scroll, .overflow = overflow});
+}
+
+void Window::Move(UINT every) {
+    if (!canvas_->IsMuted()) movesIn_ = std::min(movesIn_.value_or(every), every);
+}
+
+float Window::Eased(const std::string& name, float from, float to, float milliseconds) {
+    if (canvas_->IsMuted()) return to;
+    const ULONGLONG now = GetTickCount64();
+    const auto [found, isNew] = motions_.try_emplace(name, Motion{from, to, now, pictures_});
+    Motion& motion = found->second;
+    const auto place = [&] {
+        const float part = std::min(1.0f, float(now - motion.since) / milliseconds), left = 1 - part;
+        return motion.from + (motion.to - motion.from) * (1 - left * left * left);
+    };
+    if (motion.to != to) motion = {place(), to, now, pictures_};
+    motion.drawn = pictures_;
+    BOOL moves = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &moves, 0);
+    if (!moves) motion.from = to;
+    const float at = place();
+    if (at == to) return motion.from = to;
+    constexpr UINT kEvery = 10;
+    Move(kEvery);
+    return at;
 }
 
 void Window::DrawTip() {
@@ -207,6 +273,7 @@ void Window::DrawTip() {
     box.x = std::clamp(box.x, Px(4), std::max(Px(4), whole.w - box.w - Px(4)));
     if (box.Bottom() > whole.h) box.y = tipAt_.y - box.h - Px(6);
     canvas_->Shadow(box, Px(5), Px(6));
+    covers_.push_back(box);
     canvas_->Round(box, Px(5), theme::kSheet);
     canvas_->Outline(box, Px(5), 1, theme::kSheetEdge);
     canvas_->Text(tip_, box.Inset(Px(8), Px(5)), style, theme::kText);
@@ -224,6 +291,10 @@ void Window::OpenPopover(const Rect& above, float width, std::function<void(Rect
     Changed();
 }
 
+std::function<void(Point)> Window::CopyMenu(const std::string& text) {
+    return [this, text](Point at) { OpenMenu({at.x, at.y, 0, 0}, {{.label = "Copy", .act = [this, text] { PutInClipboard(text); }, .icon = icons::kCopy}}); };
+}
+
 void Window::CopyFrom(const std::string& text) {
     PutInClipboard(text);
     copied_ = text;
@@ -231,25 +302,32 @@ void Window::CopyFrom(const std::string& text) {
     Changed();
 }
 
+void Window::Spinner(Point middle, float size, Color color) {
+    constexpr int kLines = 8;
+    constexpr UINT kEvery = 60;
+    Move(kEvery);
+    const float outer = size * scale_ / 2, inner = outer / 2;
+    for (int index = 0; index < kLines; ++index) {
+        const float angle = float(index) / kLines * 6.2831853f, x = std::sin(angle), y = -std::cos(angle);
+        const int behind = (int(GetTickCount64() / 100 % kLines) - index + kLines) % kLines;
+        canvas_->Line({middle.x + x * inner, middle.y + y * inner}, {middle.x + x * outer, middle.y + y * outer}, outer / 4.5f, color.Faded(1 - 0.117f * float(behind)));
+    }
+}
+
 void Window::Loading(const std::string& name, const std::string& words, const Rect& area, std::optional<Color> cover, std::function<void()> retry) {
     constexpr ULONGLONG kDelay = 300, kSlowAfter = 10'000, kForgotten = 500;
     constexpr UINT kEvery = 60;
+    if (canvas_->IsMuted()) return;
     const ULONGLONG now = GetTickCount64();
     std::erase_if(waits_, [now](const auto& one) { return now - one.second.second > kForgotten; });
     auto& [since, drawn] = waits_.try_emplace(name, now, now).first->second;
     drawn = now;
-    SetTimer(window_, kMotionTimer, kEvery, nullptr);
+    Move(kEvery);
     if (now - since < kDelay) return;
     const bool isSlow = now - since >= kDelay + kSlowAfter;
     if (cover) canvas_->Fill(area, *cover);
     const Point middle{area.Center().x, area.Center().y - Px(isSlow ? 34.0f : 14.0f)};
-    // As the Mac's: lines around, the brightest going on.
-    constexpr int kLines = 8;
-    for (int index = 0; index < kLines; ++index) {
-        const float angle = float(index) / kLines * 6.2831853f, x = std::sin(angle), y = -std::cos(angle);
-        const int behind = (int(now / 100 % kLines) - index + kLines) % kLines;
-        canvas_->Line({middle.x + x * Px(4.5f), middle.y + y * Px(4.5f)}, {middle.x + x * Px(9), middle.y + y * Px(9)}, Px(2), Color::White(0.6f - 0.07f * float(behind)));
-    }
+    Spinner(middle, 18);
     Rect line{area.x, middle.y + Px(20), area.w, Px(18)};
     canvas_->Text(words, line, Style(12).Aligned(Align::Middle), theme::kDim);
     if (!isSlow) return;
@@ -319,6 +397,7 @@ void Window::SetFieldText(Field field, const std::string& text) {
         SetWindowSubclass(handle, FieldReceive, UINT_PTR(field), DWORD_PTR(this));
         Accessibility::Name(handle, NameOf(field));
         SendMessageW(handle, EM_SETLIMITTEXT, 32 * 1024, 0);
+        if (const wchar_t* example = field == Field::Link ? L"agentterm://pair?…" : field == Field::Program ? L"C:\\path\\to\\shell.exe" : nullptr) SendMessageW(handle, EM_SETCUEBANNER, TRUE, LPARAM(example));
         // Not in the middle of drawing.
         if (!IsLong(field)) Post([handle = handle] { SetFocus(handle); });
     }
@@ -369,7 +448,36 @@ void Window::PlaceField(Field field, const Rect& at) {
 
 void Window::HideFields() {
     for (const auto& [field, handle] : fields_)
-        if (std::find(placed_.begin(), placed_.end(), field) == placed_.end() && IsWindowVisible(handle)) ShowWindowAsync(handle, SW_HIDE);
+        if (std::find(placed_.begin(), placed_.end(), field) != placed_.end()) CutOut(field, handle);
+        else if (IsWindowVisible(handle)) ShowWindowAsync(handle, SW_HIDE);
+}
+
+void Window::CutOut(Field field, HWND handle) {
+    RECT place{};
+    GetWindowRect(handle, &place);
+    MapWindowPoints(nullptr, window_, reinterpret_cast<POINT*>(&place), 2);
+    std::vector<RECT> cuts;
+    for (const Rect& cover : covers_) {
+        const RECT over{LONG(cover.x), LONG(cover.y), LONG(std::ceil(cover.Right())), LONG(std::ceil(cover.Bottom()))};
+        RECT both{};
+        if (!IntersectRect(&both, &over, &place)) continue;
+        OffsetRect(&both, -place.left, -place.top);
+        cuts.push_back(both);
+    }
+    std::vector<RECT>& kept = cutOut_[field];
+    if (std::equal(cuts.begin(), cuts.end(), kept.begin(), kept.end(), [](const RECT& one, const RECT& other) { return EqualRect(&one, &other); })) return;
+    kept = cuts;
+    HRGN region = nullptr;
+    if (!cuts.empty()) {
+        region = CreateRectRgn(0, 0, place.right - place.left, place.bottom - place.top);
+        for (const RECT& cut : cuts) {
+            const HRGN hole = CreateRectRgnIndirect(&cut);
+            CombineRgn(region, region, hole, RGN_DIFF);
+            DeleteObject(hole);
+        }
+    }
+    // The region is the window's from here on.
+    SetWindowRgn(handle, region, TRUE);
 }
 
 void Window::DropField(Field field) {
@@ -377,6 +485,7 @@ void Window::DropField(Field field) {
     if (found == fields_.end()) return;
     const HWND handle = found->second;
     fields_.erase(found);
+    cutOut_.erase(field);
     // It may be the one whose key is being handled.
     Post([handle] { DestroyWindow(handle); });
     ShowWindow(handle, SW_HIDE);

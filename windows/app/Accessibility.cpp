@@ -27,11 +27,18 @@ struct Accessibility::Tree {
     std::vector<AccessibleItem> items;
     bool isStale = true;
     std::map<std::string, int> numbers;
+    int lastNumber = 0;
     /// The parts a reader was last told of.
     std::set<std::string> told;
 
     const std::vector<AccessibleItem>& Items() {
-        if (window && std::exchange(isStale, false)) items = read();
+        if (window && std::exchange(isStale, false)) {
+            items = read();
+            // The numbers of those that are gone go too; none is given again.
+            std::set<std::string> there;
+            for (const AccessibleItem& one : items) there.insert(one.key);
+            std::erase_if(numbers, [&](const auto& one) { return !there.contains(one.first); });
+        }
         return items;
     }
     const AccessibleItem* Find(const std::string& key) {
@@ -39,7 +46,11 @@ struct Accessibility::Tree {
         const auto found = std::find_if(all.begin(), all.end(), [&](const AccessibleItem& one) { return one.key == key; });
         return found == all.end() ? nullptr : &*found;
     }
-    int NumberOf(const std::string& key) { return numbers.try_emplace(key, int(numbers.size()) + 1).first->second; }
+    int NumberOf(const std::string& key) {
+        const auto [place, isNew] = numbers.try_emplace(key, lastNumber + 1);
+        lastNumber += isNew ? 1 : 0;
+        return place->second;
+    }
 };
 
 namespace {
