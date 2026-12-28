@@ -48,7 +48,7 @@ public struct KeepAwakeOptions: Codable, Equatable, Sendable {
 }
 
 /// A switch that stands for something only while the switch it depends on
-/// is on, as "Also While the App Is Closed" under the app's notifications
+/// is on, as "Notify me when the app is closed" under the app's notifications
 /// (#211), and only while the system and the build let it work (#212).
 /// While either stops it, it shows off, whatever it keeps (principle 3),
 /// and cannot be changed; what it keeps is the user's own and stays, to be
@@ -73,7 +73,7 @@ public struct DependentSwitch: Equatable, Sendable {
     /// Whether it can be changed from the screen.
     public var isEnabled: Bool { dependsOn && stoppedBy == nil }
 
-    /// The iPhone's "Also While the App Is Closed": under the app's
+    /// The iPhone's "Notify me when the app is closed": under the app's
     /// notifications, only in the released build, the one with push, and
     /// only while iOS lets the app notify (#213). A build with no push
     /// says that first: allowing notifications would not help it.

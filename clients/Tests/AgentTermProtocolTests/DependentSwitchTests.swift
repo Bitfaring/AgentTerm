@@ -28,10 +28,10 @@ final class DependentSwitchTests: XCTestCase {
         XCTAssertTrue(DependentSwitch(stored: true).shown)
     }
 
-    /// NOTIFY-5 (#212): "Also While the App Is Closed" in a build with no push.
+    /// NOTIFY-5 (#212): "Notify me when the app is closed" in a build with no push.
     func testAlsoWhileTheAppIsClosedShowsOffInABuildWithoutPush() {
         let dev = DependentSwitch.pushAlso(stored: true, notifications: true, channel: .dev)
-        XCTAssertFalse(dev.shown, "Also While the App Is Closed shows on in a build with no push")
+        XCTAssertFalse(dev.shown, "Notify me when the app is closed shows on in a build with no push")
         XCTAssertFalse(dev.isEnabled)
         XCTAssertEqual(dev.stoppedBy, PushWords.notInThisBuild)
         XCTAssertTrue(dev.stored)
@@ -41,11 +41,11 @@ final class DependentSwitchTests: XCTestCase {
         XCTAssertFalse(DependentSwitch.pushAlso(stored: true, notifications: false, channel: .release).shown)
     }
 
-    /// NOTIFY-6 (#213): "Also While the App Is Closed" while iOS has
+    /// NOTIFY-6 (#213): "Notify me when the app is closed" while iOS has
     /// notifications turned off for the app.
     func testAlsoWhileTheAppIsClosedShowsOffWhileIOSHasNotificationsOff() {
         let refused = DependentSwitch.pushAlso(stored: true, notifications: true, channel: .release, allowed: false)
-        XCTAssertFalse(refused.shown, "Also While the App Is Closed shows on while iOS has notifications off")
+        XCTAssertFalse(refused.shown, "Notify me when the app is closed shows on while iOS has notifications off")
         XCTAssertFalse(refused.isEnabled)
         XCTAssertEqual(refused.stoppedBy, PushWords.notAllowed)
         XCTAssertTrue(refused.stored, "the user's choice was not kept")

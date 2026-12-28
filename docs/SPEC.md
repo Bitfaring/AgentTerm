@@ -165,8 +165,8 @@ sessions; there is no list of past notices (the Inbox went in 0.16.0).
   the background or asleep, the released build is told through Apple's
   push service only, never also over its connection, so nothing shows
   twice (#190); back in front, what it was not told either way is shown
-  then. "Also
-  While the App Is Closed", on by default, under "Tell me when an agent is
+  then. "Notify
+  me when the app is closed", on by default, under "Tell me when an agent is
   done or needs me". While that one is off it is dimmed and shows off,
   whatever it was set to, since nothing is shown while the app is closed
   either; what it was set to is kept, and shown again once notifications
@@ -286,18 +286,27 @@ was settled again on 2026-12-27, after the relay and other parts went):
 $4.99 a month, $29.99 a year, or $59.99 once.
 
 - **Pro**: the Apple Watch, the widgets, Siri and Shortcuts with the button
-  of Control Center, and more than one Mac.
-- **Free**: one Mac, its terminals and folders, every way to connect, what
+  of Control Center, and more than one computer.
+- **Free**: one computer, its terminals and folders, every way to connect, what
   the agents are doing, notifications with Allow and Deny, the Live
   Activity, Handoff, the filter of a Focus. The Mac's app is free, a second
   Mac in it included.
 
 A Mac paired before Pro existed, or while it was on, stays paired and
 usable, and can be paired again; only another one takes Pro. The offer comes
-up when something of Pro is reached for, and in Settings, never by itself. It
+up when something of Pro is reached for, and from the button at the top left
+of Sessions, never by itself. It
 says what is in Pro, what stays free, each price and how it renews, and
 restores a purchase. Without Pro a widget says so and opens the offer, and
 Siri and the watch say it in words.
+
+The button stays once Pro is bought (the owner's decision, 2026-12-28), and
+Settings has nothing of Pro: it then opens the plan the account has, until
+when, and the others to change to, with Manage Subscription for cancelling.
+Monthly and yearly change into each other as the App Store does it, and the
+plan says what comes next. Lifetime does not end a subscription, which is
+said before it is bought and for as long as both are there; with Lifetime
+there is nothing left to change to.
 
 ### Siri, Shortcuts and Control Center
 
@@ -476,9 +485,10 @@ nothing (decided by the owner on 2026-11-17).
   a new shell is (the login shell by default, or one of the Mac's shells, or
   any other program); a session that runs a command, an agent's, still starts
   through the login shell. What is run first in a shell the user opens, typed
-  at the prompt with Return as the user would. How the terminals look on this
-  Mac: font, size, cursor (block, underline, bar, blinking or not) and how far
-  back they scroll. The host keeps all but the looks.
+  at the prompt with Return as the user would. How the terminals look:
+  font, size, cursor (block, underline, bar, blinking or not) and how far
+  back they scroll. The host keeps all but the looks, which are each
+  device's own, the iPhone's too (the owner's decision, 2026-12-28).
 
 ### Usage
 
@@ -605,7 +615,7 @@ What is said becomes text in the session, and an agent's answer can be heard
     it. Leaving the session or the app ends it too.
   - On the Mac and the iPhone the sound is turned into text on the device
     and never leaves it. The language is the device's own until another is
-    picked in Settings > Speech; it is downloaded from Apple the first time.
+    picked in Settings > Dictation; it is downloaded from Apple the first time.
   - On Windows the microphone opens Windows' own voice typing (Windows+H),
     as the recognizer Windows gives to apps knows no Vietnamese. It writes
     at the cursor in the terminal, listens for the language of the keyboard,
@@ -615,10 +625,18 @@ What is said becomes text in the session, and an agent's answer can be heard
   it. The device's own voices read it, in the language it is written in.
   The marks of Markdown are not said, and code is left out. With no voice
   for the language, the app says which one to add and where.
-- **Read Answers Aloud**, in Settings > Speech, does so by itself for the
+- **Read Answers Aloud**, in Settings > Read Aloud (on Windows, Speech), does so by itself for the
   session looked at. It is off until it is turned on, on each device by
   itself: it would speak in a room with others in it. It stops when the user
   answers, picks another session, or dictates.
+- **Speaking Rate and Voice**, under it on the Mac and the iPhone (the
+  owner's decision, 2026-12-28), hold for every answer read, by itself or
+  with the speaker. The rate goes from slower to faster around the system's
+  usual one. A voice is picked for each language, among those on the device;
+  Automatic takes the best there is, as does a language whose voice was
+  since removed. An answer made up for it, in the language shown, lets them
+  be heard: as the rate is changed, on the iPhone as a voice is picked, and
+  on the Mac with Play Sample, which stops it too. Each device keeps its own.
 
 ### macOS window
 
@@ -757,10 +775,10 @@ Settings > General also links to the project's page on bitfaring.com and to
 the source on GitHub; the iPhone has the same two links in its Settings tab.
 
 The iPhone's Settings tab has, for the Mac it shows (#155), what the Mac's
-Settings has of the Mac's own: **Agent Hooks** (each agent's parts, Install,
-Remove and Install for All at the top, run by the host there) and **Shell**
-(the program of new shells, what is run first in them; the terminal's looks
-are each device's). A Mac showing another Mac sets its agents
+Settings has of the Mac's own: **Shell** (the program of new shells, what is
+run first in them; the terminal's looks are each device's) and **Agent
+Hooks** (each agent's parts, Install, Remove and Install for All at the top,
+run by the host there). A Mac showing another Mac sets its agents
 up the same way. Permissions stay on the Mac itself.
 
 The setting "Keep AgentTerm in the menu bar when its window is closed", in
@@ -868,8 +886,8 @@ logging out) is not reported.
 The Mac and the iPhone offer the same things wherever the device allows:
 folders (add, remove, reorder), the arrangement of the agents' sessions
 (order and pins, kept by the host so both show the same and a change on
-one appears on the other), sessions (start, end), the terminal with a text size
-setting, and keeping the Mac awake with its options.
+one appears on the other), sessions (start, end), the terminal with its
+font, size, cursor and scrolling back, each device's own, and keeping the Mac awake with its options.
 
 They differ where the device does:
 
@@ -958,11 +976,14 @@ names it, or says "computer", never "Mac", as the Windows app does and the Mac
 app does of another computer. "The Mac" below stands for either.
 
 Inside a Mac there are two tabs, the places of the Mac's bar: **Sessions**
-(the folders and their sessions) and **Settings**,
-in the order of the Mac's Settings: General (keeping the Mac awake with its
-options, starting at login), Agent Hooks and Shell, Privacy, then the
-Mac itself (switching to another, forgetting this one) and About (the version
-and the links). The button at the top right of Sessions goes back to the list
+(the folders and their sessions) and **Settings**, a list of its parts, each
+a screen of its own, in the order of the Mac's (the owner's decision,
+2026-12-28):
+General (starting at login, notifications, keeping the Mac awake with its
+options, the version and the links), Shell, Dictation, Read Aloud, Agent
+Hooks, Privacy. Under
+them in the same list is what only the phone has, the Mac itself (switching
+to another, forgetting this one). Permissions are the Mac's alone. The button at the top right of Sessions goes back to the list
 of Macs.
 
 - The iPhone can be paired with several Macs. The Macs screen lists them
@@ -981,7 +1002,7 @@ of Macs.
   microphone beside the field writes what is said into it, after what is
   there, as it is heard. Nothing is sent by itself: it is read, put right if
   it has to be, and sent with Send. It listens for the iPhone's own language,
-  or the one picked in Settings > Speech (the owner's decision,
+  or the one picked in Settings > Dictation (the owner's decision,
   2026-12-28). The sound is turned into text on the iPhone and never leaves it; a language is
   downloaded from Apple the first time. An older iOS has no button, as some
   languages would need the sound sent to Apple there. It stops at another
@@ -1009,7 +1030,7 @@ of Macs.
   agent or a shell in any of them. The folder can be added to the list the
   Mac and the iPhone share.
 - A folder can be taken off the shared list.
-- Text size can be changed, which changes how many columns fit.
+- Font and text size can be changed, which changes how many columns fit.
 - When the connection drops, the app reconnects on its own and returns to the
   session that was open.
 

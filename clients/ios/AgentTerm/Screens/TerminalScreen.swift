@@ -33,12 +33,12 @@ struct TerminalScreen: View {
                 Divider()
             }
             Button {
-                model.changeFontSize(by: 1)
+                model.looks.changeFontSize(by: 1)
             } label: {
                 Label("Larger Text", systemImage: "textformat.size.larger")
             }
             Button {
-                model.changeFontSize(by: -1)
+                model.looks.changeFontSize(by: -1)
             } label: {
                 Label("Smaller Text", systemImage: "textformat.size.smaller")
             }

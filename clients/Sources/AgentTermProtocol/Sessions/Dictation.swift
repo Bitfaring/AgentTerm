@@ -75,6 +75,8 @@ public enum DictationLanguage {
 
 /// The words of dictation.
 public enum DictationWords {
+    /// Its part of Settings.
+    public static let settings = "Dictation"
     public static let start = "Dictate"
     public static let stop = "Stop Dictating"
     public static let language = "Dictation Language"
@@ -89,6 +91,6 @@ public enum DictationWords {
     #else
     public static let noMicrophone = "AgentTerm may not use the microphone. Allow it in Settings > Apps > AgentTerm, then try again."
     #endif
-    public static let noLanguage = "This device can dictate in none of its languages. Pick another in Settings > Speech."
+    public static let noLanguage = "This device can dictate in none of its languages. Pick another in Settings > Dictation."
     public static func failed(_ why: String) -> String { "Dictation stopped: \(why) What was heard is kept." }
 }

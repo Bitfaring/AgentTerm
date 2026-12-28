@@ -50,12 +50,38 @@ public enum SpokenAnswer {
 
 /// The words of reading aloud, the same on every device.
 public enum SpokenWords {
-    /// The part of Settings with dictation in it too.
-    public static let settings = "Speech"
+    /// Its part of Settings.
+    public static let settings = "Read Aloud"
     public static let start = "Read Answer Aloud"
     public static let stop = "Stop Reading"
     public static let automatic = "Read Answers Aloud"
     public static let automaticDetail = "When the agent you are looking at is done, its answer is read to you. Code is left out."
+    public static let rate = "Speaking Rate"
+    public static let voice = "Voice"
+    public static let language = "Language"
+    public static let automaticVoice = "Automatic"
+    public static let sample = "Play Sample"
+    #if os(macOS)
+    public static let voiceDetail = "Automatic takes the best voice on this Mac. More can be downloaded in System Settings > Accessibility > Read & Speak."
+    #else
+    public static let voiceDetail = "Automatic takes the best voice on this device. More can be downloaded in Settings > Accessibility > Read & Speak > Voices."
+    #endif
+    /// An answer as an agent gives one, to try a voice with: by the code of
+    /// the language it is in.
+    public static let sampleAnswers = [
+        "en": "I fixed the login test and ran all of the tests again. They all pass now. Shall I commit the change?",
+        "vi": "Mình đã sửa lỗi đăng nhập và chạy lại toàn bộ bài kiểm tra. Tất cả đều đạt. Bạn có muốn mình commit thay đổi này không?",
+        "es": "He corregido la prueba de inicio de sesión y he vuelto a ejecutar todas las pruebas. Todas pasan. ¿Quieres que guarde el cambio?",
+        "fr": "J'ai corrigé le test de connexion et relancé tous les tests. Ils passent tous. Veux-tu que j'enregistre la modification ?",
+        "de": "Ich habe den Login-Test repariert und alle Tests noch einmal ausgeführt. Alle sind erfolgreich. Soll ich die Änderung übernehmen?",
+        "pt": "Corrigi o teste de login e executei todos os testes de novo. Todos passaram. Quer que eu salve a alteração?",
+        "it": "Ho corretto il test di accesso e ho rieseguito tutti i test. Sono tutti superati. Vuoi che salvi la modifica?",
+        "ja": "ログインのテストを修正し、すべてのテストをもう一度実行しました。すべて成功しています。変更をコミットしますか？",
+        "ko": "로그인 테스트를 고치고 모든 테스트를 다시 실행했습니다. 모두 통과했습니다. 변경 사항을 커밋할까요?",
+        "zh": "我修复了登录测试，并重新运行了所有测试。全部通过。要提交这次修改吗？",
+    ]
+    /// How good a voice is, when it is better than usual.
+    public static func quality(isEnhanced: Bool, isPremium: Bool) -> String? { isPremium ? "Premium" : isEnhanced ? "Enhanced" : nil }
     public static let nothing = "The agent's last answer is known once it is done"
     public static let onlyCode = "There is only code in this answer, which is not read aloud."
     public static func noVoice(_ language: String) -> String {

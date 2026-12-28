@@ -44,33 +44,111 @@ struct ReadAnswerButton: View {
     }
 }
 
-/// Settings > Speech: the language listened for, and whether answers are
-/// read aloud by themselves.
-struct SpeechSection: View {
+/// Settings > Dictation: the language listened for. Not listed before iOS
+/// 26, as the microphone is not there.
+struct DictationSettingsScreen: View {
     @AppStorage(Dictation.chosenKey) private var chosen = ""
-    @AppStorage(AnswerReader.automaticKey) private var isAutomatic = false
     @State private var languages: [String] = []
 
     /// The device's own, as it would be picked now.
     private var own: String? { DictationLanguage.pick(chosen: nil, preferred: Locale.preferredLanguages, supported: languages) }
 
     var body: some View {
-        Section {
-            Toggle(SpokenWords.automatic, isOn: $isAutomatic)
-                .accessibilityIdentifier("read-aloud")
-            if Dictation.isThere {
+        Form {
+            Section {
                 Picker(DictationWords.language, selection: $chosen) {
                     Text(DictationWords.automatic(own.map(Dictation.name))).tag("")
                     ForEach(languages, id: \.self) { Text(Dictation.name($0)).tag($0) }
                 }
                 .pickerStyle(.navigationLink)
                 .accessibilityIdentifier("dictation-language")
+            } footer: {
+                Text(DictationWords.detail)
             }
-        } header: {
-            Text(SpokenWords.settings)
-        } footer: {
-            Text(SpokenWords.automaticDetail + (Dictation.isThere ? "\n\n" + DictationWords.detail : ""))
         }
+        .navigationTitle(DictationWords.settings)
+        .navigationBarTitleDisplayMode(.inline)
         .task { languages = await Dictation.languages() }
+    }
+}
+
+/// Settings > Read Aloud: whether answers are read by themselves, how fast
+/// and in which voice.
+struct ReadAloudSettingsScreen: View {
+    @AppStorage(AnswerReader.automaticKey) private var isAutomatic = false
+    @StateObject private var voices = VoiceSettings()
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(SpokenWords.automatic, isOn: $isAutomatic)
+                    .accessibilityIdentifier("read-aloud")
+            } footer: {
+                Text(SpokenWords.automaticDetail)
+            }
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(SpokenWords.rate)
+                    Slider(value: $voices.rate, in: VoiceSettings.rates, step: VoiceSettings.rateStep) {
+                        Text(SpokenWords.rate)
+                    } minimumValueLabel: {
+                        Image(systemName: "tortoise.fill").foregroundStyle(.secondary)
+                    } maximumValueLabel: {
+                        Image(systemName: "hare.fill").foregroundStyle(.secondary)
+                    } onEditingChanged: { isMoving in
+                        if !isMoving { voices.sample(with: PhoneModel.shared.reader) }
+                    }
+                    .accessibilityIdentifier("speaking-rate")
+                }
+                NavigationLink(SpokenWords.voice) { VoiceScreen(voices: voices) }
+                    .accessibilityIdentifier("speaking-voice")
+            }
+        }
+        .navigationTitle(SpokenWords.settings)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await voices.load() }
+    }
+}
+
+/// The voice each language is read in. A touch picks one and lets it be heard.
+private struct VoiceScreen: View {
+    @ObservedObject var voices: VoiceSettings
+
+    var body: some View {
+        Form {
+            Section {
+                Picker(SpokenWords.language, selection: $voices.language) {
+                    ForEach(voices.languages, id: \.self) { Text(VoiceSettings.name(of: $0)).tag($0) }
+                }
+                .accessibilityIdentifier("voice-language")
+            }
+            Section {
+                row(SpokenWords.automaticVoice, id: "")
+                ForEach(voices.voices) { row($0.title, id: $0.id) }
+            } footer: {
+                Text(SpokenWords.voiceDetail)
+            }
+        }
+        .navigationTitle(SpokenWords.voice)
+        .navigationBarTitleDisplayMode(.inline)
+        // Again: one may have been downloaded since.
+        .task { await voices.load() }
+        .onDisappear { PhoneModel.shared.reader.stop() }
+    }
+
+    private func row(_ title: String, id: String) -> some View {
+        Button {
+            voices.voice = id
+            voices.sample(with: PhoneModel.shared.reader)
+        } label: {
+            HStack {
+                Text(title).foregroundStyle(.primary)
+                Spacer()
+                if voices.voice == id { Image(systemName: "checkmark").foregroundStyle(Palette.tint) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(voices.voice == id ? .isSelected : [])
     }
 }

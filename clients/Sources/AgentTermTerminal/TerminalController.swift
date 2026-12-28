@@ -354,7 +354,7 @@ public final class TerminalController: NSObject {
     public var bracketedPasteMode: Bool { view.pastesInBrackets }
 
     /// How the cursor is drawn until the program asks for another, and how
-    /// far back the terminal scrolls (Settings > Shell on the Mac).
+    /// far back the terminal scrolls (Settings > Shell).
     public func setLooks(cursor: TerminalCursor, blinks: Bool, scrollback: Int) {
         view.setCursor(cursor, blinks: blinks)
         self.scrollback = scrollback

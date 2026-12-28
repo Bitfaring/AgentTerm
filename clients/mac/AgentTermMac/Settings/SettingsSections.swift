@@ -1,4 +1,5 @@
 import AgentTermProtocol
+import AgentTermTerminal
 import SwiftUI
 
 /// Settings' panes, the one shown in the middle of the window.
@@ -6,10 +7,11 @@ struct SettingsSections: View {
     @EnvironmentObject private var model: AppModel
 
     static let panes: [(tag: String, title: String, symbol: String)] = [
-        ("general", "General", "gearshape"), ("shell", "Shell", "terminal"), ("speech", SpokenWords.settings, "waveform"),
+        ("general", "General", "gearshape"), ("shell", "Shell", "terminal"),
+        ("dictation", DictationWords.settings, "mic"), ("read-aloud", SpokenWords.settings, "speaker.wave.2"),
         ("hooks", AgentLinkWords.title, "puzzlepiece.extension"),
         ("permissions", "Permissions", "lock.shield"), ("privacy", "Privacy", "hand.raised"),
-    ]
+    ].filter { $0.tag != "dictation" || Dictation.isThere }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -65,7 +67,8 @@ struct SettingsPane: View {
             switch model.settingsTab {
             case "hooks": ScrollView { AgentHooksSettingsView() }
             case "shell": ScrollView { ShellSettingsView() }
-            case "speech": ScrollView { SpeechSettingsView() }
+            case "dictation": ScrollView { DictationSettingsView() }
+            case "read-aloud": ScrollView { ReadAloudSettingsView() }
             case "permissions": ScrollView { PermissionsView() }
             case "privacy": ScrollView { PrivacySettingsView() }
             default: SettingsView()

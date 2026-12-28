@@ -79,13 +79,18 @@ final class SpeechUITests: MacUITestCase {
         app.wait(for: .button("Read Answer Aloud"))
     }
 
-    /// SPEECH-6: the language and the switch are in Settings > Speech, the
-    /// switch off until it is wanted.
+    /// SPEECH-6: the language is in Settings > Dictation; the switch in Read
+    /// Aloud, off until it is wanted, with the rate and the voice under it.
     func testTheSettings() throws {
         app.press(.id("place-settings"))
-        app.press(.id("settings-speech"))
+        if #available(macOS 26.0, *) {
+            app.press(.id("settings-dictation"))
+            app.wait(for: .id("dictation-language"))
+            shot("dictation-settings")
+        }
+        app.press(.id("settings-read-aloud"))
         app.wait(for: .id("read-aloud"))
-        if #available(macOS 26.0, *) { app.wait(for: .id("dictation-language")) }
+        for id in ["speaking-rate", "voice-language", "speaking-voice", "voice-sample"] { app.wait(for: .id(id)) }
         XCTAssertFalse(app.isSelected(.id("read-aloud")) || app.value(of: .id("read-aloud")) == "1")
         app.press(.id("read-aloud"))
         app.wait("the switch to be on") { self.app.value(of: .id("read-aloud")) == "1" }

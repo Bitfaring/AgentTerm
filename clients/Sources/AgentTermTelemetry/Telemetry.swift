@@ -33,7 +33,6 @@ public enum TelemetryEvent: Equatable, Sendable {
 
     /// What brought up the offer of Pro.
     public enum ProPlace: String, Sendable, CaseIterable {
-        case settings
         /// The button over the sessions.
         case header
         case secondMac = "second_mac"

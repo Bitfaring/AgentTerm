@@ -128,7 +128,7 @@ paired there has to pair again.
 | `clients/Sources/AgentTermHost` | macOS only: PTYs, sessions and their screens ([libghostty-vt](https://github.com/ghostty-org/ghostty)), WebSocket server, agent detection, usage |
 | `clients/Sources/agenttermd` | The host daemon |
 | `clients/Sources/AgentTermClient` | WebSocket client for macOS and iOS |
-| `clients/Sources/AgentTermTerminal` | Terminal view bound to a session: the app's own on the Mac ([libghostty-vt](https://github.com/ghostty-org/ghostty)), [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) on the iPhone |
+| `clients/Sources/AgentTermTerminal` | Terminal view bound to a session: the app's own on the Mac ([libghostty-vt](https://github.com/ghostty-org/ghostty)), [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) on the iPhone. How it looks (`TerminalLooks`) and reading answers aloud (`Speech/`), for both |
 | `clients/Sources/AgentTermTelemetry` | The closed list of events the apps may report, and the user's choices about it; links no service |
 | `clients/Sources/AgentTermFirebase` | Firebase behind it, used only by a released build that was given a config file |
 | `clients/Tests/` | The tests of all of these, run by `swift test` |

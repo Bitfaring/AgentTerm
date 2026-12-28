@@ -13,6 +13,14 @@ public typealias PlatformFont = UIFont
 /// How the terminal's cursor is drawn.
 public enum TerminalCursor: String, CaseIterable, Sendable {
     case block, underline, bar
+
+    public var title: String {
+        switch self {
+        case .block: return "Block"
+        case .underline: return "Underline"
+        case .bar: return "Bar"
+        }
+    }
 }
 
 /// Colors and fonts of the terminal itself, shared by every platform.
@@ -30,7 +38,7 @@ public enum TerminalStyle {
         ])
     #endif
 
-    /// The font the user picked (Settings > Shell on the Mac), by its
+    /// The font the user picked (Settings > Shell), by its
     /// PostScript name; nil, or one that is not there, for the system's
     /// monospaced font.
     nonisolated(unsafe) public static var fontName: String?

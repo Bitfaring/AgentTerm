@@ -24,6 +24,65 @@ public enum ProPlan {
             case .lifetime: return "once"
             }
         }
+
+        public init?(productID: String) {
+            guard let offer = Self.allCases.first(where: { $0.productID == productID }) else { return nil }
+            self = offer
+        }
+    }
+
+    /// What a subscription does when its paid period ends.
+    public enum Renewal: Equatable, Sendable {
+        /// The App Store has not said.
+        case unknown
+        /// It was cancelled.
+        case stops
+        /// It goes on, as itself or as the one it was changed to.
+        case goesOn(Offer)
+    }
+
+    /// What an Apple Account has bought of Pro. Lifetime does not end a
+    /// subscription, so it can have both.
+    public struct Holding: Equatable, Sendable {
+        public var hasLifetime: Bool
+        public var subscription: Offer?
+        public var renewal: Renewal
+        /// When the subscription's paid period ends.
+        public var until: Date?
+
+        public init(hasLifetime: Bool = false, subscription: Offer? = nil, renewal: Renewal = .unknown, until: Date? = nil) {
+            self.hasLifetime = hasLifetime
+            self.subscription = subscription
+            self.renewal = renewal
+            self.until = until
+        }
+
+        public var current: Offer? { hasLifetime ? .lifetime : subscription }
+
+        /// Whether a purchase of this one would change anything. Going back
+        /// to the current one, after a change or a cancellation, is done in
+        /// the App Store's own list of subscriptions.
+        public func canBuy(_ offer: Offer) -> Bool { !hasLifetime && offer != subscription && renewal != .goesOn(offer) }
+
+        /// Lifetime beside a subscription that is still charged for.
+        public var paysTwiceWithLifetime: Bool { subscription != nil && renewal != .stops }
+
+        /// The current plan and what becomes of it, for the top of the offer.
+        public func status(day: (Date) -> String) -> String? {
+            let date = until.map(day)
+            if hasLifetime {
+                guard let subscription, paysTwiceWithLifetime else { return "You have Lifetime: paid once, with nothing to renew." }
+                return "You have Lifetime, and your \(subscription.title) subscription is still there. Cancel it under \(ProPlan.manage), or you go on paying for it."
+            }
+            guard let subscription else { return nil }
+            let title = subscription.title
+            switch renewal {
+            case .goesOn(let next) where next != subscription: return "You have \(title)\(date.map { " until \($0)" } ?? ""), then \(next.title)."
+            case .goesOn: return "You have \(title).\(date.map { " It renews on \($0)." } ?? "")"
+            case .stops: return "You have \(title)\(date.map { " until \($0)" } ?? ""). It was cancelled and does not renew."
+            case .unknown: return "You have \(title)\(date.map { ", paid until \($0)" } ?? "")."
+            }
+        }
     }
 
     public struct Feature: Identifiable, Sendable {
@@ -43,6 +102,9 @@ public enum ProPlan {
     public static let stillFree = "Everything else stays free: one computer, its terminals, and notifications with Allow and Deny."
     public static let renewal =
         "Monthly and yearly renew by themselves at the price shown until cancelled, at least a day before the period ends, in your Apple Account's subscriptions. Lifetime is paid once."
+    public static let manage = "Manage Subscription"
+    public static let yours = "Your plan"
+    public static let lifetimeKeepsSubscription = "Lifetime does not end your subscription. Once you have it, cancel the subscription under \(manage)."
     public static let locked = "Part of AgentTerm Pro"
     public static let needed = "This is part of AgentTerm Pro. Open AgentTerm on your iPhone to get it."
     public static let noStore = "The App Store could not be reached. Check the connection and try again."

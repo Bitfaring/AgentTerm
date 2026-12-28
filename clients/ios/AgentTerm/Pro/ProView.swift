@@ -2,20 +2,34 @@ import AgentTermProtocol
 import StoreKit
 import SwiftUI
 
-/// What AgentTerm Pro adds, and its prices.
+/// What AgentTerm Pro adds, and its prices; once it is bought, the plan it
+/// is bought as, and the others to change to.
 struct ProView: View {
     @ObservedObject var store: ProStore
     @Environment(\.dismiss) private var dismiss
-    @State private var chosen = ProPlan.Offer.yearly
+    @State private var chosen: ProPlan.Offer
+    @State private var managing = false
+
+    init(store: ProStore) {
+        self.store = store
+        _chosen = State(initialValue: store.holding.current ?? .yearly)
+    }
+
+    private var holding: ProPlan.Holding { store.holding }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     Text(ProPlan.name).font(.largeTitle.bold())
-                    VStack(alignment: .leading, spacing: 16) { ForEach(ProPlan.features) { FeatureRow(feature: $0) } }
-                    Text(ProPlan.stillFree).font(.footnote).foregroundStyle(.secondary)
-                    offers
+                    if store.isPro {
+                        plan
+                        offers
+                        features
+                    } else {
+                        features
+                        offers
+                    }
                     if let said = store.said { Text(said).font(.footnote).foregroundStyle(.orange).accessibilityIdentifier("pro-said") }
                     Text(ProPlan.renewal).font(.caption).foregroundStyle(.secondary)
                     HStack(spacing: 18) {
@@ -31,12 +45,34 @@ struct ProView: View {
             }
             .background(Palette.canvas.ignoresSafeArea())
             .safeAreaInset(edge: .bottom) { buyButton }
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Not Now") { dismiss() }.accessibilityIdentifier("pro-close") } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(store.isPro ? "Done" : "Not Now") { dismiss() }.accessibilityIdentifier("pro-close") } }
             .navigationBarTitleDisplayMode(.inline)
         }
         .task { await store.load() }
         .onChange(of: store.isPro) { _, isPro in if isPro { dismiss() } }
+        .onChange(of: holding.current) { _, current in if let current { chosen = current } }
+        .manageSubscriptionsSheet(isPresented: $managing)
+        .onChange(of: managing) { _, isOpen in if !isOpen { Task { await store.refresh() } } }
     }
+
+    @ViewBuilder
+    private var features: some View {
+        VStack(alignment: .leading, spacing: 16) { ForEach(ProPlan.features) { FeatureRow(feature: $0) } }
+        Text(ProPlan.stillFree).font(.footnote).foregroundStyle(.secondary)
+    }
+
+    /// The plan it has, in words.
+    private var plan: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(holding.status { $0.formatted(date: .abbreviated, time: .omitted) } ?? "\(ProPlan.name) is on.", systemImage: "checkmark.seal.fill")
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("pro-status")
+            if holding.subscription != nil { Button(ProPlan.manage) { managing = true }.accessibilityIdentifier("pro-manage") }
+        }
+    }
+
+    /// With Lifetime there is nothing left to change to.
+    private var shown: [ProPlan.Offer] { holding.hasLifetime ? [.lifetime] : ProPlan.Offer.allCases }
 
     @ViewBuilder
     private var offers: some View {
@@ -44,8 +80,15 @@ struct ProView: View {
             if store.isLoading { ProgressView().frame(maxWidth: .infinity) } else { Button("Try Again") { Task { await store.load() } } }
         } else {
             VStack(spacing: 10) {
-                ForEach(ProPlan.Offer.allCases, id: \.self) { offer in
-                    if let product = store.products[offer] { OfferRow(offer: offer, price: product.displayPrice, isChosen: chosen == offer) { chosen = offer } }
+                ForEach(shown, id: \.self) { offer in
+                    if let product = store.products[offer] {
+                        OfferRow(offer: offer, price: product.displayPrice, isChosen: chosen == offer, isCurrent: holding.current == offer) { chosen = offer }
+                    }
+                }
+                if chosen == .lifetime, !holding.hasLifetime, holding.paysTwiceWithLifetime {
+                    Text(ProPlan.lifetimeKeepsSubscription).font(.footnote).foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("pro-lifetime-note")
                 }
             }
         }
@@ -53,12 +96,12 @@ struct ProView: View {
 
     @ViewBuilder
     private var buyButton: some View {
-        if let product = store.products[chosen] {
+        if let product = store.products[chosen], holding.canBuy(chosen) {
             Button {
                 Task { await store.buy(chosen) }
             } label: {
                 Group {
-                    if store.buying != nil { ProgressView() } else { Text("Get Pro for \(product.displayPrice) \(chosen.period)") }
+                    if store.buying != nil { ProgressView() } else { Text("\(holding.current == nil ? "Get Pro" : "Change to \(chosen.title)") for \(product.displayPrice) \(chosen.period)") }
                 }
                 .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
             }
@@ -92,13 +135,17 @@ private struct OfferRow: View {
     let offer: ProPlan.Offer
     let price: String
     let isChosen: Bool
+    let isCurrent: Bool
     let choose: () -> Void
 
     var body: some View {
         Button(action: choose) {
             HStack {
                 Image(systemName: isChosen ? "checkmark.circle.fill" : "circle").foregroundStyle(isChosen ? Palette.tint : .secondary)
-                Text(offer.title).font(.headline)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(offer.title).font(.headline)
+                    if isCurrent { Text(ProPlan.yours).font(.caption).foregroundStyle(.secondary) }
+                }
                 Spacer()
                 Text(price).font(.headline)
                 Text(offer.period).font(.subheadline).foregroundStyle(.secondary)
@@ -110,30 +157,5 @@ private struct OfferRow: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("pro-\(offer.rawValue)")
         .accessibilityAddTraits(isChosen ? .isSelected : [])
-    }
-}
-
-/// Pro in Settings: what it is, or that it is on.
-struct ProSection: View {
-    @ObservedObject var store = ProStore.shared
-    @State private var managing = false
-
-    var body: some View {
-        Section {
-            if store.isPro {
-                Label("\(ProPlan.name) is on", systemImage: "checkmark.seal.fill").accessibilityIdentifier("pro-on")
-                if store.isSubscribed { Button("Manage Subscription") { managing = true } }
-            } else {
-                Button {
-                    store.offer(from: .settings)
-                } label: {
-                    Label("Get \(ProPlan.name)", systemImage: "sparkles")
-                }
-                .accessibilityIdentifier("pro-get")
-            }
-        } footer: {
-            if !store.isPro { Text(ProPlan.features.map(\.title).joined(separator: ", ") + ".") }
-        }
-        .manageSubscriptionsSheet(isPresented: $managing)
     }
 }

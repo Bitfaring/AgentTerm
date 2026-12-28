@@ -17,8 +17,8 @@ final class ProStore: ObservableObject {
     @Published private(set) var buying: ProPlan.Offer?
     /// What to tell about the last thing tried.
     @Published var said: String?
-    /// Whether what it has renews, so that there is something to manage.
-    @Published private(set) var isSubscribed = false
+    /// Which plan it has, and what becomes of it.
+    @Published private(set) var holding = ProPlan.Holding()
 
     private static let key = "pro.owned"
 
@@ -37,6 +37,8 @@ final class ProStore: ObservableObject {
                 await refresh()
             }
         }
+        // A renewal changed or cancelled is no transaction.
+        Task { for await _ in Product.SubscriptionInfo.Status.updates { await refresh() } }
     }
 
     #if DEBUG
@@ -49,15 +51,39 @@ final class ProStore: ObservableObject {
     /// Asks StoreKit what this account has. One that ran out or was paid
     /// back is not among it.
     func refresh() async {
-        var owned: Set<String> = []
+        var found = ProPlan.Holding()
         for await entitlement in Transaction.currentEntitlements {
-            if case .verified(let transaction) = entitlement { owned.insert(transaction.productID) }
+            guard case .verified(let transaction) = entitlement, let offer = ProPlan.Offer(productID: transaction.productID) else { continue }
+            if offer == .lifetime {
+                found.hasLifetime = true
+            } else {
+                found.subscription = offer
+                found.until = transaction.expirationDate
+                found.renewal = await Self.renewal(of: transaction)
+            }
         }
-        let offers = ProPlan.Offer.allCases.filter { owned.contains($0.productID) }
-        isSubscribed = offers.contains { $0 != .lifetime }
-        UserDefaults.standard.set(!offers.isEmpty, forKey: Self.key)
-        let now = !offers.isEmpty || Self.isGiven
+        if found != holding { holding = found }
+        UserDefaults.standard.set(found.current != nil, forKey: Self.key)
+        let now = found.current != nil || Self.isGiven
         if now != isPro { isPro = now }
+    }
+
+    private static func renewal(of transaction: Transaction) async -> ProPlan.Renewal {
+        guard let group = transaction.subscriptionGroupID, let statuses = try? await Product.SubscriptionInfo.status(for: group) else { return .unknown }
+        for status in statuses {
+            guard case .verified(let info) = status.renewalInfo, info.currentProductID == transaction.productID else { continue }
+            guard info.willAutoRenew else { return .stops }
+            return info.autoRenewPreference.flatMap(ProPlan.Offer.init(productID:)).map(ProPlan.Renewal.goesOn) ?? .unknown
+        }
+        return .unknown
+    }
+
+    /// The button over the sessions: the offer, or the plan it has and the
+    /// others it can change to.
+    func open() {
+        guard isPro else { return offer(from: .header) }
+        said = nil
+        isOffered = true
     }
 
     func offer(from place: TelemetryEvent.ProPlace) {

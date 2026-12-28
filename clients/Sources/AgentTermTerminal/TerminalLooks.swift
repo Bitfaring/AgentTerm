@@ -1,37 +1,51 @@
-import AgentTermTerminal
-import AppKit
+import Combine
+import Foundation
 
-/// How the terminals look (Settings > Shell, this Mac's): the font, its
-/// size, the cursor, and how far back they scroll.
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
+/// How the terminals look (Settings > Shell, each device's own): the font,
+/// its size, the cursor, and how far back they scroll.
 @MainActor
-final class TerminalLooks: ObservableObject {
+public final class TerminalLooks: ObservableObject {
+    public init() {}
+
     /// Those there are, which change with it.
-    var terminals: () -> [TerminalController] = { [] }
+    public var terminals: () -> [TerminalController] = { [] }
 
     /// Point size of the terminal text, for every session.
-    @Published private(set) var fontSize: Double = {
+    @Published public private(set) var fontSize: Double = {
         let saved = UserDefaults.standard.double(forKey: "terminalFontSize")
         return TerminalLooks.fontSizes.contains(saved) ? saved : TerminalLooks.defaultFontSize
     }()
-    static let fontSizes: ClosedRange<Double> = 9...24
-    static let defaultFontSize: Double = 13
+    #if os(macOS)
+    public static let fontSizes: ClosedRange<Double> = 9...24
+    public static let defaultFontSize: Double = 13
+    #else
+    public static let fontSizes: ClosedRange<Double> = 9...18
+    public static let defaultFontSize: Double = 12
+    #endif
 
     /// The font picked, by its PostScript name; nil for the system's
     /// monospaced font.
-    @Published private(set) var fontName: String? = {
+    @Published public private(set) var fontName: String? = {
         let name = UserDefaults.standard.string(forKey: "terminalFontName")
         TerminalStyle.fontName = name
         return name
     }()
-    @Published private(set) var cursor = UserDefaults.standard.string(forKey: "terminalCursor").flatMap(TerminalCursor.init) ?? .block
-    @Published private(set) var cursorBlinks = UserDefaults.standard.object(forKey: "cursorBlinks") as? Bool ?? true
+    @Published public private(set) var cursor = UserDefaults.standard.string(forKey: "terminalCursor").flatMap(TerminalCursor.init) ?? .block
+    @Published public private(set) var cursorBlinks = UserDefaults.standard.object(forKey: "cursorBlinks") as? Bool ?? true
     /// How far back a terminal scrolls, in lines.
-    @Published private(set) var scrollbackLines = UserDefaults.standard.object(forKey: "scrollbackLines") as? Int ?? TerminalController.scrollbackLines
-    static let scrollbackChoices = [5_000, 10_000, 20_000, 50_000, 100_000]
+    @Published public private(set) var scrollbackLines = UserDefaults.standard.object(forKey: "scrollbackLines") as? Int ?? TerminalController.scrollbackLines
+    public static let scrollbackChoices = [5_000, 10_000, 20_000, 50_000, 100_000]
 
-    /// The monospaced fonts of the Mac, by PostScript name and the name
+    /// The monospaced fonts of the device, by PostScript name and the name
     /// shown, those of their families' regular weight.
-    static var monospacedFonts: [(name: String, shown: String)] {
+    public static var monospacedFonts: [(name: String, shown: String)] {
+        #if os(macOS)
         let manager = NSFontManager.shared
         return manager.availableFontFamilies.compactMap { family in
             guard let members = manager.availableMembers(ofFontFamily: family),
@@ -40,10 +54,18 @@ final class TerminalLooks: ObservableObject {
             else { return nil }
             return (name, family)
         }
+        #else
+        return UIFont.familyNames.sorted().compactMap { family in
+            let fonts = UIFont.fontNames(forFamilyName: family).compactMap { UIFont(name: $0, size: 13) }
+            let regular = fonts.first { $0.fontDescriptor.symbolicTraits.isDisjoint(with: [.traitBold, .traitItalic]) } ?? fonts.first
+            guard let regular, regular.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) else { return nil }
+            return (regular.fontName, family)
+        }
+        #endif
     }
 
     /// Makes the terminal text larger or smaller, or default when `delta` is nil.
-    func changeFontSize(by delta: Double?) {
+    public func changeFontSize(by delta: Double?) {
         let wanted = delta.map { fontSize + $0 } ?? Self.defaultFontSize
         let size = min(max(wanted, Self.fontSizes.lowerBound), Self.fontSizes.upperBound)
         guard size != fontSize else { return }
@@ -52,7 +74,7 @@ final class TerminalLooks: ObservableObject {
         terminals().forEach { $0.setFontSize(size) }
     }
 
-    func setFont(_ name: String?) {
+    public func setFont(_ name: String?) {
         fontName = name
         UserDefaults.standard.set(name, forKey: "terminalFontName")
         TerminalStyle.fontName = name
@@ -61,7 +83,7 @@ final class TerminalLooks: ObservableObject {
         terminals().forEach { $0.setFontSize(fontSize) }
     }
 
-    func set(cursor: TerminalCursor? = nil, blinks: Bool? = nil, scrollback: Int? = nil) {
+    public func set(cursor: TerminalCursor? = nil, blinks: Bool? = nil, scrollback: Int? = nil) {
         if let cursor { self.cursor = cursor }
         if let blinks { cursorBlinks = blinks }
         if let scrollback { scrollbackLines = scrollback }

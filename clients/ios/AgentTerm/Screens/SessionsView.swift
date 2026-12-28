@@ -14,7 +14,6 @@ struct SessionsView: View {
     #endif
 
     @EnvironmentObject private var model: PhoneModel
-    @ObservedObject private var pro = ProStore.shared
 
     var body: some View {
         NavigationStack(path: $model.path) {
@@ -72,18 +71,16 @@ struct SessionsView: View {
             .background(Palette.canvas.ignoresSafeArea())
             .navigationTitle(model.pairing?.name ?? "AgentTerm")
             .toolbar {
-                // Across from the Macs, until it is bought; Settings keeps
-                // it too, with the subscription to manage.
-                if !pro.isPro {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            pro.offer(from: .header)
-                        } label: {
-                            Image(systemName: "sparkles")
-                        }
-                        .accessibilityLabel(ProPlan.name)
-                        .accessibilityIdentifier("pro-header")
+                // Across from the Macs, bought or not: the one place of Pro,
+                // where a plan is bought, changed and managed.
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        ProStore.shared.open()
+                    } label: {
+                        Image(systemName: "sparkles")
                     }
+                    .accessibilityLabel(ProPlan.name)
+                    .accessibilityIdentifier("pro-header")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     // Back to the list of Macs, to look at another one.

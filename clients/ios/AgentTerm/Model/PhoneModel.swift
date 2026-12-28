@@ -106,7 +106,8 @@ final class PhoneModel: ObservableObject {
     /// Who decides it, when the host says (#120).
     @Published var sizeDriver: SizeDriver?
     @Published var message: String?
-    @Published var fontSize: Double
+    /// How the terminals look on this device.
+    let looks = TerminalLooks()
 
     var connection: RoutedConnection?
     /// Where a pairing code came from, until the Mac answers it.
@@ -182,13 +183,12 @@ final class PhoneModel: ObservableObject {
     func agentName(_ id: String) -> String { agents.first { $0.id == id }?.name ?? (id == "shell" ? "Shell" : id) }
 
     init() {
-        let saved = UserDefaults.standard.double(forKey: Self.fontSizeKey)
-        fontSize = Self.fontSizes.contains(saved) ? saved : 12
         hosts = PairingStore.shared.load()
         let last = UserDefaults.standard.string(forKey: Self.currentHostKey)
         pairing = hosts.first { $0.id == last } ?? hosts.first
         for host in hosts { PrivateFiles.remove(Self.inboxKey(host.id)) }
         notifications.model = self
+        looks.terminals = { [weak self] in self?.controller.map { [$0] } ?? [] }
         connectParts()
         switches.start()
         #if DEBUG

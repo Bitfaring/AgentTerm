@@ -22,10 +22,6 @@ extension PhoneModel {
         connection.sendInput(data, to: id)
     }
 
-    static let fontSizeKey = "terminalFontSize"
-
-    static let fontSizes: ClosedRange<Double> = 9...18
-
     var installedAgents: [AgentInfo] { agents.filter(\.isInstalled) }
 
     private var arrangement: SessionArrangement { SessionArrangement(sessions: sessions, layout: sessionLayout, folders: folders) }
@@ -95,7 +91,8 @@ extension PhoneModel {
     }
 
     func makeController(for id: SessionID) -> TerminalController {
-        let controller = TerminalController(session: id, fontSize: fontSize)
+        let controller = TerminalController(session: id, fontSize: looks.fontSize)
+        controller.setLooks(cursor: looks.cursor, blinks: looks.cursorBlinks, scrollback: looks.scrollbackLines)
         controller.onInput = { [weak self] data in self?.type(data, to: id) }
         controller.onResize = { [weak self] size in self?.connection?.send(.resize(session: id, size: size)) }
         controller.onClaim = { [weak self] size in self?.connection?.send(.takeControl(session: id, size: size)) }
@@ -130,7 +127,7 @@ extension PhoneModel {
         let width = bounds.width - safe.left - safe.right - sides
         // Navigation bar, key bar and compose field take about this much.
         let height = bounds.height - safe.top - safe.bottom - 44 - 52 - 56 - 2 * TerminalInsets.vertical
-        return TerminalMetrics.grid(for: CGSize(width: width, height: height), fontSize: fontSize) ?? TermSize(cols: 48, rows: 30)
+        return TerminalMetrics.grid(for: CGSize(width: width, height: height), fontSize: looks.fontSize) ?? TermSize(cols: 48, rows: 30)
     }
 
     /// Starts an agent, or a shell when `agent` is nil, and opens it.
@@ -156,13 +153,5 @@ extension PhoneModel {
 
     func takeControl() {
         controller?.claimSize()
-    }
-
-    func changeFontSize(by delta: Double) {
-        let size = min(max(fontSize + delta, Self.fontSizes.lowerBound), Self.fontSizes.upperBound)
-        guard size != fontSize else { return }
-        fontSize = size
-        UserDefaults.standard.set(size, forKey: Self.fontSizeKey)
-        controller?.setFontSize(size)
     }
 }

@@ -47,7 +47,7 @@ public enum PushState: Codable, Equatable, Sendable {
 
 /// The sentences about push the apps show (principle 9).
 public enum PushWords {
-    public static let toggle = "Also While the App Is Closed"
+    public static let toggle = "Notify me when the app is closed"
     public static let on =
         "Told through Apple's push service while the app is closed. What it says is encrypted on the computer for this iPhone; Apple and AgentTerm's relay see that a notification was sent, when, and its size, not what it says."
     public static let notInThisBuild = "This build has no push: it comes only with the released app."

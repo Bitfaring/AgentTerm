@@ -62,7 +62,7 @@ struct ShellSettingsView: View {
                 Text(login).tag("")
                 ForEach(model.availableShells.filter { $0 != model.loginShell }, id: \.self) { Text($0).tag($0) }
                 if let program = settings.program, !model.availableShells.contains(program) { Text(program).tag(program) }
-                Text("Other…").tag("other")
+                Text(ShellWords.other).tag("other")
             }
             .labelsHidden()
             .fixedSize()
@@ -119,18 +119,18 @@ struct ShellSettingsView: View {
 
     private var looks: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Terminal").font(.headline)
+            Text(ShellWords.terminal).font(.headline)
             Text("How the terminals look on this Mac.").font(.system(size: 11)).foregroundStyle(.secondary)
-            LabeledContent("Font") {
-                Picker("Font", selection: Binding(get: { model.looks.fontName ?? "" }, set: { model.looks.setFont($0.isEmpty ? nil : $0) })) {
-                    Text("System monospaced").tag("")
+            LabeledContent(ShellWords.font) {
+                Picker(ShellWords.font, selection: Binding(get: { model.looks.fontName ?? "" }, set: { model.looks.setFont($0.isEmpty ? nil : $0) })) {
+                    Text(ShellWords.systemFont).tag("")
                     ForEach(TerminalLooks.monospacedFonts, id: \.name) { font in Text(font.shown).tag(font.name) }
                 }
                 .labelsHidden()
                 .fixedSize()
                 .accessibilityIdentifier("terminal-font")
             }
-            LabeledContent("Size") {
+            LabeledContent(ShellWords.size) {
                 HStack {
                     Button("Smaller") { model.looks.changeFontSize(by: -1) }
                         .disabled(model.looks.fontSize <= TerminalLooks.fontSizes.lowerBound)
@@ -140,24 +140,22 @@ struct ShellSettingsView: View {
                         .disabled(model.looks.fontSize >= TerminalLooks.fontSizes.upperBound)
                 }
             }
-            LabeledContent("Cursor") {
+            LabeledContent(ShellWords.cursor) {
                 HStack {
-                    Picker("Cursor", selection: Binding(get: { model.looks.cursor }, set: { model.looks.set(cursor: $0) })) {
-                        Text("Block").tag(TerminalCursor.block)
-                        Text("Underline").tag(TerminalCursor.underline)
-                        Text("Bar").tag(TerminalCursor.bar)
+                    Picker(ShellWords.cursor, selection: Binding(get: { model.looks.cursor }, set: { model.looks.set(cursor: $0) })) {
+                        ForEach(TerminalCursor.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
                     .accessibilityIdentifier("terminal-cursor")
-                    Toggle("Blinks", isOn: Binding(get: { model.looks.cursorBlinks }, set: { model.looks.set(blinks: $0) }))
+                    Toggle(ShellWords.blinks, isOn: Binding(get: { model.looks.cursorBlinks }, set: { model.looks.set(blinks: $0) }))
                         .accessibilityIdentifier("terminal-cursor-blinks")
                 }
             }
-            LabeledContent("Scrolls back") {
-                Picker("Scrolls back", selection: Binding(get: { model.looks.scrollbackLines }, set: { model.looks.set(scrollback: $0) })) {
-                    ForEach(TerminalLooks.scrollbackChoices, id: \.self) { lines in Text("\(lines.formatted()) lines").tag(lines) }
+            LabeledContent(ShellWords.scrollsBack) {
+                Picker(ShellWords.scrollsBack, selection: Binding(get: { model.looks.scrollbackLines }, set: { model.looks.set(scrollback: $0) })) {
+                    ForEach(TerminalLooks.scrollbackChoices, id: \.self) { lines in Text(ShellWords.lines(lines)).tag(lines) }
                 }
                 .labelsHidden()
                 .fixedSize()

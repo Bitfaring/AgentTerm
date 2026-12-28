@@ -1,3 +1,4 @@
+import AVFoundation
 import AgentTermProtocol
 import XCTest
 
@@ -16,6 +17,45 @@ final class AnswerReaderTests: XCTestCase {
         XCTAssertTrue(voice.language.hasPrefix("en"), voice.language)
         XCTAssertFalse(voice.voiceTraits.contains(.isNoveltyVoice), voice.name)
         XCTAssertNil(AnswerReader.voice(for: "tlh"))
+    }
+
+    /// SPEECH-10: a voice picked is taken for its language alone, and only
+    /// while the device has it.
+    func testTheVoicePickedReads() async throws {
+        keepSettings()
+        let settings = VoiceSettings()
+        await settings.load()
+        settings.language = "en"
+        XCTAssertEqual(settings.voice, "", "a voice is picked though nobody did")
+        let automatic = try XCTUnwrap(AnswerReader.voice(for: "en"))
+        let other = try XCTUnwrap(settings.voices.first { $0.id != automatic.identifier }, "a Mac has more than one English voice")
+        settings.voice = other.id
+        XCTAssertEqual(AnswerReader.voice(for: "en")?.identifier, other.id)
+        XCTAssertEqual(VoiceSettings().rate, Double(AVSpeechUtteranceDefaultSpeechRate))
+        XCTAssertNotEqual(AnswerReader.voice(for: "vi")?.identifier, other.id)
+        settings.voice = "a voice that was removed"
+        XCTAssertEqual(AnswerReader.voice(for: "en")?.identifier, automatic.identifier)
+        XCTAssertEqual(settings.voice, "", "a voice the device does not have shows as picked")
+    }
+
+    /// SPEECH-10: the rate is kept, within what the slider has.
+    func testTheRateIsKept() {
+        keepSettings()
+        VoiceSettings().rate = 0.6
+        XCTAssertEqual(VoiceSettings.speakingRate, 0.6)
+        XCTAssertEqual(VoiceSettings().rate, 0.6)
+        VoiceSettings().rate = 5
+        XCTAssertEqual(VoiceSettings.speakingRate, VoiceSettings.rates.upperBound)
+    }
+
+    /// Nothing set before the test, and what was there put back after it.
+    private func keepSettings() {
+        let kept = UserDefaults.standard
+        for key in ["spokenVoices", "speakingRate"] {
+            let before = kept.object(forKey: key)
+            kept.removeObject(forKey: key)
+            addTeardownBlock { UserDefaults.standard.set(before, forKey: key) }
+        }
     }
 
     func testAnAnswerThatIsAllCodeIsSaidToBe() {

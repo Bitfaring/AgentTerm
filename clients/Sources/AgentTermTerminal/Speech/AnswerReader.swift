@@ -47,7 +47,16 @@ public final class AnswerReader: NSObject, ObservableObject {
             if asked { problems.send(SpokenWords.onlyCode) }
             return
         }
-        let language = Self.language(of: paragraphs.joined(separator: "\n"))
+        speak(paragraphs, in: Self.language(of: paragraphs.joined(separator: "\n")))
+    }
+
+    /// A few words in the voice set for a language, for Settings.
+    public func sample(_ words: String, in language: String) {
+        stop()
+        speak([words], in: language)
+    }
+
+    private func speak(_ paragraphs: [String], in language: String) {
         guard let voice = Self.voice(for: language) else {
             problems.send(SpokenWords.noVoice(Locale.current.localizedString(forLanguageCode: language) ?? language))
             return
@@ -65,6 +74,7 @@ public final class AnswerReader: NSObject, ObservableObject {
         let utterances = paragraphs.map { words in
             let utterance = AVSpeechUtterance(string: words)
             utterance.voice = voice
+            utterance.rate = Float(VoiceSettings.speakingRate)
             utterance.postUtteranceDelay = 0.15
             if Self.isSilent { utterance.volume = 0 }
             return utterance
@@ -100,10 +110,11 @@ public final class AnswerReader: NSObject, ObservableObject {
         return Locale.current.language.languageCode?.identifier ?? "en"
     }
 
-    /// The best voice there is for a language, in the user's own region
-    /// where there is one; one the user picked in the system's settings
-    /// before another as good.
+    /// The voice picked in Settings > Read Aloud; without one, the best there
+    /// is for the language, in the user's own region where there is one; one
+    /// the user picked in the system's settings before another as good.
     static func voice(for language: String) -> AVSpeechSynthesisVoice? {
+        if let chosen = VoiceSettings.voice(for: language) { return chosen }
         let code = language.split(separator: "-")[0]
         let own = Locale.preferredLanguages.first { $0.split(separator: "-")[0] == code } ?? language
         let picked = AVSpeechSynthesisVoice(language: own) ?? AVSpeechSynthesisVoice(language: language)

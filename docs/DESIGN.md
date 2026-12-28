@@ -25,7 +25,7 @@ iPhone can do too, and the protocol is exercised every time the Mac app is used.
 | `AgentTermHost` | macOS | `PTYProcess`, `SizeArbiter`, `HostServer` and its parts, agent detection, daemon launcher. |
 | `agenttermd` | macOS | Command line entry point around `HostServer`. |
 | `AgentTermClient` | macOS, iOS | `AgentTermConnection`, a WebSocket client built on Network.framework. |
-| `AgentTermTerminal` | macOS, iOS | `TerminalController`: a terminal view bound to one session, plus shared colors. The view is the app's own on the Mac (`MacTerminalView`) and SwiftTerm's on the iPhone (`PhoneTerminalView`), behind the same calls. |
+| `AgentTermTerminal` | macOS, iOS | `TerminalController`: a terminal view bound to one session, plus its looks and reading answers aloud. The view is the app's own on the Mac (`MacTerminalView`) and SwiftTerm's on the iPhone (`PhoneTerminalView`), behind the same calls. |
 | `AgentTermMac` | macOS | AppKit app; Settings and the sheets are SwiftUI (#372). |
 | `clients/ios/AgentTerm` | iOS | SwiftUI app. Not part of the package. |
 | `clients/ios/AgentTermWatch`, `clients/ios/AgentTermWatchWidgets` | watchOS | The watch's app and its complications. Not part of the package; they use `AgentTermProtocol` alone. |
@@ -41,8 +41,8 @@ that owns it: it asks and tells through closures set in one place
 | Type | Parts |
 |---|---|
 | `HostServer` | `RemoteListeners`: the ways a device reaches the Mac. `AwakeKeeper`: keeping it awake. `AccountUsageKeeper`: what the accounts have left. `ActivityFeed`: the Live Activity through Apple. `NoticeCenter`, `PushCenter`, `DeviceRegistry`. All on the host's queue. |
-| `AppModel` | `HostKeeper`: this Mac's host as a program. `NoticeStack`: the notices over the window. `TerminalLooks`: font, cursor, scrolling back. `FrontState`: what is in front. |
-| `PhoneModel` | `NotificationSwitches`: the switches, and registering for push. `LiveActivityKeeper`. `WidgetFeed`: the widgets and the watch. `Errands`: who waits for an answer without the app in front. `Drafts`: what was not sent yet. `SessionArrangement` (protocol package): the order sessions are listed in. |
+| `AppModel` | `HostKeeper`: this Mac's host as a program. `NoticeStack`: the notices over the window. `TerminalLooks` (terminal package, the iPhone's too): font, cursor, scrolling back. `FrontState`: what is in front. |
+| `PhoneModel` | `TerminalLooks`: as the Mac's. `NotificationSwitches`: the switches, and registering for push. `LiveActivityKeeper`. `WidgetFeed`: the widgets and the watch. `Errands`: who waits for an answer without the app in front. `Drafts`: what was not sent yet. `SessionArrangement` (protocol package): the order sessions are listed in. |
 
 A message from the other side comes in at `handle`, which only says whose it
 is: what takes more than a few lines has a function of its own.
@@ -1170,7 +1170,10 @@ be paired (`mayPair`). `ProStore` (`clients/ios/AgentTerm`) asks StoreKit 2 what
 account has (`Transaction.currentEntitlements`), at launch and with every
 change; there is no server and no receipt of our own. The last answer is kept
 in the preferences for the moment before StoreKit has said, as when iOS
-launches the app for Siri. `ProView` is the offer. What is locked is locked in
+launches the app for Siri. `ProPlan.Holding` is the plan it has, what the
+subscription renews as (`Product.SubscriptionInfo.status`) and what can still
+be bought. `ProView` is the offer, and once Pro is bought the plan and the
+others to change to. What is locked is locked in
 one place each: `PhoneModel.sessionsNow` for Siri and the watch,
 `WidgetFeed` for the widgets, which without Pro are given the Mac's name
 and nothing else, and `pair` for another Mac.
@@ -1768,7 +1771,8 @@ does nothing on an iPhone, nor on an iPad narrowed to the compact width.
   (`clients/windows/core/SpokenAnswer.cpp`), checked with the same cases. On
   Windows the voices are SAPI's `ISpVoice` with those of Settings
   (`Speech_OneCore`), and the language is found by Windows' Extended
-  Linguistic Services.
+  Linguistic Services. `VoiceSettings` has the rate and the voice picked for
+  each language, kept in the app's preferences on the Mac and the iPhone.
 - An open menu is not made anew under a finger (`FingerWatch`, #83). Once
   a menu is shown, SwiftUI asks UIKit to update it at its next drawing of
   the view the menu belongs to, and the list is drawn every few seconds,

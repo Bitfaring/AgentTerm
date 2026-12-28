@@ -5,6 +5,18 @@ import Foundation
 public enum ShellWords {
     public static let commands = "It does not change a session that runs a command, an agent's."
 
+    // How the terminals look, each device's own.
+    public static let terminal = "Terminal"
+    public static let font = "Font"
+    public static let systemFont = "System monospaced"
+    public static let size = "Size"
+    public static let cursor = "Cursor"
+    public static let blinks = "Blinks"
+    public static let scrollsBack = "Scrolls back"
+    public static func lines(_ count: Int) -> String { "\(count.formatted()) lines" }
+    /// A program that is not among the shells listed.
+    public static let other = "Other…"
+
     /// The choice of whatever shell the host starts by itself.
     public static func usual(_ path: String) -> String { "Usual shell (\(HostPath.name(path)))" }
 }

@@ -339,7 +339,7 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(done.waitForExistence(timeout: 20), "the agent's session is not said done")
         XCTAssertFalse(asked.waitForExistence(timeout: 10), "iOS asked whether the app may notify when a notice came after Not Now: \(asked.label)")
         capture("NN-0-notice-after-not-now")
-        app.tab("Settings").tap()
+        app.openSettings("general")
         let notify = app.switches["notify-agents"].firstMatch
         for _ in 0..<5 where !(notify.exists && notify.isHittable) { app.swipeUp() }
         XCTAssertTrue(notify.waitForExistence(timeout: 5), "Settings has no switch for the app's notifications")
@@ -350,25 +350,26 @@ final class FlowTests: XCTestCase {
         // it stays off (NOTIFY-5, #212).
         let pushAlso = app.switches["push-also"].firstMatch
         XCTAssertTrue(pushAlso.waitForExistence(timeout: 5), "Settings has no switch for notifications while the app is closed")
-        XCTAssertEqual(pushAlso.value as? String, "0", "Also While the App Is Closed shows on while the app's notifications are off")
+        XCTAssertEqual(pushAlso.value as? String, "0", "Notify me when the app is closed shows on while the app's notifications are off")
         capture("NN-1-notifications-off")
         (notify.switches.firstMatch.exists ? notify.switches.firstMatch : notify).tap()
         XCTAssertTrue(springboard.alerts.buttons["Allow"].firstMatch.waitForExistence(timeout: 10), "iOS was not asked once they were turned on")
         allowNotifications(timeout: 1)
         XCTAssertEqual(notify.value as? String, "1")
-        XCTAssertEqual(pushAlso.value as? String, "0", "Also While the App Is Closed shows on in a build with no push")
+        XCTAssertEqual(pushAlso.value as? String, "0", "Notify me when the app is closed shows on in a build with no push")
         let noPush = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "This build has no push")).firstMatch
         // Under the switches, below the screen's edge where a banner is on show: not made until it is scrolled to.
         for _ in 0..<4 where !noPush.exists { app.swipeUp() }
-        XCTAssertTrue(noPush.waitForExistence(timeout: 5), "Settings does not say why Also While the App Is Closed is off")
+        XCTAssertTrue(noPush.waitForExistence(timeout: 5), "Settings does not say why Notify me when the app is closed is off")
         readTheAnswer(app)
     }
 
     /// SPEECH-7: the speaker reads the answer of the agent that is done, and
     /// stops; that it does so by itself is off until it is wanted.
     private func readTheAnswer(_ app: XCUIApplication) {
+        app.leaveSettings()
+        app.openSettings("read-aloud")
         let automatic = app.switches["read-aloud"].firstMatch
-        for _ in 0..<8 where !(automatic.exists && automatic.isHittable) { app.swipeUp() }
         XCTAssertTrue(automatic.waitForExistence(timeout: 5), "Settings has no Read Answers Aloud")
         XCTAssertEqual(automatic.value as? String, "0", "answers are read aloud though nobody asked for it")
         capture("NN-2-speech-settings")
@@ -435,12 +436,9 @@ final class FlowTests: XCTestCase {
             tap(app.buttons["Open Another Folder…"].firstMatch, "no way to another folder")
             tap(app.buttons["Cancel"], "the folders have no Cancel")
 
-            app.tab("Settings").tap()
-            for name in ["settings-hooks", "settings-shell"] {
-                let row = app.buttons[name].firstMatch
-                for _ in 0..<4 where !row.isHittable { app.swipeUp() }
-                tap(row, "Settings has no \(name)")
-                back()
+            for part in ["shell", "hooks"] {
+                app.openSettings(part)
+                app.leaveSettings()
             }
             app.tab("Sessions").tap()
 
@@ -761,36 +759,63 @@ final class FlowTests: XCTestCase {
         waitForExpectations(timeout: 10)
         XCTAssertTrue(session.waitForExistence(timeout: 5), "the session ended though it was not confirmed")
         if environment["AGENTTERM_TEST_PROJECT"] != nil {
-            // The Settings tab: what the menu used to hold, in the order of
-            // the Mac's Settings.
+            // IOS-7: the Settings tab lists its parts, in the order of the
+            // Mac's list.
             app.tab("Settings").tap()
-            XCTAssertTrue(app.switches["keep-awake"].waitForExistence(timeout: 5), "Settings has no Keep Mac Awake switch")
+            var parts = ["general", "shell", "dictation", "read-aloud", "hooks", "privacy"]
+            if #unavailable(iOS 26.0) { parts.removeAll { $0 == "dictation" } }
+            let rows = parts.map { app.buttons["settings-\($0)"].firstMatch }
+            for (part, row) in zip(parts, rows) { XCTAssertTrue(row.waitForExistence(timeout: 5), "Settings does not list \(part)") }
+            XCTAssertEqual(rows.map(\.frame.minY), rows.map(\.frame.minY).sorted(), "Settings is not in the order of the Mac's")
+            XCTAssertFalse(app.buttons["pro-get"].exists, "Pro is still in Settings")
+            capture("7-settings-tab")
+
+            app.openSettings("general")
+            XCTAssertTrue(app.switches["start-at-login"].firstMatch.waitForExistence(timeout: 5), "General has no Start at Login")
+            let awake = app.switches["keep-awake"].firstMatch
+            app.scrollDown(to: awake)
+            XCTAssertTrue(awake.exists, "General has no Keep Computer Awake switch")
             // IPAD-3 (#88): what the app says names the device it runs on.
             let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
             let said = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "this \(device) can still reach them")).firstMatch
+            app.scrollDown(to: said)
             XCTAssertTrue(said.exists, "Settings does not say this \(device)")
-            capture("7-settings-tab")
+            capture("7-settings-general")
+            app.leaveSettings()
+
+            // SET-6 (#155): the Mac's Shell and Agent Hooks, as its own Settings
+            // has them; Install runs on the Mac.
+            app.openSettings("shell")
+            XCTAssertTrue(app.descendants(matching: .any)["shell-program"].firstMatch.waitForExistence(timeout: 10), "the Shell screen has no program")
+            // SHELL-5: how the terminals look on this device.
+            for id in ["terminal-font", "terminal-font-size", "terminal-cursor", "terminal-cursor-blinks", "terminal-scrollback"] {
+                let setting = app.descendants(matching: .any)[id].firstMatch
+                app.scrollDown(to: setting)
+                XCTAssertTrue(setting.exists, "the Shell screen has no \(id)")
+            }
+            capture("7-settings-shell")
+            app.leaveSettings()
             // IOS-32: the language dictation listens for is picked here.
             if #available(iOS 26.0, *) {
+                app.openSettings("dictation")
                 let language = app.buttons["dictation-language"].firstMatch
-                for _ in 0..<4 where !language.isHittable { app.swipeUp() }
+                XCTAssertTrue(language.waitForExistence(timeout: 5))
                 func picked() -> String { language.value as? String ?? "" }
                 XCTAssertTrue(picked().contains("Automatic"), "dictation does not follow the device: \(picked())")
                 capture("7-settings-dictation")
                 language.tap()
                 let vietnamese = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Vietnamese'")).firstMatch
-                for _ in 0..<12 where !vietnamese.isHittable { app.swipeUp() }
+                app.scrollDown(to: vietnamese, swipes: 12)
                 vietnamese.tap()
                 XCTAssertTrue(language.waitForExistence(timeout: 5))
                 XCTAssertTrue(picked().contains("Vietnamese"), "the language picked is not shown: \(picked())")
-                app.swipeDown()
+                app.leaveSettings()
             }
-            // SET-6 (#155): the Mac's Agent Hooks and Shell, as its own Settings
-            // has them; Install runs on the Mac.
-            let hooks = app.buttons["settings-hooks"].firstMatch
-            for _ in 0..<4 where !hooks.isHittable { app.swipeUp() }
-            XCTAssertTrue(hooks.waitForExistence(timeout: 5), "Settings has no Agent Hooks")
-            hooks.tap()
+            app.openSettings("read-aloud")
+            XCTAssertTrue(app.buttons["speaking-voice"].firstMatch.waitForExistence(timeout: 5), "Read Aloud has no voice to pick")
+            capture("7-settings-read-aloud")
+            app.leaveSettings()
+            app.openSettings("hooks")
             let install = app.buttons["setup-install-claude"].firstMatch
             XCTAssertTrue(install.waitForExistence(timeout: 20), "Claude Code's Install is not offered")
             capture("7-settings-hooks")
@@ -799,13 +824,7 @@ final class FlowTests: XCTestCase {
             // came of it reaches the phone, said.
             let outcome = app.descendants(matching: .any)["setup-problem-claude"].firstMatch
             XCTAssertTrue(outcome.waitForExistence(timeout: 30) || app.buttons["setup-remove-claude"].exists, "what Install came to did not reach the phone")
-            app.navigationBars.buttons.element(boundBy: 0).tap()
-            // Settings is longer than a screen: scrolled to it first.
-            let settingsShell = app.buttons["settings-shell"].firstMatch
-            for _ in 0..<4 where !settingsShell.isHittable { app.swipeUp() }
-            settingsShell.tap()
-            XCTAssertTrue(app.descendants(matching: .any)["shell-program"].firstMatch.waitForExistence(timeout: 10), "the Shell screen has no program")
-            app.navigationBars.buttons.element(boundBy: 0).tap()
+            app.leaveSettings()
             // Two places, as the Mac's bar has: what went with 0.16.0 has none.
             for gone in ["History", "Schedules"] { XCTAssertFalse(app.tab(gone).exists, "\(gone) is still a tab") }
             app.tab("Sessions").tap()
@@ -869,9 +888,10 @@ final class FlowTests: XCTestCase {
         // SET-4: the second Mac kept awake, then out of reach (the script
         // stops its host): its settings stay as it last said them, and
         // cannot be changed until it is reached again.
-        app.tab("Settings").tap()
+        app.openSettings("general")
+        XCTAssertTrue(app.switches["start-at-login"].firstMatch.waitForExistence(timeout: 10), "the second Mac's settings are not shown")
         let awake = app.switches["keep-awake"].firstMatch
-        XCTAssertTrue(awake.waitForExistence(timeout: 10), "the second Mac's settings are not shown")
+        app.scrollDown(to: awake)
         (awake.switches.firstMatch.exists ? awake.switches.firstMatch : awake).tap()
         let gone = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Not connected to Second Mac'")).firstMatch
         XCTAssertTrue(gone.waitForExistence(timeout: 20), "nothing says the Mac is out of reach")
@@ -1036,7 +1056,8 @@ final class FlowTests: XCTestCase {
     /// is what the stand-in received, which scripts/test/test-ios.sh checks.
     /// Before the fix the prompt went in as the answer.
     /// PRO-2: a second Mac brings up the offer, with the store's prices; a
-    /// purchase turns Pro on, and the second Mac pairs.
+    /// purchase turns Pro on, and the second Mac pairs. PRO-5: the plan is
+    /// changed from the same button.
     private func buyPro(_ app: XCUIApplication) throws {
         // PRO-4: the button over the sessions, across from the Macs'.
         let header = app.buttons["pro-header"]
@@ -1067,12 +1088,38 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(buy.waitForNonExistence(timeout: 20), "the offer stayed after the purchase")
         app.openPairingLink(second)
         XCTAssertTrue(app.staticTexts["Second Mac"].waitForExistence(timeout: 15), "the second Mac did not pair with Pro")
-        XCTAssertFalse(header.exists, "Pro is still offered over the sessions once it is bought")
-        app.tabBars.buttons["Settings"].tap()
-        let isOn = app.descendants(matching: .any)["pro-on"].firstMatch
-        for _ in 0..<6 where !isOn.exists { app.swipeUp() }
-        XCTAssertTrue(isOn.exists, "Settings does not say that Pro is on")
-        capture("pro-on")
+        changePlan(app, header: header, buy: buy)
+    }
+
+    /// PRO-5: bought as yearly, changed to monthly, then to Lifetime.
+    private func changePlan(_ app: XCUIApplication, header: XCUIElement, buy: XCUIElement) {
+        XCTAssertTrue(header.waitForExistence(timeout: 10), "the button of Pro is gone once Pro is bought")
+        header.tap()
+        let status = app.descendants(matching: .any)["pro-status"].firstMatch
+        func says(_ words: String, _ why: String) {
+            let said = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", words), object: status)
+            XCTAssertEqual(XCTWaiter().wait(for: [said], timeout: 20), .completed, "\(why): \(status.exists ? status.label : "no plan is said")")
+        }
+        says("You have Yearly. It renews on", "the plan bought is not said")
+        XCTAssertTrue(app.buttons["pro-manage"].exists, "no way to the subscription")
+        XCTAssertFalse(buy.exists, "the plan it has is offered again")
+        capture("pro-plan-yearly")
+        app.buttons["pro-monthly"].tap()
+        XCTAssertTrue(buy.waitForExistence(timeout: 5))
+        XCTAssertTrue(buy.label.contains("Change to Monthly for") && buy.label.contains("4.99"), buy.label)
+        capture("pro-change-monthly")
+        buy.tap()
+        says("then Monthly", "the change to monthly is not said")
+        capture("pro-plan-monthly-next")
+        app.buttons["pro-lifetime"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["pro-lifetime-note"].firstMatch.waitForExistence(timeout: 5), "nothing says that Lifetime leaves the subscription")
+        capture("pro-change-lifetime")
+        buy.tap()
+        says("You have Lifetime", "Lifetime is not said")
+        XCTAssertFalse(app.buttons["pro-monthly"].exists, "there is still a plan to change to")
+        capture("pro-plan-lifetime")
+        app.buttons["pro-close"].tap()
+        XCTAssertTrue(header.waitForExistence(timeout: 10))
     }
 
     /// SIRI-3, once the stand-in Claude Code asks (scripts/test/test-ios.sh).
