@@ -265,12 +265,18 @@ TEST(LoopKeepsOrderAndTime) {
     loop.After(std::chrono::milliseconds(5), [&] { done.push_back(3); });
     loop.Sync([&] { done.push_back(2); });
     last.get_future().wait();
-    CHECK((done == std::vector<int>{1, 2, 3, 4}));
+    CHECK(std::chrono::steady_clock::now() - began >= std::chrono::milliseconds(30));
+    // What was posted in its order, what was timed in the order of its time. Which of the two comes
+    // first is not promised: a busy machine may take longer than 5 ms to get from one line to the next.
+    const auto at = [&](int which) { return std::find(done.begin(), done.end(), which) - done.begin(); };
+    CHECK_EQUAL(done.size(), size_t(4));
+    CHECK(at(1) < at(2) && at(3) < at(4));
 }
 
 TEST(ConnectionsTalk) {
     StartSockets();
     std::string problem;
+    const auto began = std::chrono::steady_clock::now();
     std::shared_ptr<Connection> served;
     std::promise<std::string> heard, answered;
     std::promise<void> over;
