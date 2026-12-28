@@ -405,14 +405,22 @@ struct PairingView: View {
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage else { return nil }
-        // Into memory of its own, a pixel for each square, and made larger
-        // without CoreImage: that keeps the surfaces it draws a code on for
-        // as long as the app runs (#374).
-        let side = Int(output.extent.width), scale = 10
-        var squares = [UInt8](repeating: 0, count: side * side * 4)
-        CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
-            .render(output, toBitmap: &squares, rowBytes: side * 4, bounds: output.extent, format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
-        guard
+        // CoreImage keeps a surface of each picture it draws, for as long as
+        // the app runs (#374). The filter's own picture, a pixel for each
+        // square, is there without it; drawn only where a macOS has none.
+        guard let code = output.cgImage ?? CIContext(options: [.useSoftwareRenderer: true]).createCGImage(output, from: output.extent) else { return nil }
+        let side = code.width, scale = 10
+        var squares = [UInt8](repeating: 255, count: side * side)
+        let isRead = squares.withUnsafeMutableBytes { bytes in
+            guard
+                let context = CGContext(
+                    data: bytes.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side, space: CGColorSpaceCreateDeviceGray(),
+                    bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            else { return false }
+            context.draw(code, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard isRead,
             let canvas = CGContext(
                 data: nil, width: side * scale, height: side * scale, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
                 bitmapInfo: CGImageAlphaInfo.none.rawValue)
@@ -421,7 +429,7 @@ struct PairingView: View {
         canvas.fill(CGRect(x: 0, y: 0, width: side * scale, height: side * scale))
         canvas.setFillColor(gray: 0, alpha: 1)
         for row in 0..<side {
-            for column in 0..<side where squares[(row * side + column) * 4] < 128 {
+            for column in 0..<side where squares[row * side + column] < 128 {
                 // The first row is the top one.
                 canvas.fill(CGRect(x: column * scale, y: (side - 1 - row) * scale, width: scale, height: scale))
             }
