@@ -2,8 +2,9 @@ name: Release
 
 # Push a tag like v0.2.0, or run this by hand with a version, to release:
 #   - the Mac app, signed with Developer ID, notarized, as a disk image on a GitHub release;
-#   - the iPhone app, uploaded to TestFlight.
-# Both jobs run the fastlane lanes of fastlane/Fastfile. See docs/RELEASE.md.
+#   - the iPhone app, uploaded to TestFlight;
+#   - the Windows app's installer, on the same GitHub release as the Mac app.
+# The first two run the fastlane lanes of fastlane/Fastfile. See docs/RELEASE.md.
 #
 # Secrets (Settings → Secrets and variables → Actions). They are set from the private
 # workspace repo with its scripts/ci-secrets/agentterm.sh, never typed in by hand:
@@ -18,9 +19,14 @@ name: Release
 #   FIREBASE_CONFIG_MAC, FIREBASE_CONFIG_IOS
 #                                 base64 of each app's GoogleService-Info.plist; without one
 #                                 that app is built with no reporting service
+#   WINDOWS_SIGN_COMMAND          the command that signs a file of the Windows app; without it the
+#                                 installer is not signed
 #   DISCORD_WEBHOOK_URL           a Discord channel's webhook; without it the release is not announced
 #   HOMEBREW_TAP_TOKEN            token with contents write access to Bitfaring/homebrew-tap;
 #                                 without it the cask is not updated
+#
+# The variable WINDOWS_REPORTS, set to true once the relay can pass reports on (relay/README.md),
+# has the Windows app ask whether it may report. Without it that app reports nothing.
 
 on:
   push:
@@ -36,6 +42,10 @@ on:
         default: true
       ios:
         description: "Upload the iPhone app to TestFlight"
+        type: boolean
+        default: true
+      windows:
+        description: "Release the Windows app, on the GitHub release of that version"
         type: boolean
         default: true
       testflight_groups:
@@ -245,19 +255,58 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/asc_key.p8" "$RUNNER_TEMP/firebase.plist"
 
-  # Tells the Discord channel, once both apps are out. Skipped without the secret.
+  # After the Mac app, which makes the GitHub release these go on.
+  windows:
+    name: Windows app, on the GitHub release
+    needs: mac
+    if: ${{ !cancelled() && (github.event_name == 'push' || inputs.windows) && (needs.mac.result == 'success' || (github.event_name == 'workflow_dispatch' && !inputs.mac)) }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+
+      # What was typed is given through the environment and checked by the script (#318).
+      - name: Build the installer
+        shell: pwsh
+        env:
+          TYPED_VERSION: ${{ inputs.version }}
+          REPORTS: ${{ vars.WINDOWS_REPORTS }}
+          AGENTTERM_SIGN_COMMAND: ${{ secrets.WINDOWS_SIGN_COMMAND }}
+        run: |
+          $version = if ($env:TYPED_VERSION) { $env:TYPED_VERSION } else { $env:GITHUB_REF_NAME -replace '^v', '' }
+          $words = @('-Version', $version)
+          if ($env:REPORTS -eq 'true') { $words += '-Reports' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows/scripts/package.ps1 @words
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Put it on the GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = 'setup.exe', 'setup.sha256', 'symbols.zip' | ForEach-Object { "dist/AgentTerm-$env:VERSION-windows-$_" }
+          gh release upload "v$env:VERSION" @files --clobber
+
+  # Tells the Discord channel, once the apps are out. Skipped without the secret.
   announce:
     name: Announce on Discord
-    needs: [mac, ios]
+    needs: [mac, ios, windows]
     # Only when each app that was asked for is out: `success`, and nothing
     # else, says so. A job GitHub finds no runner for is shown as cancelled,
     # but its result here is neither that nor a failure (#363).
-    # Started by hand with both apps switched off, the run only announces:
+    # Started by hand with every app switched off, the run only announces:
     # for a release whose announcement did not go out.
     if: >-
       ${{ !cancelled() && (github.event_name == 'push' || inputs.announce)
       && (needs.mac.result == 'success' || (github.event_name == 'workflow_dispatch' && !inputs.mac))
-      && (needs.ios.result == 'success' || (github.event_name == 'workflow_dispatch' && !inputs.ios)) }}
+      && (needs.ios.result == 'success' || (github.event_name == 'workflow_dispatch' && !inputs.ios))
+      && (needs.windows.result == 'success' || (github.event_name == 'workflow_dispatch' && !inputs.windows)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

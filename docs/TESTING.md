@@ -22,6 +22,7 @@ by nothing automatic, which is where a bug can sit unnoticed.
 | P (watch) | Apple Watch app in the simulator paired with that iPhone's | `WATCH=only scripts/test-ios.sh` | no |
 | M | Mac app, driven through accessibility, against a throwaway host | `scripts/test-mac.sh` | no |
 | X | Mac app and iPhone app together on one host | `scripts/test-both.sh` | no |
+| W | The Windows app and host: their parts, and a client in Node.js against a real `agenttermd` | `windows/scripts/build.ps1` | yes |
 | hand | Only by hand so far | | |
 
 In M a second device, a phone say, is played by a client that speaks the
@@ -801,6 +802,65 @@ read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
 | VN-2 | Telex, VNI, and a tool that retypes with backspaces | Type in zsh and in each agent on the Mac | The words come out right, with nothing doubled or lost | hand (issue #4) |
 | VN-3 | The Vietnamese keyboard on a real iPhone | Write in the message field and send | The words arrive as written | hand |
 | VN-4 | A Vietnamese word being composed on the Mac (the built-in Telex or VNI); a Japanese one | It is drawn at the cursor | The Vietnamese word has no line under it, so it looks as it will once typed; the Japanese one keeps the line. Before, every one had it: seen failing, then passing. `MacTerminalViewTests` | U |
+
+### The Windows app and host
+
+| ID | Input | Action or event | Expected response | Checked by |
+|---|---|---|---|---|
+| WIN-1 | A host on a PC, with a code | An iPhone pairs on the local network, comes back with its token, and is removed | Paired once, let in with its token, then refused | W (`pairing.test.mjs`); hand with a real iPhone |
+| WIN-2 | The local network's way and Tailscale's | A device speaks in the open; a changed message; a way turned off | Nothing in the open is answered on the local network; the connection ends; who came that way is let go | W (`pairing.test.mjs`) |
+| WIN-3 | A shell | It runs, prints 5,000 lines, ends; another client attaches | Whole and in order; the exit status arrives; the second sees the end of it | W (`sessions.test.mjs`) |
+| WIN-4 | A session, the window closed; a host killed; a host asked to stop | A client comes back | The session goes on; the death is reported once, with the sessions that ended; nothing is reported | W (`lifetime.test.mjs`) |
+| WIN-5 | The app's terminal | Text is chosen, found, pasted, scrolled; Return with Shift | As shown; a paste cannot end itself early; Shift+Return is another key than Return | W (`TerminalTests.cpp`) |
+| WIN-6 | A terminal another device sized larger than the window | It is shown; a key is typed | Whole, in smaller letters, with whose size it is; then it takes this window's size | hand |
+| WIN-7 | A part of the host that stopped | It is told to the app | The words the Mac says it in (`PartFailure`) | W (`FailuresAreSaidAsTheOtherAppsSayThem`) |
+| WIN-8 | Pair Device, no firewall rule; allowed | The host looks at its ways | It listens on 127.0.0.1 only; then on both ways, and the code is shown | hand |
+| WIN-9 | Two apps on hosts of their own | One pairs with the other by link, types, adds a folder; the other's host is killed; the device is removed | Each side shows the other's session; it connects again by itself; it says it has to be paired again | hand |
+| WIN-10 | The window with folders and sessions, a host that tells states, usage and notices (a stand-in between the two) | It is looked at beside `docs/screenshots/mac.png` | The same parts in the same places: marks of what each agent does, the usage line, notices with the newest on top, the one that is done counting down | hand, with pictures |
+| WIN-11 | A folder with three sessions | The terminals are split to the right and below; a tab is dragged onto another terminal | Each shows its own session, the one with the keyboard has an edge; the two change places. What a split does is `AgentTests.cpp` | W, hand |
+| WIN-12 | The settings, the panels for pairing, adding and installing | Each is opened, in a window of 1440 and of 940 points | Nothing is cut off, nothing overlaps | hand, with pictures |
+| WIN-13 | The app without `AGENTTERM_QUIET`, the switch to stay on | The window is closed; its sign in the notification area is pressed | The window goes and comes back, its sessions as they were | hand |
+| WIN-14 | The four agents, with configuration of the user's own | Install, Install again, Remove, in the settings and with `agenttermd-cli setup` | The hooks are added once and taken out with the rest as it was; a configuration that cannot be read is left alone and the reason said | W (`agents.test.mjs`, `HookTests.cpp`) |
+| WIN-15 | A session of an agent with its hooks; one typed in a shell; one whose hooks were not trusted | It works, asks, is done, is interrupted | The state on every device; a notice once, taken back where another device opened it; the untrusted one says how to trust them | W (`agents.test.mjs`) |
+| WIN-16 | An agent that asks to run a command | Allow is sent from an iPhone while its terminal shows something else, then while it shows that command | Refused with the reason; then given | W (`agents.test.mjs`) |
+| WIN-17 | An iPhone in the background, a relay that stands in for AgentTerm's | An agent asks; the notice is dismissed on the PC; Apple no longer knows the iPhone; the relay does not answer and the host is stopped | A push only that iPhone can read, and its Live Activity; it is taken back; the reason is said and it is told no more; the host stops all the same | W (`agents.test.mjs`); hand with a real iPhone and the released build |
+| WIN-18 | A conversation each agent keeps, a session gone on with by its id | The host looks at its file | The session has its name, model and context used | W (`agents.test.mjs`, `HookTests.cpp`) |
+| WIN-19 | A push sealed on Windows | The iPhone's own code opens it | The notice, with the same digest of its state | W (`HookTests.cpp`), P (`WindowsHostTests.swift`) |
+| WIN-20 | A host killed with no window open; one that keeps dying | Its watcher sees it end | It is started again with its death told; after three deaths in a row it is not, and the app says so | W (`lifetime.test.mjs`) |
+| WIN-21 | A program on the port AgentTerm needs | The app is opened | The program is named, with what to do | hand |
+| WIN-22 | A Mac or a PC reached by several ways; one where a stranger answers; one of another release | The app connects | The first way that answers with the right key is used; the stranger is not told anything; the other release is connected to, with a banner | W (`LinkTests.cpp`) |
+| WIN-23 | A notice in Windows' own notifications | It is answered there; the session is opened on another device | The answer reaches the agent; the notification is taken back | hand |
+| WIN-24 | A link to a session, opened from outside the app | It would connect or type | The app asks first | hand |
+| WIN-25 | Colors, bold, faint, underlines of each kind, Chinese and Japanese, emoji, combining marks | A program prints them | As the Mac draws them, each in its own cells | W (`TerminalTests.cpp`); hand, with pictures |
+| WIN-26 | A picture drawn in steps (synchronized output); a long scrollback | It is on screen; it is scrolled by keys, wheel and touchpad | It is never seen half drawn; it moves by pixels, and typing goes back to the end | W (`TerminalTests.cpp`); hand |
+| WIN-27 | Files in the clipboard or dropped; words of several lines | Pasted | Quoted paths; the program is told it is a paste | W (`PathsAreQuotedForAShell`, `APasteCannotEndItself`) |
+| WIN-28 | The app on a PC where nothing was set up | Opened; Return at each step; Don't show this again | The onboarding: Welcome, Folders, Permissions, Agent Hooks, iPhone; it does not come back | hand, with pictures |
+| WIN-29 | The window, a panel, a menu, Settings, with no pointer | Tab, Shift+Tab, arrows, Return, Space, Escape; Ctrl+Shift+M | Each control is reached, has an edge while it is the one, and does what a click does; in a terminal, Tab is the program's | hand, with pictures |
+| WIN-30 | A program that reads windows through UI Automation, as Narrator does | It lists the window and presses New Shell | Each control has its name, kind and state, the terminal its text; the shell opens | hand (with a UI Automation client) |
+| WIN-31 | An agent that is done and said much | Its notice is on show; Show All | The end of what it said, then all of it, which scrolls | hand, with pictures |
+| WIN-32 | Three tabs, the first on show without having been picked | It is moved to the right; pinned | It stays on show | W (`TheTabOnShowStaysWhenTheirOrderChanges`), hand |
+| WIN-34 | A host that runs; none; `--way local` | `agenttermd-cli pairing-link` | A link with the ways that are ready, which pairs a device after the command has ended; the reason and a status that is not 0 | W (`pairing.test.mjs`) |
+| WIN-35 | A tab, its row in the list | Each is dragged into the other's place | A mark says where it goes; the order is the same in both | hand, with pictures |
+| WIN-36 | A program that prints 60,000 lines; one key typed | The host passes it on | Lines that come right after one another go out together (597 messages instead of 58,729, 0.08 s of processor time instead of 2.9 s); the echo of a key goes at once (0.3 ms) | hand, measured |
+| WIN-37 | A host and a window, used the same way in rounds: sessions, clients, phones, output, menus, panels, tabs, splits, sizes | Memory, handles, threads and GDI objects after each round | They stay where they are after the first rounds | hand, measured |
+| WIN-38 | A released build with a state folder of its own | An iPhone registers for pushes | Told there are none: a trial never asks the relay | hand |
+| WIN-39 | A find bar that is open | The terminal gets lower; more is printed; it holds 100,000 lines with many places found | The first line stays, with the same place chosen (the library held on to the empty rows, so lines went off the top); what was found stays marked; a picture takes 0.1 ms, not 23 | W (`ASmallerSizeWhileOneFindsKeepsTheFirstLine`, `WhatIsFoundStaysMarkedAsMoreComes`), measured |
+| WIN-40 | A notice that comes while the find bar is open | It is looked at | The notice stands below the bar; no text field is seen through a notice or a hint | hand, with pictures |
+| WIN-41 | The window, with tabs, list and a notice | F11, and again | Everything stays in full screen, as on the Mac, and the window is back as it was | hand, with pictures |
+| WIN-42 | A button, a menu, a tab | Pressed and let go beside it; the menu pressed, pulled and let go on a choice | Nothing happens; the choice is made | hand, with pictures |
+| WIN-43 | Rows of a terminal of which one is written on | The next picture | Only that row is read again | W (`TheRowsThatChangedAreRead`) |
+| WIN-44 | A host killed the moment it wrote that it runs | Its watcher looks | It is started again: the watcher is there before the marker is | W (`lifetime.test.mjs`) |
+| WIN-45 | An event for a loop that has ended | It is posted | Dropped, and nothing of the loop is used | W (`ALoopThatHasGoneTakesNothing`) |
+| WIN-46 | A folder on a computer that does not answer | It is opened in the folder sheet, while a shell is typed in; the host is stopped meanwhile | The shell answers at once (3 ms); that the folder cannot be opened is said when Windows gives up (21 s); the host stops without waiting for it | hand, measured |
+| WIN-47 | A session of Claude Code, Codex, Copilot CLI or Antigravity, signed in; a stand-in for its service | The line under the terminal and its panel are looked at; the service answers another number, an error, or nothing | What the account has used and when it starts again, as the agent's own command says it; an error is told in words and the last numbers stay. Nothing is asked with no agent running, and nothing is written to the sign-in | auto (`usage.test.mjs`, `UsageTests.cpp`), pictures |
+| WIN-48 | A build with a reporting service, opened the first time | The onboarding is skipped, then opened again and its Reports step answered with Next | It opens on its own with a Reports step; nothing is sent before Next; afterwards the step is gone and Settings > Privacy has both switches | auto (`ReportTests.cpp`), hand |
+| WIN-49 | The same, both switches on | The app is opened, a shell and an agent started, Pair Device opened, the host killed | Each is reported once, in the words of the list in `relay/worker.js`, with nothing typed or shown and no folder. With a switch off, none of its kind | auto (`ReportTests.cpp`, `relay/test`), hand |
+| WIN-50 | A development build, or one made from the source | Settings > Privacy is opened | Both switches are off and dimmed, with the line that says why; no Reports step | hand |
+| WIN-51 | The app crashes: memory used wrongly, an exception nobody catches, `terminate` | It is opened again | `app.log` says the code and the places, `crash-place.ps1` names them; it is reported once, when allowed | auto (`ReportTests.cpp`), hand |
+| WIN-52 | The installer of `package.ps1 -Trial` | It is installed; the app is opened and a session started; it is installed over; the session is looked at | It asks for no administrator; the window closes, the session goes on; the old programs are `*.old` until the next time; a pairing link opens the app | hand |
+| WIN-53 | Installed, the hooks of an agent installed, start at login on, devices allowed in the firewall | It is uninstalled | It asks first. The programs, the hooks, the link, the start at login and the firewall's rule are gone, the agent's other settings as they were; the app's data folder stays | hand |
+| WIN-54 (#373) | A stand-in Claude Code in the Windows host | As AGENT-20 to AGENT-22 of the Mac's host: a turn ends with a command and a subagent in the background, one waits for permission while another works | Working, waiting for permission, working, done: done once, after the last of them; a command that ran before the prompt is not waited for | auto (`HookTests.cpp`, `agents.test.mjs`) |
+| WIN-33 | The build with AddressSanitizer | Every W test | None stops at memory used wrongly | W (`build.ps1 -Sanitize`) |
 
 ### The tests themselves
 
