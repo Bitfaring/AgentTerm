@@ -901,6 +901,7 @@ what the layers are good for:
 - Ending one session on the Mac (⌘W, End Session) did not ask first, though
   closing many tabs did and the iPhone always asks. It asks now (SES-10).
 - The two main switches of Settings > General on the Mac had no name for
+| TEST-17 (#369) | A host whose login shell never ends its startup files | The host is asked to end (SIGTERM), or killed (SIGKILL) | Within 15 seconds none of the shell's processes is left; a command that ended by itself leaves nothing that watched over it. Before the fix they stayed as long as they ran. `CommandEndsWithHostTests` | H |
   VoiceOver: they were read as "checkbox" (AWAKE-2).
 
 The review of 0.5.0 found these by reading the code. Each was then shown by

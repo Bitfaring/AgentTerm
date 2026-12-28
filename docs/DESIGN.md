@@ -95,6 +95,17 @@ Programs are started through the user's login shell (`$SHELL -l -i -c
 terminal. The environment sets `TERM=xterm-256color`, `COLORTERM=truecolor`
 and a UTF-8 locale when none is set.
 
+What the host runs for itself (`Subprocess.run`: the login shell asked for
+its `PATH`, `lsof`, `tailscale status`) has a session of its own, a time
+limit, and does not outlive the host (#369). A host that is killed can end
+nothing itself, so a small shell watches over each command: it reads from a
+pipe only the host writes to, and when the pipe closes before the host said
+the command ended, it ends the command's process group. It costs some 3 ms
+for each command. Without it a zsh stayed for hours: its output's reader was
+gone, SIGPIPE made it run its exit hooks from within a write, and the shell
+those started waited for a lock the write held. On Windows a job object does
+the same.
+
 ## Terminal size with several clients
 
 A PTY has one size, but a Mac window and an iPhone screen differ. `SizeArbiter`
