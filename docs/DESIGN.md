@@ -95,6 +95,17 @@ Programs are started through the user's login shell (`$SHELL -l -i -c
 terminal. The environment sets `TERM=xterm-256color`, `COLORTERM=truecolor`
 and a UTF-8 locale when none is set.
 
+What the host runs for itself (`Subprocess.run`: the login shell asked for
+its `PATH`, `lsof`, `tailscale status`) has a session of its own, a time
+limit, and does not outlive the host (#369). A host that is killed can end
+nothing itself, so a small shell watches over each command: it reads from a
+pipe only the host writes to, and when the pipe closes before the host said
+the command ended, it ends the command's process group. It costs some 3 ms
+for each command. Without it a zsh stayed for hours: its output's reader was
+gone, SIGPIPE made it run its exit hooks from within a write, and the shell
+those started waited for a lock the write held. On Windows a job object does
+the same.
+
 ## Terminal size with several clients
 
 A PTY has one size, but a Mac window and an iPhone screen differ. `SizeArbiter`
@@ -733,8 +744,11 @@ A turn of Claude Code's that ended is not always over (#373). Its `Stop`
 says what of it still runs in the background, and it goes on by itself when
 that ends; until then the session works, and is told as done once. A command
 that ran already when the user sent their prompt, a server say, is not waited
-for; a subagent always is. While one of them waits for permission, what
-another does leaves the session waiting: each hook of a subagent's names it.
+for; a subagent always is. It is known from the tool that started it, not
+only from the `Stop`: an interrupted turn has none. While one of them waits
+for permission, what another does, its end too, leaves the session waiting:
+each hook of a subagent's names it. Of several that wait the last to ask is
+shown, then the one before it.
 What the host has to keep for this from one hook to the next is `ClaudeTurn`.
 
 **An agent in no terminal is no session's** (#140). A session's variables
@@ -1728,6 +1742,33 @@ does nothing on an iPhone, nor on an iPad narrowed to the compact width.
   While the keyboard is up, a button at the end of the key bar puts it
   away (`KeyboardWatcher`); the other screens with something to write in
   have that button in a bar above the keyboard.
+- `Dictation` listens for the compose field, with Speech's `SpeechAnalyzer`
+  and `DictationTranscriber`: both work on the device alone, and the second
+  knows Vietnamese, which `SpeechTranscriber` does not (asked of macOS 27.3
+  on 2026-12-28; `SFSpeechRecognizer` knows it only by Apple's servers).
+  What is heard changes until it is settled, so the field is written anew
+  each time from what was there before, what is settled and what is not
+  (`DictatedText`). A text in the field that dictation did not write was
+  typed, and ends it. `DictationLanguage` picks the language: the
+  one of Settings, else the device's. The audio
+  session is the app's only while it listens. The recognizer keeps the last
+  word to itself until it hears what follows, or that the sound is over: so
+  when the user is done the microphone is turned off and the last words are
+  waited for, 2 seconds at most (`finish`); Send, and leaving, do not wait
+  (`stop`).
+- `Dictation` and `AnswerReader` are in `AgentTermTerminal`, the Mac app's
+  too. There a terminal cannot follow words that still change, so
+  `TerminalDictation` keeps them for `ListeningCard`, over the terminal and
+  not beside it (a terminal made smaller has its agent draw all anew), and
+  types them once. `DictatedText.forTerminal` makes one line of it: the
+  recognizer writes a new line by itself, which would be Return.
+- `AnswerReader` reads `AgentState.answer`, what the agent's hooks gave at
+  the end of its turn, with `AVSpeechSynthesizer`. `SpokenAnswer` takes the
+  Markdown and the code out first, and has a twin in C++
+  (`clients/windows/core/SpokenAnswer.cpp`), checked with the same cases. On
+  Windows the voices are SAPI's `ISpVoice` with those of Settings
+  (`Speech_OneCore`), and the language is found by Windows' Extended
+  Linguistic Services.
 - An open menu is not made anew under a finger (`FingerWatch`, #83). Once
   a menu is shown, SwiftUI asks UIKit to update it at its next drawing of
   the view the menu belongs to, and the list is drawn every few seconds,

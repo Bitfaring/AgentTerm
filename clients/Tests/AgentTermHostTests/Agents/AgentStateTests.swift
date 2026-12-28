@@ -74,6 +74,10 @@ final class AgentStateTests: XCTestCase {
         XCTAssertEqual(states([prompt, stop(server, subagent), woken, stop(server)]).last, "working", "its own prompt is not the user's")
         XCTAssertEqual(states([prompt, stop(subagent), prompt, stop(subagent), woken, stop()]).suffix(3), ["working", "working", "done"])
         XCTAssertEqual(states([prompt, ("Stop", #"{"last_assistant_message":"ok"}"#)]).last, "done", "a release that does not say what runs")
+        // Interrupted, a turn ends without a `Stop`: what it started is known from its start.
+        let started = ("PostToolUse", #"{"tool_name":"Bash","tool_response":{"stdout":"","backgroundTaskId":"b1"}}"#)
+        XCTAssertEqual(states([prompt, started, prompt, stop(server)]), ["working", "working", "working", "done"])
+        XCTAssertEqual(states([prompt, started, stop(server)]).last, "working", "its own turn waits for it")
     }
 
     /// AGENT-22 (#373): the wait of one, a subagent or the main
@@ -91,6 +95,25 @@ final class AgentStateTests: XCTestCase {
         let stop = ("Stop", #"{"background_tasks":[{"id":"a1","type":"subagent","status":"running"}]}"#)
         XCTAssertEqual(states([ask("a1"), stop, used("a1")]), [waiting, waiting, "working"], "the turn ended while it waits")
         XCTAssertEqual(states([ask("a1"), ("UserPromptSubmit", #"{"prompt":"next"}"#)]).last, "working")
+        // Another that ran in the background ended, or the one that waits did.
+        func woken(_ agent: String) -> (String, String) { ("UserPromptSubmit", #"{"prompt":"<task-notification>\n<task-id>\#(agent)</task-id>\n<status>completed</status>"}"#) }
+        XCTAssertEqual(states([ask("a1"), stop, woken("a2"), stop, used("a1")]), [waiting, waiting, waiting, waiting, "working"])
+        XCTAssertEqual(states([ask("a1"), stop, woken("a1")]), [waiting, waiting, "working"])
+        // Two wait: over once both were answered, whichever is first.
+        XCTAssertEqual(states([ask("a1"), ask("a2"), used("a2"), used("a1")]), [waiting, waiting, waiting, "working"])
+        XCTAssertEqual(states([ask("a1"), ask("a2"), used("a1"), used("a2")]), [waiting, waiting, waiting, "working"])
+    }
+
+    /// AGENT-22 (#373): of two that wait, the question of the one that still
+    /// does is shown.
+    func testTheQuestionShownIsOfTheOneThatStillWaits() {
+        var turn = ClaudeTurn()
+        func ask(_ agent: String, _ command: String) -> [String: Any] { ["agent_id": agent, "tool_name": "Bash", "tool_input": ["command": command]] }
+        guard case .set(let first?) = turn.change(event: "PermissionRequest", input: ask("a1", "make one"), from: nil, now: at),
+            case .set(let second?) = turn.change(event: "PermissionRequest", input: ask("a2", "make two"), from: first, now: at)
+        else { return XCTFail("not waiting") }
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(turn.change(event: "PostToolUse", input: ["agent_id": "a2", "tool_name": "Bash"], from: second, now: at), .set(first))
     }
 
     /// NOTE-22: only a shell command is offered with Allow and Deny: what an

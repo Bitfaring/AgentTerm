@@ -15,7 +15,7 @@ struct PairingCode: Equatable {
 struct Folder: Identifiable, Hashable {
     let path: String
     var id: String { path }
-    var name: String { (path as NSString).lastPathComponent }
+    var name: String { HostPath.name(path) }
 }
 
 enum ConnectionStatus: Equatable {
@@ -42,7 +42,11 @@ final class AppModel: ObservableObject {
         willSet { if newValue != selectedSession { front.objectWillChange.send() } }
         didSet {
             hideNoticeOfTheSessionInFront()
-            if selectedSession != oldValue { frontChanged() }
+            if selectedSession != oldValue {
+                stopListening()
+                reader.stop()
+                frontChanged()
+            }
             guard selectedSession != oldValue, let session = sessions.first(where: { $0.id == selectedSession }) else { return }
             if folders.contains(where: { $0.path == session.cwd }) { selectedFolder = session.cwd }
         }
@@ -51,7 +55,10 @@ final class AppModel: ObservableObject {
     @Published var foreignSizes: [SessionID: TermSize] = [:]
     /// Who decides each of those sizes, when the host says (#120).
     @Published var sizeDrivers: [SessionID: SizeDriver] = [:]
-    private var observers: Set<AnyCancellable> = []
+    var observers: Set<AnyCancellable> = []
+    /// What is said to the terminal, and what is read of its agent's answers.
+    let dictation = TerminalDictation()
+    let reader = AnswerReader()
     /// What each agent's account has used and has left, by agent.
     @Published var accountUsage: [String: AccountUsage] = [:]
 
@@ -164,6 +171,7 @@ final class AppModel: ObservableObject {
         if place != .sessions {
             // What is typed there is not the terminal's.
             NSApp.keyWindow?.makeFirstResponder(nil)
+            stopListening()
         }
         if place == .settings { settingsTab = "general" }
         self.place = place
@@ -264,7 +272,7 @@ final class AppModel: ObservableObject {
     init() {
         looks.terminals = { [weak self] in (self?.controllers.values).map(Array.init) ?? [] }
         // Seldom, and told of in many places: with the rest of the window.
-        for part in [host.objectWillChange, looks.objectWillChange] {
+        for part in [host.objectWillChange, looks.objectWillChange, dictation.objectWillChange, reader.objectWillChange] {
             part.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &observers)
         }
         // The Mac that was on screen last time is the one to come back to.
@@ -275,6 +283,7 @@ final class AppModel: ObservableObject {
             host.startBeside()
         }
         macNotifications.model = self
+        followSpeech()
         connect()
         // The arrangement of the tabs follows the tabs that exist.
         $sessions
@@ -286,7 +295,7 @@ final class AppModel: ObservableObject {
         // takes it back for this Mac.
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
             self?.used(by: event)
-            return event
+            return self?.isTakenByDictation(event) == true ? nil : event
         }
         // The window is there and its first picture not drawn yet: it is drawn
         // with the session's lines, when they came while it was put together.
@@ -300,7 +309,10 @@ final class AppModel: ObservableObject {
             }
             .store(in: &observers)
         NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
-            .sink { [weak self] _ in self?.tellWhetherInFront() }
+            .sink { [weak self] _ in
+                self?.tellWhetherInFront()
+                self?.stopListening()
+            }
             .store(in: &observers)
     }
 

@@ -40,19 +40,8 @@ final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate {
         center.getNotificationCategories { known in center.setNotificationCategories(known.union(NoticeContent.fixedCategories)) }
     }
 
-    /// The categories of questions with choices (#55), by the notification
-    /// each is for: iOS takes a notification's buttons from its category,
-    /// so a question's choices make one of its own, replaced by the next
-    /// thing told of the same session.
-    private var choiceCategories: [String: UNNotificationCategory] = [:]
-
-    /// The category of a notice: one of its own for a question with
-    /// choices, a button for each and the text reply after them.
-    private func category(of notice: AgentNotice, request: String) -> String {
-        choiceCategories[request] = NoticeContent.choiceCategory(of: notice, request: request)
-        if let own = choiceCategories[request] { return own.identifier }
-        return notice.takesAReply ? NoticeContent.replyCategory : NoticeContent.openCategory
-    }
+    /// On the main thread only.
+    private var choices = ChoiceCategories()
 
     /// Asks iOS, the first time, whether the app may notify; `done` is told
     /// whether it may. Never while the app's notifications are off (#195):
@@ -82,24 +71,32 @@ final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate {
     func remove(mac: String, notices: [UInt64]) {
         guard !notices.isEmpty else { return }
         let identifiers = notices.map { PushNotice.identifier(mac: mac, notice: $0) }
-        for identifier in identifiers { choiceCategories[identifier] = nil }
-        let center = UNUserNotificationCenter.current()
-        center.removeDeliveredNotifications(withIdentifiers: identifiers)
-        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        takeBack(identifiers)
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: identifiers)
+    }
+
+    /// Takes back notifications that are shown, with what is kept for their
+    /// buttons.
+    private func takeBack(_ identifiers: [String]) {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
+        forgetChoices(of: identifiers)
+    }
+
+    private func forgetChoices(of identifiers: [String]) {
+        DispatchQueue.main.async { self.choices.forget(identifiers) }
     }
 
     /// Takes back the notifications of a Mac's agents that are over, by the
     /// session each is of and the digest of what its agent said.
     func remove(mac: String, where isOver: @escaping (SessionID, String) -> Bool) {
-        let center = UNUserNotificationCenter.current()
-        center.getDeliveredNotifications { shown in
+        UNUserNotificationCenter.current().getDeliveredNotifications { shown in
             let over = shown.map(\.request).filter { request in
                 let info = request.content.userInfo
                 guard info["mac"] as? String == mac, let session = info["session"] as? Int, let digest = info["stateDigest"] as? String else { return false }
                 return isOver(SessionID(truncatingIfNeeded: session), digest)
             }
             guard !over.isEmpty else { return }
-            center.removeDeliveredNotifications(withIdentifiers: over.map(\.identifier))
+            self.takeBack(over.map(\.identifier))
         }
     }
 
@@ -109,12 +106,12 @@ final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate {
         let content: UNMutableNotificationContent
         if let agent = notice.agentNotice {
             content = NoticeContent.content(of: agent, id: notice.id, mac: mac, macName: macName)
-            content.categoryIdentifier = category(of: agent, request: identifier)
+            content.categoryIdentifier = choices.category(of: agent, request: identifier)
         } else {
             content = NoticeContent.content(of: nil, id: notice.id, mac: mac, macName: macName, title: notice.title(on: macName), body: notice.body)
         }
         let center = UNUserNotificationCenter.current()
-        let made = Set(choiceCategories.values)
+        let made = choices.all
         // Its category first, added to what iOS keeps, as the extension does
         // (#277): an earlier notification's buttons stay. Then, not again
         // what came through Apple while the app was asleep: the same name
@@ -133,7 +130,7 @@ final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// extension can do it itself.
     static func takeBack(_ userInfo: [AnyHashable: Any]) -> Bool {
         guard let gone = userInfo["g"] as? String else { return false }
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [gone])
+        shared.takeBack([gone])
         return true
     }
 
@@ -142,6 +139,9 @@ final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate {
     ) {
         let content = response.notification.request.content
         let info = content.userInfo
+        // Pressed or swiped away, it is shown no more; its buttons are read
+        // from what iOS keeps.
+        forgetChoices(of: [response.notification.request.identifier])
         let session = (info["session"] as? Int).map { SessionID(truncatingIfNeeded: $0) }
         // The whole state from a notification the app made; from a push
         // (#66), what names it.

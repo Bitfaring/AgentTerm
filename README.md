@@ -2,19 +2,19 @@
 
 # AgentTerm
 
-**A native Mac terminal for coding agents, and an iPhone remote for it.**
+**A native terminal for coding agents on Mac and Windows, and an iPhone remote for it.**
 
 [![CI](https://github.com/Bitfaring/AgentTerm/actions/workflows/ci.yml/badge.svg)](https://github.com/Bitfaring/AgentTerm/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Bitfaring/AgentTerm?include_prereleases&label=release)](https://github.com/Bitfaring/AgentTerm/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Platforms](https://img.shields.io/badge/platforms-macOS%2014%2B%20%7C%20iOS%2017%2B-lightgrey)
+![Platforms](https://img.shields.io/badge/platforms-macOS%2014%2B%20%7C%20Windows%2010%2B%20%7C%20iOS%2017%2B-lightgrey)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/Ksagmsd6j)
 
 <img src="docs/screenshots/mac.png" alt="AgentTerm on macOS: an agent with a shell below it, and the sessions of each project folder" width="900">
 
 </div>
 
-Run Claude Code, Codex, Antigravity and GitHub Copilot CLI on your Mac, each in a real terminal that keeps running
+Run Claude Code, Codex, Antigravity and GitHub Copilot CLI on your Mac or PC, each in a real terminal that keeps running
 when the window is closed. Your iPhone reaches the same sessions on your own network, or from anywhere over
 [Tailscale](https://tailscale.com).
 
@@ -34,7 +34,9 @@ when the window is closed. Your iPhone reaches the same sessions on your own net
   Mac. Everything else is free.
 - **Without opening the app**: ask Siri which agents are waiting and answer them, on the iPhone or the Apple Watch, and
   carry a session from one device to the other with Handoff.
-- **A second Mac**, one click away.
+- **Talk and listen**: say what an agent is to do, and hear its answer. On the Mac and the iPhone (macOS 26, iOS 26)
+  what you say is turned into text on the device.
+- **A second computer**, one click away, a Mac or a PC.
 
 <p>
 <img src="fastlane/screenshots/en-US/01-sessions.png" alt="Sessions on iPhone" width="190">
@@ -57,10 +59,14 @@ Update with `brew upgrade --cask agentterm`. Or download `AgentTerm-<version>.dm
 [Releases](https://github.com/Bitfaring/AgentTerm/releases) and drag it to Applications. The app is signed,
 notarized and built for Apple silicon.
 
+**Windows**: run `AgentTerm-<version>-windows-setup.exe` from
+[Releases](https://github.com/Bitfaring/AgentTerm/releases). It installs for you alone and asks for no administrator. It
+is not signed, so SmartScreen warns of it: **More info** > **Run anyway**.
+
 **iPhone**: [AgentTerm on the App Store](https://apps.apple.com/us/app/agentterm-ai-coding-anywhere/id6833452372).
 
-You need macOS 14 or later, iOS 17 or later and at least one agent CLI on the Mac. To reach the Mac from outside its
-network, also Tailscale on both devices.
+You need macOS 14 or later or Windows 10 1809 or later, iOS 17 or later and at least one agent CLI on the computer. To
+reach it from outside its network, also Tailscale on both devices.
 
 ## Getting started
 
@@ -71,10 +77,12 @@ network, also Tailscale on both devices.
 
 ## Compatibility
 
-Use the Mac app and the iPhone app from the same row, and restart the host when the Mac app offers to.
+Use the apps from the same row, and restart the host when the app on the computer offers to. The Windows app begins with
+1.0.0.
 
 | Mac app | iPhone app | Protocol |
 |---|---|---|
+| 1.0.0 | 1.0.0 | 47 |
 | 0.16.0 | 0.16.0 | 47 |
 | 0.15.2 | 0.15.2 | 45 |
 | 0.15.1 | 0.15.1 | 45 |
@@ -111,7 +119,7 @@ Details in [SECURITY.md](SECURITY.md) and the [privacy policy](https://bitfaring
 - [docs/DESIGN.md](docs/DESIGN.md): architecture, and why it is so
 - [docs/CONTRACT.md](docs/CONTRACT.md): the protocol, for writing a client or a host for another system
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): build from source, tests, code layout, contributing
-- [clients/windows/README.md](clients/windows/README.md): the Windows app, in development and not released yet
+- [clients/windows/README.md](clients/windows/README.md): the Windows app
 - [docs/TESTING.md](docs/TESTING.md) and [docs/RELEASE.md](docs/RELEASE.md): how it is tested and released
 - [Issues](https://github.com/Bitfaring/AgentTerm/issues), [support](https://bitfaring.com/products/agentterm/support/)
   and [Discord](https://discord.gg/Ksagmsd6j): questions, bugs and ideas

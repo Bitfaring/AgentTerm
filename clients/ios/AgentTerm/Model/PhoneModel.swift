@@ -129,6 +129,8 @@ final class PhoneModel: ObservableObject {
     let notifications = AgentNotifications.shared
     /// Whether, and how: the switches, and the registration with the Mac.
     let switches = NotificationSwitches()
+    /// Reads what an agent answered aloud.
+    let reader = AnswerReader()
     let liveActivity = LiveActivityKeeper()
     let widgets = WidgetFeed()
     let errands = Errands()
@@ -141,7 +143,7 @@ final class PhoneModel: ObservableObject {
         liveActivity.facts = { [weak self] in
             LiveActivityKeeper.Facts(
                 isConnected: self?.status == .connected, isRegistered: self?.switches.hostState == .on,
-                status: AgentsStatus.of(sessions: self?.sessions ?? [], failures: self?.failures ?? []), mac: self?.pairing?.name ?? "the Mac")
+                status: AgentsStatus.of(sessions: self?.sessions ?? [], failures: self?.failures ?? []), mac: self?.pairing?.name ?? "the computer")
         }
         liveActivity.sendTokens = { [weak self] in self?.connection?.send(.liveActivity(token: $0, startToken: $1)) }
     }

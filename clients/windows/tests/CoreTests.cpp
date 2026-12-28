@@ -8,6 +8,7 @@
 #include "Programs.h"
 #include "Protocol.h"
 #include "SecureChannel.h"
+#include "SpokenAnswer.h"
 #include "TabLayout.h"
 #include "TabSplit.h"
 #include "Test.h"
@@ -256,16 +257,32 @@ TEST(ArgumentsAreQuoted) {
     CHECK(!Run(L"C:\\nothing.exe", {}, std::chrono::seconds(1)));
 }
 
+// SPEECH-1: as the other apps' `SpokenAnswerTests`.
+TEST(AnAnswerIsReadWithoutItsMarksAndCode) {
+    const std::string answer = "## Done\n\nI **fixed** the *login* test in `snake_case_name.swift`, see [the guide](https://example.com/a/b).\n\n- [x] First\n* Second, 2 * 3 * 4\n1. Third\n> Quoted\n---\nMore at https://www.example.com/long/path?x=1";
+    CHECK((SpokenParagraphs(answer) == std::vector<std::string>{"Done", "I fixed the login test in snake_case_name.swift, see the guide.", "First", "Second, 2 * 3 * 4", "1. Third", "Quoted", "More at example.com"}));
+    CHECK((SpokenParagraphs("Run this:\r\n\r\n```sh\r\nrm -rf build\r\n# not a heading\r\n```\r\n\r\nThen that.\n   ~~~~\n~~~\ncode\n~~~~\nĐã xong.") == std::vector<std::string>{"Run this:", "Then that.", "Đã xong."}));
+    CHECK(SpokenParagraphs("```\nonly code\n```").empty());
+    CHECK((SpokenParagraphs("Before\n```\ncode") == std::vector<std::string>{"Before"}));
+    CHECK((SpokenParagraphs("| Test | Result |\n|---|:-:|\n| unit | passed |") == std::vector<std::string>{"Test, Result", "unit, passed"}));
+}
+
 TEST(LoopKeepsOrderAndTime) {
     Loop loop("test");
     std::vector<int> done;
     std::promise<void> last;
+    const auto began = std::chrono::steady_clock::now();
     loop.Post([&] { done.push_back(1); });
     loop.After(std::chrono::milliseconds(30), [&] { done.push_back(4); last.set_value(); });
     loop.After(std::chrono::milliseconds(5), [&] { done.push_back(3); });
     loop.Sync([&] { done.push_back(2); });
     last.get_future().wait();
-    CHECK((done == std::vector<int>{1, 2, 3, 4}));
+    CHECK(std::chrono::steady_clock::now() - began >= std::chrono::milliseconds(30));
+    // What was posted in its order, what was timed in the order of its time. Which of the two comes
+    // first is not promised: a busy machine may take longer than 5 ms to get from one line to the next.
+    const auto at = [&](int which) { return std::find(done.begin(), done.end(), which) - done.begin(); };
+    CHECK_EQUAL(done.size(), size_t(4));
+    CHECK(at(1) < at(2) && at(3) < at(4));
 }
 
 TEST(ConnectionsTalk) {

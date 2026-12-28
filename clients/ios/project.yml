@@ -96,6 +96,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSCameraUsageDescription: AgentTerm uses the camera to scan the pairing code shown on your Mac.
+        NSMicrophoneUsageDescription: AgentTerm listens while you dictate a message to an agent. What you say is turned into text on this device and is not sent anywhere as sound.
         NSLocalNetworkUsageDescription: AgentTerm connects to the AgentTerm host running on your Mac.
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
@@ -314,13 +315,16 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.manhpham.agentterm.watchuitests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.0"
-  # The iPhone's terminal on its own: no app is launched, nothing paired, so
-  # it runs on any simulator, CI's too.
+  # Parts of the iPhone app on their own, its terminal first: no app is
+  # launched, nothing paired, so it runs on any simulator, CI's too.
   AgentTermPhoneTests:
     type: bundle.unit-test
     platform: iOS
     sources:
       - Tests/AgentTermPhoneTests
+      - Shared/Notifications
+      - AgentTerm/Model/Drafts.swift
+      - AgentTerm/Model/PrivateFiles.swift
     dependencies:
       - package: AgentTerm
         product: AgentTermTerminal

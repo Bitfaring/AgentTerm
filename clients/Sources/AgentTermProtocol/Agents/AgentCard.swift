@@ -51,7 +51,7 @@ public struct AgentCard: Codable, Equatable, Identifiable, Sendable {
         guard info.agent != nil || info.typedAgent != nil else { return nil }
         session = info.id
         name = info.displayName
-        folder = (info.cwd as NSString).lastPathComponent
+        folder = HostPath.name(info.cwd)
         isNew = info.unseen == true
         digest = info.state.map(PushNotice.digest)
         switch info.state {
@@ -123,7 +123,7 @@ public enum AgentErrand {
 
         public var words: String {
             switch self {
-            case .notPaired: return "Open AgentTerm on your iPhone and pair it with your Mac first."
+            case .notPaired: return "Open AgentTerm on your iPhone and pair it with your computer first."
             case .needsPro: return ProPlan.needed
             case .unreachable(let mac): return "\(mac) could not be reached. Check that it is awake and that this iPhone is on its network or on Tailscale."
             case .movedOn: return PushWords.movedOn

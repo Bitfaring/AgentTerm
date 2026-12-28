@@ -45,13 +45,13 @@ struct SessionsView: View {
                         }
                     }
                     if model.status == .connected && model.folders.isEmpty {
-                        Text("Add project folders in AgentTerm on your Mac and they show up here.")
+                        Text("Add project folders in AgentTerm on your computer and they show up here.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 4)
                     }
                     if model.status == .connected && model.agentsLoaded && model.installedAgents.isEmpty {
-                        Text("No agent CLI was found on the Mac. You can still open a shell.")
+                        Text("No agent CLI was found on \(model.pairing?.name ?? "the computer"). You can still open a shell.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 4)
@@ -92,7 +92,7 @@ struct SessionsView: View {
                     } label: {
                         Image(systemName: "desktopcomputer")
                     }
-                    .accessibilityLabel("Macs")
+                    .accessibilityLabel("Computers")
                     .accessibilityIdentifier("mac-menu")
                 }
             }
@@ -120,7 +120,7 @@ private struct VersionCard: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
             VStack(alignment: .leading, spacing: 2) {
-                let mac = model.pairing?.name ?? "the Mac"
+                let mac = model.pairing?.name ?? "the computer"
                 Text(StateWords.versionTitle(match, mac: mac))
                     .font(.subheadline.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
@@ -149,7 +149,7 @@ private struct StatusCard: View {
                 Image(systemName: "wifi.exclamationmark").foregroundStyle(.orange)
             }
             VStack(alignment: .leading, spacing: 2) {
-                let mac = model.pairing?.name ?? "the Mac"
+                let mac = model.pairing?.name ?? "the computer"
                 Text(model.status == .connecting ? StateWords.connecting(to: mac) : StateWords.cantReach(mac))
                     .font(.subheadline.weight(.semibold))
                 if case .offline(let reason) = model.status {

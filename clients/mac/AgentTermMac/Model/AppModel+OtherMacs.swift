@@ -98,7 +98,7 @@ extension AppModel {
     func pairMac(link: String) {
         guard !isPairingMac else { return }
         guard let url = URL(string: link.trimmingCharacters(in: .whitespacesAndNewlines)), let info = PairingInfo(url: url) else {
-            pairMacError = "That is not a pairing link. On the other Mac, open Pair Device and copy the link under the code."
+            pairMacError = "That is not a pairing link. On the other computer, open Pair Device and copy the link under the code."
             return
         }
         pairMacError = nil
@@ -123,7 +123,7 @@ extension AppModel {
                     self.switchTo(mac)
                 case .error(let text, _):
                     self.pairMacError =
-                        text == "invalid pairing code" ? "That link has expired or was already used. Show a new one on the other Mac and try again." : text
+                        text == "invalid pairing code" ? "That link has expired or was already used. Show a new one on the other computer and try again." : text
                 default:
                     break
                 }

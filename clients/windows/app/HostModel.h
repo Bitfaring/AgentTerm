@@ -81,6 +81,8 @@ public:
         std::function<void()> arranged;
         /// A program put this in the clipboard.
         std::function<void(const std::string&)> copied;
+        /// The agent of the session in front went from one state to another.
+        std::function<void(const std::optional<AgentState>& before, const std::optional<AgentState>& now)> stateInFront;
         /// What the agents have of the app's in their configuration.
         std::function<void()> setUp;
         /// Something that is counted, when the user allows it.

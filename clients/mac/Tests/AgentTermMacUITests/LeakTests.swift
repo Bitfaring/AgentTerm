@@ -7,6 +7,9 @@ import XCTest
 /// and closing everything, and again after more: a kind of which each round
 /// leaves one is held somewhere. `leaks` then says what nothing holds.
 final class LeakTests: MacUITestCase {
+    /// What CoreImage keeps, as long as the app runs, of each picture it is
+    /// asked to draw: a pairing code's.
+    private static let codeSurface = "CI::SurfaceCacheEntry"
     private static let warmUp = 3
     private static let rounds = 6
     /// AGENTTERM_HEAP_DIR: where to put the app's memory after the first
@@ -32,10 +35,51 @@ final class LeakTests: MacUITestCase {
         wait("the session that stays") { phone.sessions.count == 1 }
         let stays = try XCTUnwrap(phone.sessions.first?.id)
 
-        for _ in 0..<Self.warmUp { try openAndCloseEverything(phone, stays: stays) }
+        try checkNothingStays { try openAndCloseEverything(phone, stays: stays) }
+    }
+
+    /// The sheets the first test does not open: pairing with another
+    /// computer, the onboarding, how to install an agent, and the folders of
+    /// another computer.
+    func testNothingStaysOfTheOtherSheets() throws {
+        try startOtherMac()
+        pair()
+        app.wait(for: .text("work, folder"), timeout: 15)
+        try checkNothingStays {
+            app.press(.button("Add"))
+            app.wait(for: .containing("Add a Folder on Other Mac"))
+            app.press(.button("Cancel"))
+            app.waitGone(.containing("Add a Folder on Other Mac"))
+
+            switchTo("This Mac")
+            app.wait(for: .text("project, folder"), timeout: 15)
+            app.choose("Pair with Another Computer…", from: .id("mac-switcher")) { app.exists(.id("pair-mac-link")) }
+            app.press(.button("Cancel"))
+            app.waitGone(.id("pair-mac-link"))
+
+            app.press(.button("Copilot CLI, not installed"))
+            app.wait(for: .id("install-docs"))
+            app.press(.button("Close"))
+            app.waitGone(.id("install-docs"))
+
+            app.press(.id("place-settings"))
+            app.press(.id("settings-hooks"))
+            app.press(.id("show-onboarding"))
+            app.wait(for: .id("onboarding"))
+            app.press(.id("onboarding-skip"))
+            app.waitGone(.id("onboarding"))
+            app.press(.id("place-sessions"))
+
+            switchTo("Other Mac")
+            app.wait(for: .text("work, folder"), timeout: 15)
+        }
+    }
+
+    private func checkNothingStays(after round: () throws -> Void) throws {
+        for _ in 0..<Self.warmUp { try round() }
         let before = try ownObjects()
         XCTAssertGreaterThan(before.count, 5, "`heap` named none of the app's kinds")
-        for _ in 0..<Self.rounds { try openAndCloseEverything(phone, stays: stays) }
+        for _ in 0..<Self.rounds { try round() }
         let after = try ownObjects()
 
         let grown = after.filter { $0.value - (before[$0.key] ?? 0) >= Self.rounds }
@@ -118,6 +162,7 @@ final class LeakTests: MacUITestCase {
         for line in listing.split(separator: "\n") {
             let words = line.split(separator: " ").map(String.init)
             // Count, bytes, average, name, language, program.
+            if words.contains(Self.codeSurface), let count = Int(words[0]) { counts[Self.codeSurface, default: 0] += count }
             guard words.count >= 6, words.last?.hasPrefix("AgentTerm") == true, words[words.count - 2] == "Swift", let count = Int(words[0]) else { continue }
             counts[words[3..<(words.count - 2)].joined(separator: " "), default: 0] += count
         }

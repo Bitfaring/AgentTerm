@@ -9,7 +9,7 @@ struct BrowseSheet: View {
     private var listing: DirectoryListing? { model.listing }
     private var name: String {
         guard let listing else { return "Folders" }
-        return listing.isHome ? "Home" : (listing.path == "/" ? "Macintosh HD" : (listing.path as NSString).lastPathComponent)
+        return listing.isHome ? "Home" : (listing.path == "/" ? "Macintosh HD" : HostPath.name(listing.path))
     }
 
     var body: some View {
@@ -21,7 +21,7 @@ struct BrowseSheet: View {
                             Button {
                                 model.browse(parent)
                             } label: {
-                                Label("Up to \(parent == "/" ? "Macintosh HD" : (parent as NSString).lastPathComponent)", systemImage: "arrow.up")
+                                Label("Up to \(parent == "/" ? "Macintosh HD" : HostPath.name(parent))", systemImage: "arrow.up")
                                     .foregroundStyle(.secondary)
                             }
                             .listRowBackground(Palette.panel)

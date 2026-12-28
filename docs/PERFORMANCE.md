@@ -265,7 +265,9 @@ a split, Settings, the pairing sheet, the window itself), a debug build:
   brought: 6.5 KB in an app that had run for 11 hours.
 - Each code of the pairing sheet left a surface of CoreImage's, which keeps
   them as long as the app runs; the code was drawn again every second. It is
-  now drawn once, into memory of the app's own.
+  now drawn once, and without CoreImage: the filter's own picture is read. (Drawn
+  once but still by CoreImage, 6 rounds left 6 more, of 16 KB of addresses
+  each and next to no memory.)
 
 ### The same on the iPhone (PERF-25, #376)
 

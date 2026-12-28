@@ -1,4 +1,5 @@
 import AgentTermProtocol
+import AgentTermTerminal
 import AppKit
 
 /// The app's menus. What of them follows the model is brought up to date
@@ -151,6 +152,13 @@ final class MainMenu {
             MenuEntry(title: isPinned ? "Unpin Tab" : "Pin Tab", isOn: front != nil) { [model] in if let front { model.setTabPinned(front, !isPinned) } },
             MenuEntry(title: "Move Tab Left", key: "[", modifiers: [.command, .control, .shift], isOn: several) { [model] in if let front { model.moveTab(front, by: -1) } },
             MenuEntry(title: "Move Tab Right", key: "]", modifiers: [.command, .control, .shift], isOn: several) { [model] in if let front { model.moveTab(front, by: 1) } },
+            .separator,
+            MenuEntry(title: model.dictation.session == nil ? DictationWords.start : DictationWords.stop, key: "d", modifiers: [.command, .shift], isOn: Dictation.isThere && front != nil) {
+                [model] in model.toggleDictation()
+            },
+            MenuEntry(title: model.reader.isReading ? SpokenWords.stop : SpokenWords.start, key: "r", modifiers: [.command, .shift], isOn: model.reader.isReading || model.answerInFront != nil) {
+                [model] in model.toggleReading()
+            },
             .separator,
             MenuEntry(title: "End Session", key: "w", isOn: model.selectedSession != nil) { [model] in model.closeFrontTab() },
             MenuEntry(title: model.asksToClose(others) ? "Close Other Tabs…" : "Close Other Tabs", isOn: several) { [model] in model.closeTabs(others) },

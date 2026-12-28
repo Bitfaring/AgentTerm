@@ -504,7 +504,7 @@ final class EndToEndTests: XCTestCase {
         waitUntil("connected to the silent host") { dead.state == .connected }
         let started = Date()
         waitUntil("given up on", timeout: 25) { dead.isClosed }
-        XCTAssertEqual(dead.state, .closed(reason: "The connection to the Mac was lost."))
+        XCTAssertEqual(dead.state, .closed(reason: "The connection to the computer was lost."))
         XCTAssertGreaterThan(Date().timeIntervalSince(started), 5, "a quiet host is asked before it is given up on")
         // The real host, which answers, was asked the same and is still there.
         XCTAssertFalse(alive.isClosed)

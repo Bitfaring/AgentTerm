@@ -6,7 +6,8 @@ struct SettingsSections: View {
     @EnvironmentObject private var model: AppModel
 
     static let panes: [(tag: String, title: String, symbol: String)] = [
-        ("general", "General", "gearshape"), ("shell", "Shell", "terminal"), ("hooks", AgentLinkWords.title, "puzzlepiece.extension"),
+        ("general", "General", "gearshape"), ("shell", "Shell", "terminal"), ("speech", SpokenWords.settings, "waveform"),
+        ("hooks", AgentLinkWords.title, "puzzlepiece.extension"),
         ("permissions", "Permissions", "lock.shield"), ("privacy", "Privacy", "hand.raised"),
     ]
 
@@ -64,6 +65,7 @@ struct SettingsPane: View {
             switch model.settingsTab {
             case "hooks": ScrollView { AgentHooksSettingsView() }
             case "shell": ScrollView { ShellSettingsView() }
+            case "speech": ScrollView { SpeechSettingsView() }
             case "permissions": ScrollView { PermissionsView() }
             case "privacy": ScrollView { PrivacySettingsView() }
             default: SettingsView()

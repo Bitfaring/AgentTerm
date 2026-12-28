@@ -98,7 +98,8 @@ public enum AgentSetupWords {
     public static let install = "Install"
     public static let remove = "Remove"
     public static let installAll = "Install for All"
-    public static let notInstalled = "Not installed on this Mac."
+    /// `computer` names the one the host is on, when it is not this one.
+    public static func notInstalled(on computer: String? = nil) -> String { "Not installed on \(computer ?? "this Mac")." }
     public static let working = "Working…"
     public static let commandHeading = "Or run in a terminal:"
     public static let removeHeading = "To take them out:"

@@ -58,10 +58,20 @@ final class AgentLinkTests: XCTestCase {
         client.connect()
     }
 
-    private func wait(_ what: String, timeout: TimeInterval = 15, _ condition: () -> Bool) {
+    private func wait(_ what: @autoclosure () -> String, timeout: TimeInterval = 15, _ condition: () -> Bool) {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-        XCTAssertTrue(condition(), "timed out waiting for \(what)")
+        XCTAssertTrue(condition(), "timed out waiting for \(what())")
+    }
+
+    /// The programs on the terminal the agent of `bin/claude` is on, each as
+    /// its number, its state (with + in front), its terminal and its command.
+    private func onAgentsTerminal() -> [String] {
+        let listed = Subprocess.run("/bin/ps", ["-axo", "pid=,stat=,tty=,command="]).map { String(decoding: $0.output, as: UTF8.self) } ?? ""
+        let lines = listed.split(separator: "\n").map(String.init)
+        let agent = lines.first { $0.contains(root.appendingPathComponent("bin/claude").path) && !$0.contains(" ?? ") }
+        guard let tty = agent?.split(separator: " ")[2] else { return [] }
+        return lines.filter { $0.contains(" \(tty) ") }
     }
 
     /// An event as `agenttermd hook` saves it.
@@ -146,9 +156,12 @@ final class AgentLinkTests: XCTestCase {
         wait("the agent typed in it") { sessions.first?.typedAgent == "claude" }
         wait("its hooks heard") { sessions.first?.link?.hooks == true }
         XCTAssertEqual(sessions.first?.state?.isWorking, true, "its state is not shown")
+        // Told of before the program runs, as no real agent's is: a Control-C
+        // typed while the shell still starts it is lost (#368).
+        wait("the agent in front") { onAgentsTerminal().contains { $0.contains("bin/claude") && $0.split(separator: " ")[1].contains("+") } }
         // Ended: a shell again.
         client.connection(send: shell.id, "\u{03}")
-        wait("the agent gone") { sessions.first?.typedAgent == nil }
+        wait("the agent gone; on its terminal: \(onAgentsTerminal())") { sessions.first?.typedAgent == nil }
         XCTAssertNil(sessions.first?.link)
         XCTAssertNil(sessions.first?.state)
     }

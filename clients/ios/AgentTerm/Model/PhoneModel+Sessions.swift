@@ -14,7 +14,7 @@ extension PhoneModel {
         guard status == .connected, let connection else {
             if !saidKeysDropped {
                 saidKeysDropped = true
-                message = ComposeWords.keysNotSent(pairing?.name ?? "The Mac")
+                message = ComposeWords.keysNotSent(pairing?.name ?? "The computer")
             }
             return
         }
@@ -145,6 +145,7 @@ extension PhoneModel {
     func leave(_ id: SessionID) {
         guard controller?.session == id else { return }
         connection?.send(.detach(session: id))
+        reader.stop()
         controller = nil
         foreignSize = nil
     }

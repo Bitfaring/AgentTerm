@@ -225,7 +225,7 @@ public final class AgentTermConnection: @unchecked Sendable {
         }
     }
 
-    private static let notSecured = "A secure connection to the Mac could not be made. Check that AgentTerm on the Mac is up to date, then try again."
+    private static let notSecured = "A secure connection to the computer could not be made. Check that AgentTerm there is up to date, then try again."
 
     /// The host's answer to the greeting.
     private func answered(_ answer: Data, to handshake: NoiseHandshake) {
@@ -353,7 +353,7 @@ public final class AgentTermConnection: @unchecked Sendable {
             return
         }
         if let sent = pingSentAt {
-            if Self.seconds(from: sent, to: now) > pongTimeout { finish(reason: "The connection to the Mac was lost.") }
+            if Self.seconds(from: sent, to: now) > pongTimeout { finish(reason: "The connection to the computer was lost.") }
         } else if Self.seconds(from: lastHeard, to: now) > quietBeforePing {
             ping()
         }

@@ -67,7 +67,7 @@ public final class FileTakingTerminalView: MacTerminalView {
 
     /// Why nothing is given to another Mac's session.
     public static let notHere =
-        "Files and pictures are given to a session of this Mac only: on another Mac, its agent would look for them on that Mac."
+        "Files and pictures are given to a session of this Mac only: on another computer, its agent would look for them on that computer."
 
     /// Quoted for a POSIX shell when it has to be, as Terminal.app does.
     static func quoted(_ path: String) -> String {

@@ -26,14 +26,14 @@ struct MacsScreen: View {
                             Button(role: .destructive) {
                                 forgetting = host
                             } label: {
-                                Label("Forget This Mac", systemImage: "xmark.circle")
+                                Label("Forget This Computer", systemImage: "xmark.circle")
                             }
                         }
                     }
                     Button {
                         model.pairAnother()
                     } label: {
-                        Label("Pair Another Mac…", systemImage: "plus")
+                        Label("Pair Another Computer…", systemImage: "plus")
                             .font(.subheadline.weight(.medium))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
@@ -51,7 +51,7 @@ struct MacsScreen: View {
                 .padding(.bottom, 24)
             }
             .background(Palette.canvas.ignoresSafeArea())
-            .navigationTitle("Macs")
+            .navigationTitle("Computers")
             .sheet(isPresented: $model.showPairSheet) {
                 NavigationStack {
                     PairView(addingAnother: true)
@@ -65,7 +65,7 @@ struct MacsScreen: View {
                 .preferredColorScheme(.dark)
             }
             .confirmationDialog(
-                "Forget \(forgetting?.name ?? "this Mac")?", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
+                "Forget \(forgetting?.name ?? "this computer")?", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
                 titleVisibility: .visible, presenting: forgetting
             ) { host in
                 Button("Forget", role: .destructive) { model.forget(host) }

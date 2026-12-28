@@ -258,9 +258,12 @@ the text.
 Claude Code 2.1.358 with work in the background (recorded 2026-12-28, `-p`,
 #373): `Stop` comes while it runs and lists each task with its `id`, `type`
 (`shell`, `subagent`), `status` and `description`, a subagent's `id` being the
-`agent_id` its own hooks carry, `PermissionRequest` too. When one ends, Claude
+`agent_id` its own hooks carry, `PermissionRequest` too. A command's `id` is
+known when it starts: `backgroundTaskId` in the `tool_response` of `Bash`'s
+`PostToolUse`. When one ends, Claude
 Code begins a turn by itself: `UserPromptSubmit` with a prompt that starts
-with `<task-notification>`, then `Stop` again with what is left. A subagent
+with `<task-notification>` and names it (`<task-id>`), then `Stop` again with
+what is left. A subagent
 that was waited for ends with the main conversation's `PostToolUse` of
 `Agent`, whose `tool_response` has its `agentId`.
 

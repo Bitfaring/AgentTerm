@@ -212,6 +212,6 @@ final class SlowLinkTests: XCTestCase {
         defer { far.close() }
         waitUntil("welcome") { welcomed }
         proxy.stalled = true
-        waitUntil("the connection given up") { state == .closed(reason: "The connection to the Mac was lost.") }
+        waitUntil("the connection given up") { state == .closed(reason: "The connection to the computer was lost.") }
     }
 }

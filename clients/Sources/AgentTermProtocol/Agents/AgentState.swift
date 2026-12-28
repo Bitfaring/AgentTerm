@@ -44,6 +44,12 @@ public enum AgentState: Codable, Equatable, Hashable, Sendable {
         }
     }
 
+    /// What it said at the end of its turn, when it is done and told it.
+    public var answer: String? {
+        if case .done(let said?) = self, !said.isEmpty { return said }
+        return nil
+    }
+
     public var isWorking: Bool { if case .working = self { return true } else { return false } }
 }
 

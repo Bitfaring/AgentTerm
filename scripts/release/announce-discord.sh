@@ -37,6 +37,7 @@ print(json.dumps({
         "color": 0x5C8DF6,
         "fields": [
             {"name": "Mac", "value": f"[Download]({repo}/releases/tag/v{version}) · `brew upgrade --cask agentterm`", "inline": True},
+            {"name": "Windows", "value": f"[Download]({repo}/releases/tag/v{version})", "inline": True},
             {"name": "iPhone", "value": iphone, "inline": True},
         ],
     }],

@@ -176,6 +176,70 @@ enum Subprocess {
     /// output is read no more (#261).
     static let graceAfterTimeout: TimeInterval = 1
 
+    /// Ends a command, with its group, when this process ends before it does
+    /// (#369). Killed or crashed, this process can do nothing itself, and a
+    /// command in a session of its own is told of nothing: zsh, whose output
+    /// nobody reads any more, may then wait for itself for ever.
+    ///
+    /// A shell reads from a pipe that only this process writes to. The pipe
+    /// closes with this process, however it ends.
+    private struct Watch {
+        private static let ended = "ended"
+        private static let script = """
+            read -r said; [ "$said" = \(ended) ] && exit
+            kill -TERM -- "-$1"; kill -CONT -- "-$1"
+            /bin/sleep \(Int(graceAfterTimeout)); kill -KILL -- "-$1"
+            """
+
+        private let watcher: pid_t
+        private let writing: Int32
+
+        /// Nil when it could not be started: the command still has its time
+        /// limit.
+        init?(group: pid_t) {
+            var pipe: [Int32] = [0, 0]
+            guard Darwin.pipe(&pipe) == 0 else { return nil }
+            // Not passed on: whoever else had it would keep it open.
+            _ = fcntl(pipe[1], F_SETFD, FD_CLOEXEC)
+            _ = fcntl(pipe[1], F_SETNOSIGPIPE, 1)
+            var actions: posix_spawn_file_actions_t?
+            posix_spawn_file_actions_init(&actions)
+            defer { posix_spawn_file_actions_destroy(&actions) }
+            posix_spawn_file_actions_adddup2(&actions, pipe[0], STDIN_FILENO)
+            posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0)
+            posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
+            var attributes: posix_spawnattr_t?
+            posix_spawnattr_init(&attributes)
+            defer { posix_spawnattr_destroy(&attributes) }
+            posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSID))
+            let argv: [UnsafeMutablePointer<CChar>?] = ["/bin/sh", "-c", Self.script, "sh", String(group)].map { strdup($0) } + [nil]
+            defer { argv.forEach { free($0) } }
+            // None of the user's environment: it needs none.
+            let envp: [UnsafeMutablePointer<CChar>?] = [nil]
+            var pid: pid_t = 0
+            let spawned = posix_spawn(&pid, "/bin/sh", &actions, &attributes, argv, envp)
+            close(pipe[0])
+            guard spawned == 0 else {
+                close(pipe[1])
+                return nil
+            }
+            watcher = pid
+            writing = pipe[1]
+        }
+
+        /// The command ended: there is nothing left to end.
+        func commandEnded() {
+            let said = Array("\(Self.ended)\n".utf8)
+            _ = Darwin.write(writing, said, said.count)
+            close(writing)
+            let watcher = watcher
+            DispatchQueue.global(qos: .utility).async {
+                var status: Int32 = 0
+                while waitpid(watcher, &status, 0) < 0 && errno == EINTR {}
+            }
+        }
+    }
+
     /// - Parameters:
     ///   - mergeErrors: also capture what the command writes to standard error.
     ///   - input: what it reads, instead of nothing.
@@ -187,7 +251,8 @@ enum Subprocess {
     /// process group of its own, with no terminal, and at its limit the
     /// whole group is asked to end, then killed a moment later; its output
     /// is read no longer than that, also while a program it left behind
-    /// in another group keeps it open.
+    /// in another group keeps it open. It does not outlive this process
+    /// either (#369, `Watch`).
     static func run(
         _ executable: String, _ arguments: [String], cwd: String? = nil, timeout: TimeInterval = 10, mergeErrors: Bool = false,
         environment: [String: String]? = nil, input: Data? = nil
@@ -237,6 +302,7 @@ enum Subprocess {
             if input != nil { close(stdin[1]) }
             return nil
         }
+        let watch = Watch(group: pid)
         if let input {
             let writing = stdin[1]
             // Set off on its own: a command that does not read it all must
@@ -305,6 +371,8 @@ enum Subprocess {
         let timedOut = stopped
         lock.unlock()
         timer.cancel()
+        // Before it is reaped too: its number is still its own.
+        watch?.commandEnded()
         var status: Int32 = 0
         while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
         let signal = status & 0x7f

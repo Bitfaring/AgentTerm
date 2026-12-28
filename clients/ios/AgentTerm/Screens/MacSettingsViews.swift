@@ -99,7 +99,7 @@ private struct AgentSetupSection: View {
                     }
                 }
             } else {
-                Text(AgentSetupWords.notInstalled).foregroundStyle(.secondary)
+                Text(AgentSetupWords.notInstalled(on: model.pairing?.name)).foregroundStyle(.secondary)
             }
         } header: {
             Text(state.name)
@@ -124,13 +124,13 @@ private struct ShellSettingsScreen: View {
             if let shell = model.shellSettings {
                 Section {
                     Picker("Program", selection: $program) {
-                        Text("Login shell (\((shell.loginShell as NSString).lastPathComponent))").tag("")
+                        Text(ShellWords.usual(shell.loginShell)).tag("")
                         ForEach(shell.shells.filter { $0 != shell.loginShell }, id: \.self) { path in Text(path).tag(path) }
                         if !program.isEmpty, !shell.shells.contains(program) { Text(program).tag(program) }
                     }
                     .accessibilityIdentifier("shell-program")
                 } footer: {
-                    Text("The program of each new shell, from the Mac and from this \(ThisDevice.name). A session that runs a command, an agent's, starts through the login shell all the same.")
+                    Text("The program of each new shell, there and from this \(ThisDevice.name). \(ShellWords.commands)")
                 }
                 Section {
                     TextField("None", text: $startup, axis: .vertical)

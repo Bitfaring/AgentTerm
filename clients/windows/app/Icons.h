@@ -50,6 +50,9 @@ inline constexpr const wchar_t* kRestore = L"\uE923";
 inline constexpr const wchar_t* kPin = L"\uE840";
 inline constexpr const wchar_t* kUnpin = L"\uE77A";
 inline constexpr const wchar_t* kSearch = L"\uE721";
+inline constexpr const wchar_t* kMicrophone = L"\uE720";
+inline constexpr const wchar_t* kSpeaker = L"\uE767";
+inline constexpr const wchar_t* kStop = L"\uE71A";
 inline constexpr const wchar_t* kCheck = L"\uE73E";
 inline constexpr const wchar_t* kCopy = L"\uE8C8";
 inline constexpr const wchar_t* kPaste = L"\uE77F";
@@ -65,7 +68,6 @@ inline constexpr const wchar_t* kRefresh = L"\uE72C";
 inline constexpr const wchar_t* kBell = L"\uEA8F";
 inline constexpr const wchar_t* kMenu = L"\uE700";
 inline constexpr const wchar_t* kCamera = L"\uE722";
-inline constexpr const wchar_t* kMicrophone = L"\uE720";
 inline constexpr const wchar_t* kUnreachable = L"\uEB55";
 
 struct AgentLook {

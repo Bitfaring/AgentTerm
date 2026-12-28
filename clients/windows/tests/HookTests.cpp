@@ -285,6 +285,10 @@ TEST(WhatIsLeftRunningKeepsNoLaterTurnFromBeingDone) {
     // A release that does not say what runs, and one that says it otherwise.
     CHECK_EQUAL(StatesOf({kPrompt, {"Stop", R"({"last_assistant_message":"ok"})"}}), "WD");
     CHECK_EQUAL(StatesOf({kPrompt, {"Stop", R"({"background_tasks":["b1",{"id":3}]})"}, {"Stop", "[]"}}), "WDD");
+    // Interrupted, a turn ends without a `Stop`: what it started is known from its start.
+    const Told started{"PostToolUse", R"({"tool_name":"Bash","tool_response":{"stdout":"","backgroundTaskId":"b1"}})"};
+    CHECK_EQUAL(StatesOf({kPrompt, started, kPrompt, Stop(kServer)}), "WWWD");
+    CHECK_EQUAL(StatesOf({kPrompt, started, Stop(kServer)}), "WWW");
 }
 
 TEST(AWaitIsOverByTheOneThatWaits) {
@@ -295,4 +299,11 @@ TEST(AWaitIsOverByTheOneThatWaits) {
     // The turn ended while it waits.
     CHECK_EQUAL(StatesOf({Ask("a1"), Stop(kSubagent), Used("a1")}), "PPW");
     CHECK_EQUAL(StatesOf({Ask("a1"), kPrompt}), "PW");
+    // Another that ran in the background ended, or the one that waits did.
+    const Told other{"UserPromptSubmit", R"({"prompt":"<task-notification>\n<task-id>a2</task-id>\n<status>completed</status>"})"};
+    CHECK_EQUAL(StatesOf({Ask("a1"), Stop(kSubagent), other, Stop(kSubagent), Used("a1")}), "PPPPW");
+    CHECK_EQUAL(StatesOf({Ask("a1"), Stop(kSubagent), kWoken}), "PPW");
+    // Two wait: over once both were answered, whichever is first.
+    CHECK_EQUAL(StatesOf({Ask("a1"), Ask("a2"), Used("a2"), Used("a1")}), "PPPW");
+    CHECK_EQUAL(StatesOf({Ask("a1"), Ask("a2"), Used("a1"), Used("a2")}), "PPPW");
 }

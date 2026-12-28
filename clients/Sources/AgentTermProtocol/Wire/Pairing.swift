@@ -10,7 +10,7 @@ import Foundation
 public enum PairingWords {
     public static func askTitle(_ info: PairingInfo) -> String { "Pair with “\(info.name)”?" }
     public static func askMessage(_ info: PairingInfo) -> String {
-        "A link asks to pair this device with \(info.host), port \(info.port). Pair only with a Mac of yours that is showing a pairing code now."
+        "A link asks to pair this device with \(info.host), port \(info.port). Pair only with a computer of yours that is showing a pairing code now."
     }
     public static let pair = "Pair"
 }

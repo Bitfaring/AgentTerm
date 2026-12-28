@@ -42,7 +42,7 @@ struct AgentSetupList: View {
                 // Above the agents, in sight however many there are (#153).
                 // Another Mac's are set up from here too (#155).
                 if model.isRemote {
-                    Label("These are \(model.remote?.name ?? "the other Mac")'s agents: Install changes their configuration there.", systemImage: "info.circle")
+                    Label("These are \(model.remote?.name ?? "the other computer")'s agents: Install changes their configuration there.", systemImage: "info.circle")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
@@ -144,7 +144,7 @@ private struct AgentSetupRow: View {
                         commands(AgentSetupWords.removeHeading, state.removeSteps, id: "remove")
                     }
                 } else {
-                    Text(AgentSetupWords.notInstalled).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    Text(AgentSetupWords.notInstalled(on: model.remote?.name)).font(.system(size: 11.5)).foregroundStyle(.secondary)
                 }
             }
         }

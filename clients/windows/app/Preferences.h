@@ -25,6 +25,8 @@ struct Preferences {
     bool staysInTray = true;
     /// Whether Windows tells of an agent that is done or waits.
     bool notifies = true;
+    /// The answer of the agent in front is read aloud as it is done.
+    bool readsAnswers = false;
     /// The user asked not to be shown the onboarding again.
     bool hidesOnboarding = false;
     /// What may be sent to the developer, and the number the app is counted by.
