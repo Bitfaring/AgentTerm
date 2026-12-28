@@ -1,0 +1,8 @@
+# What gitleaks takes for a secret and is none, each by its own commit, file
+# and line: the scan looks at everything else as before.
+
+# Names of keyboard shortcuts in the Windows app's menus ("Ctrl+Shift+Tab",
+# "Ctrl+Shift+PgUp", "Ctrl+Shift+PgDn").
+fd219c0920ab9f459ff1269463f1649c50b04c41:windows/app/WindowMenus.cpp:generic-api-key:99
+fd219c0920ab9f459ff1269463f1649c50b04c41:windows/app/WindowMenus.cpp:generic-api-key:103
+fd219c0920ab9f459ff1269463f1649c50b04c41:windows/app/WindowMenus.cpp:generic-api-key:104
