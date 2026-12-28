@@ -217,3 +217,9 @@ TEST(AddressesAreFoundInText) {
     Show(terminal, "\r\n\x1b]8;;file:///C:/x.exe\x1b\\click\x1b]8;;\x1b\\");
     CHECK(!terminal.LinkAt(At(1, 1)));
 }
+
+TEST(TheScreenIsReadOutAsText) {
+    Terminal terminal({20, 4}, 100);
+    Show(terminal, "Ti\u1EBFng Vi\u1EC7t  \r\n\u65E5\u672C a\r\n\r\n\U0001F44D\U0001F3FD ok");
+    CHECK_EQUAL(terminal.View().Text(), std::string("Ti\u1EBFng Vi\u1EC7t\n\u65E5\u672C a\n\n\U0001F44D\U0001F3FD ok"));
+}

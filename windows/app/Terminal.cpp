@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 #include "SentText.h"
+#include "Text.h"
 
 namespace agentterm {
 
@@ -566,6 +567,35 @@ void Terminal::MarkFound() {
     for (size_t index = 0; index < std::min(buffer.len, matches.size()); ++index) mark(matches[index], Cell::kFound);
     GhosttySelection chosen{};
     if (ghostty_search_get(search_, GHOSTTY_SEARCH_DATA_SELECTED_MATCH, &chosen) == GHOSTTY_SUCCESS) mark(chosen, Cell::kSelected);
+}
+
+std::string Screen::Text() const {
+    std::string said;
+    size_t cluster = 0;
+    for (int row = 0; row < rows; ++row) {
+        std::u32string line;
+        for (int col = 0; col < cols; ++col) {
+            const size_t place = size_t(row) * size_t(cols) + size_t(col);
+            const Cell& cell = cells[place];
+            if (cell.flags & Cell::kCluster) {
+                while (cluster < clusters.size() && clusters[cluster].first < place) ++cluster;
+                if (cluster < clusters.size() && clusters[cluster].first == place) line += clusters[cluster].second;
+            } else {
+                line.push_back(cell.character ? cell.character : U' ');
+            }
+            // The second half of a wide one is no space.
+            if (cell.flags & Cell::kWide) ++col;
+        }
+        line.erase(line.find_last_not_of(U' ') + 1);
+        std::wstring wide;
+        for (const char32_t one : line) {
+            if (one >= 0x10000) wide.push_back(wchar_t(0xD7C0 + (one >> 10))), wide.push_back(wchar_t(0xDC00 + (one & 0x3FF)));
+            else wide.push_back(wchar_t(one));
+        }
+        said += ToUtf8(wide) + "\n";
+    }
+    said.erase(said.find_last_not_of('\n') + 1);
+    return said;
 }
 
 }

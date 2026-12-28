@@ -30,15 +30,6 @@ std::string After(const std::optional<int64_t>& minutes) {
     return "After " + std::to_string(hours) + (hours == 1 ? " hour" : " hours");
 }
 
-std::string Clock(double at) {
-    const time_t seconds = time_t(at);
-    tm parts{};
-    localtime_s(&parts, &seconds);
-    char text[16];
-    strftime(text, sizeof text, "%H:%M", &parts);
-    return text;
-}
-
 }
 
 void Window::DrawSettingsList(Rect side) {
@@ -60,7 +51,7 @@ void Window::DrawSettingsList(Rect side) {
         const bool isChosen = settingsTab_ == section.tab;
         if (isChosen) canvas_->Round(row, Px(7), theme::kChosen);
         else if (IsOver(row)) canvas_->Round(row, Px(7), theme::kHover);
-        AddHit({.area = row, .act = [this, tab = section.tab] { ShowSettings(tab); }});
+        AddHit({.area = row, .act = [this, tab = section.tab] { ShowSettings(tab); }, .role = Role::Tab, .name = section.title, .isOn = isChosen});
         Rect inside = row.Inset(Px(8), 0);
         const Color color = isChosen ? theme::kText : theme::kDim;
         Sign(section.sign, inside.CutLeft(Px(16)), 14, color);
@@ -74,7 +65,7 @@ void Window::DrawSettings(const Rect& area) {
     const float width = std::min(Px(settingsTab_ == SettingsTab::Shell ? 772.0f : 632.0f), area.w - Px(48));
     settingsArea_ = area;
     canvas_->Clip(area);
-    hitClip_ = area;
+    hitClip_ = area, hitScroll_ = &settingsScroll_;
     Rect at{std::round(settingsTab_ == SettingsTab::Shell ? area.x + Px(24) : area.Center().x - width / 2), area.y + Px(24) - settingsScroll_, width, 0};
     const float start = at.y;
     switch (settingsTab_) {
@@ -85,7 +76,7 @@ void Window::DrawSettings(const Rect& area) {
     case SettingsTab::Privacy: PrivacySettings(at); break;
     }
     canvas_->Unclip();
-    hitClip_.reset();
+    hitClip_.reset(), hitScroll_ = nullptr;
     settingsOverflow_ = std::max(0.0f, at.y - start + Px(48) - area.h);
     if (settingsScroll_ > settingsOverflow_) settingsScroll_ = settingsOverflow_, Post([this] { Changed(); });
 }
@@ -118,7 +109,7 @@ void Window::SettingSwitch(Rect& at, const std::string& label, const std::string
     Label(words, label, Style(13).Wrapped(), theme::kText, Px(1));
     Label(words, detail, Style(11).Wrapped(), theme::kDim);
     const Rect row = at.CutTop(words.y - all.y);
-    Switch(row, isOn, std::move(act), help);
+    Switch(row, isOn, std::move(act), help, label);
 }
 
 void Window::CheckBox(Rect& at, const std::string& label, bool isOn, std::function<void(bool)> act) {
@@ -127,7 +118,7 @@ void Window::CheckBox(Rect& at, const std::string& label, bool isOn, std::functi
     canvas_->Round(box, Px(3.5f), isOn ? theme::kAccent : Color::White(0.14f));
     if (isOn) Sign(icons::kCheck, box, 10, Color::Rgb(0xFFFFFF));
     canvas_->Text(label, {box.Right() + Px(7), row.y, row.w - Px(21), row.h}, Style(12.5f), theme::kText);
-    AddHit({.area = row, .act = [act = std::move(act), isOn] { act(!isOn); }});
+    AddHit({.area = row, .act = [act = std::move(act), isOn] { act(!isOn); }, .role = Role::Switch, .name = label, .isOn = isOn});
     at.CutTop(Px(7));
 }
 
@@ -159,7 +150,7 @@ void Window::GeneralSettings(Rect& at) {
     if (host.State() == HostLink::State::Connected)
         Card(at, [&](Rect& in) {
             const std::string where = host.IsLocal() ? "the PC" : host.Name();
-            SettingSwitch(in, "Keep " + where + " awake while sessions are running", "So agents keep working and your iPhone can reach them.", "With no session open it sleeps as usual.", host.KeepsAwake(), [this](bool isOn) { Host().SetKeepAwake(isOn); });
+            SettingSwitch(in, "Keep " + where + " awake while sessions are running", "So agents keep working and your iPhone can reach them.", "Closing the lid still puts " + where + " to sleep. With no session open it sleeps as usual.", host.KeepsAwake(), [this](bool isOn) { Host().SetKeepAwake(isOn); });
             Line(in, Px(12));
             const KeepAwakeOptions& options = host.AwakeOptions();
             const auto set = [this](auto change) {
@@ -174,9 +165,9 @@ void Window::GeneralSettings(Rect& at) {
                 for (const std::optional<int64_t> minutes : {std::optional<int64_t>(), std::optional<int64_t>(60), std::optional<int64_t>(120), std::optional<int64_t>(240), std::optional<int64_t>(480)})
                     items.push_back({After(minutes), [set, minutes] { set([&](KeepAwakeOptions& one) { one.minutes = minutes; }); }, Host().AwakeOptions().minutes == minutes ? icons::kCheck : nullptr});
                 return items;
-            });
+            }, "Turn off by itself");
             row.CutRight(Px(10));
-            if (host.KeepsAwake() && options.until) canvas_->Text("Ends at " + Clock(*options.until), row, Style(11.5f).Aligned(Align::End), theme::kDim);
+            if (host.KeepsAwake() && options.until) canvas_->Text("Ends at " + ClockTime(*options.until), row, Style(11.5f).Aligned(Align::End), theme::kDim);
             in.CutTop(Px(9));
             CheckBox(in, "Keep the display on too", options.display, [set](bool isOn) { set([&](KeepAwakeOptions& one) { one.display = isOn; }); });
             CheckBox(in, "Only while " + where + " is plugged in", options.onlyOnPower, [set](bool isOn) { set([&](KeepAwakeOptions& one) { one.onlyOnPower = isOn; }); });
@@ -219,7 +210,7 @@ void Window::ShellSettingsPart(Rect& at) {
                 if (!isListed) items.push_back({*now, nullptr, icons::kCheck});
                 items.push_back({"Other…", [this] { isOtherProgram_ = true, SetFieldText(Field::Program, Host().Shell().program.value_or("")); }, isOtherProgram_ ? icons::kCheck : nullptr});
                 return items;
-            });
+            }, "Shell");
             if (!isOtherProgram_) return;
             in.CutTop(Px(8));
             Rect row = in.CutTop(Px(32));
@@ -277,7 +268,7 @@ void Window::TerminalSettings(Rect& at) {
             names.erase(std::unique(names.begin(), names.end()), names.end());
             for (const std::string& name : names) items.push_back({name, [this, name] { looks_.font = name; DropGrids(); KeepLooks(); }, looks_.font == name ? icons::kCheck : nullptr});
             return items;
-        });
+        }, "Font");
         line = row("Size");
         const ButtonWords smaller{.label = "Smaller", .tip = "Ctrl+-"}, larger{.label = "Larger", .tip = "Ctrl++"};
         Button(line.CutLeft(ButtonWidth(smaller)), smaller, Look::Raised, [this] { Zoom(-1); }, looks_.fontSize > Preferences::kSmallestFont);
@@ -293,7 +284,7 @@ void Window::TerminalSettings(Rect& at) {
             if (isChosen) canvas_->Round(one, Px(5), Color::White(0.24f));
             else if (IsOver(one)) canvas_->Round(one, Px(5), theme::kHover);
             canvas_->Text(label, one, Style(12.5f).Aligned(Align::Middle), theme::kText);
-            AddHit({.area = one, .act = [this, style = style] { looks_.cursor = style; KeepLooks(); }});
+            AddHit({.area = one, .act = [this, style = style] { looks_.cursor = style; KeepLooks(); }, .role = Role::Item, .name = "Cursor: " + std::string(label), .isOn = isChosen});
         }
         line.CutLeft(Px(14));
         Rect blinks{line.x, line.y + Px(3), Px(90), 0};
@@ -308,18 +299,24 @@ void Window::TerminalSettings(Rect& at) {
             std::vector<MenuItem> items;
             for (const int count : {5'000, 10'000, 20'000, 50'000, 100'000}) items.push_back({lines(count), [this, count] { looks_.scrollback = count; KeepLooks(); }, looks_.scrollback == count ? icons::kCheck : nullptr});
             return items;
-        });
+        }, "Scrolls back");
     });
 }
 
 // ---- Agent hooks
 
 void Window::AgentSettings(Rect& at) {
-    HostModel& host = Host();
     SettingsHeader(at, icons::kPuzzle, kIndigoTint, "Agent Hooks", "What " + std::string(channel::kAppName) + " needs of each agent, in the agent's own configuration.");
+    AgentList(at);
+    const ButtonWords again{.label = "Show the Onboarding Again"};
+    Button(at.CutTop(ButtonHeight(Size::Usual)).CutLeft(ButtonWidth(again)), again, Look::Raised, [this] { OpenPanel(Panel::Onboarding); });
+}
+
+void Window::AgentList(Rect& at) {
+    HostModel& host = Host();
     Label(at, kHooksExplained, Style(12).Wrapped(), theme::kDim, Px(14));
     const auto& report = host.Setup();
-    if (!report) return SignLabel(at, icons::kWorking, host.State() == HostLink::State::Connected ? "Asking the agents…" : "Not connected to the host.", 12, theme::kDim, theme::kDim);
+    if (!report) return SignLabel(at, icons::kWorking, host.State() == HostLink::State::Connected ? "Asking the agents…" : "Not connected to the host.", 12, theme::kDim, theme::kDim, Px(14));
     if (!host.IsLocal()) SignLabel(at, icons::kNote, "These are " + host.Name() + "'s agents: Install changes their configuration there.", 11.5f, theme::kDim, theme::kDim, Px(10));
     if (report->NeedsSetup()) {
         Rect row = at.CutTop(ButtonHeight(Size::Usual));
@@ -339,9 +336,10 @@ void Window::AgentCard(Rect& at, const AgentSetupState& state, bool isBusy) {
         canvas_->Text("Working…", head, Style(11.5f).Aligned(Align::End), theme::kDim);
     } else if (state.isInstalled && !state.steps.empty()) {
         const bool isSetUp = state.IsSetUp();
-        ButtonIn(head, {.label = isSetUp ? "Install Again" : "Install"}, isSetUp ? Look::Raised : Look::Main, [this, id = state.agent] { Host().RunSetup(id, false); });
-        if (state.hooks == true || state.oldServer == true || state.statusLine == true) ButtonIn(head, {.label = "Remove"}, Look::Raised, [this, id = state.agent] { Host().RunSetup(id, true); });
+        ButtonIn(head, {.label = isSetUp ? "Install Again" : "Install", .spoken = (isSetUp ? "Install again for " : "Install for ") + state.name}, isSetUp ? Look::Raised : Look::Main, [this, id = state.agent] { Host().RunSetup(id, false); });
+        if (state.hooks == true || state.oldServer == true || state.statusLine == true) ButtonIn(head, {.label = "Remove", .spoken = "Remove from " + state.name}, Look::Raised, [this, id = state.agent] { Host().RunSetup(id, true); });
     }
+    Read(state.name, head);
     canvas_->Text(state.name, head, Style(13).Strong(), theme::kText);
     at.CutTop(Px(10));
     if (!state.isInstalled) return Label(at, "Not installed on " + ComputerName() + ".", Style(11.5f).Wrapped(), theme::kDim);
@@ -349,6 +347,7 @@ void Window::AgentCard(Rect& at, const AgentSetupState& state, bool isBusy) {
     const auto part = [&](const std::string& title, const std::optional<bool>& is, Color off) {
         Sign(is == true ? icons::kDone : is == false ? icons::kNotAdded : icons::kAsks, row.CutLeft(Px(14)), 12.5f, is == true ? theme::kGreen : off, theme::kPanel);
         row.CutLeft(Px(6));
+        Read(title + (is == true ? ", added" : is == false ? ", not added" : ", not known"), row);
         canvas_->Text(title, row.CutLeft(canvas_->Measure(title, Style(12)).x + Px(14)), Style(12), is == true ? theme::kGreen : off);
     };
     part("Hooks", state.hooks, theme::kDim);
@@ -388,16 +387,18 @@ void Window::PermissionSettings(Rect& at) {
     rows.push_back({icons::kWifi, kBlueTint, "Windows Firewall", "Lets the devices you paired reach this PC, from your own network and Tailscale only.", !isAllowed_ ? "Checking…" : *isAllowed_ ? "Allowed" : "Not allowed", isAllowed_ == true,
         isAllowed_ == false ? isAllowing_ ? "Waiting…" : "Allow" : "Settings", isAllowed_ == false ? std::function<void()>([this] { if (!isAllowing_) AllowDevices(); }) : open(L"windowsdefender://network/")});
     rows.push_back({icons::kMicrophone, kOrangeTint, "Microphone", "For agents that listen to you. Windows asks for it once for all desktop apps.", "", false, "Settings", open(L"ms-settings:privacy-microphone")});
+    rows.push_back({icons::kCamera, kGreenTint, "Camera", "Only when a program in a session uses the camera.", "", false, "Settings", open(L"ms-settings:privacy-webcam")});
     Card(at, [&](Rect& in) {
         for (size_t index = 0; index < rows.size(); ++index) {
             const Row& row = rows[index];
             if (index > 0) Line(in, Px(9));
             const bool isMain = row.action == "Allow";
-            const ButtonWords words{.label = row.action};
+            const ButtonWords words{.label = row.action, .spoken = row.action == "Settings" ? row.title + " settings" : row.action + " " + row.title};
             const float room = in.w - Px(42) - ButtonWidth(words) - Px(10);
             Rect text{in.x + Px(42), in.y, room, 0};
             const float title = canvas_->Measure(row.title, Style(13).Medium()).x;
             const Rect name = text.CutTop(Px(20));
+            Read(row.title + (row.status.empty() ? "" : ", " + row.status), name);
             canvas_->Text(row.title, name, Style(13).Medium(), theme::kText);
             if (!row.status.empty()) {
                 const Color color = row.isAllowed ? theme::kGreen : theme::kDim;

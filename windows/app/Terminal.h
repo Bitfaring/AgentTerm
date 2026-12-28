@@ -62,6 +62,9 @@ struct Screen {
     std::optional<Cursor> cursor;
     /// Lines there are, above the view, and in it.
     uint64_t total = 0, above = 0, inView = 0;
+
+    /// What is in sight, as lines of text without the space at their ends.
+    std::string Text() const;
 };
 
 /// A place in the terminal, in pixels from its first cell.

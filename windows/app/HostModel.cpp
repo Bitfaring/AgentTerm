@@ -112,7 +112,8 @@ void HostModel::Read(const Message& message) {
         saysInUse_ = true;
         Send("agents", {{"refresh", false}});
         Send("accountUsage", {{"refresh", false}});
-        if (IsLocal()) SendUnnamed("appInFront", isActive_);
+        // What an agent misses here is offered by itself.
+        if (IsLocal()) AskForSetup(), SendUnnamed("appInFront", isActive_);
         else Send("routes");
     } else if (name == "sessions") {
         TookSessions(body.at("_0").get<std::vector<SessionInfo>>());
@@ -128,12 +129,14 @@ void HostModel::Read(const Message& message) {
         if (!Selected() && project_.empty() && MembersOf({}).empty() && folder_) project_ = *folder_;
         Tidy(before);
     } else if (name == "tabLayout") {
+        KeepShown();
         tabs_ = body.at("_0").get<TabLayout>();
     } else if (name == "accountUsage") {
         accounts_.clear();
         for (AccountUsage& account : body.at("_0").get<std::vector<AccountUsage>>()) accounts_[account.agent] = std::move(account);
     } else if (name == "agentSetup") {
         setup_ = body.at("_0").get<AgentSetupReport>();
+        events_.setUp();
     } else if (name == "notice") {
         const Json& notice = body.at("_0");
         if (notice.contains("handled")) return;
@@ -265,6 +268,10 @@ void HostModel::Tidy(const std::map<std::string, TabSplit::Members>& before) {
     const std::string picked = picked_;
     AdoptFront();
     picked_ = picked;
+}
+
+void HostModel::KeepShown() {
+    for (const auto& [project, members] : AllMembers()) splits_[project].Keep(members);
 }
 
 void HostModel::AdoptFront() {
@@ -660,8 +667,19 @@ void HostModel::MoveTab(const std::string& id, const std::optional<std::string>&
     if (before == id) return;
     TabLayout moved = tabs_;
     moved.MoveBefore(id, before);
-    if (moved == tabs_) return;
-    tabs_ = moved;
+    Arrange(moved);
+}
+
+void HostModel::MoveTabAfter(const std::string& id, const std::string& target) {
+    TabLayout moved = tabs_;
+    moved.MoveAfter(id, target);
+    Arrange(moved);
+}
+
+void HostModel::Arrange(const TabLayout& tabs) {
+    if (tabs == tabs_) return;
+    KeepShown();
+    tabs_ = tabs;
     SendUnnamed("setTabLayout", tabs_);
     events_.changed();
 }

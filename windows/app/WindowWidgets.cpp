@@ -33,13 +33,14 @@ Rect Window::Whole() const {
 
 float Window::HeightOf(float width, const std::function<void(Rect&)>& draw) {
     const bool wasMuted = canvas_->Mute(true);
-    const size_t hits = hits_.size(), placed = placed_.size();
+    const size_t hits = hits_.size(), placed = placed_.size(), controls = controls_.size();
     const auto clip = std::exchange(hitClip_, std::nullopt);
     const auto act = defaultAct_;
     Rect at{0, 0, width, 0};
     draw(at);
     hits_.resize(hits);
     placed_.resize(placed);
+    controls_.erase(controls_.begin() + ptrdiff_t(controls), controls_.end());
     hitClip_ = clip;
     defaultAct_ = act;
     canvas_->Mute(wasMuted);
@@ -49,6 +50,7 @@ float Window::HeightOf(float width, const std::function<void(Rect&)>& draw) {
 bool Window::IsOver(const Rect& area) const { return !canvas_->IsMuted() && (!hitClip_ || hitClip_->Contains(pointer_)) && area.Contains(pointer_) && drag_ == Drag::None; }
 
 void Window::AddHit(Hit hit) {
+    if (hit.role != Role::None) AddControl({.role = hit.role, .name = hit.name.empty() ? hit.tip : hit.name, .help = hit.tip, .isOn = hit.isOn, .area = hit.area, .act = hit.act});
     if (hitClip_) {
         const float right = std::min(hit.area.Right(), hitClip_->Right()), bottom = std::min(hit.area.Bottom(), hitClip_->Bottom());
         hit.area.x = std::max(hit.area.x, hitClip_->x), hit.area.y = std::max(hit.area.y, hitClip_->y);
@@ -106,7 +108,9 @@ void Window::Button(const Rect& at, const ButtonWords& words, Look look, std::fu
     if (words.hasMenu) Sign(icons::kUpDown, inside.CutRight(Px(9)), 9, text.Faded(0.8f)), inside.CutRight(Px(6));
     const TextStyle style = isBar && look != Look::Raised ? Style(measures.text).Strong() : Style(measures.text).Medium();
     canvas_->Text(words.label, words.icon ? inside : at, style.Aligned(words.icon ? Align::Start : Align::Middle), text);
-    if (isEnabled) AddHit({.area = at, .act = std::move(act), .tip = words.tip});
+    const std::string& name = !words.spoken.empty() ? words.spoken : !words.label.empty() ? words.label : words.tip;
+    if (isEnabled) AddHit({.area = at, .act = std::move(act), .tip = words.tip, .role = Role::Button, .name = name});
+    else AddControl({.role = Role::Button, .name = name, .help = words.tip, .area = at});
 }
 
 void Window::ButtonIn(Rect& row, const ButtonWords& words, Look look, std::function<void()> act, bool isEnabled, Size size) {
@@ -119,11 +123,12 @@ void Window::ButtonIn(Rect& row, const ButtonWords& words, Look look, std::funct
 void Window::IconButton(const Rect& at, const wchar_t* icon, float size, const std::string& tip, std::function<void()> act, Color color) {
     if (IsOver(at)) canvas_->Round(at, Px(5), Color::White(0.08f));
     Sign(icon, at, size, IsOver(at) && color == theme::kDim ? theme::kText : color);
-    AddHit({.area = at, .act = std::move(act), .tip = tip});
+    AddHit({.area = at, .act = std::move(act), .tip = tip, .role = Role::Button, .name = tip});
 }
 
 void Window::Label(Rect& at, const std::string& text, const TextStyle& style, Color color, float gap) {
     const float height = canvas_->Measure(text, style, at.w).y;
+    Read(text, {at.x, at.y, at.w, height});
     canvas_->Text(text, at.CutTop(height), style, color);
     at.CutTop(gap);
 }
@@ -145,21 +150,52 @@ void Window::Line(Rect& at, float around) {
     at.CutTop(around);
 }
 
-void Window::Switch(const Rect& at, bool isOn, std::function<void(bool)> act, const std::string& tip) {
+void Window::Switch(const Rect& at, bool isOn, std::function<void(bool)> act, const std::string& tip, const std::string& name) {
     const Rect track{at.Right() - Px(32), std::round(at.Center().y - Px(9)), Px(32), Px(18)};
     canvas_->Round(track, Px(9), isOn ? theme::kAccent : Color::White(0.18f));
     const float knob = Px(14);
     canvas_->Round({isOn ? track.Right() - knob - Px(2) : track.x + Px(2), track.y + Px(2), knob, knob}, knob / 2, kWhite);
-    AddHit({.area = at, .act = [act = std::move(act), isOn] { act(!isOn); }, .tip = tip});
+    AddHit({.area = at, .act = [act = std::move(act), isOn] { act(!isOn); }, .tip = tip, .role = Role::Switch, .name = name, .isOn = isOn});
 }
 
-void Window::Choice(const Rect& at, const std::string& label, std::function<std::vector<MenuItem>()> items) {
+void Window::Choice(const Rect& at, const std::string& label, std::function<std::vector<MenuItem>()> items, const std::string& name) {
     canvas_->Round(at, Px(6), Color::White(IsOver(at) ? 0.17f : 0.12f));
     Rect inside = at.Inset(Px(10), 0);
     Sign(icons::kUpDown, inside.CutRight(Px(10)), 10, theme::kText);
     inside.CutRight(Px(6));
     canvas_->Text(label, inside, Style(13), theme::kText);
-    AddHit({.area = at, .act = [this, at, items = std::move(items)] { OpenMenu(at, items(), at.w); }});
+    const auto open = [this, at, items = std::move(items)] { OpenMenu(at, items(), at.w); };
+    AddControl({.role = Role::Choice, .name = name, .value = label, .area = at, .act = open});
+    AddHit({.area = at, .act = open});
+}
+
+std::string Window::CutMiddle(const std::string& text, const TextStyle& style, float width) {
+    if (canvas_->Measure(text, style).x <= width) return text;
+    std::vector<std::string> characters;
+    ForEachCharacter(text, [&](uint32_t, std::string_view one) { characters.emplace_back(one); });
+    const auto cut = [&](size_t kept) {
+        std::string parts;
+        for (size_t index = 0; index < (kept + 1) / 2; ++index) parts += characters[index];
+        parts += "…";
+        for (size_t index = characters.size() - kept / 2; index < characters.size(); ++index) parts += characters[index];
+        return parts;
+    };
+    size_t fits = 0, over = characters.size();
+    while (over - fits > 1) {
+        const size_t middle = (fits + over) / 2;
+        (canvas_->Measure(cut(middle), style).x <= width ? fits : over) = middle;
+    }
+    return cut(fits);
+}
+
+void Window::ScrollIn(const Rect& room, float used, float& scroll, float& overflow, const std::function<void()>& draw) {
+    overflow = std::max(0.0f, used - room.h);
+    scroll = std::clamp(scroll, 0.0f, overflow);
+    canvas_->Clip(room);
+    hitClip_ = room, hitScroll_ = &scroll;
+    draw();
+    canvas_->Unclip();
+    hitClip_.reset(), hitScroll_ = nullptr;
 }
 
 void Window::DrawTip() {
@@ -177,12 +213,14 @@ void Window::DrawTip() {
 }
 
 void Window::OpenMenu(const Rect& below, std::vector<MenuItem> items, float width) {
-    menu_ = Menu{below, width, std::move(items)};
+    // The arrows choose in it, whatever had the keyboard.
+    if (GetFocus() && GetFocus() != window_ && IsChild(window_, GetFocus())) SetFocus(window_);
+    menu_ = Menu{.below = below, .width = width, .items = std::move(items)};
     Changed();
 }
 
 void Window::OpenPopover(const Rect& above, float width, std::function<void(Rect&)> draw) {
-    popover_ = Popover{above, width, std::move(draw)};
+    popover_ = Popover{.above = above, .width = width, .draw = std::move(draw)};
     Changed();
 }
 
@@ -233,6 +271,12 @@ LRESULT CALLBACK Window::FieldReceive(HWND field, UINT message, WPARAM first, LP
     const bool isMultiline = IsLong(Field(id));
     if (message == WM_KEYDOWN) {
         const bool isShift = GetKeyState(VK_SHIFT) < 0;
+        if (first == VK_TAB && GetKeyState(VK_CONTROL) >= 0) {
+            for (const Control& one : window.controls_)
+                if (one.field == Field(id)) window.focused_ = one.key;
+            window.MoveFocus(isShift ? -1 : 1);
+            return 0;
+        }
         if (first == VK_ESCAPE) {
             if (Field(id) == Field::Find) window.CloseFind();
             else if (window.panel_ != Panel::None) window.ClosePanel();
@@ -249,8 +293,15 @@ LRESULT CALLBACK Window::FieldReceive(HWND field, UINT message, WPARAM first, LP
             return 0;
         }
     }
+    // The window's own shortcuts work here too, but for those that edit text.
+    if ((message == WM_KEYDOWN || message == WM_SYSKEYDOWN) && !window.HasModal()) {
+        const bool isControl = GetKeyState(VK_CONTROL) < 0, isShift = GetKeyState(VK_SHIFT) < 0, isAlt = GetKeyState(VK_MENU) < 0;
+        const bool isEdit = first == VK_INSERT || first == VK_PRIOR || first == VK_NEXT || first == VK_HOME || first == VK_END || (isControl && !isShift && !isAlt && first >= 'A' && first <= 'Z');
+        const bool isAltGr = GetKeyState(VK_RMENU) < 0 && isControl;
+        if (!isEdit && !isAltGr && (isControl || first == VK_F11) && window.Shortcut(first, isControl, isShift, isAlt)) return 0;
+    }
     // A single line beeps at Return and Escape otherwise.
-    if (message == WM_CHAR && (first == VK_ESCAPE || (first == VK_RETURN && !isMultiline))) return 0;
+    if (message == WM_CHAR && (first == VK_ESCAPE || first == VK_TAB || (first == VK_RETURN && !isMultiline))) return 0;
     if (message == WM_NCDESTROY) RemoveWindowSubclass(field, FieldReceive, id);
     return DefSubclassProc(field, message, first, second);
 }
@@ -266,6 +317,7 @@ void Window::SetFieldText(Field field, const std::string& text) {
         handle = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | (IsLong(field) ? ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN : ES_AUTOHSCROLL), 0, 0, 10, 10, window_, nullptr, nullptr, nullptr);
         SendMessageW(handle, WM_SETFONT, WPARAM(field == Field::Find ? fieldFont_ : codeFont_), FALSE);
         SetWindowSubclass(handle, FieldReceive, UINT_PTR(field), DWORD_PTR(this));
+        Accessibility::Name(handle, NameOf(field));
         SendMessageW(handle, EM_SETLIMITTEXT, 32 * 1024, 0);
         // Not in the middle of drawing.
         if (!IsLong(field)) Post([handle = handle] { SetFocus(handle); });
@@ -281,7 +333,18 @@ std::string Window::FieldText(Field field) const {
     return ToUtf8(text);
 }
 
+const char* Window::NameOf(Field field) {
+    switch (field) {
+    case Field::Link: return "Pairing link";
+    case Field::Startup: return "Run when a shell opens";
+    case Field::Find: return "Find";
+    case Field::Program: return "Shell";
+    }
+    return "";
+}
+
 void Window::PlaceField(Field field, const Rect& at) {
+    AddControl({.name = NameOf(field), .area = at, .act = [] {}, .field = field});
     if (canvas_->IsMuted()) return;
     canvas_->Round(at, Px(6), theme::kField);
     canvas_->Outline(at, Px(6), 1, GetFocus() && GetFocus() == FieldWindow(field) ? theme::kAccent : Color::White(0.12f));

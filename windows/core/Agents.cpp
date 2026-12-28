@@ -43,7 +43,7 @@ std::string Percent(double percent) { return std::to_string(int64_t(std::llround
 
 std::string AgentState::Help() const {
     switch (kind) {
-    case Kind::Working: return "Working since " + Written(since, "%H:%M");
+    case Kind::Working: return "Working since " + ClockTime(since);
     case Kind::Permission: return "Waiting for permission: " + question.text;
     case Kind::Asking: return "Waiting for an answer: " + question.text + (question.choices.empty() ? "" : "\n" + Joined(question.choices, " · "));
     case Kind::Done: return "Done" + (said ? ": " + *said : "");
@@ -109,12 +109,12 @@ std::string ShortReset(double at, double now) {
     if (seconds <= 0) return "now";
     if (seconds < 3600) return "in " + std::to_string(std::max<int64_t>(1, seconds / 60)) + "m";
     if (seconds < 24 * 3600) return "in " + std::to_string(seconds / 3600) + "h " + std::to_string(seconds % 3600 / 60) + "m";
-    return Written(at, "%a %H:%M");
+    return Written(at, "%a ") + ClockTime(at);
 }
 
 std::string LongReset(double at, double now) {
     if (at <= now) return "Resetting now";
-    return "Resets " + (IsSameDay(at, now) ? Written(at, "%H:%M") : Written(at, "%d %b at %H:%M"));
+    return "Resets " + (IsSameDay(at, now) ? ClockTime(at) : Written(at, "%d %b at ") + ClockTime(at));
 }
 
 void to_json(Json& json, const UsageLimit& value) {

@@ -34,6 +34,9 @@ size_t Length(std::string_view text);
 bool SameIgnoringCase(std::string_view a, std::string_view b);
 std::string ReplaceAll(std::string text, std::string_view from, std::string_view to);
 
+/// "14:05", or "2:05 PM": as the user has Windows write it.
+std::string ClockTime(double at);
+
 /// Each character of a text by its number.
 template <typename Each>
 void ForEachCharacter(std::string_view text, Each each) {

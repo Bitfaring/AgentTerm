@@ -129,6 +129,7 @@ void Window::DrawPane(SplitPart part, const std::string& id, Rect area) {
     pane.isForeign = !open->isDriver;
     DrawTerminal(*open, pane, area);
     panes_.push_back(pane);
+    AddControl({.role = Role::Terminal, .name = "Terminal, " + session->DisplayName(), .value = id, .isOn = host.Selected() == session, .area = pane.terminal});
     if (isFinding_ && findIn_ == id) DrawFindBar(pane.terminal);
 }
 
@@ -262,7 +263,7 @@ void Window::DrawUsageBand(const SessionInfo& session, Rect band) {
         divide(mark);
         const auto& hooks = session.link->hooks;
         Sign(!hooks ? icons::kWorking : *hooks ? icons::kLinked : icons::kAlert, mark, 14, !hooks ? theme::kDim : *hooks ? theme::kGreen : theme::kOrange);
-        AddHit({.area = mark, .act = [this, mark, id = session.id] { OpenPopover(mark, Px(300), [this, id](Rect& at) { LinkDetails(at, id); }); }, .tip = session.link->Summary()});
+        AddHit({.area = mark, .act = [this, mark, id = session.id] { OpenPopover(mark, Px(300), [this, id](Rect& at) { LinkDetails(at, id); }); }, .tip = session.link->Summary(), .role = Role::Button, .name = session.link->Summary()});
     }
 
     struct Cell {
@@ -294,7 +295,7 @@ void Window::DrawUsageBand(const SessionInfo& session, Rect band) {
     AddHit({.area = band, .act = [this, band, id = session.id] {
         Host().RefreshAccounts();
         OpenPopover({band.x + Px(8), band.y, Px(380), band.h}, Px(380), [this, id](Rect& at) { UsageDetails(at, id); });
-    }, .tip = "What this session and the account have used"});
+    }, .tip = "What this session and the account have used", .role = Role::Button, .name = "Usage"});
     Sign(icons::kUp, band.CutRight(Px(38)), 9.5f, theme::kFaint);
     band.CutLeft(Px(14));
     Sign(look.icon, band.CutLeft(Px(13)), 12.5f, look.color);
@@ -346,12 +347,14 @@ void Window::UsageDetails(Rect& at, SessionId id) {
     const auto section = [&](const std::string& title) { at.CutTop(Px(16)), Label(at, UpperCased(title), Style(10.5f).Strong().Wrapped(), theme::kDim, Px(8)); };
     const auto fact = [&](const std::string& label, const std::string& value) {
         const Rect row = at.CutTop(Px(20));
+        Read(label + ", " + value, row);
         canvas_->Text(label, row, Style(12), theme::kDim);
         canvas_->Text(value, row, Style(12).Aligned(Align::End), theme::kText);
         at.CutTop(Px(3));
     };
     const auto meter = [&](const std::string& title, const std::string& text, double used, double fill, const std::string& caption) {
         const Rect row = at.CutTop(Px(18));
+        Read(title + ", " + text, row);
         canvas_->Text(title, row, Style(12), theme::kText);
         canvas_->Text(text, row, Style(12).Medium().Aligned(Align::End), UsedColor(used));
         at.CutTop(Px(4));
@@ -424,9 +427,10 @@ void Window::LinkDetails(Rect& at, SessionId id) {
 void Window::DrawNotices(const Rect& area) {
     const auto& all = Host().Notices().All();
     if (all.empty()) {
-        showsAllNotices_ = false, noticesScroll_ = 0;
+        openNotices_.clear(), noticesScroll_ = 0;
         return;
     }
+    std::erase_if(openNotices_, [&](const auto& one) { return std::none_of(all.begin(), all.end(), [&](const auto& shown) { return shown.notice.id == one.first; }); });
     const float width = std::min(Px(560), area.w - Px(24));
     const auto draw = [&](Rect& at) {
         for (const auto& shown : all) DrawNotice(shown, at), at.CutTop(Px(8));
@@ -444,44 +448,70 @@ void Window::DrawNotices(const Rect& area) {
 
 void Window::DrawNotice(const FloatingNotices::Shown& shown, Rect& at) {
     const AgentNotice& notice = shown.notice;
-    const bool isDone = notice.state.kind == AgentState::Kind::Done;
+    const bool isDone = notice.state.kind == AgentState::Kind::Done, isMuted = canvas_->IsMuted();
     const Color color = isDone ? theme::kGreen : theme::kOrange;
     const wchar_t* sign = isDone ? icons::kDone : notice.state.kind == AgentState::Kind::Asking ? icons::kAsks : icons::kNeedsLeave;
     const TextStyle title = Style(12).Medium(), text = Style(11).Wrapped();
-    const std::string words = showsAllNotices_ ? notice.Full() : notice.Detail();
-    const float line = canvas_->Measure("A", text).y, room = at.w - Px(24 + 22);
-    float detail = words.empty() ? 0 : canvas_->Measure(words, text, room).y;
-    const float most = showsAllNotices_ ? Px(220) : line * 6;
-    const bool isLonger = detail > most || notice.Full().size() > notice.Detail().size();
-    detail = std::min(detail, most);
-    const Rect card = at.CutTop(Px(24) + Px(20) + (detail > 0 ? detail + Px(4) : 0) + Px(8) + ButtonHeight(Size::Small));
+    const auto opened = openNotices_.find(notice.id);
+    const bool isOpened = opened != openNotices_.end();
+
+    // What it can be answered with stands at the right of what it says, as on the Mac.
+    const ButtonWords dismiss{.label = "Dismiss", .spoken = "Dismiss, " + notice.name}, open{.label = "Open", .spoken = "Open " + notice.name};
+    const ButtonWords more{.label = isOpened ? "Show Less" : "Show All", .tip = isOpened ? "Show the end of what the agent said" : "Show all of what the agent said"};
+    const float gap = Px(8), count = Px(26), sides = Px(12), signs = Px(24);
+    float buttons = ButtonWidth(dismiss, Size::Small) + gap + ButtonWidth(open, Size::Small);
+    if (shown.goes) buttons += count + gap;
+    const auto roomWith = [&](bool hasMore) { return std::max(Px(120), at.w - sides * 2 - signs - gap - buttons - (hasMore ? ButtonWidth(more, Size::Small) + gap : 0)); };
+    const float line = canvas_->Measure("A", text).y;
+    const auto height = [&](const std::string& words, float width) { return words.empty() ? 0 : canvas_->Measure(words, text, width).y; };
+    const bool isCut = notice.IsDetailCut() || height(notice.Full(), roomWith(false)) > line * 6.5f;
+    const float room = roomWith(isCut);
+    std::string words = isOpened || !isCut ? notice.Full() : "…" + notice.Detail();
+    // Its end is where an agent comes to the point, so it is the beginning that is left out.
+    for (size_t kept = Length(notice.Detail()); !isOpened && kept > 20 && height(words, room) > line * 6.5f;) words = "…" + Suffix(notice.Detail(), kept = kept * 9 / 10);
+    const float whole = height(words, room);
+    const float detail = isOpened ? std::min(whole, Px(220)) : whole;
+    const Rect card = at.CutTop(Px(9) * 2 + std::max(ButtonHeight(Size::Small), Px(18) + (detail > 0 ? detail + Px(2) : 0)));
     canvas_->Shadow(card, Px(10), Px(8));
     canvas_->Round(card, Px(10), theme::kPanel);
     canvas_->Round(card, Px(10), color.Faded(0.14f));
     canvas_->Outline(card, Px(10), 1, color.Faded(0.45f));
-    const auto open = [this, id = notice.session] {
+    const auto show = [this, id = notice.session] {
         if (const SessionInfo* session = Host().Find(id)) ShowPlace(Place::Sessions, false), Host().Select(*session);
     };
-    AddHit({.area = card, .act = open});
-    Rect inside = card.Inset(Px(12));
-    Rect head = inside.CutTop(Px(20));
-    Sign(sign, head.CutLeft(Px(15)), 14, color);
-    head.CutLeft(Px(7));
-    if (shown.goes) canvas_->Text(std::to_string(std::max(0, int(std::ceil(*shown.goes - Now())))) + "s", head.CutRight(Px(28)), Style(10.5f).Aligned(Align::End), theme::kFaint);
-    canvas_->Text(notice.name + " " + notice.Why() + (notice.folder.empty() ? "" : "  ·  " + notice.folder), head, title, theme::kText);
+    const std::string headline = notice.name + " " + notice.Why();
+    AddHit({.area = card, .act = show});
+    Read(headline + (words.empty() ? "" : ". " + words), card);
+
+    Rect inside = card.Inset(sides, Px(9));
+    Sign(sign, {inside.x, inside.y, Px(15), Px(18)}, 14, color);
+    inside.CutLeft(signs);
+    const Rect head{inside.x, inside.y, room, Px(18)};
+    canvas_->Text(CutMiddle(headline, title, room), head, title, theme::kText);
     if (detail > 0) {
-        Rect said = inside.CutTop(detail + Px(4));
-        said.CutLeft(Px(22));
-        canvas_->Clip({said.x, said.y, said.w, detail});
-        canvas_->Text(words, {said.x, said.y, room, Px(4000)}, text, theme::kDim);
+        const Rect said{inside.x, head.Bottom() + Px(2), room, detail};
+        float scroll = 0;
+        if (isOpened && !isMuted) {
+            OpenNotice& kept = opened->second;
+            kept.area = said, kept.overflow = std::max(0.0f, whole - detail);
+            scroll = kept.scroll = std::clamp(kept.scroll, 0.0f, kept.overflow);
+        }
+        canvas_->Clip(said);
+        canvas_->Text(words, {said.x, said.y - scroll, room, whole + line}, text, theme::kDim);
         canvas_->Unclip();
-        if (noticesOverflow_ > 0) hitClip_ = noticesArea_;
     }
-    inside.CutTop(Px(8));
-    Rect row = inside.CutTop(ButtonHeight(Size::Small));
-    ButtonIn(row, {.label = "Dismiss"}, Look::Raised, [this, id = notice.id] { Host().DismissNotice(id); }, true, Size::Small);
-    ButtonIn(row, {.label = "Open"}, Look::Raised, open, true, Size::Small);
-    if (isLonger) ButtonIn(row, {.label = showsAllNotices_ ? "Show Less" : "Show All"}, Look::Plain, [this] { showsAllNotices_ = !showsAllNotices_, Changed(); }, true, Size::Small);
+    Rect row{inside.x, inside.y, card.Right() - sides - inside.x, ButtonHeight(Size::Small)};
+    ButtonIn(row, dismiss, Look::Raised, [this, id = notice.id] { Host().DismissNotice(id); }, true, Size::Small);
+    ButtonIn(row, open, Look::Raised, show, true, Size::Small);
+    if (shown.goes) {
+        canvas_->Text(std::to_string(std::max(0, int(std::ceil(*shown.goes - Now())))) + "s", row.CutRight(count), Style(11).Aligned(Align::End), theme::kDim);
+        row.CutRight(gap);
+    }
+    if (isCut)
+        ButtonIn(row, more, Look::Raised, [this, id = notice.id] {
+            if (!openNotices_.erase(id)) openNotices_[id] = {};
+            Changed();
+        }, true, Size::Small);
     if (shown.goes) {
         // How long it still stays, running out along its foot.
         const float left = float(std::clamp((*shown.goes - Now()) / Host().Notices().Stays(), 0.0, 1.0));

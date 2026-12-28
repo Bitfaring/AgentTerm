@@ -82,9 +82,10 @@ std::string When(double at, double now) {
     localtime_s(&then, &moment);
     localtime_s(&today, &present);
     const bool isToday = then.tm_yday == today.tm_yday && then.tm_year == today.tm_year;
-    char text[64];
-    strftime(text, sizeof text, isToday ? "at %H:%M" : "on %d %b at %H:%M", &then);
-    return text;
+    if (isToday) return "at " + ClockTime(at);
+    char day[32];
+    strftime(day, sizeof day, "on %d %b at ", &then);
+    return day + ClockTime(at);
 }
 
 namespace {

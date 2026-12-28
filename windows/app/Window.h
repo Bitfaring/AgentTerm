@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "Accessibility.h"
 #include "Canvas.h"
 #include "Grid.h"
 #include "HostKeeper.h"
@@ -110,6 +111,26 @@ private:
     // WindowDraw.cpp
     void Draw();
     void DrawTitleBar(Rect bar);
+
+    // WindowMenus.cpp
+    void DrawMenus(const Rect& bar, float room);
+    float MenusWidth();
+    /// The menus by the keyboard, or by their one sign in a narrow window.
+    void OpenMenus();
+    void OpenBarMenu(int index);
+    std::vector<MenuItem> FileMenu();
+    std::vector<MenuItem> TabMenu();
+    std::vector<MenuItem> ViewMenu();
+    void AddCloseItems(std::vector<MenuItem>& items, const std::string& keep);
+    bool MenuKey(WPARAM key);
+    void ChooseItem(size_t index);
+    /// The keyboard to the next of what can be worked, or the one before.
+    bool MoveFocus(int by);
+    bool ActOnFocus();
+    /// What a screen reader is told is in the window.
+    std::vector<AccessibleItem> Parts();
+
+    // WindowDraw.cpp
     void DrawPlaces(Rect strip);
     void DrawFolders(Rect side);
     void DrawFolderRow(const std::string& folder, Rect& at);
@@ -135,6 +156,8 @@ private:
     void MoveTabBy(const std::string& id, int by);
     /// Calls what is given with the session, if it is still there.
     std::function<void()> With(const SessionInfo& session, std::function<void(const SessionInfo&)> act);
+    /// Starts an agent or a shell, and goes to where it shows.
+    void Start(const AgentInfo* agent) { ShowPlace(Place::Sessions, false), Host().Launch(agent); }
     std::string ComputerName() { return Host().IsLocal() ? "this PC" : Host().Name(); }
 
     // WindowTerminals.cpp
@@ -168,7 +191,7 @@ private:
     OpenTerminal* Front() { return TerminalAt(FrontPane()); }
 
     // WindowPanels.cpp
-    enum class Panel { None, PairDevice, PairComputer, AddFolder, Install };
+    enum class Panel { None, PairDevice, PairComputer, AddFolder, Install, Onboarding };
     void OpenPanel(Panel panel);
     void ClosePanel();
     void DrawPanel();
@@ -191,6 +214,14 @@ private:
     void CheckFirewall();
     void AllowDevices();
 
+    // WindowSetup.cpp
+    /// Shows the onboarding, once a run, when an agent on this PC misses its hooks.
+    void OfferOnboarding();
+    void OnboardingPanel(Rect& at);
+    void DrawOnboarding();
+    void ShowStep(int step);
+    void FinishOnboarding();
+
     // WindowSettings.cpp
     void DrawSettingsList(Rect side);
     void DrawSettings(const Rect& area);
@@ -198,6 +229,8 @@ private:
     void ShellSettingsPart(Rect& at);
     void TerminalSettings(Rect& at);
     void AgentSettings(Rect& at);
+    /// The agents and what each has of the app's.
+    void AgentList(Rect& at);
     void AgentCard(Rect& at, const AgentSetupState& state, bool isBusy);
     void PermissionSettings(Rect& at);
     void PrivacySettings(Rect& at);
@@ -221,6 +254,8 @@ private:
         bool hasMenu = false;
         /// Its program is not there.
         bool isMissing = false;
+        /// What a screen reader says, where the label alone does not say of what it is.
+        std::string spoken;
     };
     float ButtonWidth(const ButtonWords& words, Size size = Size::Usual);
     float ButtonHeight(Size size) const;
@@ -229,11 +264,11 @@ private:
     void ButtonIn(Rect& row, const ButtonWords& words, Look look, std::function<void()> act, bool isEnabled = true, Size size = Size::Usual);
     void IconButton(const Rect& at, const wchar_t* icon, float size, const std::string& tip, std::function<void()> act, Color color = theme::kDim);
     void Sign(const wchar_t* sign, const Rect& at, float size, Color color, Color ground = theme::kPanel);
-    void Switch(const Rect& at, bool isOn, std::function<void(bool)> act, const std::string& tip = {});
+    void Switch(const Rect& at, bool isOn, std::function<void(bool)> act, const std::string& tip = {}, const std::string& name = {});
     void Label(Rect& at, const std::string& text, const TextStyle& style, Color color, float gap = 0);
     /// A sign and words beside it, on as many lines as they take.
     void SignLabel(Rect& at, const wchar_t* sign, const std::string& text, float size, Color signColor, Color color, float gap = 0);
-    void Choice(const Rect& at, const std::string& label, std::function<std::vector<MenuItem>()> items);
+    void Choice(const Rect& at, const std::string& label, std::function<std::vector<MenuItem>()> items, const std::string& name);
     void Line(Rect& at, float around = 0);
     /// What is waited for, by a name of its own. Out of sight for a moment, as most answers are
     /// there at once; a long wait is called one, and can be tried again when `retry` is given.
@@ -242,6 +277,12 @@ private:
     /// How high something drawn from the top down is at a width: it is drawn without being seen.
     float HeightOf(float width, const std::function<void(Rect&)>& draw);
     Rect Whole() const;
+    /// Text drawn by hand, told to a screen reader as well.
+    void Read(const std::string& text, const Rect& at) { AddControl({.role = Role::Text, .name = text, .area = at}); }
+    /// A name cut in its middle to fit: its end often tells it from the others.
+    std::string CutMiddle(const std::string& text, const TextStyle& style, float width);
+    /// Draws what may be taller than its room, which then scrolls.
+    void ScrollIn(const Rect& room, float used, float& scroll, float& overflow, const std::function<void()>& draw);
 
     struct Hit {
         Rect area;
@@ -251,6 +292,11 @@ private:
         /// The tab or the folder that is dragged by it, and whether by its row in the list.
         std::string tab, folder;
         bool isRow = false;
+        /// What it is to the keyboard and to a screen reader; nothing where it is only more room
+        /// around something else.
+        Role role = Role::None;
+        std::string name;
+        bool isOn = false;
     };
     /// By a copy of it: what it does may draw anew, which drops the one it was called by.
     static void Act(std::function<void()> act) { act(); }
@@ -269,6 +315,21 @@ private:
     std::string FieldText(Field field) const;
     void SetFieldText(Field field, const std::string& text);
     void DropField(Field field);
+    static const char* NameOf(Field field);
+    /// Something in the window that the keyboard can go to, or that is read out. Unlike a `Hit`
+    /// also when it is out of sight in a part that scrolls.
+    struct Control {
+        std::string key;
+        Role role = Role::None;
+        std::string name, help, value;
+        bool isOn = false;
+        Rect area;
+        std::function<void()> act;
+        std::optional<Field> field;
+        std::optional<Rect> clip;
+        float* scroll = nullptr;
+    };
+    void AddControl(Control control);
     static LRESULT CALLBACK FieldReceive(HWND field, UINT message, WPARAM first, LPARAM second, UINT_PTR id, DWORD_PTR self);
 
     // WindowInput.cpp
@@ -331,6 +392,13 @@ private:
     float scale_ = 1;
     std::vector<Hit> hits_;
     std::optional<Rect> hitClip_;
+    /// How far the part that is being drawn is scrolled.
+    float* hitScroll_ = nullptr;
+    std::vector<Control> controls_;
+    /// The control the keyboard is at, by its key; nothing until Tab is used.
+    std::string focused_;
+    std::unique_ptr<Accessibility> accessible_;
+    std::vector<Rect> menuPlaces_;
     Rect titleBar_, maximizeButton_, sideEdge_, acrossEdge_, downEdge_, splitArea_, stripArea_, listArea_, settingsArea_;
     std::vector<Pane> panes_;
     std::function<void()> defaultAct_;
@@ -400,23 +468,37 @@ private:
         float width = 0;
         std::vector<MenuItem> items;
         float scroll = 0, overflow = 0;
+        /// Which of the app's menus it is, and the item the keyboard is at.
+        int bar = -1, chosen = -1;
+        bool isFollowing = false;
     };
     std::optional<Menu> menu_;
     struct Popover {
         Rect above;
         float width = 0;
         std::function<void(Rect&)> draw;
+        float scroll = 0, overflow = 0;
     };
     std::optional<Popover> popover_;
     float foldersScroll_ = 0, foldersOverflow_ = 0, tabsScroll_ = 0, tabsOverflow_ = 0, settingsScroll_ = 0, settingsOverflow_ = 0, noticesScroll_ = 0, noticesOverflow_ = 0;
     /// The tab in front as last drawn: another one is brought into sight.
     std::string tabInSight_;
-    bool showsAllNotices_ = false;
+    /// The notices shown in full, by number: how far each is scrolled, and by how much it can be.
+    struct OpenNotice {
+        float scroll = 0, overflow = 0;
+        Rect area;
+    };
+    std::map<uint64_t, OpenNotice> openNotices_;
     Rect noticesArea_;
     std::map<Field, HWND> fields_;
     std::vector<Field> placed_;
     HFONT fieldFont_ = nullptr, codeFont_ = nullptr;
     HBRUSH fieldBrush_ = nullptr;
+
+    int step_ = 0;
+    bool hidesOnboarding_ = false, isOnboardingOffered_ = false;
+    /// Seconds the pairing panel is open.
+    int pairingSeconds_ = 0;
 
     std::string failure_;
     std::optional<bool> isAllowed_;

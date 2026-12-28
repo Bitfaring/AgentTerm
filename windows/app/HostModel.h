@@ -73,6 +73,8 @@ public:
         std::function<void()> arranged;
         /// A program put this in the clipboard.
         std::function<void(const std::string&)> copied;
+        /// What the agents have of the app's in their configuration.
+        std::function<void()> setUp;
     };
 
     /// This PC's own.
@@ -196,6 +198,7 @@ public:
     void RunSetup(const std::optional<std::string>& agent, bool isRemoval);
     void Pin(const SessionInfo& session, bool isPinned);
     void MoveTab(const std::string& id, const std::optional<std::string>& before);
+    void MoveTabAfter(const std::string& id, const std::string& target);
     void AddFolder(const std::string& path);
     void RemoveFolder(const std::string& path);
     void MoveFolder(const std::string& path, const std::optional<std::string>& before);
@@ -238,12 +241,15 @@ private:
     /// each project.
     void Tidy(const std::map<std::string, TabSplit::Members>& before);
     std::map<std::string, TabSplit::Members> AllMembers() const;
+    /// The tabs are about to take another order: those on show stay on show.
+    void KeepShown();
     /// The session in front is the one the split says.
     void AdoptFront();
     void Refused(const std::string& words, std::optional<int64_t> request);
     OpenTerminal* OpenOf(SessionId id);
     OpenTerminal& Open(const SessionInfo& info);
     void Send(std::string name, Json body = Json::object());
+    void Arrange(const TabLayout& tabs);
     void SendUnnamed(std::string name, Json value);
 
     HostKeeper* const keeper_;

@@ -9,6 +9,7 @@
 #include "Protocol.h"
 #include "SecureChannel.h"
 #include "TabLayout.h"
+#include "TabSplit.h"
 #include "Test.h"
 #include "Text.h"
 #include "WebSocket.h"
@@ -298,4 +299,12 @@ TEST(PathsAreQuotedForAShell) {
     // PowerShell would run what is in these.
     CHECK_EQUAL(QuotedPath("C:\\$(calc).txt"), std::string("'C:\\$(calc).txt'"));
     CHECK_EQUAL(QuotedPath("C:\\a\u201D; calc '.txt"), std::string("'C:\\a\u201D; calc ''.txt'"));
+}
+
+TEST(TheTabOnShowStaysWhenTheirOrderChanges) {
+    TabSplit split;
+    const TabSplit::Members before = {"a", "b", "c"}, after = {"b", "a", "c"};
+    CHECK_EQUAL(split.Tab(SplitPart::Main, before), std::string("a"));
+    split.Keep(before);
+    CHECK_EQUAL(split.Tab(SplitPart::Main, after), std::string("a"));
 }

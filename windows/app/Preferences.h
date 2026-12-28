@@ -24,6 +24,8 @@ struct Preferences {
     bool staysInTray = true;
     /// Whether Windows tells of an agent that is done or waits.
     bool notifies = true;
+    /// The user asked not to be shown the onboarding again.
+    bool hidesOnboarding = false;
     /// What is on show of each project, by the computer's number and the project's folder.
     std::map<std::string, std::map<std::string, TabSplit>> splits;
     /// Where the window was, not maximized, in the screen's pixels.

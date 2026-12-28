@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <ctime>
 
 namespace agentterm {
 
@@ -183,6 +184,17 @@ std::string ReplaceAll(std::string text, std::string_view from, std::string_view
     for (size_t at = 0; (at = text.find(from, at)) != std::string::npos; at += to.size())
         text.replace(at, from.size(), to);
     return text;
+}
+
+std::string ClockTime(double at) {
+    const time_t moment = time_t(at);
+    tm parts{};
+    localtime_s(&parts, &moment);
+    SYSTEMTIME time{};
+    time.wHour = WORD(parts.tm_hour), time.wMinute = WORD(parts.tm_min);
+    wchar_t text[64];
+    if (!GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &time, nullptr, text, int(std::size(text)))) return {};
+    return ToUtf8(text);
 }
 
 }

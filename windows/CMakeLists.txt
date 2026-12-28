@@ -63,7 +63,7 @@ add_dependencies(agenttermd agenttermd-cli)
 
 file(GLOB APP_SOURCES CONFIGURE_DEPENDS app/*.cpp)
 add_executable(AgentTerm WIN32 ${APP_SOURCES} app/app.rc app/app.manifest)
-target_link_libraries(AgentTerm PRIVATE core crypt32 gdi32 d3d11 dxgi d2d1 dwrite dwmapi imm32 comctl32 uuid runtimeobject)
+target_link_libraries(AgentTerm PRIVATE core crypt32 gdi32 d3d11 dxgi d2d1 dwrite dwmapi imm32 comctl32 uuid runtimeobject uiautomationcore oleacc)
 target_include_directories(AgentTerm PRIVATE app)
 
 # What the programs need beside them.

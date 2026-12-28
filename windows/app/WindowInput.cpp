@@ -147,7 +147,8 @@ bool Window::Shortcut(WPARAM key, bool isControl, bool isShift, bool isAlt) {
         if (key == VK_OEM_PLUS || key == VK_ADD) return Zoom(1), true;
         if ((key == VK_OEM_MINUS && !isShift) || key == VK_SUBTRACT) return Zoom(-1), true;
         if (key == '0' && !isShift) return Zoom(0), true;
-        if (isShift && key == 'T') return host.Launch(nullptr), true;
+        if (isShift && key == 'M') return OpenMenus(), MenuKey(VK_HOME), true;
+        if (isShift && key == 'T') return Start(nullptr), true;
         if (isShift && key == 'O') return AddFolder(), true;
         if (isShift && key == 'S') {
             looks_.showsFolders = !looks_.showsFolders;
@@ -161,7 +162,7 @@ bool Window::Shortcut(WPARAM key, bool isControl, bool isShift, bool isAlt) {
             // The installed ones, in their order on the bar.
             size_t place = size_t(key - '1');
             for (const AgentInfo& agent : *host.Agents())
-                if (agent.path && place-- == 0) return host.Launch(&agent), true;
+                if (agent.path && place-- == 0) return Start(&agent), true;
             return true;
         }
         if (isShift && key == 'W') {
@@ -201,13 +202,22 @@ bool Window::KeyDown(WPARAM key, LPARAM about) {
     // AltGr, which types characters, is both of them.
     const bool isAltGr = isRightAlt && isControl;
     if (HasModal()) {
+        if (MenuKey(key)) return true;
         if (key == VK_ESCAPE) {
             if (menu_) menu_.reset();
             else if (popover_) popover_.reset();
             else if (question_) question_.reset();
-            else ClosePanel();
+            else panel_ == Panel::Onboarding ? FinishOnboarding() : ClosePanel();
             Changed();
             return true;
+        }
+        if (key == VK_TAB && !isControl && !isAlt && !menu_) return MoveFocus(isShift ? -1 : 1), true;
+        if ((key == VK_RETURN || key == VK_SPACE) && !menu_ && ActOnFocus()) return true;
+        if ((key == VK_PRIOR || key == VK_NEXT || key == VK_UP || key == VK_DOWN) && !menu_ && !question_) {
+            const float by = Px(key == VK_PRIOR || key == VK_NEXT ? 300.0f : 60.0f) * (key == VK_PRIOR || key == VK_UP ? -1 : 1);
+            float& scroll = popover_ ? popover_->scroll : panelScroll_;
+            scroll = std::clamp(scroll + by, 0.0f, popover_ ? popover_->overflow : panelOverflow_);
+            return Changed(), true;
         }
         if (key == VK_RETURN && defaultAct_ && !menu_) Act(defaultAct_);
         // Closing the window is Windows' own.
@@ -215,6 +225,16 @@ bool Window::KeyDown(WPARAM key, LPARAM about) {
     }
     if (!isAltGr && Shortcut(key, isControl, isShift, isAlt)) return true;
     if (isAlt && !isControl && (key == VK_F4 || key == VK_SPACE)) return false;
+    // With no terminal to type in, the keyboard goes through what is there.
+    if (!FrontPane() && !isControl && !isAlt) {
+        if (key == VK_TAB) return MoveFocus(isShift ? -1 : 1), true;
+        if ((key == VK_RETURN || key == VK_SPACE) && ActOnFocus()) return true;
+        if (place_ == Place::Settings && (key == VK_PRIOR || key == VK_NEXT || key == VK_UP || key == VK_DOWN)) {
+            const float by = Px(key == VK_PRIOR || key == VK_NEXT ? 300.0f : 60.0f) * (key == VK_PRIOR || key == VK_UP ? -1 : 1);
+            settingsScroll_ = std::clamp(settingsScroll_ + by, 0.0f, settingsOverflow_);
+            return Changed(), true;
+        }
+    }
     OpenTerminal* open = Front();
     if (!open) return false;
     const bool isExtended = about & (1 << 24);
@@ -385,6 +405,7 @@ TerminalPoint Window::InTerminal(const Pane& pane, Point at) {
 void Window::MouseDown(Point at, GhosttyMouseButton button, WPARAM keys) {
     pointer_ = at;
     isTipShown_ = false;
+    focused_.clear();
     KillTimer(window_, kTipTimer);
     if (const Hit* hit = HitAt(at)) {
         if (button == GHOSTTY_MOUSE_BUTTON_RIGHT) {
@@ -498,6 +519,7 @@ void Window::MouseMove(Point at, WPARAM keys) {
     case Drag::None: break;
     }
     if (!isMoved) return;
+    if (menu_) menu_->chosen = -1;
     const Hit* hit = HitAt(at);
     link_.reset();
     std::string tip = hit ? hit->tip : std::string();
@@ -603,7 +625,17 @@ void Window::Wheel(Point at, int delta, WPARAM keys) {
         wheelRest_ = 0;
         return Changed();
     }
-    if (popover_) return;
+    if (popover_) {
+        popover_->scroll = std::clamp(popover_->scroll + pixels, 0.0f, popover_->overflow);
+        wheelRest_ = 0;
+        return Changed();
+    }
+    for (auto& [id, notice] : openNotices_) {
+        if (!notice.area.Contains(at) || notice.overflow <= 0) continue;
+        notice.scroll = std::clamp(notice.scroll + pixels, 0.0f, notice.overflow);
+        wheelRest_ = 0;
+        return Changed();
+    }
     const Pane* pane = noticesArea_.Contains(at) ? nullptr : PaneAt(at);
     OpenTerminal* open = TerminalAt(pane);
     if (!pane) {

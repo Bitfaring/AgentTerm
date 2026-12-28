@@ -42,7 +42,10 @@ void Window::OpenPanel(Panel panel) {
     panelScroll_ = 0;
     menu_.reset();
     popover_.reset();
+    focused_.clear();
+    if (panel == Panel::Onboarding) hidesOnboarding_ = false, ShowStep(0);
     if (panel == Panel::PairDevice) {
+        pairingSeconds_ = 0;
         justPaired_.clear();
         allowProblem_.clear();
         knownDevices_.clear();
@@ -62,6 +65,7 @@ void Window::ClosePanel() {
     if (panel_ == Panel::PairDevice) local_->DropCode();
     pairing_.reset();
     panel_ = Panel::None;
+    focused_.clear();
     DropField(Field::Link);
     SetFocus(window_);
     Changed();
@@ -71,6 +75,7 @@ void Window::DrawSheet(const Rect& box, const Rect& whole, bool hasShade, std::f
     if (hasShade) canvas_->Fill(whole, theme::kShade);
     hits_.clear();
     placed_.clear();
+    controls_.clear();
     const std::function<void(Point)> menu = [beside](Point) { beside(); };
     AddHit({.area = whole, .act = std::move(beside), .menu = hasShade ? nullptr : menu});
     // What is under it is drawn, and out of reach but for closing the window.
@@ -82,6 +87,7 @@ void Window::DrawSheet(const Rect& box, const Rect& whole, bool hasShade, std::f
 }
 
 void Window::DrawPanel() {
+    if (panel_ == Panel::Onboarding) return DrawOnboarding();
     const Rect whole = Whole();
     constexpr float kWidths[] = {0, 620, 460, 440, 540};
     const float padding = Px(panel_ == Panel::PairDevice ? 28.0f : 22.0f), above = Px(18);
@@ -93,23 +99,20 @@ void Window::DrawPanel() {
         case Panel::PairComputer: return PairComputerPanel(at);
         case Panel::AddFolder: return AddFolderPanel(at);
         case Panel::Install: return InstallPanel(at);
-        case Panel::None: return;
+        case Panel::Onboarding: case Panel::None: return;
         }
     };
     const float used = HeightOf(room, draw);
     const float height = std::min(whole.h - Px(48), used + above + buttons + padding * 2);
     const Rect box{std::round((whole.w - width) / 2), std::round((whole.h - height) / 2), width, height};
-    DrawSheet(box, whole, true, [this] { ClosePanel(); });
+    // A click beside it is no way out: what was typed or shown would go by a slip.
+    DrawSheet(box, whole, true, nullptr);
     // What is long scrolls between the edge and the buttons, which stay in sight.
     const Rect inside{box.x, box.y + padding, box.w, height - padding * 2 - above - buttons};
-    panelOverflow_ = std::max(0.0f, used - inside.h);
-    panelScroll_ = std::clamp(panelScroll_, 0.0f, panelOverflow_);
-    canvas_->Clip(inside);
-    hitClip_ = inside;
-    Rect at{box.x + padding, inside.y - panelScroll_, room, used};
-    draw(at);
-    canvas_->Unclip();
-    hitClip_.reset();
+    ScrollIn(inside, used, panelScroll_, panelOverflow_, [&] {
+        Rect at{box.x + padding, inside.y - panelScroll_, room, used};
+        draw(at);
+    });
     PanelButtons({box.x + padding, inside.Bottom() + above, room, buttons});
 }
 
@@ -117,16 +120,15 @@ void Window::DrawPopover() {
     const Rect whole = Whole();
     const float padding = Px(18), width = std::min(popover_->width, whole.w - Px(16));
     const auto draw = popover_->draw;
-    const float height = std::min(whole.h - Px(16), HeightOf(width - padding * 2, draw) + padding * 2);
-    const Rect& above = popover_->above;
+    const float used = HeightOf(width - padding * 2, draw) + padding * 2, height = std::min(whole.h - Px(16), used);
+    const Rect above = popover_->above;
     Rect box{std::round(std::clamp(above.Center().x - width / 2, Px(8), std::max(Px(8), whole.w - width - Px(8)))), std::round(std::max(Px(8), above.y - height - Px(6))), width, height};
     DrawSheet(box, whole, false, [this] { popover_.reset(), Changed(); });
-    canvas_->Clip(box);
-    hitClip_ = box;
-    Rect at = box.Inset(padding);
-    draw(at);
-    canvas_->Unclip();
-    hitClip_.reset();
+    ScrollIn(box, used, popover_->scroll, popover_->overflow, [&] {
+        Rect at = box.Inset(padding);
+        at.y -= popover_->scroll;
+        draw(at);
+    });
 }
 
 void Window::DrawQuestion() {
@@ -139,7 +141,7 @@ void Window::DrawQuestion() {
     const float height = HeightOf(width - padding * 2, draw) + ButtonHeight(Size::Usual) + padding * 2;
     const Rect box{std::round((whole.w - width) / 2), std::round((whole.h - height) / 2), width, height};
     const auto cancel = [this] { question_.reset(); Changed(); };
-    DrawSheet(box, whole, true, cancel);
+    DrawSheet(box, whole, true, nullptr);
     Rect at = box.Inset(padding);
     draw(at);
     Rect row = at.CutTop(ButtonHeight(Size::Usual));
@@ -173,6 +175,11 @@ void Window::DrawMenu() {
     box.x = std::round(std::clamp(box.x, Px(8), std::max(Px(8), whole.w - width - Px(8))));
     if (box.Bottom() > whole.h - Px(8)) box.y = std::max(Px(8), menu.below.h > 0 && menu.below.y - box.h - Px(4) > 0 ? menu.below.y - box.h - Px(4) : whole.h - Px(8) - box.h);
     DrawSheet(box, whole, false, [this] { menu_.reset(); Changed(); });
+    if (std::exchange(menu.isFollowing, false) && menu.chosen >= 0) {
+        float top = padding;
+        for (size_t index = 0; index < size_t(menu.chosen); ++index) top += menu.items[index].isSeparator ? lineHeight : rowHeight;
+        menu.scroll = std::clamp(menu.scroll, std::max(0.0f, top + rowHeight + padding - box.h), std::max(0.0f, top - padding));
+    }
     canvas_->Clip(box.Inset(0, Px(2)));
     hitClip_ = box;
     Rect at = box.Inset(padding);
@@ -185,15 +192,10 @@ void Window::DrawMenu() {
             continue;
         }
         Rect row = at.CutTop(rowHeight);
-        const bool isOver = item.isEnabled && IsOver(row);
+        const bool isOver = item.isEnabled && (menu.chosen >= 0 ? menu.chosen == int(index) : IsOver(row));
         if (isOver) canvas_->Round(row, Px(5), theme::kAccent);
         if (item.isEnabled)
-            AddHit({.area = row, .act = [this, index] {
-                const auto act = menu_->items[index].act;
-                menu_.reset();
-                if (act) act();
-                Changed();
-            }});
+            AddHit({.area = row, .act = [this, index] { ChooseItem(index); }, .role = Role::Item, .name = item.label, .isOn = item.icon == icons::kCheck || menu.chosen == int(index)});
         const Color text = !item.isEnabled ? theme::kFaint : isOver ? Color::Rgb(0xFFFFFF) : theme::kText;
         row = row.Inset(Px(10), 0);
         if (hasIcons) {
@@ -250,7 +252,7 @@ void Window::PanelButtons(Rect row) {
                 ClosePanel();
                 if (Host().Agents())
                     for (const AgentInfo& one : *Host().Agents())
-                        if (one.id == id) return Host().Launch(&one);
+                        if (one.id == id) return Start(&one);
             };
             ButtonIn(row, {.label = "Start " + agent->name}, Look::Main, start);
             defaultAct_ = start;
@@ -259,13 +261,14 @@ void Window::PanelButtons(Rect row) {
         if (!guide) return;
         const auto install = [this, guide = *guide] {
             ClosePanel();
+            ShowPlace(Place::Sessions, false);
             Host().LaunchTyped("Install " + guide.name, guide.command);
         };
         ButtonIn(row, {.label = "Install in a New Shell", .tip = "Open a shell on " + ComputerName() + " with the command typed in, not run: press Return there to run it"}, Look::Main, install, host.State() == HostLink::State::Connected);
         ButtonIn(row, {.label = "Look Again", .tip = "Look for " + guide->name + " on " + ComputerName() + " again, once it is installed"}, Look::Raised, [this] { hasLookedAgain_ = true, Host().RefreshAgents(), Changed(); }, host.Agents().has_value());
         return;
     }
-    case Panel::None: return;
+    case Panel::Onboarding: case Panel::None: return;
     }
 }
 
@@ -275,6 +278,12 @@ void Window::PairDevicePanel(Rect& at) {
     HostModel& host = *local_;
     Label(at, "Pair a Device", Style(18).Strong().Wrapped().Aligned(Align::Middle), theme::kText, Px(18));
     if (host.State() != HostLink::State::Connected) return Label(at, "Starting the AgentTerm host…", Style(13).Wrapped().Aligned(Align::Middle), theme::kDim, Px(8));
+    // It cannot be reached at an address of its own: a code shown now may pair nothing.
+    for (const PartFailure& failure : host.Failures()) {
+        if (failure.part != "listener") continue;
+        SignLabel(at, icons::kWarning, failure.Headline() + " " + failure.Details(), 12, theme::kOrange, theme::kOrange, Px(14));
+        break;
+    }
     // A new device in the list took the code.
     for (const DeviceInfo& device : host.Devices()) {
         if (std::find(knownDevices_.begin(), knownDevices_.end(), device.id) != knownDevices_.end()) continue;
@@ -392,11 +401,12 @@ void Window::WaysPart(Rect& at) {
             const float room = inside.w - Px(35) - side, height = canvas_->Measure(detail, Style(10.5f).Wrapped(), room).y;
             const Rect row = inside.CutTop(Px(14) + Px(18) + height);
             Sign(isLocal ? icons::kWifi : icons::kGlobe, {row.x + Px(10), row.y, Px(16), row.h}, 14, isReady ? theme::kGreen : theme::kDim);
+            Read(WayName(way.way) + ", " + detail, row);
             canvas_->Text(WayName(way.way), {row.x + Px(35), row.y + Px(6), room, Px(18)}, Style(12.5f), theme::kText);
             canvas_->Text(detail, {row.x + Px(35), row.y + Px(24), room, height}, Style(10.5f).Wrapped(), theme::kDim);
             Rect controls = row.Inset(Px(10), 0);
             Switch(controls.CutRight(Px(32)), way.on, [this, one = way.way](bool isOn) { local_->TurnWay(one, isOn); },
-                "Whether devices reach this PC over " + WayName(way.way) + ". Only paired ones get an answer, and all of it is encrypted. Turned off, those connected that way are disconnected.");
+                "Whether devices reach this PC over " + WayName(way.way) + ". Only paired ones get an answer, and all of it is encrypted. Turned off, those connected that way are disconnected.", WayName(way.way));
             controls.CutRight(Px(8));
             if (canOpen)
                 ButtonIn(controls, open, Look::Raised, [this, isMissing = way.readiness == "notInstalled"] {
@@ -421,13 +431,14 @@ void Window::DevicesPart(Rect& at) {
             const Rect row = inside.CutTop(Px(46));
             Sign(icons::Device(device.kind.value_or("iphone")), {row.x + Px(10), row.y, Px(16), row.h}, 14, device.isConnected ? theme::kGreen : theme::kDim);
             Rect rest = row.Inset(Px(10), 0);
-            ButtonIn(rest, {.label = "Remove…", .tip = "Take this device's access away. It has to be paired again to come back."}, Look::Raised, [this, id = device.id, name = device.name] {
+            ButtonIn(rest, {.label = "Remove…", .tip = "Take this device's access away. It has to be paired again to come back.", .spoken = "Remove " + device.name}, Look::Raised, [this, id = device.id, name = device.name] {
                 question_ = Question{"Remove “" + name + "”?", "It can no longer reach this PC, and has to be paired again to come back.", "Remove", [this, id] { local_->RemoveDevice(id); }};
                 Changed();
             }, true, Size::Small);
             const float room = rest.w - Px(25);
             canvas_->Text(device.name, {row.x + Px(35), row.y + Px(6), room, Px(18)}, Style(12.5f), theme::kText);
             const std::string seen = device.isConnected ? "Connected now" : device.lastSeenAt ? "Last connected " + When(*device.lastSeenAt, Now()) : "Has not connected since it was paired";
+            Read(device.name + ", " + seen, row);
             canvas_->Text(seen, {row.x + Px(35), row.y + Px(24), room, Px(15)}, Style(10.5f), theme::kDim);
         }
     };
@@ -489,15 +500,23 @@ void Window::AddFolder() {
     if (!Host().IsLocal()) return OpenPanel(Panel::AddFolder);
     ComPtr<IFileOpenDialog> dialog;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) return OpenPanel(Panel::AddFolder);
-    dialog->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    dialog->SetOptions(FOS_PICKFOLDERS | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
     dialog->SetTitle(L"Add a Folder");
     dialog->SetOkButtonLabel(L"Add This Folder");
     if (FAILED(dialog->Show(window_))) return;
-    ComPtr<IShellItem> chosen;
-    wchar_t* path = nullptr;
-    if (FAILED(dialog->GetResult(&chosen)) || FAILED(chosen->GetDisplayName(SIGDN_FILESYSPATH, &path))) return Fail("That folder could not be added.");
-    AddFolderAt(ToUtf8(path));
-    CoTaskMemFree(path);
+    ComPtr<IShellItemArray> chosen;
+    DWORD count = 0;
+    if (FAILED(dialog->GetResults(&chosen)) || FAILED(chosen->GetCount(&count))) return Fail("That folder could not be added.");
+    for (DWORD index = 0; index < count; ++index) {
+        ComPtr<IShellItem> one;
+        wchar_t* path = nullptr;
+        if (FAILED(chosen->GetItemAt(index, &one)) || FAILED(one->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+            Fail("That folder could not be added.");
+            continue;
+        }
+        AddFolderAt(ToUtf8(path));
+        CoTaskMemFree(path);
+    }
 }
 
 void Window::AddFolderAt(const std::string& path) { local_->AddFolder(NormalizedPath(path)); }
@@ -514,7 +533,7 @@ void Window::AddFolderPanel(Rect& at) {
     const auto folder = [&](const std::string& name, const wchar_t* sign, const std::string& path) {
         Rect row = at.CutTop(Px(28));
         if (IsOver(row)) canvas_->Round(row, Px(6), theme::kHover);
-        AddHit({.area = row, .act = [this, path] { panelScroll_ = 0; Host().Browse(path); }});
+        AddHit({.area = row, .act = [this, path] { panelScroll_ = 0; Host().Browse(path); }, .role = Role::Button, .name = name});
         row = row.Inset(Px(8), 0);
         Sign(sign, row.CutLeft(Px(18)), 13, theme::kDim, theme::kSheet);
         row.CutLeft(Px(8));
@@ -566,7 +585,7 @@ void Window::InstallPanel(Rect& at) {
     const Rect link{at.x, at.y, canvas_->Measure(docs, Style(12)).x, Px(18)};
     canvas_->Text(docs, link, Style(12), theme::kMeter);
     if (IsOver(link)) canvas_->Fill({link.x, link.Bottom() - Px(1), link.w, 1}, theme::kMeter);
-    AddHit({.area = link, .act = [this, address = guide->docs] { ShellExecuteW(window_, L"open", ToWide(address).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }, .tip = guide->docs});
+    AddHit({.area = link, .act = [this, address = guide->docs] { ShellExecuteW(window_, L"open", ToWide(address).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }, .tip = guide->docs, .role = Role::Link, .name = docs});
     at.CutTop(link.h);
     bool isFound = false;
     if (host.Agents())

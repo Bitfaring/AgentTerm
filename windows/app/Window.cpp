@@ -6,6 +6,7 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <uiautomation.h>
 #include <windowsx.h>
 
 #include <algorithm>
@@ -24,6 +25,8 @@ namespace {
 constexpr UINT kWorkMessage = WM_APP + 1, kTrayMessage = WM_APP + 2;
 constexpr UINT_PTR kSecondTimer = 2, kSelectTimer = 3, kTipTimer = 4, kNoticeTimer = 5;
 constexpr UINT kNoticeEvery = 100;
+/// The ways to this PC are looked at again after so many seconds.
+constexpr int kWaysEvery = 3;
 /// The one sign of the app in the notification area.
 constexpr UINT kTrayIcon = 1;
 /// A usual window, and the smallest there is room to work in.
@@ -72,6 +75,7 @@ Window::Window(HINSTANCE instance, HostKeeper& keeper) : keeper_(keeper), looks_
         // Its screen may be gone.
         if (MonitorFromRect(&area, MONITOR_DEFAULTTONULL)) SetWindowPos(window_, nullptr, place->x, place->y, place->width, place->height, SWP_NOZORDER | SWP_NOACTIVATE);
     }
+    accessible_ = std::make_unique<Accessibility>(window_, [this] { return Parts(); }, toWindow);
     local_ = std::make_unique<HostModel>(keeper_, toWindow, looks_, EventsOf(std::make_shared<std::string>()));
     if (!paired_.Problem().empty()) failure_ = paired_.Problem();
     if (!looks_.host.empty()) ShowComputer(looks_.host);
@@ -120,6 +124,7 @@ HostModel::Events Window::EventsOf(std::shared_ptr<std::string> computer) {
         },
         .arranged = [this] { KeepSplits(); },
         .copied = [this](const std::string& text) { PutInClipboard(text); },
+        .setUp = [this] { Post([this] { OfferOnboarding(); }); },
     };
 }
 
@@ -137,6 +142,7 @@ void Window::ShowPlace(Place place, bool isToggling) {
         return Changed();
     }
     place_ = place;
+    focused_.clear();
     // Its list is what one goes there for.
     looks_.showsFolders = true;
     popover_.reset();
@@ -178,6 +184,7 @@ void Window::AddTrayIcon() {
 }
 
 void Window::Alert(const std::string& computer, const HostModel::Told& told) {
+    if (accessible_) accessible_->Say(told.title);
     if (!looks_.notifies) return;
     const HostModel* host = ModelOf(computer);
     const std::string on = computer.empty() ? std::string("this PC") : host ? host->Name() : std::string("another computer");
@@ -250,10 +257,12 @@ void Window::TrayMenu() {
     divide();
     if (host.Agents())
         for (const AgentInfo& agent : *host.Agents())
-            if (agent.path) add("New " + agent.name, [this, agent] { ShowAgain(), ShowPlace(Place::Sessions, false), Host().Launch(&agent); });
-    add("New Shell", [this] { ShowAgain(), ShowPlace(Place::Sessions, false), Host().Launch(nullptr); });
+            if (agent.path) add("New " + agent.name, [this, agent] { ShowAgain(), Start(&agent); });
+    add("New Shell", [this] { ShowAgain(), Start(nullptr); });
     divide();
     if (local_->State() == HostLink::State::Connected) add("Keep PC Awake", [this] { local_->SetKeepAwake(!local_->KeepsAwake()); }, local_->KeepsAwake() ? MF_CHECKED : 0);
+    if (const auto& until = local_->AwakeOptions().until; until && local_->State() == HostLink::State::Connected && local_->KeepsAwake()) add("Until " + ClockTime(*until), nullptr);
+    divide();
     add("Pair Device…", remote_ ? nullptr : std::function<void()>([this] { ShowAgain(), OpenPanel(Panel::PairDevice); }));
     add("Settings and Permissions…", [this] { ShowAgain(), ShowPlace(Place::Settings, false); });
     divide();
@@ -507,6 +516,13 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
         return 0;
     }
     case WM_ERASEBKGND: return 1;
+    case WM_GETOBJECT:
+        if (accessible_ && LONG(second) == UiaRootObjectId) return accessible_->Answer(first, second);
+        break;
+    case WM_SYSCOMMAND:
+        // Alt alone would put the keyboard in a menu this window has not, and the next key with it.
+        if ((first & 0xFFF0) == SC_KEYMENU && second == 0) return 0;
+        break;
     case WM_PAINT: {
         PAINTSTRUCT paint;
         BeginPaint(window_, &paint);
@@ -562,6 +578,8 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
             if (remote_) remote_->Rest(true);
             // The time a code is still good for, and what waits for a connection.
             if (panel_ == Panel::PairDevice || !copied_.empty()) Changed();
+            // A way may come or go while the code is on show.
+            if (panel_ == Panel::PairDevice && ++pairingSeconds_ % kWaysEvery == 0) local_->CheckWays();
             if (!copied_.empty() && !WasCopied(copied_)) copied_.clear();
         } else if (first == kNoticeTimer) {
             // The time each still stays, and those that went.
@@ -625,6 +643,14 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
         Wheel({float(at.x), float(at.y)}, GET_WHEEL_DELTA_WPARAM(first), GET_KEYSTATE_WPARAM(first));
         return 0;
     }
+    case WM_MOUSEHWHEEL: {
+        POINT at{GET_X_LPARAM(second), GET_Y_LPARAM(second)};
+        ScreenToClient(window_, &at);
+        if (HasModal() || !stripArea_.Contains({float(at.x), float(at.y)})) return 0;
+        tabsScroll_ = std::clamp(tabsScroll_ + float(GET_WHEEL_DELTA_WPARAM(first)) / WHEEL_DELTA * Px(60), 0.0f, tabsOverflow_);
+        Changed();
+        return 0;
+    }
     case WM_CAPTURECHANGED:
         drag_ = Drag::None;
         target_.reset();
@@ -667,6 +693,7 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
         if (first) KeepPlace(), SavePreferences();
         return 0;
     case WM_DESTROY:
+        accessible_.reset();
         if (isTrayShown_) {
             NOTIFYICONDATAW icon{sizeof icon};
             icon.hWnd = window_;

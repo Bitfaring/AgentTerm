@@ -59,6 +59,9 @@ public:
     bool Launched(int64_t request, const std::string& shell);
     void StopWaiting(int64_t request);
     void StopWaiting() { waits_.clear(); }
+    /// Before the tabs take another order: what the left shows without having been asked to is the
+    /// first of them, and would become another.
+    void Keep(const Members& members) { main_ = Tab(SplitPart::Main, members); }
     /// After the project's tabs changed. `next` is the one before the left's that ended.
     void Tidy(const Members& members, const std::string& next = {});
 
