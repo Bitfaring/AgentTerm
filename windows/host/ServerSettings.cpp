@@ -43,7 +43,6 @@ std::vector<std::string> Server::LoadSettings() {
         shell_ = Optional<ShellSettings>(json, "shell").value_or(ShellSettings{});
     });
 
-    login_ = StartAtLogin::OfThisBuild();
     // On by default in the released app, until the user has chosen. A development build is moved
     // and built again all the time: there it is only offered.
     if (login_ && channel::kIsRelease && !isLoginChosen_ && login_->Set(true) == ERROR_SUCCESS) {

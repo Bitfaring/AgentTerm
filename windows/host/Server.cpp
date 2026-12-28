@@ -80,6 +80,11 @@ std::string Server::Start() {
             isBroken_ = true;
             return;
         }
+        // First, and not after what takes long: a host that dies in between is started again too.
+        // A test has no start at login, and says so itself.
+        const auto keepRunning = [this] { KeepRunning(login_ ? login_->IsOn() : Variable("AGENTTERM_KEEP_RUNNING").has_value()); };
+        login_ = StartAtLogin::OfThisBuild();
+        keepRunning();
         std::vector<std::string> aside = LoadSettings();
         const auto kept = [&](const std::string& what, const std::filesystem::path& where) { aside.push_back(what + "\n" + FromPath(where)); };
         if (registry_.WasSetAside()) kept("paired devices", *registry_.WasSetAside());
@@ -92,8 +97,7 @@ std::string Server::Start() {
         loop_.Every(kLookEvery, [this] { LookRegularly(); });
         awake_.LookAgainWhenDue();
         remote_.Start(port_);
-        // A test has no start at login, and says so itself.
-        KeepRunning(login_ ? login_->IsOn() : Variable("AGENTTERM_KEEP_RUNNING").has_value());
+        keepRunning();
     });
     return {};
 }

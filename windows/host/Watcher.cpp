@@ -39,10 +39,12 @@ void Watcher::Stop() {
 
 int Watcher::Watch(DWORD host) {
     const OwnedHandle process(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, host));
-    if (!process) return 1;
-    WaitForSingleObject(process.Get(), INFINITE);
-    DWORD status = 0;
-    if (!GetExitCodeProcess(process.Get(), &status) || status == host_exit::kStopped) return 0;
+    // One that is gone by now did not stop as asked: it would have ended this process first.
+    if (process) {
+        WaitForSingleObject(process.Get(), INFINITE);
+        DWORD status = 0;
+        if (!GetExitCodeProcess(process.Get(), &status) || status == host_exit::kStopped) return 0;
+    }
     Sleep(kWindowsTurn);
     if (!IsHostRunning(LocalPort())) StartSelf({kAgain});
     return 0;

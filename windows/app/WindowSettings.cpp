@@ -278,7 +278,9 @@ void Window::TerminalSettings(Rect& at) {
         Rect choices = line.CutLeft(Px(228));
         canvas_->Round(choices, Px(6), Color::White(0.1f));
         const float third = choices.w / 3;
-        for (const auto& [label, style] : {std::pair("Block", CursorStyle::Block), std::pair("Underline", CursorStyle::Underline), std::pair("Bar", CursorStyle::Bar)}) {
+        // Named, as the compiler of Visual Studio 2026 does not take the list in the loop itself here.
+        const std::pair<const char*, CursorStyle> styles[] = {{"Block", CursorStyle::Block}, {"Underline", CursorStyle::Underline}, {"Bar", CursorStyle::Bar}};
+        for (const auto& [label, style] : styles) {
             const Rect one = choices.CutLeft(third).Inset(Px(2));
             const bool isChosen = looks_.cursor == style;
             if (isChosen) canvas_->Round(one, Px(5), Color::White(0.24f));
