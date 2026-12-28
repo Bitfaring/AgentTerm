@@ -99,7 +99,9 @@ test('a host that was killed with no window open is started again, but not for e
     }
     throw new Error(`no host after ${before}: ${own.log()}`);
   };
-  let pid = own.process.pid;
+  // Its marker, not its port: the port answers a moment before anything follows the host, and one
+  // killed in that moment is not started again.
+  let pid = await next();
   const stop = () => spawnSync('powershell', ['-NoProfile', '-Command', `[Threading.EventWaitHandle]::OpenExisting('Local\\AgentTermHostStop-${own.port}').Set()`]);
   try {
     process.kill(pid);
