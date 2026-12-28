@@ -133,14 +133,6 @@ private:
     void DrawTitleBar(Rect bar);
 
     // WindowMenus.cpp
-    void DrawMenus(const Rect& bar, float room);
-    float MenusWidth();
-    /// The menus by the keyboard, or by their one sign in a narrow window.
-    void OpenMenus();
-    void OpenBarMenu(int index);
-    std::vector<MenuItem> FileMenu();
-    std::vector<MenuItem> TabMenu();
-    std::vector<MenuItem> ViewMenu();
     void AddCloseItems(std::vector<MenuItem>& items, const std::string& keep);
     bool MenuKey(WPARAM key);
     void ChooseItem(size_t index);
@@ -474,7 +466,6 @@ private:
     /// The control the keyboard is at, by its key; nothing until Tab is used.
     std::string focused_;
     std::unique_ptr<Accessibility> accessible_;
-    std::vector<Rect> menuPlaces_;
     Rect titleBar_, maximizeButton_, sideEdge_, acrossEdge_, downEdge_, splitArea_, stripArea_, listArea_, settingsArea_;
     std::vector<Pane> panes_;
     std::function<void()> defaultAct_;
@@ -555,8 +546,8 @@ private:
         float width = 0;
         std::vector<MenuItem> items;
         float scroll = 0, overflow = 0;
-        /// Which of the app's menus it is, and the item the keyboard is at.
-        int bar = -1, chosen = -1;
+        /// The item the keyboard is at.
+        int chosen = -1;
         bool isFollowing = false;
     };
     std::optional<Menu> menu_;

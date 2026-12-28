@@ -85,7 +85,6 @@ by itself, and the ways to add languages and voices.
 | Ctrl+Alt+arrows | The keyboard to another terminal of the split |
 | Ctrl+Shift+O, Ctrl+Shift+S | Add a folder; show or hide the folders |
 | Ctrl+Shift+W, Ctrl+Shift+F, Ctrl+, | End the session; find; settings |
-| Ctrl+Shift+M | The menus |
 
 ## Not there yet
 

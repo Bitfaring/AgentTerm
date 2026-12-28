@@ -3,113 +3,10 @@
 #include <algorithm>
 #include <cmath>
 
-#include "Channel.h"
-#include "Icons.h"
 #include "Text.h"
 #include "Window.h"
 
 namespace agentterm {
-
-namespace {
-
-constexpr const char* kMenus[] = {"File", "Tab", "View"};
-constexpr int kMenuCount = 3;
-constexpr float kNameSide = 9, kSignWidth = 34;
-
-}
-
-// ---- The app's menus, at the left of its bar: as the Mac's, in the menu bar there
-
-float Window::MenusWidth() {
-    float width = 0;
-    for (const char* name : kMenus) width += std::ceil(canvas_->Measure(name, Style(12.5f)).x) + Px(kNameSide) * 2;
-    return width;
-}
-
-void Window::DrawMenus(const Rect& bar, float room) {
-    menuPlaces_.clear();
-    const float height = Px(26), y = std::round(bar.Center().y - height / 2);
-    float x = bar.x + Px(8);
-    const auto draw = [&](const Rect& at, const std::string& name, const wchar_t* sign, std::function<void()> act) {
-        if (IsOver(at)) canvas_->Round(at, Px(6), Color::White(0.09f));
-        if (sign) Sign(sign, at, 14, theme::kDim);
-        else canvas_->Text(name, at, Style(12.5f).Aligned(Align::Middle), IsOver(at) ? theme::kText : theme::kDim);
-        AddHit({.area = at, .act = std::move(act), .tip = sign ? "Menu (Ctrl+Shift+M)" : "", .role = Role::Button, .name = sign ? "Menu" : name + " menu", .isInstant = true});
-    };
-    if (MenusWidth() + Px(16) > room) {
-        const Rect at{x, y, Px(kSignWidth), height};
-        menuPlaces_.assign(kMenuCount, at);
-        return draw(at, {}, icons::kMenu, [this] { OpenMenus(); });
-    }
-    for (int index = 0; index < kMenuCount; ++index) {
-        const Rect at{x, y, std::ceil(canvas_->Measure(kMenus[index], Style(12.5f)).x) + Px(kNameSide) * 2, height};
-        menuPlaces_.push_back(at);
-        draw(at, kMenus[index], nullptr, [this, index] { OpenBarMenu(index); });
-        x = at.Right();
-    }
-}
-
-void Window::OpenMenus() {
-    if (menuPlaces_.empty()) menuPlaces_.assign(kMenuCount, Rect{Px(8), Px(8), 0, 0});
-    if (menuPlaces_.front().x != menuPlaces_.back().x) return OpenBarMenu(0);
-    std::vector<MenuItem> items;
-    for (int index = 0; index < kMenuCount; ++index) items.push_back({.label = kMenus[index], .act = [this, index] { OpenBarMenu(index); }, .keys = "›"});
-    OpenMenu(menuPlaces_.front(), std::move(items));
-}
-
-void Window::OpenBarMenu(int index) {
-    index = (index + kMenuCount) % kMenuCount;
-    OpenMenu(menuPlaces_[size_t(index)], index == 0 ? FileMenu() : index == 1 ? TabMenu() : ViewMenu(), Px(250));
-    menu_->bar = index;
-}
-
-std::vector<MenuItem> Window::FileMenu() {
-    HostModel& host = Host();
-    const bool isConnected = host.State() == HostLink::State::Connected;
-    std::vector<MenuItem> items;
-    items.push_back({.label = "New Shell", .act = [this] { Start(nullptr); }, .keys = "Ctrl+Shift+T", .isEnabled = isConnected});
-    if (host.Agents()) {
-        size_t place = 0;
-        for (const AgentInfo& agent : *host.Agents())
-            if (agent.path) items.push_back({.label = "New " + agent.name, .act = [this, agent] { Start(&agent); }, .keys = ++place <= 9 ? "Ctrl+Shift+" + std::to_string(place) : "", .isEnabled = isConnected});
-    }
-    items.push_back(MenuItem::Separator());
-    items.push_back({.label = "Add Folder…", .act = [this] { AddFolder(); }, .keys = "Ctrl+Shift+O", .isEnabled = isConnected});
-    items.push_back({.label = "Pair Device…", .act = [this] { OpenPanel(Panel::PairDevice); }, .isEnabled = host.IsLocal()});
-    items.push_back(MenuItem::Separator());
-    items.push_back({.label = "Settings…", .act = [this] { ShowPlace(Place::Settings, false); }, .keys = "Ctrl+,"});
-    items.push_back(MenuItem::Separator());
-    items.push_back({.label = "Close Window", .act = [this] { PostMessageW(window_, WM_CLOSE, 0, 0); }, .keys = "Alt+F4"});
-    items.push_back({.label = "Quit " + std::string(channel::kAppName), .act = [this] { Post([this] { Quit(); }); }});
-    return items;
-}
-
-std::vector<MenuItem> Window::TabMenu() {
-    HostModel& host = Host();
-    const auto tabs = host.TabsIn(host.Project());
-    const SessionInfo* front = host.Selected();
-    const std::string id = front ? front->LayoutId() : std::string();
-    std::vector<MenuItem> items;
-    for (size_t place = 0; place < std::min<size_t>(tabs.size(), 9); ++place)
-        items.push_back({.label = tabs[place]->DisplayName(), .act = With(*tabs[place], [this](const SessionInfo& one) { ShowPlace(Place::Sessions, false), Host().Select(one); }), .icon = tabs[place] == front ? icons::kCheck : nullptr, .keys = "Ctrl+Alt+" + std::to_string(place + 1)});
-    if (!tabs.empty()) items.push_back(MenuItem::Separator());
-    const bool hasOthers = tabs.size() > 1;
-    items.push_back({.label = "Next Tab", .act = [this] { Host().SelectBeside(1); }, .keys = "Ctrl+Tab", .isEnabled = hasOthers});
-    items.push_back({.label = "Previous Tab", .act = [this] { Host().SelectBeside(-1); }, .keys = "Ctrl+Shift+Tab", .isEnabled = hasOthers});
-    items.push_back(MenuItem::Separator());
-    const bool isPinned = front && host.IsPinned(*front);
-    items.push_back({.label = isPinned ? "Unpin Tab" : "Pin Tab", .act = [this, id, isPinned] { if (const SessionInfo* one = Host().Find(id)) Host().Pin(*one, !isPinned); }, .isEnabled = front != nullptr});
-    items.push_back({.label = "Move Tab Left", .act = [this, id] { MoveTabBy(id, -1); }, .keys = "Ctrl+Shift+PgUp", .isEnabled = front && hasOthers});
-    items.push_back({.label = "Move Tab Right", .act = [this, id] { MoveTabBy(id, 1); }, .keys = "Ctrl+Shift+PgDn", .isEnabled = front && hasOthers});
-    items.push_back(MenuItem::Separator());
-    const bool isReading = reader_ && reader_->IsReading();
-    items.push_back({.label = "Dictate", .act = [this] { Dictate(); }, .keys = "Win+H", .isEnabled = front != nullptr});
-    items.push_back({.label = isReading ? "Stop Reading" : "Read Answer Aloud", .act = [this] { ToggleReading(); }, .keys = "Ctrl+Shift+R", .isEnabled = isReading || !AnswerInFront().empty()});
-    items.push_back(MenuItem::Separator());
-    items.push_back({.label = "End Session", .act = [this, id] { if (const SessionInfo* one = Host().Find(id)) AskToEnd(*one); }, .keys = "Ctrl+Shift+W", .isEnabled = front != nullptr});
-    AddCloseItems(items, id);
-    return items;
-}
 
 void Window::AddCloseItems(std::vector<MenuItem>& items, const std::string& keep) {
     const auto label = [this](const std::string& words, const std::string& kept) {
@@ -119,27 +16,6 @@ void Window::AddCloseItems(std::vector<MenuItem>& items, const std::string& keep
     };
     items.push_back({.label = label("Close Other Tabs", keep), .act = [this, keep] { CloseTabs(keep); }, .isEnabled = !ThoseToClose(keep).empty()});
     items.push_back({.label = label("Close All Tabs", {}), .act = [this] { CloseTabs({}); }, .isEnabled = !ThoseToClose({}).empty()});
-}
-
-std::vector<MenuItem> Window::ViewMenu() {
-    HostModel& host = Host();
-    const auto parts = host.Split().Parts(host.Members());
-    const auto has = [&](SplitPart part) { return std::find(parts.begin(), parts.end(), part) != parts.end(); };
-    const bool isAtSessions = place_ == Place::Sessions;
-    std::vector<MenuItem> items;
-    items.push_back({.label = "Bigger Text", .act = [this] { Zoom(1); }, .keys = "Ctrl++"});
-    items.push_back({.label = "Smaller Text", .act = [this] { Zoom(-1); }, .keys = "Ctrl+-"});
-    items.push_back({.label = "Actual Size", .act = [this] { Zoom(0); }, .keys = "Ctrl+0"});
-    items.push_back(MenuItem::Separator());
-    items.push_back({.label = "Find…", .act = [this] { OpenFind(); }, .keys = "Ctrl+Shift+F", .isEnabled = isAtSessions && Front() != nullptr});
-    items.push_back(MenuItem::Separator());
-    items.push_back({.label = "Keyboard to the Left", .act = [this] { Host().FocusPart(SplitPart::Main); }, .keys = "Ctrl+Alt+Left", .isEnabled = isAtSessions && parts.size() > 1});
-    items.push_back({.label = "Keyboard to the Right", .act = [this] { Host().FocusPart(SplitPart::Right); }, .keys = "Ctrl+Alt+Right", .isEnabled = isAtSessions && has(SplitPart::Right)});
-    items.push_back({.label = "Keyboard Below", .act = [this] { Host().FocusPart(SplitPart::Below); }, .keys = "Ctrl+Alt+Down", .isEnabled = isAtSessions && has(SplitPart::Below)});
-    items.push_back(MenuItem::Separator());
-    items.push_back({.label = looks_.showsFolders ? "Hide Folders" : "Show Folders", .act = [this] { looks_.showsFolders = !looks_.showsFolders, SavePreferences(), Changed(); }, .keys = "Ctrl+Shift+S"});
-    items.push_back({.label = isFullScreen_ ? "Leave Full Screen" : "Full Screen", .act = [this] { SetFullScreen(!isFullScreen_); }, .keys = "F11"});
-    return items;
 }
 
 // ---- The keyboard in what is drawn: a terminal has the keys of its own
@@ -162,8 +38,6 @@ bool Window::MenuKey(WPARAM key) {
     case VK_TAB: GetKeyState(VK_SHIFT) < 0 ? go(menu_->chosen < 0 ? count - 1 : menu_->chosen - 1, -1) : go(menu_->chosen + 1, 1); break;
     case VK_HOME: go(0, 1); break;
     case VK_END: go(count - 1, -1); break;
-    case VK_LEFT: if (menu_->bar >= 0) OpenBarMenu(menu_->bar - 1), MenuKey(VK_HOME); break;
-    case VK_RIGHT: if (menu_->bar >= 0) OpenBarMenu(menu_->bar + 1), MenuKey(VK_HOME); break;
     case VK_RETURN: case VK_SPACE: if (menu_->chosen >= 0) ChooseItem(size_t(menu_->chosen)); break;
     default: return false;
     }

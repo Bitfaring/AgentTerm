@@ -66,7 +66,6 @@ inline constexpr const wchar_t* kWifi = L"\uE701";
 inline constexpr const wchar_t* kGlobe = L"\uE774";
 inline constexpr const wchar_t* kRefresh = L"\uE72C";
 inline constexpr const wchar_t* kBell = L"\uEA8F";
-inline constexpr const wchar_t* kMenu = L"\uE700";
 inline constexpr const wchar_t* kCamera = L"\uE722";
 inline constexpr const wchar_t* kUnreachable = L"\uEB55";
 

@@ -147,7 +147,6 @@ bool Window::Shortcut(WPARAM key, bool isControl, bool isShift, bool isAlt) {
         if (key == VK_OEM_PLUS || key == VK_ADD) return Zoom(1), true;
         if ((key == VK_OEM_MINUS && !isShift) || key == VK_SUBTRACT) return Zoom(-1), true;
         if (key == '0' && !isShift) return Zoom(0), true;
-        if (isShift && key == 'M') return OpenMenus(), MenuKey(VK_HOME), true;
         if (isShift && key == 'T') return Start(nullptr), true;
         if (isShift && key == 'R') return ToggleReading(), true;
         if (isShift && key == 'O') return AddFolder(), true;

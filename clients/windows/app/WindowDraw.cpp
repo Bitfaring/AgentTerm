@@ -170,14 +170,13 @@ void Window::DrawTitleBar(Rect bar) {
         return host.IsLocal() ? width + wide + ButtonWidth(pair, Size::Bar) : width;
     };
     // Narrow, the signs say it; the words are in the tips.
-    const float menus = Px(48), most = bar.w - menus - Px(12);
+    const float side = Px(12), most = bar.w - side * 2;
     if (total() > most)
         for (One& one : launch) one.words.label.clear();
     if (total() > most) pair.label.clear();
     const float width = total(), height = ButtonHeight(Size::Bar), y = std::round(bar.y + (bar.h - height) / 2);
     // In the middle of the window, or of what is left of it.
-    float x = std::round(std::max(bar.x + menus, std::min((bar.x + bar.w + Px(kWindowButton * 3)) / 2 - width / 2, bar.Right() - width - Px(12))));
-    DrawMenus(bar, x - bar.x);
+    float x = std::round(std::max(bar.x + side, std::min((bar.x + bar.w + Px(kWindowButton * 3)) / 2 - width / 2, bar.Right() - width - side)));
     const auto place = [&](const ButtonWords& words, float after) {
         const Rect at{x, y, ButtonWidth(words, Size::Bar), height};
         x += at.w + after;
