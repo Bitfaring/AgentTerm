@@ -105,11 +105,13 @@ Found Until(const std::function<Found()>& look) {
 /// The app with a state, a home and a port of its own, and a hand on its pointer.
 class App {
 public:
-    App() : folder_(std::filesystem::temp_directory_path() / ("agentterm-window-" + std::to_string(GetCurrentProcessId()))), port_(FreePort()) {
+    /// `place`: where the window was left the last time.
+    explicit App(std::optional<RECT> place = std::nullopt) : folder_(std::filesystem::temp_directory_path() / ("agentterm-window-" + std::to_string(GetCurrentProcessId()))), port_(FreePort()) {
         std::filesystem::create_directories(folder_ / "home");
         std::filesystem::create_directories(folder_ / "state");
         // One that starts at once, and says the same everywhere.
         WriteText(folder_ / "state" / "settings.json", R"({"shell":{"program":"C:/Windows/System32/cmd.exe","startup":""}})");
+        if (place) WriteText(folder_ / "state" / "windows-app.json", Json{{"place", {{"x", place->left}, {"y", place->top}, {"width", place->right - place->left}, {"height", place->bottom - place->top}}}}.dump());
         for (const wchar_t* name : {L"CLAUDE_CONFIG_DIR", L"CODEX_HOME", L"COPILOT_HOME"}) SetEnvironmentVariableW(name, nullptr);
         // None of the agents of this PC is found, so none is started.
         const std::wstring none = (folder_ / "home").wstring();
@@ -282,6 +284,11 @@ public:
         PostMessageW(window_, WM_KEYDOWN, isThere ? VK_RETURN : VK_ESCAPE, 0);
         return isThere;
     }
+    RECT Place() const {
+        RECT place{};
+        GetWindowRect(window_, &place);
+        return place;
+    }
     /// The process of the host, as it tells the next one.
     DWORD Host() const {
         const auto marker = ParseJson(ReadText(folder_ / "state" / ("host-" + std::to_string(port_) + ".json")).value_or(""));
@@ -373,8 +380,13 @@ void WorkTheWindow() {
 void RestartTheHost() {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    App app;
+    const LONG scale = LONG(GetDpiForSystem());
+    const RECT left{40, 30, 40 + 980 * scale / 96, 30 + 620 * scale / 96};
+    App app(left);
     CHECK(app.Find(UIA_ButtonControlTypeId, "Claude Code is not installed").has_value());
+    // It opens where it was left, and as large.
+    const RECT place = app.Place();
+    CHECK(EqualRect(&place, &left));
     CHECK(app.Press("Shell"));
     CHECK(app.HasTabs(1, 0));
     // The speaker over a shell cannot be pressed; its key says that there is nothing to read.

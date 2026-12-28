@@ -66,6 +66,8 @@ Window::Window(HINSTANCE instance, HostKeeper& keeper) : keeper_(keeper), looks_
     fieldBrush_ = CreateSolidBrush(RGB(theme::kField.red, theme::kField.green, theme::kField.blue));
 
     const ToWindow toWindow = Box();
+    // Made, the window tells at once of a place of its own, which is kept as where it is.
+    const auto left = looks_.place;
     CreateWindowExW(0, name.c_str(), ToWide(channel::kAppName).c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr, instance, this);
     if (!window_) throw std::runtime_error("the window could not be made: " + std::to_string(GetLastError()));
     mailbox_->window = window_;
@@ -78,10 +80,14 @@ Window::Window(HINSTANCE instance, HostKeeper& keeper) : keeper_(keeper), looks_
     GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &screen);
     const Point usual{std::min(Px(kUsualWidth), float(screen.rcWork.right - screen.rcWork.left) * 0.92f), std::min(Px(kUsualHeight), float(screen.rcWork.bottom - screen.rcWork.top) * 0.92f)};
     SetWindowPos(window_, nullptr, 0, 0, int(usual.x), int(usual.y), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-    if (const auto place = looks_.place) {
-        const RECT area{place->x, place->y, place->x + place->width, place->y + place->height};
+    if (left) {
+        const RECT area{left->x, left->y, left->x + left->width, left->y + left->height};
         // Its screen may be gone.
-        if (MonitorFromRect(&area, MONITOR_DEFAULTTONULL)) SetWindowPos(window_, nullptr, place->x, place->y, place->width, place->height, SWP_NOZORDER | SWP_NOACTIVATE);
+        if (MonitorFromRect(&area, MONITOR_DEFAULTTONULL)) {
+            // Twice: going to a screen of another scale sizes it anew.
+            for (int time = 0; time < 2; ++time) SetWindowPos(window_, nullptr, left->x, left->y, left->width, left->height, SWP_NOZORDER | SWP_NOACTIVATE);
+            looks_.place = left;
+        }
     }
     accessible_ = std::make_unique<Accessibility>(window_, [this] { return Parts(); }, toWindow);
     reports_.SetClient(looks_.reportClient);

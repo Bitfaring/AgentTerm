@@ -895,6 +895,7 @@ read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
 | WIN-58 | The app with a session | Restart Host… in the menu of its sign in the notification area; Cancel; again, and Restart Host | It is asked first. Cancelled, the host is the same and the session stays; agreed to, another host runs, the session is gone and a new shell starts | W (`TheHostIsStartedAgainFromTheNotificationArea`) |
 | WIN-59 | The app started by what has a RedirectionGuard: an installer, or a session of a host that has it | The app starts its host | The host has none, so Codex, which is installed behind a junction, is found and starts. Before the fix it inherited the app's | W (`WhatStaysIsNotGuardedAsAnInstallerIs`) |
 | WIN-60 | A question on screen, as before a session is ended | A click beside it | Nothing. Before the fix the app stopped with "bad function call" | W (`TheHostIsStartedAgainFromTheNotificationArea`) |
+| WIN-61 | The window moved and sized, the app quit | It is opened again | It is where it was, and as large. Before the fix it came at a place of Windows' own | W (`TheHostIsStartedAgainFromTheNotificationArea`); maximized, by hand |
 | WIN-33 | The build with AddressSanitizer | Every W test | None stops at memory used wrongly | W (`build.ps1 -Sanitize`) |
 
 ### The tests themselves
