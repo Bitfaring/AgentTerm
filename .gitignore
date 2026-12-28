@@ -5,10 +5,10 @@ xcuserdata/
 DerivedData/
 .DS_Store
 dist/
-iOS/AgentTerm/Info.plist
-iOS/Version.xcconfig
+clients/ios/AgentTerm/Info.plist
+clients/ios/Version.xcconfig
 # Put there for a release build only; see docs/RELEASE.md.
-iOS/AgentTerm/GoogleService-Info.plist
+clients/ios/AgentTerm/GoogleService-Info.plist
 
 # fastlane
 fastlane/report.xml
@@ -23,6 +23,12 @@ relay/node_modules/
 relay/.dev.vars
 *.profraw
 
-# Windows: its build, and the native libraries windows/scripts/fetch-native.ps1 downloads.
-windows/build/
+# Windows: its build, and the native libraries clients/windows/scripts/fetch-native.ps1 downloads.
+clients/windows/build/
 .native/
+
+# Where the apps were before clients/: what was built there stays behind when
+# a checkout moves on, and is not to be committed.
+/ios/
+/windows/
+/assets/

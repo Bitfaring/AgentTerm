@@ -1,0 +1,8 @@
+# The tools CI checks the code with. `scripts/check/install-tool.sh` fetches them
+# by these sums; on a Mac Homebrew's are used, whose version may be newer.
+ACTIONLINT_VERSION=1.7.12
+ACTIONLINT_LINUX_SHA256=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+SWIFTLINT_VERSION=0.65.1
+SWIFTLINT_LINUX_SHA256=caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d
+PERIPHERY_VERSION=3.8.0
+PERIPHERY_SHA256=07d4e286e31dd79164df39097e0b59f533c94badbe18158464a455ea88a166d7

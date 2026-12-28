@@ -6,7 +6,7 @@
 #   mac release   build AgentTerm.app, sign it with Developer ID, notarize it, make a .dmg
 #   mac sign      the same without notarizing, to check signing
 #
-# Run them through scripts/release.sh, which reads the secrets these lanes
+# Run them through scripts/release/release.sh, which reads the secrets these lanes
 # need from the private dotfiles repo. Nothing secret is in this file.
 #
 #   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH   App Store Connect API key
@@ -31,12 +31,12 @@ TARGETS = {
   "#{APP_ID}.watchkitapp.widgets" => "AgentTermWatchWidgets"
 }.freeze
 ROOT = File.expand_path("..", __dir__).freeze
-# OUT builds somewhere else, as for scripts/bundle-mac.sh: the app in dist
+# OUT builds somewhere else, as for scripts/build/bundle-mac.sh: the app in dist
 # may be running.
 DIST = File.expand_path(ENV["OUT"].to_s.empty? ? "dist" : ENV["OUT"], ROOT).freeze
 # What lets the Mac app carry its identifier (see `identified`). It holds no
 # secret, and is inside every released app.
-MAC_PROFILE = File.join(ROOT, "assets/AgentTerm.provisionprofile").freeze
+MAC_PROFILE = File.join(ROOT, "packaging/mac/AgentTerm.provisionprofile").freeze
 
 def asc_key
   app_store_connect_api_key(
@@ -111,10 +111,10 @@ platform :ios do
     team = ENV.fetch("APPLE_TEAM_ID")
     # The Firebase config file goes into the app for this build only. Without
     # one the app reports nothing.
-    firebase = File.join(ROOT, "iOS/AgentTerm/GoogleService-Info.plist")
+    firebase = File.join(ROOT, "clients/ios/AgentTerm/GoogleService-Info.plist")
     FileUtils.rm_f(firebase)
     FileUtils.cp(ENV["FIREBASE_CONFIG_IOS"], firebase) unless ENV["FIREBASE_CONFIG_IOS"].to_s.empty?
-    Dir.chdir(File.join(ROOT, "iOS")) { sh("xcodegen", "generate") }
+    Dir.chdir(File.join(ROOT, "clients", "ios")) { sh("xcodegen", "generate") }
 
     # `create:true` lets match make the provisioning profile the first time.
     # Otherwise it only reads what the match repository already holds.
@@ -132,7 +132,7 @@ platform :ios do
     # their extensions alone: the Swift packages it builds must not get a profile.
     TARGETS.each do |id, target|
       update_code_signing_settings(
-        path: File.join(ROOT, "iOS/AgentTerm.xcodeproj"),
+        path: File.join(ROOT, "clients/ios/AgentTerm.xcodeproj"),
         targets: [target],
         use_automatic_signing: false,
         team_id: team,
@@ -144,7 +144,7 @@ platform :ios do
     number = options[:build_number] ||
              latest_testflight_build_number(api_key: key, app_identifier: APP_ID, version: app_version, initial_build_number: 0) + 1
     build_app(
-      project: File.join(ROOT, "iOS/AgentTerm.xcodeproj"),
+      project: File.join(ROOT, "clients/ios/AgentTerm.xcodeproj"),
       scheme: "AgentTerm",
       configuration: "Release",
       export_method: "app-store",
@@ -257,7 +257,7 @@ platform :mac do
     version = app_version
     app = File.join(DIST, "AgentTerm.app")
     dmg = File.join(DIST, "AgentTerm-#{version}.dmg")
-    Dir.chdir(ROOT) { sh({ "VERSION" => version, "CONFIG" => "release", "CHANNEL" => "release" }, "./scripts/bundle-mac.sh") }
+    Dir.chdir(ROOT) { sh({ "VERSION" => version, "CONFIG" => "release", "CHANNEL" => "release" }, "./scripts/build/bundle-mac.sh") }
 
     # The certificate goes into a keychain of its own for the length of the
     # run, so the login keychain is left as it was.
@@ -280,7 +280,7 @@ platform :mac do
       # and a timestamp are what notarization asks for.
       # The entitlements are what lets a program in a session ask for
       # things such as scripting another app; see the file.
-      entitlements = File.join(ROOT, "assets/AgentTerm.entitlements")
+      entitlements = File.join(ROOT, "packaging/mac/AgentTerm.entitlements")
       flags = ["--force", "--options", "runtime", "--timestamp", "--keychain", path, "--sign", identity]
       sh("codesign", *flags, "--entitlements", entitlements, File.join(app, "Contents/MacOS/agenttermd"))
       FileUtils.cp(MAC_PROFILE, File.join(app, "Contents/embedded.provisionprofile"))
@@ -290,7 +290,7 @@ platform :mac do
       sh("codesign", "--verify", "--deep", "--strict", "--verbose=2", app)
       # macOS does not start an app whose profile does not fit it or the
       # certificate, and codesign finds nothing wrong with one.
-      sh(File.join(ROOT, "scripts/check-mac-signature.sh"), app)
+      sh(File.join(ROOT, "scripts/release/check-mac-signature.sh"), app)
 
       # The disk image holds the app and a shortcut to Applications, so
       # installing is dragging one onto the other.

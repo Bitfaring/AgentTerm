@@ -1,0 +1,104 @@
+{
+  "frames" : [
+    {
+      "frame" : "000000000368690d0a",
+      "kind" : 0,
+      "payload" : "68690d0a",
+      "session" : 3
+    },
+    {
+      "frame" : "01010203046c730d",
+      "kind" : 1,
+      "payload" : "6c730d",
+      "session" : 16909060
+    },
+    {
+      "frame" : "02000000097b226c69",
+      "kind" : 2,
+      "payload" : "7b226c69",
+      "session" : 9
+    },
+    {
+      "frame" : "03000000097374223a7b7d7d",
+      "kind" : 3,
+      "payload" : "7374223a7b7d7d",
+      "session" : 9
+    }
+  ],
+  "links" : [
+    {
+      "code" : "abc",
+      "link" : "agentterm://pair?host=studio.local&port=7717&code=abc&name=My%20Mac&way=local&also=tailscale:100.101.102.103",
+      "name" : "My Mac",
+      "port" : 7717,
+      "routes" : [
+        {
+          "host" : "studio.local",
+          "way" : "local"
+        },
+        {
+          "host" : "100.101.102.103",
+          "way" : "tailscale"
+        }
+      ]
+    },
+    {
+      "code" : "abc",
+      "link" : "agentterm://pair?host=100.101.102.103&port=7717&code=abc&name=Studio",
+      "name" : "Studio",
+      "port" : 7717,
+      "routes" : [
+        {
+          "host" : "100.101.102.103",
+          "way" : "tailscale"
+        }
+      ]
+    }
+  ],
+  "stateDigests" : [
+    {
+      "digest" : "cfb40b5d58a00af923bf012e4d03d4ea",
+      "state" : {
+        "done" : {
+          "said" : "Đã sửa a/b \"x\"\n"
+        }
+      }
+    },
+    {
+      "digest" : "58d067157408d48fe67f42eb212f1e47",
+      "state" : {
+        "done" : {
+
+        }
+      }
+    },
+    {
+      "digest" : "efaeea4c6ae0b557ac77f69579280dc3",
+      "state" : {
+        "waitingForPermission" : {
+          "_0" : {
+            "choices" : [
+              "Allow",
+              "Deny"
+            ],
+            "text" : "rm -rf build/"
+          }
+        }
+      }
+    },
+    {
+      "digest" : "ecc11295c65be0d9c824325dc1673fb6",
+      "state" : {
+        "waitingForAnswer" : {
+          "_0" : {
+            "choices" : [
+              "Red",
+              "Blue"
+            ],
+            "text" : "Which one?"
+          }
+        }
+      }
+    }
+  ]
+}

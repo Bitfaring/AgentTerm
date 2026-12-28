@@ -1,0 +1,47 @@
+{
+  "answer" : "0faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f203a73aaa5d1b7957000134f662f4f2f84",
+  "deviceEphemeral" : "1111111111111111111111111111111111111111111111111111111111111111",
+  "fromDevice" : [
+    {
+      "isText" : true,
+      "plain" : "7b2270616972223a7b22636f6465223a22636f6e74726163742d70616972696e672d636f6465222c22646576696365223a224d792070686f6e65227d7d",
+      "sealed" : [
+        "85ff3aab3d7e788246ceb66527b83b58fbe00770509ece9b7b6a051634655117fa6b4c106ea1e3075a4c0f7617f9066c7229d1d155283b3f80af6a55737b78631e5e45bb11a7689ba5ef3a35c14d"
+      ]
+    },
+    {
+      "isText" : false,
+      "plain" : "01000000036c730d",
+      "sealed" : [
+        "a9c562e9dc8c00cfef507340e929c9df8e2604fd8056d3721b"
+      ]
+    }
+  ],
+  "fromHost" : [
+    {
+      "isText" : true,
+      "plain" : "7b226c697374223a7b7d7d",
+      "sealed" : [
+        "db2fddcc5c7470302376758857c46e7d31f8d273ef946b3277c1791c"
+      ]
+    }
+  ],
+  "greeting" : "41545331b0e559bacd1e9f0468b1c80c068576107b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13568b699428eb418495b73c40cf7a9e40",
+  "hostEphemeral" : "2222222222222222222222222222222222222222222222222222222222222222",
+  "inPieces" : {
+    "byte" : "61",
+    "count" : 65519,
+    "sealed" : [
+      {
+        "count" : 65535,
+        "sha256" : "bccb22c64d9b48615fbe9b16595a40de3d1968f39fac2dc856014628ec821318"
+      },
+      {
+        "count" : 18,
+        "sha256" : "24b3fa6672391b193e51d30757d99eb1fadb2ececf9352023330ad3d08f510d6"
+      }
+    ]
+  },
+  "keyID" : "b0e559bacd1e9f0468b1c80c06857610",
+  "secret" : "contract-pairing-code"
+}

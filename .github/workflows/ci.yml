@@ -47,7 +47,7 @@ jobs:
       # The tests, and how much of the code they reach.
       - name: Test, and check the coverage
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
-        run: scripts/check-coverage.sh
+        run: scripts/check/check-coverage.sh
       # The push relay (#66), with Node's own test runner: no dependencies.
       - name: Test the push relay
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
@@ -72,7 +72,7 @@ jobs:
         with:
           xcode-version: ${{ env.XCODE_VERSION }}
       - name: Test
-        run: scripts/test-sanitized.sh ${{ matrix.sanitizer }}
+        run: scripts/test/test-sanitized.sh ${{ matrix.sanitizer }}
 
   # The rest of the iPhone app's tests drive the app against a host, and are
   # run before a release (docs/TESTING.md).
@@ -91,11 +91,11 @@ jobs:
       # Before the simulator is started, which keeps the machine busy.
       - name: Look for code neither app uses
         run: |
-          scripts/install-tool.sh periphery "$RUNNER_TEMP/tools"
-          PATH="$RUNNER_TEMP/tools:$PATH" scripts/unused-code.sh
+          scripts/check/install-tool.sh periphery "$RUNNER_TEMP/tools"
+          PATH="$RUNNER_TEMP/tools:$PATH" scripts/check/unused-code.sh
       - name: Build the app, and test its terminal in a simulator
         if: ${{ !cancelled() && steps.xcodegen.outcome == 'success' }}
-        run: scripts/test-phone-terminal.sh --with-app
+        run: scripts/test/test-phone-terminal.sh --with-app
 
   # The Windows app and host, with their tests: the parts, and a client in
   # Node.js against a real host. The second run stops at memory used wrongly.
@@ -121,7 +121,7 @@ jobs:
           ARGUMENTS: ${{ matrix.arguments }}
         run: |
           $words = @($env:ARGUMENTS -split ' ' | Where-Object { $_ })
-          powershell -NoProfile -ExecutionPolicy Bypass -File windows/scripts/build.ps1 @words
+          powershell -NoProfile -ExecutionPolicy Bypass -File clients/windows/scripts/build.ps1 @words
 
   gate:
     name: Quality gate

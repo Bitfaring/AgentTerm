@@ -5,16 +5,16 @@ app, as a notarized disk image to download. The Mac app cannot go on the
 Mac App Store: it starts shells and other programs, which the App Sandbox
 the store requires does not allow.
 
-Both run through `scripts/release.sh`, which reads the secrets from the
+Both run through `scripts/release/release.sh`, which reads the secrets from the
 private dotfiles repo and hands them to fastlane. Nothing secret is kept
 here.
 
 ```sh
-scripts/release.sh --check        # which secrets and tools were found
-scripts/release.sh ios build      # build the iPhone app signed for the App Store
-scripts/release.sh ios beta       # ... and upload it to TestFlight
-scripts/release.sh mac sign       # build AgentTerm.app, sign with Developer ID, make a .dmg
-scripts/release.sh mac release    # ... and notarize it
+scripts/release/release.sh --check        # which secrets and tools were found
+scripts/release/release.sh ios build      # build the iPhone app signed for the App Store
+scripts/release/release.sh ios beta       # ... and upload it to TestFlight
+scripts/release/release.sh mac sign       # build AgentTerm.app, sign with Developer ID, make a .dmg
+scripts/release/release.sh mac release    # ... and notarize it
 ```
 
 The version of both apps is the one line of the `VERSION` file at the root
@@ -25,7 +25,7 @@ the README.
 
 ## Released builds and development builds
 
-A build made on your own machine is not the released app. `scripts/run-mac.sh`
+A build made on your own machine is not the released app. `scripts/run/run-mac.sh`
 and a Debug build of the iPhone project produce **AgentTerm Dev**, an app of
 its own that can be installed next to the released one:
 
@@ -61,7 +61,7 @@ The bundle identifier is `com.manhpham.agentterm`. Before the first upload:
 2. The app exists in App Store Connect with that identifier. fastlane cannot
    create it with an API key; it is made by hand, once.
 3. match holds an App Store provisioning profile for it. The first time,
-   `scripts/release.sh ios build create:true` lets match make it and store
+   `scripts/release/release.sh ios build create:true` lets match make it and store
    it in the match repository. After that the lanes only read it.
 
 `ios beta` gives the build the next number after the newest one TestFlight
@@ -75,8 +75,8 @@ and they get it when that passes. The release workflow does this for the
 (`-f testflight_groups=none`; an empty one is taken for the default). Apple
 reviews one build of a version at a time: while one waits, the next goes to
 the internal testers only, or the lane fails after the upload.
-`scripts/release.sh ios groups` lists the groups, and
-`TESTFLIGHT_GROUPS=External scripts/release.sh ios distribute` gives a build
+`scripts/release/release.sh ios groups` lists the groups, and
+`TESTFLIGHT_GROUPS=External scripts/release/release.sh ios distribute` gives a build
 that is already uploaded to them without building again.
 
 ### The App Store listing
@@ -113,12 +113,12 @@ certificate is imported into a keychain of its own for the run and that
 keychain is deleted afterwards. `OUT=<folder>` builds somewhere else than in
 `dist`, whose app may be running.
 
-`assets/AgentTerm.provisionprofile` goes into the app. It lets the app carry
+`packaging/mac/AgentTerm.provisionprofile` goes into the app. It lets the app carry
 its identifier and team, without which Handoff to the iPhone does not work.
 It is the profile "AgentTerm Developer ID" of the developer account, for the
 Developer ID certificate that expires on 2031-07-27: a new certificate needs
 a new profile (type `MAC_APP_DIRECT`) in its place. It holds nothing secret.
-`scripts/check-mac-signature.sh` stops the lane when the profile does not fit
+`scripts/release/check-mac-signature.sh` stops the lane when the profile does not fit
 the app or the certificate. On GitHub's runner it warns of an "Internal
 Xprotect Error": that is the runner's, not the app's.
 
@@ -130,12 +130,12 @@ silicon Mac). There is no universal build yet.
 
 ## Windows
 
-`windows/scripts/package.ps1` builds the released app and makes, in `dist`:
+`clients/windows/scripts/package.ps1` builds the released app and makes, in `dist`:
 
 - `AgentTerm-<version>-windows-setup.exe`, the installer (Inno Setup, `packaging/windows/AgentTerm.iss`),
   and its checksum in a `.sha256` beside it;
 - `AgentTerm-<version>-windows-symbols.zip`: the programs with their symbols, with which
-  `windows/scripts/crash-place.ps1` names the places a crash report holds.
+  `clients/windows/scripts/crash-place.ps1` names the places a crash report holds.
 
 It installs for one user, into `%LOCALAPPDATA%\Programs\AgentTerm`, and asks for no administrator. Another
 version is installed over the one that is there: the window is closed, and the host that runs goes on with its
@@ -158,10 +158,10 @@ In the release workflow the Windows job runs after the Mac's, which makes the Gi
 
 - `VERSION` holds the version being released. A release as `0.3.0-beta.1`
   is a pre-release of `0.3.0`; the workflow refuses a version that is not
-  the one in the file (`scripts/check-version.sh`).
+  the one in the file (`scripts/release/check-version.sh`).
 - `packaging/release-notes/` holds what is said about a release:
   - `v0.3.0.md` says what changed in the version. The workflow refuses to
-    release without it (`scripts/check-release-notes.sh`).
+    release without it (`scripts/release/check-release-notes.sh`).
   - `v0.3.0-beta.4.md`, when there is one, is used for that pre-release
     instead: what is new since the one before.
   - Either can have a file next to it ending in `.testflight.md`
@@ -175,7 +175,7 @@ In the release workflow the Windows job runs after the Mac's, which makes the Gi
   For TestFlight the iPhone lane waits until Apple has processed the build;
   `NOTES=0` skips the waiting and the notes.
 
-- The pictures show the apps as they are released: `scripts/screenshots.sh`
+- The pictures show the apps as they are released: `scripts/test/screenshots.sh`
   takes them again (see `TESTING.md`), on the iPhone and the iPad, and
   `make store-screenshots` sends both to App Store Connect. An app that
   runs on the iPad is not taken without the iPad's.
@@ -191,7 +191,7 @@ privacy policy, https://bitfaring.com/products/agentterm/privacy/). There is one
 the same bundle identifier. Their config files are in the dotfiles repo, at
 `projects/agentterm/firebase/{mac,ios}/GoogleService-Info.plist`:
 
-- `scripts/release.sh` hands them to the lanes as `FIREBASE_CONFIG_MAC` and
+- `scripts/release/release.sh` hands them to the lanes as `FIREBASE_CONFIG_MAC` and
   `FIREBASE_CONFIG_IOS`; the workflow gets them from secrets of the same
   names (`scripts/ci-secrets/agentterm.sh` in the private workspace repo sets them).
 - `bundle-mac.sh` copies the Mac's into a release bundle; the iPhone lane
@@ -214,7 +214,7 @@ channel, with links to the GitHub release and to the iPhone app (the App
 Store, or TestFlight for a pre-release, whose iPhone app is only there),
 through a webhook of that channel. The webhook's address is the `DISCORD_WEBHOOK_URL` secret,
 kept in the dotfiles repo's `projects/agentterm/release.env`; without it
-nothing is posted. `scripts/announce-discord.sh <version>` does the same by
+nothing is posted. `scripts/release/announce-discord.sh <version>` does the same by
 hand, and `DRY_RUN=1` prints the message without sending it. To have the
 workflow announce a release that is already out, start it with every app
 switched off: `gh workflow run release.yml -f version=<version> -f mac=false -f ios=false -f windows=false`.
@@ -231,7 +231,7 @@ brew install --cask agentterm
 
 The cask lives in the tap repository, `Bitfaring/homebrew-tap`, and is
 written from the template `packaging/homebrew/agentterm.rb`.
-`scripts/publish-homebrew.sh <version>` fills in the version and the checksum
+`scripts/release/publish-homebrew.sh <version>` fills in the version and the checksum
 published with that version's GitHub release (`AgentTerm-<version>.sha256`),
 the one `brew` checks the download against, and pushes it to the tap; a
 `dist/AgentTerm-<version>.dmg` that is there and is not that image is

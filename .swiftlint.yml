@@ -1,11 +1,9 @@
 # What swift-format (`make lint`, .swift-format) does not look at: mistakes,
 # not style. CI runs it with --strict, in the version of
-# scripts/pinned-versions.txt.
+# scripts/check/pinned-versions.txt.
 included:
   - Package.swift
-  - Sources
-  - Tests
-  - iOS
+  - clients
 
 disabled_rules:
   # Style, which is swift-format's.

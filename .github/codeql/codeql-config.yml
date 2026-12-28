@@ -6,5 +6,5 @@ name: AgentTerm
 # such code beside its own: Monocypher, nlohmann/json and a QR code encoder.
 paths-ignore:
   - .build
-  - iOS/build
-  - windows/third_party
+  - clients/ios/build
+  - clients/windows/third_party

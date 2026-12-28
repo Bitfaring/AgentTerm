@@ -72,7 +72,7 @@ npx wrangler deploy --var GA_MEASUREMENT_ID:G-... --var APNS_KEY_ID:<key id> --v
 and the variable `WINDOWS_REPORTS` of the repository is set to `true`. Not done yet: `/v1/report` is not deployed.
 
 Then the relay's address goes into `PushRelay.release` in
-`Sources/AgentTermProtocol/Push.swift` and `kRelay` in `windows/core/Channel.h`, and the next release carries it.
+`clients/Sources/AgentTermProtocol/Notices/Push.swift` and `kRelay` in `clients/windows/core/Channel.h`, and the next release carries it.
 
 Deployed on 2026-11-19 at `https://agentterm-push.agentterm.workers.dev`
 (the account's workers.dev subdomain is `agentterm`), with Workers Logs off.
