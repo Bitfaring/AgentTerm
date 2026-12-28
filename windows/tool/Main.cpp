@@ -34,8 +34,8 @@ int SetUp(const std::vector<std::string>& words) {
     bool isRemoving = false;
     for (const std::string& word : words) {
         if (word == "--remove") isRemoving = true;
-        else if (word == "all") agents = {"claude", "codex"};
-        else if (word == "claude" || word == "codex") agents.push_back(word);
+        else if (word == "all") agents = {"claude", "codex", "copilot", "agy"};
+        else if (word == "claude" || word == "codex" || word == "copilot" || word == "agy") agents.push_back(word);
         else return -1;
     }
     if (agents.empty()) return -1;
@@ -57,6 +57,7 @@ int Run(const std::vector<std::string>& words) {
         // Read to its end also where it is of no use: the agent is still writing it.
         const std::string input = Input();
         if (const auto file = Variable(channel::kEventsVariable)) hooks::Save(input, words[1], words[2], ToPath(*file));
+        if (const std::string reply = hooks::Reply(words[1], words[2]); !reply.empty()) puts(reply.c_str());
         // Whatever happened: an agent takes a failure for a hook's objection.
         return 0;
     }
@@ -70,7 +71,7 @@ int Run(const std::vector<std::string>& words) {
     }
     if (words.size() >= 2 && words[0] == "setup")
         if (const int status = SetUp({words.begin() + 1, words.end()}); status >= 0) return status;
-    fprintf(stderr, "agenttermd-cli setup <claude|codex|all> [--remove]\n  Adds %s's hooks to an agent's own configuration, or takes them out.\n", std::string(channel::kAppName).c_str());
+    fprintf(stderr, "agenttermd-cli setup <claude|codex|copilot|agy|all> [--remove]\n  Adds %s's hooks to an agent's own configuration, or takes them out.\n", std::string(channel::kAppName).c_str());
     return 64;
 }
 

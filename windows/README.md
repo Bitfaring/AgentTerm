@@ -35,7 +35,7 @@ The first build downloads libghostty-vt and Microsoft's ConPTY into `.native` (`
 | `host/` | `agenttermd.exe`: the sessions (ConPTY), the devices, folders, tabs and settings. It outlives the window |
 | `tool/` | `agenttermd-cli.exe`: what the agents' hooks and Claude Code's status line run, and `setup`, which puts them there. A console program beside the host, which is none |
 | `app/` | `AgentTerm.exe`: the window, drawn with Direct2D; its terminal is libghostty-vt. It is a client of a host, this PC's or another's |
-| `tests/` | `agentterm-tests` for the parts, and `*.test.mjs`, which play an iPhone against a real `agenttermd`; `agent.mjs` stands in for Claude Code and Codex |
+| `tests/` | `agentterm-tests` for the parts, and `*.test.mjs`, which play an iPhone against a real `agenttermd`; `agent.mjs` stands in for the agents |
 | `third_party/` | Monocypher, nlohmann/json, and a QR code encoder |
 
 ## Other devices
@@ -47,8 +47,9 @@ paired with are kept encrypted for the Windows user (DPAPI).
 
 ## What an agent is doing
 
-**Settings** > **Agent Hooks** > **Install** adds AgentTerm's hooks to Claude Code and Codex, in the agents' own
-configuration (`~/.claude/settings.json`, `~/.codex/config.toml`), and **Remove** takes them out; nothing is added
+**Settings** > **Agent Hooks** > **Install** adds AgentTerm's hooks to an agent's own configuration, and **Remove** takes
+them out: `~/.claude/settings.json`, `~/.codex/config.toml`, a file of AgentTerm's in `~/.copilot/hooks`, and an entry
+in `~/.gemini/config/hooks.json`; nothing is added
 before that. They tell the host what each agent does: the marks in the window, its notices, and the notifications and
 the Live Activity of a paired iPhone. A notification is encrypted for that iPhone before it goes through AgentTerm's
 relay to Apple; only the released build sends them.
@@ -75,8 +76,6 @@ an agent and quits it. The sessions run in the host either way.
 
 ## Not there yet
 
-- What Copilot CLI and Antigravity are doing in a session on the PC: their hooks were not tried on Windows, so Settings >
-  Agent Hooks says that they are not added yet.
 - What each account has left, for the PC.
 - A screen reader's view of the window.
 - An installer, signing and updates.

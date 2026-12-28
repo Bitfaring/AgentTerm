@@ -62,6 +62,9 @@ void Server::ReadEvents() {
         }
         // Its hooks are heard; in a shell, the agent typed in it.
         if (HooksHeard(*session, agent)) isChanged = true;
+        // Antigravity's own list says so only later.
+        if (const Json input = record->value("input", Json::object()); agent == "agy" && session->info.AgentId() == agent && input.is_object() && input.value("conversationId", Json()).is_string())
+            session->info.conversationId = input["conversationId"].get<std::string>();
         hooks::Change change = hooks::ChangeOf(agent, event, record->value("input", Json::object()), at);
         if (!change.isNew) continue;
         SessionInfo& info = session->info;
@@ -152,7 +155,13 @@ void Server::LookAtRecords() {
     isReadingRecords_ = true;
     work_.Post([this, running] {
         if (!records_) records_ = std::make_unique<AgentRecords>(AgentFolders::OfUser());
-        auto found = records_->Look(running);
+        std::map<SessionId, AgentRecords::Found> found;
+        try {
+            found = records_->Look(running);
+        } catch (const std::exception& error) {
+            // A folder that goes while it is read; looked at again soon.
+            Log(std::string("the agents' records could not be read: ") + error.what());
+        }
         loop_.Post([this, found = std::move(found)] {
             isReadingRecords_ = false;
             bool isChanged = false;
@@ -228,7 +237,7 @@ void Server::RunAgentSetup(const std::optional<std::string>& agent, bool isRemov
     if (agent) {
         agents.push_back(*agent);
     } else {
-        for (const char* one : {"claude", "codex"}) {
+        for (const char* one : {"claude", "codex", "copilot", "agy"}) {
             const auto& known = setupReport_ ? setupReport_->agents : std::vector<AgentSetupState>{};
             const auto found = std::find_if(known.begin(), known.end(), [&](const AgentSetupState& state) { return state.agent == one; });
             if (found == known.end() || found->isInstalled) agents.push_back(one);

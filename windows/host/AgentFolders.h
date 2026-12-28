@@ -3,10 +3,12 @@
 
 namespace agentterm {
 
-/// Where Claude Code and Codex keep their configuration and conversations: `CLAUDE_CONFIG_DIR` and
-/// `CODEX_HOME` move them. As Sources/AgentTermHost/AgentFolders.swift.
+/// Where Claude Code, Codex and Copilot CLI keep their configuration and conversations:
+/// `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `COPILOT_HOME` move them. As Sources/AgentTermHost/AgentFolders.swift.
 struct AgentFolders {
-    std::filesystem::path claude, codex;
+    std::filesystem::path claude, codex, copilot;
+    /// Antigravity's, which nothing moves.
+    std::filesystem::path gemini;
     static AgentFolders OfUser();
 };
 

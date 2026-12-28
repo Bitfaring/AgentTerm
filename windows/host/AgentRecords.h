@@ -7,6 +7,7 @@
 
 #include "AgentFolders.h"
 #include "Agents.h"
+#include "AntigravityStore.h"
 #include "Protocol.h"
 
 namespace agentterm {
@@ -15,7 +16,7 @@ namespace agentterm {
 /// conversations. None of them is a public format: what is missing or not as expected is no
 /// conversation, never a failure. Nothing is asked of the agents' services, and no sign-in is read.
 /// As Sources/AgentTermHost/AgentHistory.swift, AgentUsage.swift and SessionSummaries.swift; for
-/// Claude Code and Codex, which are the two that were tried on Windows.
+/// Claude Code, Codex, Copilot CLI and Antigravity.
 ///
 /// Used from one thread: a file read before is not read again until it changes.
 class AgentRecords {
@@ -64,12 +65,18 @@ private:
     Kept* Of(const std::filesystem::path& file);
     std::optional<Conversation> Claude(const std::filesystem::path& file, const std::string& cwd);
     std::optional<Conversation> Codex(const std::filesystem::path& file);
+    std::optional<Conversation> Copilot(const std::filesystem::path& folder);
+    std::vector<Conversation> Antigravity(const std::vector<Running>& sessions);
+    /// What the agent's own settings name, shown until a session records the model it uses.
+    std::optional<std::string> ConfiguredModel(const std::string& agent) const;
 
     const AgentFolders folders_;
     std::map<std::filesystem::path, Kept> kept_;
     /// The first prompt of each of Codex's conversations, and what they were read from.
     std::map<std::string, std::string> prompts_;
     std::filesystem::file_time_type promptsRead_;
+    std::vector<antigravity_store::Row> antigravity_;
+    std::filesystem::file_time_type antigravityRead_;
 };
 
 }

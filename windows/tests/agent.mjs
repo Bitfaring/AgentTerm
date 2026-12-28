@@ -1,4 +1,4 @@
-// Stands in for Claude Code and Codex: runs the hooks its own configuration holds as the real ones
+// Stands in for the agents: runs the hooks its own configuration holds as the real ones
 // were seen to on Windows (docs/AGENT-CLIS.md), when told to by a line typed into it.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -37,11 +37,26 @@ if (name === 'codex' && words[0] === 'app-server') {
   process.exit(1);
 }
 
-const run = name === 'codex' ? codexHooks : claudeHooks;
+const copilotHooks = (event) => {
+  const file = fs.readdirSync(path.join(home, '.copilot/hooks')).map((one) => JSON.parse(fs.readFileSync(path.join(home, '.copilot/hooks', one), 'utf8')));
+  return file.flatMap(({ hooks }) => hooks[event] ?? []).map(({ powershell }) => (input) => spawnSync('powershell', ['-NoProfile', '-Command', powershell], { input, windowsHide: true }));
+};
+
+const run = { claude: claudeHooks, codex: codexHooks, copilot: copilotHooks,
+  agy: (event) => {
+    const groups = Object.values(JSON.parse(fs.readFileSync(path.join(home, '.gemini/config/hooks.json'), 'utf8'))).flatMap((entry) => entry[event] ?? []);
+    return groups.flatMap((one) => one.hooks ?? [one]).map(({ command }) => (input) => {
+      const ran = spawnSync(process.env.COMSPEC, ['/C', command], { input, windowsHide: true, windowsVerbatimArguments: true });
+      // It takes only JSON for an answer, and prints none itself.
+      JSON.parse(ran.stdout.toString());
+      return { ...ran, stdout: '' };
+    });
+  },
+}[name];
 console.log(`${name} is here`);
 for await (const line of readline.createInterface({ input: process.stdin })) {
   // "Stop {…}": that event, told that. "show …", in base64 so that its echo is not taken for it: printed. Anything else is what was typed.
-  const [, event, told] = /^([A-Z]\w+) (\{.*\})$/.exec(line) ?? [];
+  const [, event, told] = /^(\w+) (\{.*\})$/.exec(line) ?? [];
   if (event) {
     const hooks = run(event);
     for (const hook of hooks) {

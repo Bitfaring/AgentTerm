@@ -86,12 +86,53 @@ Change Codex(const std::string& event, const Json& input, double at) {
     return {};
 }
 
+/// Copilot CLI does not say what it said at the end, nor all it would do when it asks leave.
+Change Copilot(const std::string& event, const Json& input, double at) {
+    const std::string tool = TextIn(input, "toolName");
+    if (event == "preToolUse" && tool == "ask_user") {
+        const Json& asked = PartIn(input, "toolArgs");
+        AgentQuestion question{TextIn(asked, "message"), {}};
+        if (const Json& properties = PartIn(PartIn(asked, "requestedSchema"), "properties"); properties.is_object())
+            for (const Json& property : properties)
+                if (const Json& choices = PartIn(property, "enum"); question.choices.empty() && choices.is_array())
+                    for (const Json& choice : choices)
+                        if (choice.is_string()) question.choices.push_back(choice.get<std::string>());
+        return To(AgentState::Asking(std::move(question)));
+    }
+    if (event == "userPromptSubmitted" || event == "preToolUse" || event == "postToolUse" || event == "postToolUseFailure") return To(AgentState::Working(at));
+    if (event == "permissionRequest") return To(AgentState::Permission({Described(tool, PartIn(input, "toolInput")), {}}));
+    if (event == "agentStop") return To(AgentState::Done(std::nullopt));
+    return {};
+}
+
+/// Antigravity says nothing when it waits for permission: its question comes after `PreToolUse`,
+/// with nothing in between. So while a tool runs, its state is not known.
+Change Antigravity(const std::string& event, const Json& input, double at) {
+    if (event == "PreInvocation" || event == "PostToolUse") return To(AgentState::Working(at));
+    if (event == "PreToolUse") {
+        const Json& call = PartIn(input, "toolCall");
+        const Json& questions = PartIn(PartIn(call, "args"), "questions");
+        if (TextIn(call, "name") != "ask_question" || !questions.is_array() || questions.empty()) return To(std::nullopt);
+        AgentQuestion question{TextIn(questions.front(), "question"), {}};
+        if (question.text.empty()) return To(std::nullopt);
+        if (const Json& options = PartIn(questions.front(), "options"); options.is_array())
+            for (const Json& option : options)
+                if (option.is_string()) question.choices.push_back(option.get<std::string>());
+        return To(AgentState::Asking(std::move(question)));
+    }
+    // Background work of its own may still run.
+    if (event == "Stop" && PartIn(input, "fullyIdle") != false) return To(AgentState::Done(std::nullopt));
+    return {};
+}
+
 }
 
 const std::vector<std::string>& Events(const std::string& agent) {
     static const std::map<std::string, std::vector<std::string>> kEvents = {
         {"claude", {"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Notification", "Stop"}},
         {"codex", {"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "Interrupt"}},
+        {"copilot", {"sessionStart", "userPromptSubmitted", "preToolUse", "permissionRequest", "postToolUse", "postToolUseFailure", "agentStop"}},
+        {"agy", {"SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop"}},
     };
     static const std::vector<std::string> kNone;
     const auto found = kEvents.find(agent);
@@ -120,13 +161,21 @@ bool Save(std::string_view input, const std::string& agent, const std::string& e
 Change ChangeOf(const std::string& agent, const std::string& event, const Json& input, double at) {
     if (agent == "claude") return Claude(event, input, at);
     if (agent == "codex") return Codex(event, input, at);
+    if (agent == "copilot") return Copilot(event, input, at);
+    if (agent == "agy") return Antigravity(event, input, at);
     return {};
 }
 
 std::optional<std::string> Note(const std::optional<std::string>& agent, bool isBeforeAnyEvent) {
+    if (agent == "agy") return "Antigravity does not say when it waits for permission. While it runs a tool, its state is not shown.";
     if (agent == "codex" && isBeforeAnyEvent)
         return "Codex shows its state once AgentTerm's hooks run. If it asks to review hooks, choose “Trust all and continue”; without them its state is not known.";
     return std::nullopt;
+}
+
+std::string Reply(const std::string& agent, const std::string& event) {
+    if (agent != "agy") return {};
+    return event == "PreToolUse" ? R"({"decision":"allow"})" : "{}";
 }
 
 bool MayStopATurn(ByteView input) {

@@ -43,6 +43,16 @@ TEST(HooksSayWhatAnAgentDoes) {
     CHECK(StateAfter("claude", "Stop", R"({"last_assistant_message":"All pass."})") == AgentState::Done("All pass."));
     CHECK(StateAfter("codex", "PermissionRequest", R"({"tool_name":"Bash","tool_input":{"command":"git push","description":"Send it"}})") == AgentState::Permission({"Send it\n$ git push", {"Allow", "Deny"}}));
     CHECK(!StateAfter("codex", "Interrupt", "{}"));
+    CHECK(StateAfter("copilot", "permissionRequest", R"({"toolName":"powershell","toolInput":{"command":"npm test"}})") == AgentState::Permission({"npm test", {}}));
+    CHECK(StateAfter("copilot", "preToolUse", R"({"toolName":"powershell"})") == AgentState::Working(5));
+    CHECK(StateAfter("copilot", "preToolUse", R"({"toolName":"ask_user","toolArgs":{"message":"Which?","requestedSchema":{"properties":{"a":{"enum":["A","B"]}}}}})") == AgentState::Asking({"Which?", {"A", "B"}}));
+    CHECK(StateAfter("copilot", "agentStop", "{}") == AgentState::Done(std::nullopt));
+    CHECK(!StateAfter("agy", "PreToolUse", R"({"toolCall":{"name":"run_command"}})"));
+    CHECK(StateAfter("agy", "PreToolUse", R"({"toolCall":{"name":"ask_question","args":{"questions":[{"question":"Which?","options":["A","B"]}]}}})") == AgentState::Asking({"Which?", {"A", "B"}}));
+    CHECK(StateAfter("agy", "Stop", R"({"fullyIdle":true})") == AgentState::Done(std::nullopt));
+    CHECK(!hooks::ChangeOf("agy", "Stop", Json::parse(R"({"fullyIdle":false})"), 5).isNew);
+    CHECK_EQUAL(hooks::Reply("agy", "PreToolUse"), R"({"decision":"allow"})");
+    CHECK(hooks::Reply("agy", "Stop") == "{}" && hooks::Reply("claude", "PreToolUse").empty());
     // In another form than it was: nothing is said rather than nothing goes on.
     CHECK(StateAfter("claude", "Stop", R"({"last_assistant_message":7})") == AgentState::Done(std::nullopt));
     CHECK(StateAfter("claude", "PermissionRequest", "[]") == AgentState::Permission({"a tool", {}}));
@@ -140,6 +150,26 @@ TEST(CodexsConfigurationKeepsWhatIsTheUsers) {
     CHECK(AgentSetup::Feature("daemon_auto_start", "daemon_auto_start_more stable true\n") == std::nullopt);
 }
 
+TEST(CopilotsHooksAreAFileOfTheirOwn) {
+    const Json file = Json::parse(AgentSetup::CopilotHooks("C:/It's here/agenttermd-cli.exe"));
+    CHECK_EQUAL(file["version"].get<int>(), 1);
+    CHECK_EQUAL(file["hooks"].size(), 7u);
+    CHECK_EQUAL(file["hooks"]["agentStop"][0]["powershell"].get<std::string>(), "& 'C:/It''s here/agenttermd-cli.exe' hook copilot agentStop");
+}
+
+TEST(AntigravitysHooksKeepWhatIsTheUsers) {
+    const std::string users = "{\n  \"mine\": {\n    \"enabled\": false\n  }\n}\n";
+    const std::string with = AgentSetup::WithAntigravityHooks(users, kTool);
+    CHECK(AgentSetup::HasAntigravityHooks(with, kTool) && !AgentSetup::HasAntigravityHooks(users, kTool));
+    CHECK_EQUAL(AgentSetup::WithAntigravityHooks(with, kTool), with);
+    CHECK_EQUAL(AgentSetup::WithoutAntigravityHooks(with), users);
+    CHECK_EQUAL(AgentSetup::WithoutAntigravityHooks(AgentSetup::WithAntigravityHooks("", kTool)), "");
+    const Json ours = Json::parse(with)[std::string(channel::kSetupName)];
+    CHECK_EQUAL(ours["Stop"][0]["command"].get<std::string>(), kTool + " hook agy Stop");
+    CHECK_EQUAL(ours["PreToolUse"][0]["hooks"][0]["timeout"].get<int>(), 10);
+    CHECK_EQUAL(antigravity_store::FolderIn(R"(["file:///c%3A/a%20b"])"), NormalizedPath("c:/a b"));
+}
+
 TEST(AHooksPathHasNoSpace) {
     CHECK(AgentSetup::PlainPath("C:\\Apps\\agenttermd-cli.exe") == "C:/Apps/agenttermd-cli.exe");
     // Windows' own has a short name on every PC.
@@ -164,6 +194,7 @@ TEST(ASessionHasItsOwnConversation) {
     CHECK(found.at(1).id == "one" && found.at(2).id == "two" && found.at(3).id == "old");
     CHECK(AgentRecords::ResumedIn("claude --resume abc-1") == "abc-1");
     CHECK(AgentRecords::ResumedIn("codex resume 7f") == "7f");
+    CHECK(AgentRecords::ResumedIn("copilot --resume=ab-1") == "ab-1");
     CHECK(!AgentRecords::ResumedIn("claude --resume") && !AgentRecords::ResumedIn("claude --resume --model") && !AgentRecords::ResumedIn("vim x"));
     CHECK_EQUAL(AgentRecords::ClaudeProjectName("C:/Users/Me/Dự án/a.b"), "C--Users-Me-D---n-a-b");
 }

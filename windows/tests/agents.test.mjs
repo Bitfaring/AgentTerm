@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { Host, kSize, sleep } from './client.mjs';
 
@@ -50,7 +51,7 @@ before(async () => {
   const bin = path.join(folder, 'home', 'bin');
   fs.mkdirSync(bin, { recursive: true });
   const agent = fileURLToPath(new URL('agent.mjs', import.meta.url));
-  for (const name of ['claude', 'codex']) fs.writeFileSync(path.join(bin, `${name}.cmd`), `@"${process.execPath}" "${agent}" ${name} %*\r\n`);
+  for (const name of ['claude', 'codex', 'copilot', 'agy']) fs.writeFileSync(path.join(bin, `${name}.cmd`), `@"${process.execPath}" "${agent}" ${name} %*\r\n`);
   const pathName = Object.keys(process.env).find((name) => name.toUpperCase() === 'PATH');
   host = await Host.start({
     folder,
@@ -72,10 +73,14 @@ test('hooks go into the agents\' own configuration, and out of it again', async 
   window.send('agentSetupStatus');
   await report('claude', (one) => one.installed && one.hooks === false && one.statusLine === false);
   window.send('runAgentSetup', { remove: false });
-  await window.next('agentSetup', ({ _0 }) => _0.busy.join() === 'claude,codex');
+  await window.next('agentSetup', ({ _0 }) => _0.busy.length === 4);
   const { _0: done } = await report('claude', (one) => one.hooks === true && one.statusLine === true);
   const codex = done.agents.find((one) => one.agent === 'codex');
   assert.deepEqual([codex.hooks, codex.sharedServerOff, codex.problem], [true, true, undefined]);
+  assert.ok(done.agents.every((one) => one.hooks && !one.problem), JSON.stringify(done.agents.map((one) => [one.agent, one.hooks, one.problem])));
+  const [hooksFile] = fs.readdirSync(inHome('.copilot/hooks'));
+  assert.match(hooksFile, /^agentterm(-dev)?\.json$/);
+  fs.writeFileSync(inHome('.copilot/hooks/mine.json'), '{"version":1,"hooks":{}}');
   const settings = JSON.parse(read(kClaude));
   assert.equal(settings.model, 'opus');
   assert.equal(settings.hooks.Stop.length, 2);
@@ -83,6 +88,8 @@ test('hooks go into the agents\' own configuration, and out of it again', async 
 
   window.send('runAgentSetup', { remove: true });
   await report('claude', (one) => one.hooks === false && one.statusLine === false);
+  assert.deepEqual(fs.readdirSync(inHome('.copilot/hooks')), ['mine.json']);
+  assert.ok(!fs.existsSync(inHome('.gemini/config/hooks.json')));
   assert.equal(read(kClaude), claude);
   assert.equal(read('.codex/config.toml'), 'model = "x"\n');
   assert.ok(!fs.existsSync(inHome('.codex/daemon-off')), 'the shared server was not turned on again');
@@ -103,7 +110,7 @@ test('hooks go into the agents\' own configuration, and out of it again', async 
 
   // The same by hand, in a terminal.
   const run = (...words) => spawnSync(kTool, words, { env: host.environment, encoding: 'utf8' });
-  assert.match(run('setup', 'all').stdout, /claude: AgentTerm's hooks are added\.\s+codex: AgentTerm's hooks are added\./);
+  assert.match(run('setup', 'all').stdout, /claude: AgentTerm's hooks are added\.\s+codex: AgentTerm's hooks are added\.\s+copilot: AgentTerm's hooks are added\.\s+agy: AgentTerm's hooks are added\./);
   window.send('agentSetupStatus');
   await report('codex', (one) => one.hooks === true && one.sharedServerOff === false);
   assert.equal(run('setup', 'nothing').status, 64);
@@ -251,6 +258,49 @@ test('a session is named after its conversation, with what it has used', async (
   await window.next('exited', ({ session }) => session === info.id);
 });
 
+test('Copilot CLI says what it does, and its session is named', async () => {
+  const info = await start('copilot');
+  tell(info.id, 'permissionRequest', { toolName: 'powershell', toolInput: { command: 'npm test' } });
+  const { state } = await stateOf(window, info.id, (one) => one.state?.waitingForPermission);
+  assert.deepEqual(state.waitingForPermission._0, { text: 'npm test', choices: [] });
+  tell(info.id, 'agentStop');
+  await stateOf(window, info.id, (one) => one.state?.done);
+  const folder = inHome('.copilot/session-state/c-1');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, 'events.jsonl'), `${JSON.stringify({ type: 'session.usage_record', data: { usage: { modelDisplayName: 'Small 1', inputTokens: 12, maxPromptTokens: 99 } } })}\n`);
+  fs.writeFileSync(path.join(folder, 'workspace.yaml'), `id: c-1\ncwd: ${path.resolve(host.home)}\nname: "Fix: the menu"\n`);
+  const named = await stateOf(window, info.id, (one) => one.summary && one.usage);
+  assert.deepEqual([named.summary, named.conversationID, named.usage.model, named.usage.contextTokens, named.usage.contextWindow], ['Fix: the menu', 'c-1', 'Small 1', 12, 99]);
+  window.send('kill', { session: info.id });
+  await window.next('exited', ({ session }) => session === info.id);
+});
+
+test('Antigravity says what it does, and its session is named before its list has it', async () => {
+  const info = await start('agy');
+  assert.match(info.stateNote, /does not say when it waits/);
+  const input = { conversationId: 'a-1' };
+  const logs = inHome('.gemini/antigravity-cli/brain/a-1/.system_generated/logs');
+  fs.mkdirSync(logs, { recursive: true });
+  const lines = [{ type: 'USER_INPUT', content: '<USER_REQUEST>\nFix the menu\n</USER_REQUEST>\n<MORE>x</MORE>' }, { type: 'PLANNER_RESPONSE', model: 'gemini-x-low', input_tokens: 5, cache_read_tokens: 10 }];
+  fs.writeFileSync(path.join(logs, 'transcript_full.jsonl'), lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
+  fs.writeFileSync(inHome('.gemini/antigravity-cli/settings.json'), '{"model":"Gemini X"}');
+  tell(info.id, 'PreInvocation', input);
+  await stateOf(window, info.id, (one) => one.state?.working);
+  tell(info.id, 'PreToolUse', { ...input, toolCall: { name: 'run_command' } });
+  await stateOf(window, info.id, (one) => one.link?.hooks && one.state === undefined);
+  tell(info.id, 'Stop', { ...input, fullyIdle: true });
+  await stateOf(window, info.id, (one) => one.state?.done);
+  const named = await stateOf(window, info.id, (one) => one.summary && one.usage);
+  assert.deepEqual([named.summary, named.usage.contextTokens, named.usage.effort, named.usage.model], ['Fix the menu', 15, 'low', 'Gemini X']);
+  const store = new DatabaseSync(inHome('.gemini/antigravity-cli/conversation_summaries.db'));
+  store.exec('CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text NOT NULL, preview text NOT NULL, workspace_uris text NOT NULL)');
+  store.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?)').run('a-1', 'Menu của tôi', 'x', JSON.stringify([pathToFileURL(host.home).href]));
+  store.close();
+  await stateOf(window, info.id, (one) => one.summary === 'Menu của tôi');
+  window.send('kill', { session: info.id });
+  await window.next('exited', ({ session }) => session === info.id);
+});
+
 test('a relay that does not answer does not hold a host that is to stop', async () => {
   const { phone } = await host.pair(window, { name: 'Last iPhone' });
   phone.send('pushRegister', { _0: { token: '9999', key: crypto.randomBytes(32).toString('base64'), mac: 'my-pc' } });
@@ -260,7 +310,8 @@ test('a relay that does not answer does not hold a host that is to stop', async 
   const info = await start('claude');
   const before = pushed.length;
   tell(info.id, 'Stop', { last_assistant_message: 'ok' });
-  await window.until(() => (pushed.length > before ? true : undefined), 'it is pushed');
+  for (let attempt = 0; attempt < 100 && pushed.length === before; attempt += 1) await sleep(50);
+  assert.ok(pushed.length > before, 'not pushed');
   const at = Date.now();
   spawnSync('powershell', ['-NoProfile', '-Command', `[Threading.EventWaitHandle]::OpenExisting('Local\\AgentTermHostStop-${host.port}').Set()`]);
   assert.equal(await host.ended, 0);

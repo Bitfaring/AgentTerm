@@ -174,8 +174,25 @@ after `PermissionRequest`.
 **Not known.** How either draws its question for a command in its own screen
 on Windows: that needs a folder the user trusts. Should it look different
 from the Mac's, Allow from another device is refused with the reason, not
-given. Whether Codex says `Interrupt` there. Copilot CLI and Antigravity were
-not installed.
+given. Whether Codex says `Interrupt` there.
+
+Copilot CLI 1.0.129 (`claude-haiku-4.5`) and Antigravity 1.6.4
+(`gemini-helium-low`) the same, with `-p`, their hooks where AgentTerm puts
+them but in a folder of the trial's own:
+
+| | Copilot CLI | Antigravity |
+|---|---|---|
+| Hooks without a plugin | Any `*.json` in `~/.copilot/hooks` (`COPILOT_HOME` moves it) | `~/.gemini/config/hooks.json`, an entry for each name; a folder's own in `.agents/hooks.json`, which is what was tried |
+| Runs a hook | In PowerShell: `& '<path>' …`, a space in the path is fine | With `cmd`: a quoted path with a space works, a short name too |
+| Heard | `sessionStart` `userPromptSubmitted` (twice, in the session of the host) `preToolUse` `permissionRequest` `postToolUse` `agentStop` | `SessionStart` `PreInvocation` `PreToolUse` `PostToolUse` `Stop` |
+| A command | `toolName` `powershell`, `toolInput.command`; `permissionRequest` comes for one that is allowed already too, with `postToolUse` after it | `toolCall.name` `run_command`, `args.CommandLine` |
+| Of two sessions at once, each hook had its own session's environment | Yes | Yes; `agy server status` said `inactive` during and after |
+
+Both ask whether to trust a folder they have not been in, before anything
+else; it was not answered, so how they draw a question for a command, and
+whether Antigravity starts its shared server in a session with its own
+screen, is not known. Antigravity's hooks say the conversation's id
+(`conversationId`) at once, its list of conversations only when it ends.
 
 ## What each asks about itself
 

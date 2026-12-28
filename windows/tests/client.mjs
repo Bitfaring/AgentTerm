@@ -265,7 +265,7 @@ export class Host {
     host.port = await freePort();
     const own = { ...process.env };
     // Where the user's own agents keep things is nothing of a test's.
-    for (const name of Object.keys(own)) if (/^(CLAUDE|CODEX|AGENTTERM_)/i.test(name) && name !== 'AGENTTERMD') delete own[name];
+    for (const name of Object.keys(own)) if (/^(CLAUDE|CODEX|COPILOT|AGENTTERM_)/i.test(name) && name !== 'AGENTTERMD') delete own[name];
     host.environment = { ...own, AGENTTERM_STATE_DIR: host.state, AGENTTERM_HOME: host.home, AGENTTERM_PORT: String(host.port), ...environment };
     await host.run();
     return host;

@@ -51,7 +51,7 @@ file(GLOB HOST_SOURCES CONFIGURE_DEPENDS host/*.cpp)
 list(FILTER HOST_SOURCES EXCLUDE REGEX "Main\\.cpp$")
 add_library(hostlib STATIC ${HOST_SOURCES})
 target_include_directories(hostlib PUBLIC host)
-target_link_libraries(hostlib PUBLIC core winhttp)
+target_link_libraries(hostlib PUBLIC core winhttp winsqlite3)
 
 add_executable(agenttermd WIN32 host/Main.cpp host/host.rc app/app.manifest)
 target_link_libraries(agenttermd PRIVATE hostlib)

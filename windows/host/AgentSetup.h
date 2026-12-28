@@ -22,6 +22,8 @@ namespace agentterm {
 /// - Codex: `config.toml`, each hook under a comment that says whose it is. Codex runs it with
 ///   `cmd /C "…"` and spoils any quote in it, so its path has to be one without a space. Its shared
 ///   server is turned off: with it, a session's hooks are not that session's.
+/// - Copilot CLI: a file of AgentTerm's own in its `hooks` folder, which it reads beside any other's.
+/// - Antigravity: an entry with this build's name in its `config/hooks.json`.
 ///
 /// Each build has its own (`channel::kSetupName`) and takes out only its own. Used from one thread.
 class AgentSetup {
@@ -48,6 +50,12 @@ public:
     static std::string WithClaudeHooks(const std::string& settings, const std::string& tool);
     static std::string WithoutClaudeHooks(const std::string& settings);
     static bool HasClaudeHooks(const std::string& settings, const std::string& tool);
+    /// The file Copilot CLI reads.
+    static std::string CopilotHooks(const std::string& tool);
+    /// Antigravity's hooks.json, which may hold others' too. Throws as for Claude Code's.
+    static std::string WithAntigravityHooks(const std::string& text, const std::string& tool);
+    static std::string WithoutAntigravityHooks(const std::string& text);
+    static bool HasAntigravityHooks(const std::string& text, const std::string& tool);
 
     /// Whether a feature is on, in what `codex features list` printed; nothing when it has none.
     static std::optional<bool> Feature(const std::string& name, const std::string& output);
@@ -64,6 +72,8 @@ private:
     void RemoveClaude() const;
     void AddCodex(const std::wstring& program) const;
     void RemoveCodex() const;
+    std::filesystem::path CopilotFile() const;
+    std::filesystem::path AntigravityFile() const { return folders_.gemini / "config" / "hooks.json"; }
     void TurnSharedServerOff(const std::wstring& program) const;
     void TurnSharedServerOnAgain(const std::wstring& program) const;
     bool SharedServerRuns(const std::wstring& program) const;

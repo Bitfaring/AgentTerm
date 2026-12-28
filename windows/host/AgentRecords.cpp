@@ -148,10 +148,55 @@ SessionUsage CodexUsage(const std::string& text) {
     return usage;
 }
 
+SessionUsage CopilotUsage(const std::string& text) {
+    SessionUsage usage;
+    EachLine(text, "session.usage_record", true, [&](const Json& line) {
+        const Json& used = PartIn(PartIn(line, "data"), "usage");
+        if (TextIn(line, "type") != "session.usage_record" || !used.is_object()) return false;
+        usage.model = TextIn(used, "modelDisplayName");
+        if (!usage.model) usage.model = TextIn(used, "model");
+        usage.effort = TextIn(used, "reasoningEffort");
+        usage.contextTokens = WholeIn(used, "inputTokens");
+        usage.contextWindow = WholeIn(used, "maxPromptTokens");
+        return true;
+    });
+    EachLine(text, "totalPremiumRequests", true, [&](const Json& line) { return (usage.premiumRequests = NumberIn(PartIn(line, "data"), "totalPremiumRequests")).has_value(); });
+    return usage;
+}
+
+SessionUsage AntigravityUsage(const std::string& text) {
+    SessionUsage usage;
+    EachLine(text, "\"input_tokens\"", true, [&](const Json& line) {
+        const auto sent = WholeIn(line, "input_tokens");
+        if (!sent || *sent <= 0) return false;
+        usage.contextTokens = *sent + WholeIn(line, "cache_read_tokens").value_or(0);
+        return true;
+    });
+    // It names the level only as the end of its model's id ("gemini-4-hydrogen-medium").
+    EachLine(text, "\"model\"", true, [&](const Json& line) {
+        const auto model = TextIn(line, "model");
+        if (!model) return false;
+        const std::string last = model->substr(model->rfind('-') + 1);
+        for (const char* level : {"minimal", "low", "medium", "high", "xhigh", "max"})
+            if (last == level) usage.effort = last;
+        return true;
+    });
+    return usage;
+}
+
+/// What the user wrote, of the first line of a transcript, where it stands between tags.
+std::optional<std::string> AntigravityPrompt(const Json& line) {
+    auto text = TextIn(line, "content");
+    if (TextIn(line, "type") != "USER_INPUT" || !text) return std::nullopt;
+    constexpr std::string_view kStart = "<USER_REQUEST>", kEnd = "</USER_REQUEST>";
+    if (const size_t start = text->find(kStart), end = text->find(kEnd); start != std::string::npos && end != std::string::npos && end > start) text = text->substr(start + kStart.size(), end - start - kStart.size());
+    return Trim(*text).empty() ? std::nullopt : text;
+}
+
 }
 
 std::optional<SessionUsage> AgentRecords::UsageIn(const std::string& agent, const std::string& text) {
-    SessionUsage usage = agent == "claude" ? ClaudeUsage(text) : agent == "codex" ? CodexUsage(text) : SessionUsage{};
+    SessionUsage usage = agent == "claude" ? ClaudeUsage(text) : agent == "codex" ? CodexUsage(text) : agent == "copilot" ? CopilotUsage(text) : agent == "agy" ? AntigravityUsage(text) : SessionUsage{};
     if (usage.IsEmpty()) return std::nullopt;
     return usage;
 }
@@ -171,10 +216,15 @@ std::optional<std::string> AgentRecords::ResumedIn(const std::optional<std::stri
         if (!word.empty()) words.push_back(std::move(word));
     std::optional<std::string> found;
     if (*agent == "codex" && words.size() > 2 && words[1] == "resume") found = words[2];
-    if (*agent == "claude")
+    if (*agent == "claude" || *agent == "copilot")
         for (size_t index = 1; index < words.size() && !found; ++index) {
-            if ((words[index] == "--resume" || words[index] == "-r") && index + 1 < words.size()) found = words[index + 1];
+            if ((words[index] == "--resume" || (words[index] == "-r" && *agent == "claude")) && index + 1 < words.size()) found = words[index + 1];
             if (words[index].starts_with("--resume=")) found = words[index].substr(9);
+        }
+    if (*agent == "agy")
+        for (size_t index = 1; index < words.size() && !found; ++index) {
+            if (words[index] == "--conversation" && index + 1 < words.size()) found = words[index + 1];
+            if (words[index].starts_with("--conversation=")) found = words[index].substr(15);
         }
     return found && IsPlainId(*found) ? found : std::nullopt;
 }
@@ -249,6 +299,82 @@ std::optional<AgentRecords::Conversation> AgentRecords::Codex(const fs::path& fi
     return Conversation{"codex", *id, Cleaned(*title), NormalizedPath(*cwd), BeganAt(file), file};
 }
 
+std::optional<AgentRecords::Conversation> AgentRecords::Copilot(const fs::path& folder) {
+    const fs::path workspace = folder / "workspace.yaml", events = folder / "events.jsonl";
+    std::map<std::string, std::string> fields;
+    // Flat "key: value" lines.
+    for (const std::string& line : Split(ReplaceAll(ReadText(workspace).value_or(""), "\r", ""), '\n')) {
+        const size_t colon = line.find(':');
+        if (colon == std::string::npos || line.starts_with(' ')) continue;
+        std::string value = Trim(line.substr(colon + 1));
+        if (value.size() >= 2 && value.front() == value.back() && (value.front() == '"' || value.front() == '\'')) value = value.substr(1, value.size() - 2);
+        fields[line.substr(0, colon)] = value;
+    }
+    const std::string id = fields["id"].empty() ? ToUtf8(folder.filename().wstring()) : fields["id"];
+    if (fields["cwd"].empty() || !IsPlainId(id)) return std::nullopt;
+    std::optional<std::string> title = fields["name"];
+    if (title->empty()) {
+        title.reset();
+        EachLine(ReadEnd(events, kHead, false), "\"user.message\"", false, [&](const Json& line) { return (title = TextIn(PartIn(line, "data"), "content")).has_value(); });
+    }
+    if (!title) return std::nullopt;
+    return Conversation{"copilot", id, Cleaned(*title), NormalizedPath(fields["cwd"]), BeganAt(workspace), events};
+}
+
+std::vector<AgentRecords::Conversation> AgentRecords::Antigravity(const std::vector<Running>& sessions) {
+    const fs::path root = folders_.gemini / "antigravity-cli", store = root / "conversation_summaries.db";
+    std::error_code error;
+    if (const auto modified = fs::last_write_time(store, error); !error && modified != antigravityRead_) {
+        antigravity_ = antigravity_store::Read(store);
+        if (!antigravity_.empty()) antigravityRead_ = modified;
+    }
+    const auto conversationOf = [&](const std::string& id, const std::string& title, const std::string& folder) {
+        const fs::path logs = root / "brain" / ToPath(id) / ".system_generated" / "logs";
+        std::error_code ignored;
+        // The full one is that without messages cut short.
+        const fs::path full = logs / "transcript_full.jsonl", file = fs::exists(full, ignored) ? full : logs / "transcript.jsonl";
+        return Conversation{"agy", id, Cleaned(title), folder, BeganAt(file), file};
+    };
+    std::vector<Conversation> found;
+    std::set<std::string> listed;
+    for (const antigravity_store::Row& row : antigravity_) {
+        const std::string& title = row.title.empty() ? row.preview : row.title;
+        if (title.empty() || !IsPlainId(row.id)) continue;
+        found.push_back(conversationOf(row.id, title, row.folder));
+        listed.insert(row.id);
+    }
+    // One its hooks named, which the store may list only once Antigravity ends.
+    for (const Running& session : sessions) {
+        if (session.agent != "agy" || !session.conversation || listed.contains(*session.conversation) || !IsPlainId(*session.conversation)) continue;
+        Conversation one = conversationOf(*session.conversation, "", session.cwd);
+        EachLine(ReadEnd(one.file, kHead, false), "\"USER_INPUT\"", false, [&](const Json& line) {
+            const auto prompt = AntigravityPrompt(line);
+            if (prompt) one.title = Cleaned(*prompt);
+            return prompt.has_value();
+        });
+        if (!one.title.empty()) found.push_back(std::move(one));
+    }
+    return found;
+}
+
+std::optional<std::string> AgentRecords::ConfiguredModel(const std::string& agent) const {
+    if (agent == "agy")
+        if (const auto settings = ParseJson(ReadText(folders_.gemini / "antigravity-cli" / "settings.json").value_or(""))) return TextIn(*settings, "model");
+    if (agent != "codex") return std::nullopt;
+    for (const std::string& line : Split(ReadText(folders_.codex / "config.toml").value_or(""), '\n')) {
+        const std::string row = Trim(line);
+        // Only what stands before the first table is the agent's own.
+        if (row.starts_with('[')) break;
+        const size_t equals = row.find('=');
+        if (equals == std::string::npos || Trim(row.substr(0, equals)) != "model") continue;
+        std::string model = Trim(row.substr(equals + 1));
+        while (!model.empty() && (model.front() == '"' || model.front() == '\'')) model.erase(0, 1);
+        while (!model.empty() && (model.back() == '"' || model.back() == '\'')) model.pop_back();
+        return model.empty() ? std::nullopt : std::optional(model);
+    }
+    return std::nullopt;
+}
+
 std::map<SessionId, AgentRecords::Found> AgentRecords::Look(const std::vector<Running>& sessions) {
     std::vector<Conversation> conversations;
     std::error_code error;
@@ -260,12 +386,13 @@ std::map<SessionId, AgentRecords::Found> AgentRecords::Look(const std::vector<Ru
     };
     double oldest = Now();
     std::set<std::string> claudeFolders;
-    bool isCodexRunning = false;
+    bool isCodexRunning = false, isCopilotRunning = false;
     std::set<std::string> known;
     for (const Running& session : sessions) {
         oldest = std::min(oldest, session.createdAt);
         if (session.agent == "claude") claudeFolders.insert(session.cwd);
         if (session.agent == "codex") isCodexRunning = true;
+        if (session.agent == "copilot") isCopilotRunning = true;
         if (session.conversation) known.insert(*session.conversation);
     }
     // One not written since the oldest session began is of none of them, but of one gone on with.
@@ -292,6 +419,14 @@ std::map<SessionId, AgentRecords::Found> AgentRecords::Look(const std::vector<Ru
         for (const auto& entry : fs::recursive_directory_iterator(folders_.codex / "sessions", fs::directory_options::skip_permission_denied, error))
             if (entry.path().extension() == L".jsonl" && entry.path().filename().wstring().starts_with(L"rollout-") && isOf(entry)) keep(entry.path(), [&] { return Codex(entry.path()); });
     }
+    if (isCopilotRunning)
+        for (const auto& entry : fs::directory_iterator(folders_.copilot / "session-state", error))
+            // Kept by the file its name is in, which is written again when it gets one.
+            if (const fs::directory_entry workspace(entry.path() / "workspace.yaml", error); !error && (isOf(workspace) || known.contains(ToUtf8(entry.path().filename().wstring()))))
+                keep(workspace.path(), [&] { return Copilot(entry.path()); });
+
+    if (std::any_of(sessions.begin(), sessions.end(), [](const Running& one) { return one.agent == "agy"; }))
+        for (Conversation& one : Antigravity(sessions)) conversations.push_back(std::move(one));
 
     std::map<SessionId, Found> found;
     for (const auto& [id, conversation] : Assign(sessions, conversations)) {
@@ -307,6 +442,15 @@ std::map<SessionId, AgentRecords::Found> AgentRecords::Look(const std::vector<Ru
         if (session.agent == "claude")
             if (const auto told = ReadText(session.usageFile))
                 if (auto usage = status_line::UsageIn(*told)) found[session.id].usage = std::move(usage);
+    std::map<std::string, std::optional<std::string>> configured;
+    for (const Running& session : sessions) {
+        if (const auto read = found.find(session.id); read != found.end() && read->second.usage && read->second.usage->model) continue;
+        const auto model = configured.try_emplace(session.agent, ConfiguredModel(session.agent)).first->second;
+        if (!model) continue;
+        auto& usage = found[session.id].usage;
+        if (!usage) usage.emplace();
+        usage->model = model;
+    }
     return found;
 }
 

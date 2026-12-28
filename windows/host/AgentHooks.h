@@ -52,4 +52,9 @@ private:
     std::optional<std::string> sequence_;
 };
 
+/// What a hook prints back to its agent. Antigravity asks every `PreToolUse` hook for a decision;
+/// "allow" leaves it to its own rules, which ask the user as they would without the hook. The others
+/// need nothing.
+std::string Reply(const std::string& agent, const std::string& event);
+
 }

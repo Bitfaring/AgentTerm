@@ -22,15 +22,16 @@ using Settings = nlohmann::ordered_json;
 
 constexpr const char* kSharedServer = "daemon_auto_start";
 constexpr auto kPatience = std::chrono::seconds(30);
-/// Seconds a hook may take before Claude Code goes on without it.
+/// Seconds a hook may take before its agent goes on without it.
 constexpr int kHookTimeout = 10;
 
 constexpr const char* kCodexNote =
     "Codex keeps hooks only in its config.toml, where each is added under a comment that says it is AgentTerm's, and asks to review them the next time it starts: trust them there.";
+constexpr const char* kCopilotNote = "Copilot CLI reads hooks from files of their own: AgentTerm's is one of them, in its hooks folder.";
 constexpr const char* kSharedServerNote =
     "Codex runs its sessions through one background server they share, where AgentTerm cannot tell one session from another. Install turns that off for all of Codex, with `codex features disable daemon_auto_start`, and stops the server when it runs, with `codex app-server daemon stop`: Codex sessions started through it before then may stop. Remove turns it on again.";
 constexpr const char* kSharedServerRunning = "Codex's shared background server is still running, and Codex goes on using it. Install stops it, with `codex app-server daemon stop`.";
-constexpr const char* kNotHereYet = "AgentTerm on this PC does not add its hooks to this agent yet, so its state and notifications are not shown.";
+constexpr const char* kAntigravityNote = "Antigravity reads hooks from one file, where AgentTerm's are an entry with its name.";
 
 fs::path SharedServerWasOn() { return StateDirectory() / "codex" / "shared-server-was-on"; }
 
@@ -293,16 +294,14 @@ AgentSetupReport AgentSetup::Report() {
 
 AgentSetupState AgentSetup::StateOf(const AgentInfo& agent) {
     AgentSetupState state{.agent = agent.id, .name = agent.name, .isInstalled = agent.path.has_value(), .problem = Problem(agent.id)};
-    if (hooks::Events(agent.id).empty()) {
-        if (state.isInstalled) state.note = kNotHereYet;
-        return state;
-    }
     const auto plain = PlainPath(tool_);
     const std::string own = (plain ? *plain : "& \"" + FromPath(tool_) + "\"") + " setup " + agent.id;
     const std::string title = agent.id == "claude" ? "Its hooks and the status line:" : "Its hooks:";
     state.steps = {{title, own}};
     state.removeSteps = {{title, own + " --remove"}};
     if (agent.id == "codex") state.note = kCodexNote;
+    if (agent.id == "copilot") state.note = kCopilotNote;
+    if (agent.id == "agy") state.note = kAntigravityNote;
     if (!agent.path) return state;
     try {
         if (agent.id == "claude") {
@@ -312,6 +311,14 @@ AgentSetupState AgentSetup::StateOf(const AgentInfo& agent) {
             // Another build's runs the one it took the place of, this build's maybe: not known.
             if (line == StatusLineCommand() || !status_line::IsAgentTerms(line)) state.statusLine = line == StatusLineCommand();
             if (settings.value("disableAllHooks", Settings()) == true && !state.problem) state.problem = "Claude Code's hooks are all turned off, by `disableAllHooks` in its settings.json.";
+            return state;
+        }
+        if (agent.id == "copilot") {
+            state.hooks = TextOf(CopilotFile()) == CopilotHooks(FromPath(tool_));
+            return state;
+        }
+        if (agent.id == "agy") {
+            state.hooks = HasAntigravityHooks(TextOf(AntigravityFile()).value_or(""), FromPath(tool_));
             return state;
         }
         state.hooks = plain && HasCodexHooks(TextOf(folders_.codex / "config.toml").value_or(""), *plain);
@@ -346,8 +353,10 @@ void AgentSetup::Install(const std::string& agent, Part part) {
             // Codex's own command: Install runs it, AgentTerm's own command leaves it to the user.
             if (part == Part::All) TurnSharedServerOff(*program);
             AddCodex(*program);
+        } else if (agent == "copilot") {
+            Write(CopilotFile(), CopilotHooks(ToolFor(agent)));
         } else {
-            throw std::runtime_error(kNotHereYet);
+            Write(AntigravityFile(), WithAntigravityHooks(TextOf(AntigravityFile()).value_or(""), ToolFor(agent)));
         }
     } catch (const std::exception& error) {
         problems_[agent] = error.what();
@@ -362,6 +371,17 @@ void AgentSetup::Remove(const std::string& agent, Part part) {
         } else if (agent == "codex") {
             RemoveCodex();
             if (const auto program = Find(agent); program && part == Part::All) TurnSharedServerOnAgain(*program);
+        } else if (agent == "copilot") {
+            std::error_code error;
+            fs::remove(CopilotFile(), error);
+            if (error) throw std::runtime_error(FromPath(CopilotFile()) + " could not be deleted.");
+        } else if (agent == "agy") {
+            const auto text = TextOf(AntigravityFile());
+            if (!text) return;
+            const std::string rest = WithoutAntigravityHooks(*text);
+            std::error_code ignored;
+            if (rest.empty()) fs::remove(AntigravityFile(), ignored);
+            else if (rest != *text) Write(AntigravityFile(), rest);
         }
     } catch (const std::exception& error) {
         problems_[agent] = error.what();
@@ -427,6 +447,62 @@ void AgentSetup::RemoveCodex() const {
     if (!text) return;
     if (const std::string rest = WithoutCodexHooks(*text); rest != *text) Write(file, rest);
 }
+
+// ---- Copilot CLI
+
+fs::path AgentSetup::CopilotFile() const { return folders_.copilot / "hooks" / (std::string(channel::kSetupName) + ".json"); }
+
+std::string AgentSetup::CopilotHooks(const std::string& tool) {
+    Settings events = Settings::object();
+    // Copilot runs it in PowerShell, where nothing in single quotes but the quote itself is a sign.
+    for (const std::string& event : hooks::Events("copilot"))
+        events[event] = Settings::array({{{"type", "command"}, {"powershell", "& '" + ReplaceAll(tool, "'", "''") + "' hook copilot " + event}, {"timeoutSec", kHookTimeout}}});
+    return Written({{"version", 1}, {"hooks", events}});
+}
+
+// ---- Antigravity
+
+namespace {
+
+Settings AntigravityHooksIn(const std::string& text) {
+    Settings all = Trim(text).empty() ? Settings::object() : Settings::parse(text, nullptr, false);
+    if (all.is_discarded() || !all.is_object()) throw std::runtime_error("Antigravity's hooks.json is not plain JSON, so it was not changed.");
+    return all;
+}
+
+Settings AntigravityHooks(const std::string& tool) {
+    Settings events = Settings::object();
+    // Antigravity runs it with cmd, which keeps the quotes of a program alone.
+    const std::string program = AgentSetup::PlainPath(ToPath(tool)).value_or("\"" + tool + "\"");
+    for (const std::string& event : hooks::Events("agy")) {
+        const Settings hook = {{"type", "command"}, {"command", program + " hook agy " + event}, {"timeout", kHookTimeout}};
+        events[event] = event.ends_with("ToolUse") ? Settings::array({{{"matcher", "*"}, {"hooks", Settings::array({hook})}}}) : Settings::array({hook});
+    }
+    return events;
+}
+
+}
+
+std::string AgentSetup::WithAntigravityHooks(const std::string& text, const std::string& tool) {
+    Settings all = AntigravityHooksIn(text);
+    all[std::string(channel::kSetupName)] = AntigravityHooks(tool);
+    return Written(all);
+}
+
+/// Empty when nothing else is in it.
+std::string AgentSetup::WithoutAntigravityHooks(const std::string& text) {
+    Settings all = AntigravityHooksIn(text);
+    if (all.erase(std::string(channel::kSetupName)) == 0) return text;
+    return all.empty() ? "" : Written(all);
+}
+
+bool AgentSetup::HasAntigravityHooks(const std::string& text, const std::string& tool) {
+    const Settings all = AntigravityHooksIn(text);
+    const auto ours = all.find(std::string(channel::kSetupName));
+    return ours != all.end() && *ours == AntigravityHooks(tool);
+}
+
+// ---- Codex's shared server
 
 bool AgentSetup::SharedServerRuns(const std::wstring& program) const {
     const auto said = Ask(program, {L"app-server", L"daemon", L"version"});
