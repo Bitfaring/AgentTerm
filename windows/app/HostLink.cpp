@@ -140,6 +140,9 @@ void HostLink::Watch(uint64_t dial) {
 void HostLink::SignIn() {
     Message message{"hello", {{"token", target_.token}, {"client", target_.name}}};
     if (target_.token.empty()) message = {"pair", {{"code", target_.code}, {"device", target_.name}}};
+    // A computer: a host tells its notices only to one that says what it is, and the released ones
+    // know no other word for one.
+    message.body["kind"] = "mac";
     Transmit(AsBytes(message.Encoded()), true);
 }
 

@@ -82,6 +82,58 @@ std::optional<Bytes> ChaChaOpen(const Key32& key, const std::array<uint8_t, 12>&
     return out;
 }
 
+namespace {
+
+class AesGcmKey {
+public:
+    explicit AesGcmKey(const Key32& key) {
+        Check(BCryptGenerateSymmetricKey(BCRYPT_AES_GCM_ALG_HANDLE, &handle_, nullptr, 0, const_cast<PUCHAR>(key.data()), ULONG(key.size()), 0));
+    }
+    ~AesGcmKey() { BCryptDestroyKey(handle_); }
+    AesGcmKey(const AesGcmKey&) = delete;
+    AesGcmKey& operator=(const AesGcmKey&) = delete;
+    BCRYPT_KEY_HANDLE Get() const { return handle_; }
+
+private:
+    BCRYPT_KEY_HANDLE handle_ = nullptr;
+};
+
+BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO GcmInfo(const uint8_t* nonce, ByteView authenticated, uint8_t* tag) {
+    BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO info;
+    BCRYPT_INIT_AUTH_MODE_INFO(info);
+    info.pbNonce = const_cast<PUCHAR>(nonce);
+    info.cbNonce = 12;
+    info.pbAuthData = const_cast<PUCHAR>(authenticated.data());
+    info.cbAuthData = ULONG(authenticated.size());
+    info.pbTag = tag;
+    info.cbTag = ULONG(kTagLength);
+    return info;
+}
+
+}
+
+Bytes AesGcmSeal(const Key32& key, const std::array<uint8_t, 12>& nonce, ByteView plain, ByteView authenticated) {
+    const AesGcmKey aes(key);
+    Bytes out(nonce.begin(), nonce.end());
+    out.resize(nonce.size() + plain.size() + kTagLength);
+    auto info = GcmInfo(nonce.data(), authenticated, out.data() + nonce.size() + plain.size());
+    ULONG written = 0;
+    Check(BCryptEncrypt(aes.Get(), const_cast<PUCHAR>(plain.data()), ULONG(plain.size()), &info, nullptr, 0, out.data() + nonce.size(), ULONG(plain.size()), &written, 0));
+    return out;
+}
+
+std::optional<Bytes> AesGcmOpen(const Key32& key, ByteView combined, ByteView authenticated) {
+    if (combined.size() < 12 + kTagLength) return std::nullopt;
+    const AesGcmKey aes(key);
+    const size_t length = combined.size() - 12 - kTagLength;
+    Bytes tag(combined.end() - kTagLength, combined.end()), out(length);
+    auto info = GcmInfo(combined.data(), authenticated, tag.data());
+    ULONG written = 0;
+    const NTSTATUS status = BCryptDecrypt(aes.Get(), const_cast<PUCHAR>(combined.data() + 12), ULONG(length), &info, nullptr, 0, out.data(), ULONG(length), &written, 0);
+    if (status < 0) return std::nullopt;
+    return out;
+}
+
 bool ConstantTimeEquals(std::string_view a, std::string_view b) {
     if (a.size() != b.size()) return false;
     uint8_t different = 0;

@@ -44,5 +44,8 @@ struct Ran {
 /// Runs a program without a window and reads what it says. Nothing when it does not start or takes
 /// longer than `patience`: it is then ended.
 std::optional<Ran> Run(const std::wstring& program, const std::vector<std::wstring>& arguments, std::chrono::milliseconds patience);
+/// The same for a command line that is written already. With `input` given to it, and all it started
+/// ended with it.
+std::optional<Ran> RunLine(const std::wstring& program, std::wstring line, std::chrono::milliseconds patience, std::optional<std::string_view> input = std::nullopt);
 
 }

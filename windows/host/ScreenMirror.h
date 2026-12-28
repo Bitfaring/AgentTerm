@@ -19,6 +19,8 @@ public:
     void Compress() { emulator_.Compress(); }
     std::string Text() const { return emulator_.Text(); }
     std::string Title() const { return emulator_.Title(); }
+    /// Whether the program asked the terminal to mark what is pasted.
+    bool TakesPaste() const { return emulator_.IsOn(2004); }
 
     /// Terminal output that, fed to an empty emulator of the session's size, leaves it as this one
     /// is; the live output can follow it. It holds no question to the terminal. `linesAbove`: at

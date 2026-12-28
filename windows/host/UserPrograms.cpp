@@ -76,7 +76,8 @@ Environment UserEnvironment() {
     FreeEnvironmentStringsW(own);
     HANDLE token = nullptr;
     void* block = nullptr;
-    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token) && CreateEnvironmentBlock(&block, token, FALSE)) {
+    // A test's host has what the test gave it.
+    if (!Variable("AGENTTERM_HOME") && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token) && CreateEnvironmentBlock(&block, token, FALSE)) {
         read(static_cast<const wchar_t*>(block));
         DestroyEnvironmentBlock(block);
     }
@@ -88,7 +89,7 @@ Environment SessionEnvironment() {
     Environment environment = UserEnvironment();
     // When the host was itself started from an agent's terminal, that agent's marks would make a new
     // one think it is nested. Only those are taken out, not settings the user may have made.
-    for (const wchar_t* name : {L"CLAUDECODE", L"CLAUDE_CODE_ENTRYPOINT", L"CLAUDE_CODE_CHILD_SESSION", L"AGENTTERM_EVENTS", L"AGENTTERM_USAGE", L"WT_SESSION", L"WT_PROFILE_ID"}) environment.erase(name);
+    for (const wchar_t* name : {L"CLAUDECODE", L"CLAUDE_CODE_ENTRYPOINT", L"CLAUDE_CODE_CHILD_SESSION", L"AGENTTERM_EVENTS", L"AGENTTERM_USAGE", L"AGENTTERM_DEV_EVENTS", L"AGENTTERM_DEV_USAGE", L"WT_SESSION", L"WT_PROFILE_ID"}) environment.erase(name);
     environment[L"TERM"] = L"xterm-256color";
     environment[L"COLORTERM"] = L"truecolor";
     environment[L"TERM_PROGRAM"] = L"AgentTerm";

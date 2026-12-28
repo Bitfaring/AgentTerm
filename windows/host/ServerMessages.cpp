@@ -89,15 +89,33 @@ void Server::Handle(Client& client, const Message& message) {
         client.routesTold.reset();
         remote_.Tell();
     } else if (name == "pushRegister") {
-        Send(client, Message::Of("pushState", {{"unavailable", {{"reason", "AgentTerm on this PC cannot send notifications yet."}}}}));
+        const std::string device = *client.identity->device;
+        push_.Register(body["_0"], device, [this, device](const Json& state) { TellPushState(device, state); });
+    } else if (name == "pushUnregister") {
+        push_.Unregister(*client.identity->device);
+        TellPushState(*client.identity->device, push_.StateOf(*client.identity->device));
+    } else if (name == "liveActivity") {
+        push_.SetActivity(*client.identity->device, Optional<std::string>(body, "token"), Optional<std::string>(body, "startToken"));
+    } else if (name == "deviceInBackground") {
+        const bool isAway = body["_0"];
+        if (!client.IsDevice() || client.isInBackground == isAway) return;
+        client.isInBackground = isAway;
+        if (isAway) activity_.WentAway(*client.identity->device);
+        else TellUntold(client);
+    } else if (name == "noticeSeen") {
+        Seen(client, body["session"], body["state"].get<AgentState>());
+    } else if (name == "handleNotice") {
+        const std::string how = body["how"];
+        if (!Notice::IsHow(how)) return SendError(client, "malformed message");
+        if (const auto notice = notices_.Handle(body["id"].get<uint64_t>(), how, Now())) TellHandled({*notice});
     } else if (name == "list") {
         Send(client, Message::Of("sessions", Infos()));
     } else if (name == "agents") {
         TellAgents(client, body["refresh"]);
     } else if (name == "agentSetupStatus") {
-        TellAgentSetup(client);
+        TellAgentSetup(client.id);
     } else if (name == "runAgentSetup") {
-        SendError(client, "AgentTerm on this PC does not set the agents up yet.");
+        RunAgentSetup(Optional<std::string>(body, "agent"), body["remove"]);
     } else if (name == "create") {
         Create(client, body["_0"].get<CreateRequest>());
     } else if (name == "attach") {
@@ -126,8 +144,7 @@ void Server::Handle(Client& client, const Message& message) {
     } else if (name == "kill") {
         if (Session* found = session()) End(*found);
     } else if (name == "answer") {
-        // Only what an agent is known to ask is answered, and none is known here.
-        SendError(client, "The agent no longer asks that.");
+        Answer(client, body["session"], body["to"].get<AgentState>(), body["text"]);
     } else if (name == "appInFront") {
         client.isInFront = body["_0"];
         UpdateInUse();
@@ -158,8 +175,6 @@ void Server::Handle(Client& client, const Message& message) {
         // Seen on one device is seen: it goes from every one.
         TakeBack(body["id"]);
     }
-    // The rest is about notices and pushes, of which this host has none: noticeSeen, handleNotice,
-    // deviceInBackground, pushUnregister, liveActivity.
 }
 
 void Server::JoinPiece(Client& client, const DataFrame& frame) {
@@ -192,6 +207,7 @@ void Server::Handle(Client& client, const DataFrame& frame) {
     if (session->arbiter.Activity(client.id)) ApplySize(*session);
     Used(client);
     session->pty->Write(frame.payload);
+    Typed(*session, frame.payload);
 }
 
 void Server::TellAgents(Client& client, bool refresh) {
@@ -201,17 +217,6 @@ void Server::TellAgents(Client& client, bool refresh) {
         loop_.Post([this, id, found = std::move(found)]() mutable {
             agents_ = std::move(found);
             if (Client* client = Find(id)) Send(*client, Message::Of("agents", *agents_));
-        });
-    });
-}
-
-void Server::TellAgentSetup(Client& client) {
-    work_.Post([this, id = client.id] {
-        Json agents = Json::array();
-        for (const AgentInfo& agent : FindAgents())
-            agents.push_back({{"agent", agent.id}, {"name", agent.name}, {"installed", agent.path.has_value()}, {"steps", Json::array()}, {"removeSteps", Json::array()}});
-        loop_.Post([this, id, agents = std::move(agents)] {
-            if (Client* client = Find(id)) Send(*client, Message::Of("agentSetup", {{"agents", agents}, {"busy", Json::array()}}));
         });
     });
 }

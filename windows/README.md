@@ -33,8 +33,9 @@ The first build downloads libghostty-vt and Microsoft's ConPTY into `.native` (`
 |---|---|
 | `core/` | What both programs share: the protocol, the encrypted channel, WebSocket, pairing links, files, the firewall |
 | `host/` | `agenttermd.exe`: the sessions (ConPTY), the devices, folders, tabs and settings. It outlives the window |
+| `tool/` | `agenttermd-cli.exe`: what the agents' hooks and Claude Code's status line run, and `setup`, which puts them there. A console program beside the host, which is none |
 | `app/` | `AgentTerm.exe`: the window, drawn with Direct2D; its terminal is libghostty-vt. It is a client of a host, this PC's or another's |
-| `tests/` | `agentterm-tests` for the parts, and `*.test.mjs`, which play an iPhone against a real `agenttermd` |
+| `tests/` | `agentterm-tests` for the parts, and `*.test.mjs`, which play an iPhone against a real `agenttermd`; `agent.mjs` stands in for Claude Code and Codex |
 | `third_party/` | Monocypher, nlohmann/json, and a QR code encoder |
 
 ## Other devices
@@ -43,6 +44,17 @@ Other devices reach the PC only after **Pair Device** > **Allow in Windows Firew
 for `agenttermd.exe` with an administrator's consent. Until that rule exists the host listens on `127.0.0.1` alone. The
 connection is encrypted by AgentTerm on both ways, the local network and Tailscale. The keys of the computers this PC is
 paired with are kept encrypted for the Windows user (DPAPI).
+
+## What an agent is doing
+
+**Settings** > **Agent Hooks** > **Install** adds AgentTerm's hooks to Claude Code and Codex, in the agents' own
+configuration (`~/.claude/settings.json`, `~/.codex/config.toml`), and **Remove** takes them out; nothing is added
+before that. They tell the host what each agent does: the marks in the window, its notices, and the notifications and
+the Live Activity of a paired iPhone. A notification is encrypted for that iPhone before it goes through AgentTerm's
+relay to Apple; only the released build sends them.
+
+Codex asks to review the hooks the next time it starts. It cannot run a program whose path has a space, so AgentTerm
+gives it the folder's short name, and says so when Windows keeps none.
 
 ## The window
 
@@ -63,9 +75,8 @@ an agent and quits it. The sessions run in the host either way.
 
 ## Not there yet
 
-- What an agent is doing, notifications, and the Live Activity on the iPhone, for sessions that run on the PC: the host
-  on Windows does not set up the agents' hooks, so Settings > Agent Hooks says so when Install is pressed. The window
-  shows all of it for a Mac it is paired with.
+- What Copilot CLI and Antigravity are doing in a session on the PC: their hooks were not tried on Windows, so Settings >
+  Agent Hooks says that they are not added yet.
 - What each account has left, for the PC.
 - A screen reader's view of the window.
 - An installer, signing and updates.
@@ -75,5 +86,6 @@ an agent and quits it. The sessions run in the host either way.
 
 `AGENTTERM_STATE_DIR`, `AGENTTERM_PORT` and `AGENTTERM_HOME` give a run its own data, port and home folder.
 `AGENTTERM_LOCAL_ADDRESS` and `AGENTTERM_TAILSCALE_ADDRESS` (for example `127.0.0.2`) stand in for the PC's addresses.
-`AGENTTERM_QUIET=1` keeps the app out of the notification area; its window then quits when it is closed. The tests set
+`AGENTTERM_GRACE_SECONDS` shortens how long the host waits before it tells other devices, and `AGENTTERM_PUSH_RELAY`, in
+a development build, names a stand-in for the relay on `127.0.0.1`. `AGENTTERM_QUIET=1` keeps the app out of the notification area; its window then quits when it is closed. The tests set
 what they need of these.

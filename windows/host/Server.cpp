@@ -15,6 +15,7 @@ constexpr auto kLookEvery = std::chrono::seconds(6);
 
 Server::Server()
     : home_(HomeDirectory()), registry_(LocalToken(), StateDirectory() / "devices.json"), broken_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
+      notices_(StateDirectory() / "notices.json"),
       awake_(loop_,
           {.sessions = [this] { return Infos(); },
               .changed =
@@ -51,7 +52,16 @@ Server::Server()
                       }
                   },
               .failed = [this](const PartFailure& failure) { Report(failure); },
-              .recovered = [this](const std::string& id) { TakeBack(id); }}) {}
+              .recovered = [this](const std::string& id) { TakeBack(id); }}),
+      push_(PushCenter::RelayOfThisBuild(), StateDirectory() / "push.json",
+          [this](const std::string& url, const std::string& body, std::function<void(HttpAnswer)> done) {
+              pushes_.Post([this, url, body, done = std::move(done)] {
+                  HttpAnswer answer = http_.PostJson(url, body);
+                  loop_.Post([done, answer = std::move(answer)] { done(answer); });
+              });
+          }),
+      activity_(loop_, push_,
+          {.status = [this] { return AgentsStatus::Of(Infos(), failures_); }, .present = [this] { return PresentDevices(); }, .deliver = [this](const PushCenter::Push& push) { SendPush(push); }}) {}
 
 Server::~Server() {
     Stop();
@@ -75,6 +85,7 @@ std::string Server::Start() {
             const size_t line = one.find('\n');
             Report(PartFailure::Make("savedState", one.substr(0, line), "What it held is kept as " + one.substr(line + 1) + ", to be put back by hand."));
         }
+        WatchEvents();
         loop_.Every(kLookEvery, [this] { LookRegularly(); });
         awake_.LookAgainWhenDue();
         remote_.Start(port_);
@@ -84,6 +95,8 @@ std::string Server::Start() {
 
 void Server::Stop() {
     if (!loopback_) return;
+    eventsWatch_.reset();
+    http_.Stop();
     loop_.Sync([this] {
         // A stop that was asked for is not a death. Before the clients are let go: an app that sees
         // its connection close looks for the marker to know which of the two it was.
@@ -146,6 +159,11 @@ void Server::LookRegularly() {
     awake_.Update();
     UpdateInUse();
     LookAtProgramsSoon();
+    // Should the watch of their folder have failed.
+    ReadEvents();
+    LookAtStatusLines();
+    LookAtRecords();
+    activity_.RefreshIfOld();
     if (login_) {
         // Turned on or off outside AgentTerm, in Windows' Settings.
         const bool isOn = login_->IsOn();
@@ -174,16 +192,19 @@ void Server::Report(const PartFailure& failure) {
     failure_log::Write(failures_);
     Log("reported: " + failure.Headline());
     BroadcastFailures();
+    TellEveryone(notices_.Report(failure, Now()));
 }
 
 void Server::TakeBack(const std::string& id) {
     if (std::erase_if(failures_, [&](const PartFailure& failure) { return failure.id == id; }) == 0) return;
     failure_log::Write(failures_);
     BroadcastFailures();
+    TellHandled(notices_.HandleFailure(id, Now()));
 }
 
 void Server::BroadcastFailures() {
     Broadcast(Message::Of("failures", failures_));
+    activity_.Update();
 }
 
 }

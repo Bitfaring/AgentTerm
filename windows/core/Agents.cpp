@@ -37,16 +37,6 @@ std::string Joined(const std::vector<std::string>& parts, const std::string& bet
 
 std::string Percent(double percent) { return std::to_string(int64_t(std::llround(std::clamp(percent, 0.0, 9999.0)))) + "%"; }
 
-/// The last so many characters of a text, never half of one.
-std::string Suffix(const std::string& text, size_t characters) {
-    size_t at = text.size(), count = 0;
-    while (at > 0 && count < characters) {
-        --at;
-        if ((uint8_t(text[at]) & 0xC0) != 0x80) ++count;
-    }
-    return text.substr(at);
-}
-
 }
 
 // ---- What it is doing
@@ -302,7 +292,7 @@ std::optional<InstallGuide> InstallGuide::For(const std::string& agent, const st
 }
 
 bool AgentSetupReport::NeedsSetup() const {
-    return std::any_of(agents.begin(), agents.end(), [](const AgentSetupState& one) { return one.isInstalled && !one.IsSetUp(); });
+    return std::any_of(agents.begin(), agents.end(), [](const AgentSetupState& one) { return one.isInstalled && !one.steps.empty() && !one.IsSetUp(); });
 }
 
 static void to_json(Json& json, const AgentSetupStep& value) { json = {{"title", value.title}, {"command", value.command}}; }

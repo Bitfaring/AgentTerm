@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 
+#include "AgentHooks.h"
 #include "Crypto.h"
 #include "Loop.h"
 #include "Protocol.h"
@@ -43,6 +44,14 @@ struct Session {
     bool hasText = false;
     /// To be run first, with Return, and then to be typed, without.
     std::optional<std::string> startup, typed;
+
+    /// What its agent's hooks last said.
+    std::string lastEvent;
+    /// When a first message was sent to its agent, by which its hooks are to be heard.
+    hooks::FirstPrompt firstPrompt;
+    std::optional<double> firstPromptAt;
+    bool isUsageFailureSaid = false;
+    bool isNamedByRecord = false;
 
     std::unique_ptr<Pty> pty;
 

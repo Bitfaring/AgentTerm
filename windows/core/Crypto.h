@@ -24,6 +24,10 @@ constexpr size_t kTagLength = 16;
 Bytes ChaChaSeal(const Key32& key, const std::array<uint8_t, 12>& nonce, ByteView plain, ByteView authenticated);
 std::optional<Bytes> ChaChaOpen(const Key32& key, const std::array<uint8_t, 12>& nonce, ByteView sealed, ByteView authenticated);
 
+/// AES-256-GCM as CryptoKit writes it whole: the nonce, what is sealed, the tag.
+Bytes AesGcmSeal(const Key32& key, const std::array<uint8_t, 12>& nonce, ByteView plain, ByteView authenticated);
+std::optional<Bytes> AesGcmOpen(const Key32& key, ByteView combined, ByteView authenticated);
+
 /// In a time that tells nothing of where the two differ.
 bool ConstantTimeEquals(std::string_view a, std::string_view b);
 

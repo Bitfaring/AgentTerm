@@ -154,6 +154,29 @@ own (Mach-O): Claude Code's own installer, Codex's standalone release, Copilot
 CLI's Homebrew cask, Antigravity's. One installed with npm runs in Node,
 whose first word may be `node`: not tried.
 
+### On Windows (2026-12-27 and 28)
+
+Tried with the account of the PC's user, their configuration left out or put
+beside one of the trial's own, on the cheapest model (Haiku; `gpt-5.6-luna`
+at `low`), with `claude -p` and `codex exec` in a session of the host.
+
+| | Claude Code 2.1.358 | Codex 0.180.0 |
+|---|---|---|
+| Runs a hook | Itself, given `command` and `args`: a path with spaces is fine | With `cmd /C "…"`: **a path in quotes fails in every form tried**, one without spaces works, with `\` or `/`, and a short name (`C:/PROGRA~1/…`) |
+| The session's environment reaches it | Yes | Yes, run as `codex exec` |
+| Heard | `SessionStart` `UserPromptSubmit` `PreToolUse` `PostToolUse` `Stop` | `SessionStart` `UserPromptSubmit` `PreToolUse` `PermissionRequest` `Stop` |
+| `tool_name` of a command | `PowerShell` | `Bash`, though PowerShell runs it |
+
+So Codex's hooks name `agenttermd-cli.exe` by a path without spaces, and
+Claude Code's by its real one. `codex exec` turns a question down by itself
+after `PermissionRequest`.
+
+**Not known.** How either draws its question for a command in its own screen
+on Windows: that needs a folder the user trusts. Should it look different
+from the Mac's, Allow from another device is refused with the reason, not
+given. Whether Codex says `Interrupt` there. Copilot CLI and Antigravity were
+not installed.
+
 ## What each asks about itself
 
 What an agent asks the user about itself (trusting a folder or a hook, an

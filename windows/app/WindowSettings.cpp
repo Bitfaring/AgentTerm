@@ -337,7 +337,7 @@ void Window::AgentCard(Rect& at, const AgentSetupState& state, bool isBusy) {
     head.CutLeft(Px(10));
     if (isBusy) {
         canvas_->Text("Working…", head, Style(11.5f).Aligned(Align::End), theme::kDim);
-    } else if (state.isInstalled) {
+    } else if (state.isInstalled && !state.steps.empty()) {
         const bool isSetUp = state.IsSetUp();
         ButtonIn(head, {.label = isSetUp ? "Install Again" : "Install"}, isSetUp ? Look::Raised : Look::Main, [this, id = state.agent] { Host().RunSetup(id, false); });
         if (state.hooks == true || state.oldServer == true || state.statusLine == true) ButtonIn(head, {.label = "Remove"}, Look::Raised, [this, id = state.agent] { Host().RunSetup(id, true); });

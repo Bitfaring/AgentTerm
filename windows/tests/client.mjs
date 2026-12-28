@@ -263,7 +263,10 @@ export class Host {
     host.home = path.join(host.folder, 'home');
     fs.mkdirSync(host.home, { recursive: true });
     host.port = await freePort();
-    host.environment = { ...process.env, AGENTTERM_STATE_DIR: host.state, AGENTTERM_HOME: host.home, AGENTTERM_PORT: String(host.port), ...environment };
+    const own = { ...process.env };
+    // Where the user's own agents keep things is nothing of a test's.
+    for (const name of Object.keys(own)) if (/^(CLAUDE|CODEX|AGENTTERM_)/i.test(name) && name !== 'AGENTTERMD') delete own[name];
+    host.environment = { ...own, AGENTTERM_STATE_DIR: host.state, AGENTTERM_HOME: host.home, AGENTTERM_PORT: String(host.port), ...environment };
     await host.run();
     return host;
   }
@@ -289,7 +292,7 @@ export class Host {
   /** As this PC's own window. */
   async window() {
     const client = await Client.open(this.port);
-    client.send('hello', { token: this.token, client: 'AgentTerm Dev' });
+    client.send('hello', { token: this.token, client: 'AgentTerm Dev', kind: 'mac' });
     await client.next('welcome');
     return client;
   }

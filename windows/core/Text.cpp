@@ -74,6 +74,25 @@ std::string ToBase64(ByteView bytes) {
     return Base64(bytes, "+/", true);
 }
 
+std::optional<Bytes> FromBase64(std::string_view text) {
+    constexpr std::string_view kLetters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    if (text.size() % 4 != 0) return std::nullopt;
+    while (text.ends_with('=')) text.remove_suffix(1);
+    Bytes out;
+    uint32_t bits = 0;
+    int count = 0;
+    for (const char character : text) {
+        const size_t value = kLetters.find(character);
+        if (value == std::string_view::npos) return std::nullopt;
+        bits = bits << 6 | uint32_t(value);
+        count += 6;
+        if (count < 8) continue;
+        count -= 8;
+        out.push_back(uint8_t(bits >> count));
+    }
+    return out;
+}
+
 std::string ToBase64Url(ByteView bytes) {
     return Base64(bytes, "-_", false);
 }
@@ -140,6 +159,19 @@ std::string Prefix(std::string_view text, size_t characters) {
         --characters;
     }
     return std::string(text.substr(0, end));
+}
+
+std::string Suffix(std::string_view text, size_t characters) {
+    size_t at = text.size(), count = 0;
+    while (at > 0 && count < characters) {
+        --at;
+        if ((uint8_t(text[at]) & 0xC0) != 0x80) ++count;
+    }
+    return std::string(text.substr(at));
+}
+
+size_t Length(std::string_view text) {
+    return size_t(std::count_if(text.begin(), text.end(), [](char byte) { return (uint8_t(byte) & 0xC0) != 0x80; }));
 }
 
 bool SameIgnoringCase(std::string_view a, std::string_view b) {

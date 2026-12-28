@@ -126,7 +126,10 @@ void Server::Drop(ClientId id) {
         if (Session* session = FindSession(attached))
             if (session->arbiter.Remove(id)) ApplySize(*session);
     if (client.isInFront) UpdateInUse();
-    if (client.IsDevice()) BroadcastDevices();
+    if (client.IsDevice()) {
+        BroadcastDevices();
+        activity_.WentAway(*client.identity->device);
+    }
 }
 
 void Server::Refuse(Client& client, const std::string& reason) {
@@ -213,17 +216,27 @@ bool Server::LetIn(Client& client, const Message& message) {
 
 void Server::Admit(Client& client, DeviceRegistry::Identity identity) {
     client.identity = std::move(identity);
+    // A device is as its newest connection says.
+    if (client.IsDevice())
+        for (auto& [id, other] : clients_)
+            if (&other != &client && other.IsDevice() && other.identity->device == client.identity->device) other.isSuperseded = true;
     client.connection->LimitMessages(Connection::kLargestMessage);
     Send(client, {"welcome", {{"version", kProtocolVersion}, {"host", ComputerName()}, {"release", channel::kVersion}}});
-    // This host has no way to Apple's push service: the app says so where it offers it.
-    if (client.IsDevice()) Send(client, Message::Of("pushState", {{"off", Json::object()}}));
+    if (client.IsDevice()) Send(client, Message::Of("pushState", push_.StateOf(*client.identity->device)));
     Send(client, Message::Of("sessions", Infos()));
+    TellUntold(client);
     Send(client, Message::Of("failures", failures_));
     Send(client, Message::Of("folders", folders_));
     Send(client, Message::Of("tabLayout", tabs_));
     Send(client, Message::Of("keepAwake", awake_.IsOn()));
     Send(client, Message::Of("keepAwakeOptions", awake_.Options()));
     Send(client, Message::Of("macInUse", isInUse_));
+    // What was seen on another device while this one was away, as far as its agent still says it.
+    std::erase_if(noticesSeen_, [this](const auto& one) {
+        const Session* session = FindSession(one.first);
+        return !session || session->info.state != one.second;
+    });
+    for (const auto& [id, state] : noticesSeen_) Send(client, {"noticeSeen", {{"session", id}, {"state", state}}});
     Send(client, ShellMessage());
     if (login_) Send(client, Message::Of("startAtLogin", login_->IsOn()));
     if (client.IsAdmin())
@@ -248,6 +261,8 @@ void Server::BroadcastDevices() {
 
 void Server::Revoke(const std::string& device) {
     if (!registry_.Revoke(device)) return;
+    push_.Unregister(device);
+    notices_.Forget(device);
     std::vector<ClientId> gone;
     for (const auto& [id, client] : clients_)
         if (client.IsDevice() && client.identity->device == device) gone.push_back(id);

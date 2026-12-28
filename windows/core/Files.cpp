@@ -68,11 +68,15 @@ std::string ComputerName() {
 }
 
 std::optional<std::string> ReadText(const fs::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    if (!in) return std::nullopt;
-    std::ostringstream text;
-    text << in.rdbuf();
-    return text.str();
+    // Also while another program puts a new one in its place, which it is not kept from either.
+    const HANDLE opened = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (opened == INVALID_HANDLE_VALUE) return std::nullopt;
+    std::string text;
+    char piece[16 * 1024];
+    DWORD count = 0;
+    while (ReadFile(opened, piece, sizeof piece, &count, nullptr) && count > 0) text.append(piece, count);
+    CloseHandle(opened);
+    return text;
 }
 
 bool WriteText(const fs::path& file, std::string_view text) {
@@ -86,6 +90,12 @@ bool WriteText(const fs::path& file, std::string_view text) {
         if (!out) return false;
     }
     return MoveFileExW(fresh.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
+
+bool WriteThroughLinks(const fs::path& file, std::string_view text) {
+    std::error_code error;
+    const fs::path real = fs::weakly_canonical(file, error);
+    return WriteText(error ? file : real, text);
 }
 
 std::optional<fs::path> SetAside(const fs::path& file) {

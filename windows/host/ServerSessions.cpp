@@ -84,6 +84,8 @@ void Server::BroadcastSessions() {
     awake_.Update();
     UpdateMarker();
     Broadcast(Message::Of("sessions", Infos()));
+    UpdateNotices();
+    activity_.Update();
 }
 
 void Server::Create(Client& client, const CreateRequest& request) {
@@ -95,7 +97,11 @@ void Server::Create(Client& client, const CreateRequest& request) {
     const std::string command = Trim(request.command.value_or(""));
     const bool isShell = command.empty();
     const std::string shell = shell_.program && IsProgram(*shell_.program) ? *shell_.program : DefaultShell();
-    const Environment environment = SessionEnvironment();
+    Environment environment = SessionEnvironment();
+    // Where its agent's hooks and status line write, and of the one of this number before nothing.
+    ForgetFiles(nextSession_);
+    environment[ToWide(channel::kEventsVariable)] = EventsFile(nextSession_).wstring();
+    environment[ToWide(channel::kUsageVariable)] = UsageFile(nextSession_).wstring();
 
     SessionInfo info;
     info.id = nextSession_;
@@ -104,7 +110,13 @@ void Server::Create(Client& client, const CreateRequest& request) {
     info.createdAt = Now();
     info.agent = AgentOfCommand(request.command);
     info.title = request.title ? *request.title : isShell ? ShellName(shell) : command.substr(0, command.find_first_of(" \t"));
-    if (!info.agent) info.running = !isShell;
+    if (info.agent) {
+        info.link = AgentLink{};
+        info.conversationId = AgentRecords::ResumedIn(request.command);
+        info.stateNote = hooks::Note(info.agent, true);
+    } else {
+        info.running = !isShell;
+    }
 
     auto session = std::make_unique<Session>(info, kScreenLines, kRecentOutput);
     session->isShell = isShell;
@@ -264,7 +276,8 @@ void Server::Titled(SessionId id, const std::string& title) {
     const auto agent = session->info.agent ? session->info.agent : session->info.typedAgent;
     const auto summary = agent ? SummaryOf(title, *agent) : std::nullopt;
     // An agent that clears its title is still about what it was.
-    if (!summary || summary == session->info.summary) return;
+    // What its own record of the conversation calls it is better than its window.
+    if (!summary || summary == session->info.summary || session->isNamedByRecord) return;
     session->info.summary = summary;
     BroadcastSessions();
 }
@@ -282,6 +295,7 @@ void Server::Exited(SessionId id, int32_t status) {
     auto node = sessions_.extract(id);
     if (node.empty()) return;
     Session& session = *node.mapped();
+    ForgetFiles(id);
     if (const auto reason = Crash(status); reason && !session.isEndAsked) {
         PartFailure failure = PartFailure::Make("session", session.info.DisplayName(), *reason);
         failure.ended = {{session.info.DisplayName(), session.info.cwd, session.info.agent}};
@@ -318,13 +332,16 @@ void Server::LookAtProgramsSoon() {
                     if (session->info.agent || one == found.end()) continue;
                     SessionInfo& info = session->info;
                     const bool isRunning = !session->isShell || one->second.hasProgram;
-                    if (info.running == isRunning && info.typedAgent == one->second.agent) continue;
+                    auto agent = one->second.agent;
+                    // One that is no program of its own name, a script of Node's, says who it is by its hooks.
+                    if (!agent && isRunning && info.link && info.link->hooks == true) agent = info.typedAgent;
+                    if (info.running == isRunning && info.typedAgent == agent) continue;
                     info.running = isRunning;
-                    // A shell again once it ended, with nothing of the agent's.
-                    if (info.typedAgent != one->second.agent) info.summary.reset();
-                    info.typedAgent = one->second.agent;
+                    if (info.typedAgent != agent) TypedAgentEnded(*session);
+                    if (agent && info.typedAgent != agent) TypedAgentFound(*session, *agent);
                     isChanged = true;
                 }
+                if (LookAtLinks()) isChanged = true;
                 if (isChanged) BroadcastSessions();
             });
         });

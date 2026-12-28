@@ -6,12 +6,18 @@
 #include <string>
 #include <vector>
 
+#include "ActivityFeed.h"
+#include "AgentRecords.h"
+#include "AgentSetup.h"
 #include "AwakeKeeper.h"
 #include "DeviceRegistry.h"
+#include "FolderWatch.h"
 #include "Frame.h"
 #include "HostMarker.h"
 #include "Loop.h"
+#include "NoticeCenter.h"
 #include "Protocol.h"
+#include "PushCenter.h"
 #include "RemoteListeners.h"
 #include "Session.h"
 #include "StartAtLogin.h"
@@ -24,8 +30,9 @@ namespace agentterm {
 /// All of it happens on one loop. As Sources/AgentTermHost/HostServer.swift, whose protocol it speaks.
 ///
 /// Server.cpp has its start and stop, ServerClients.cpp who gets in and what goes out,
-/// ServerMessages.cpp what a client asks, ServerSessions.cpp the terminals, ServerSettings.cpp what
-/// is kept for every app.
+/// ServerMessages.cpp what a client asks, ServerSessions.cpp the terminals, ServerAgents.cpp the
+/// agents in them, ServerNotices.cpp what the user is told of, ServerSettings.cpp what is kept for
+/// every app.
 class Server {
 public:
     Server();
@@ -62,6 +69,8 @@ private:
         size_t unsent = 0;
         bool isRefused = false;
         bool isInFront = false;
+        /// A device's app went to the background, or came back on another connection.
+        bool isInBackground = false, isSuperseded = false;
         uint32_t nextMessage = 1;
         message_parts::Joiner joiner;
         std::optional<SessionId> refusedMessage;
@@ -72,6 +81,7 @@ private:
         /// This PC's own app.
         bool IsAdmin() const { return identity && !identity->device; }
         bool IsDevice() const { return identity && identity->device; }
+        bool IsAway() const { return isInBackground || isSuperseded; }
     };
 
     // Server.cpp
@@ -112,7 +122,6 @@ private:
     void Handle(Client& client, const DataFrame& frame);
     void JoinPiece(Client& client, const DataFrame& frame);
     void TellAgents(Client& client, bool refresh);
-    void TellAgentSetup(Client& client);
     void ListDirectory(Client& client, const std::optional<std::string>& path);
     void Used(const Client& client);
     void UpdateInUse();
@@ -134,6 +143,44 @@ private:
     void End(Session& session);
     void Exited(SessionId id, int32_t status);
     void LookAtProgramsSoon();
+
+    // ServerAgents.cpp
+    std::filesystem::path UsageFile(SessionId id) const;
+    std::filesystem::path EventsFile(SessionId id) const;
+    void ForgetFiles(SessionId id);
+    void WatchEvents();
+    void ReadEvents();
+    /// Whether the session changed by it.
+    bool HooksHeard(Session& session, const std::string& agent);
+    void TypedAgentFound(Session& session, const std::string& agent);
+    void TypedAgentEnded(Session& session);
+    /// Says of agents whose hooks were not heard that they have none. Whether a session changed.
+    bool LookAtLinks();
+    void LookAtStatusLines();
+    /// What each agent's session is about and has used, from the agent's own files.
+    void LookAtRecords();
+    void Typed(Session& session, ByteView input);
+    void StateIsNotKnown(Session& session);
+    void Answer(Client& client, SessionId id, const AgentState& state, const std::string& text);
+    /// To the client that asked, or to every one.
+    void TellAgentSetup(std::optional<ClientId> to);
+    void RunAgentSetup(const std::optional<std::string>& agent, bool isRemoving);
+
+    // ServerNotices.cpp
+    /// Who a client is told for: this PC's own app, or a device. One that does not say what it is is told none.
+    std::optional<std::string> NoticeKey(const Client& client) const;
+    /// The devices connected with their app in front. The others are told through Apple.
+    std::set<std::string> PresentDevices() const;
+    void UpdateNotices();
+    void TellEveryone(const Notice& notice);
+    /// A notification, on every device.
+    void Alert(uint64_t id);
+    /// What alerted that this client was not shown.
+    void TellUntold(Client& client);
+    void TellHandled(const std::vector<Notice>& handled);
+    void Seen(const Client& client, SessionId id, const AgentState& state);
+    void SendPush(const PushCenter::Push& push);
+    void TellPushState(const std::string& device, const Json& state);
 
     // ServerSettings.cpp
     std::vector<std::string> LoadSettings();
@@ -172,11 +219,27 @@ private:
     bool isInUse_ = true;
     bool isUsedOnDevice_ = false;
 
-    /// Last, so that both threads are over before what they use goes.
+    NoticeCenter notices_;
+    std::map<SessionId, AgentState> noticesSeen_;
+    std::optional<AgentSetupReport> setupReport_;
+    std::set<std::string> settingUp_;
+    /// Of the loop `setups_`.
+    std::unique_ptr<AgentSetup> setup_;
+    /// Of the loop `work_`.
+    std::unique_ptr<AgentRecords> records_;
+    bool isReadingRecords_ = false;
+
+    /// Last, so that the threads are over before what they use goes.
     Loop loop_{"host"};
     AwakeKeeper awake_;
     RemoteListeners remote_;
+    HttpPoster http_;
+    PushCenter push_;
+    ActivityFeed activity_;
     Loop work_{"work"};
+    /// Apart from the rest: an agent takes seconds to answer, and the relay may.
+    Loop setups_{"setup"}, pushes_{"push"};
+    std::unique_ptr<FolderWatch> eventsWatch_;
 };
 
 }

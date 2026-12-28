@@ -25,6 +25,8 @@ std::string ComputerName();
 std::optional<std::string> ReadText(const std::filesystem::path& file);
 /// All of it or nothing: another program never reads half.
 bool WriteText(const std::filesystem::path& file, std::string_view text);
+/// The same for a file of another program's, which may be a link: what it links to is written.
+bool WriteThroughLinks(const std::filesystem::path& file, std::string_view text);
 /// Puts a file that cannot be read beside, so that it is not written over: where it went.
 std::optional<std::filesystem::path> SetAside(const std::filesystem::path& file);
 
