@@ -12,6 +12,7 @@ final class AgentLinkTests: XCTestCase {
     private var server: HostServer!
     private var client: AgentTermConnection!
     private var sessions: [SessionInfo] = []
+    private var accounts: [AccountUsage] = []
     /// What the host first said of each agent's link. `sessions` is the
     /// list as it is by the time it is looked at, and a hook may have been
     /// heard by then: on CI's runner it had (LINK-2, 2026-11-17).
@@ -38,7 +39,7 @@ final class AgentLinkTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
     }
 
-    private func start(grace: TimeInterval) throws {
+    private func start(grace: TimeInterval, accountUsage: ((String) -> AccountUsage?)? = nil) throws {
         let agents = root.appendingPathComponent("agents").path
         var configuration = HostServer.Configuration(
             port: 0, token: token, listenOnTailscale: false, detectAgents: { AgentDetector.detect(in: agents) }, home: root.path,
@@ -47,11 +48,14 @@ final class AgentLinkTests: XCTestCase {
         configuration.foldersFile = root.appendingPathComponent("folders.json")
         configuration.linkGrace = grace
         configuration.foregroundInterval = 0.3
+        configuration.fetchAccountUsage = accountUsage
         server = HostServer(configuration: configuration)
         let port = try server.start()
         client = AgentTermConnection(host: "127.0.0.1", port: port, credential: .token(token), clientName: "mac")
         client.onMessage = { [weak self] message in
-            guard let self, case .sessions(let list) = message else { return }
+            guard let self else { return }
+            if case .accountUsage(let list) = message { self.accounts = list }
+            guard case .sessions(let list) = message else { return }
             self.sessions = list
             for session in list where self.firstLink[session.id] == nil { self.firstLink[session.id] = session.link }
         }
@@ -164,6 +168,21 @@ final class AgentLinkTests: XCTestCase {
         wait("the agent gone; on its terminal: \(onAgentsTerminal())") { sessions.first?.typedAgent == nil }
         XCTAssertNil(sessions.first?.link)
         XCTAssertNil(sessions.first?.state)
+    }
+
+    /// USAGE-14: what an agent's account has left is asked for when the agent
+    /// is typed in a shell, and not for a shell alone.
+    func testTheLimitsOfAnAgentTypedInAShellAreAskedFor() throws {
+        try start(grace: 60, accountUsage: { AccountUsage(agent: $0, plan: "Max") })
+        client.send(.create(CreateRequest(cwd: root.path)))
+        wait("the shell") { sessions.count == 1 }
+        let shell = try XCTUnwrap(sessions.first)
+        client.send(.attach(session: shell.id, size: .default))
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        XCTAssertTrue(accounts.isEmpty, "asked for a shell")
+        client.connection(send: shell.id, "'\(root.appendingPathComponent("bin/claude").path)' 600\r")
+        wait("the agent typed in it") { sessions.first?.typedAgent == "claude" }
+        wait("its account's limits", timeout: 3) { accounts.map(\.agent) == ["claude"] }
     }
 
     /// TABS-7: a shell says it runs a program while a command it was typed

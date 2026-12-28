@@ -32,7 +32,8 @@ extension HostServer {
         }
     }
 
-    var agentsRunning: Set<String> { Set(sessions.values.compactMap(\.info.agent)) }
+    /// The agents with a session, those typed by hand in a shell included.
+    var agentsRunning: Set<String> { Set(sessions.values.compactMap { $0.info.agent ?? $0.info.typedAgent }) }
 
     func usageFile(for id: SessionID) -> URL? {
         configuration.usageDirectory?.appendingPathComponent("session-\(id).json")
@@ -257,6 +258,8 @@ extension HostServer {
         session.firstPromptInput = FirstPromptInput()
         session.agentSince = configuration.now()
         session.info.link = AgentLink(hooks: heardEarly.remove(session.info.id) != nil ? true : nil)
+        // Its usage band shows at once: ask its service now, as for a session started with it.
+        accounts.refresh(agentsRunning)
     }
 }
 #endif
