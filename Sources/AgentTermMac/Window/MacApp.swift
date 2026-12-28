@@ -24,7 +24,9 @@ enum MacApp {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: AppModel?
     private var mainWindow: MainWindow?
+    // periphery:ignore - held for as long as the app runs: it keeps the menus right
     private var menu: MainMenu?
+    // periphery:ignore - held for as long as the app runs: without it the icon goes
     private var icon: MenuBarIcon?
     /// For the UI tests on a Mac someone works at: the window is shown, and
     /// the keyboard stays with the app they are in.

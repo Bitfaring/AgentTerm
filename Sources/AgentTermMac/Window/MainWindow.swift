@@ -13,14 +13,17 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private let toolbar: WindowToolbar
     private let content: WindowContent
     private var header: NSKeyValueObservation?
+    // periphery:ignore - held for as long as the window is to follow the model
     private var observer: ModelObserver?
+    // periphery:ignore - the same, for what is in front
     private var frontObserver: ModelObserver?
     private var handoff: NSUserActivity?
     /// Called once it is closed.
     private let closed: () -> Void
 
     static let defaultSize = NSSize(width: 1440, height: 860)
-    static let minimumSize = NSSize(width: 940, height: 540)
+    /// With the header, 52 points high.
+    static let minimumSize = NSSize(width: 940, height: 592)
 
     init(model: AppModel, closed: @escaping () -> Void) {
         self.model = model
@@ -42,6 +45,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.identifier = NSUserInterfaceItemIdentifier("main")
         window.isReleasedWhenClosed = false
+        window.autorecalculatesKeyViewLoop = NSApp.isFullKeyboardAccessEnabled
         window.tabbingMode = .disallowed
         window.isExcludedFromWindowsMenu = true
         window.appearance = NSAppearance(named: .darkAqua)
@@ -50,8 +54,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
         window.toolbarStyle = .unified
         window.contentView = content
         window.delegate = self
-        // With its header, whose height is macOS's.
-        window.minSize = Self.minimumSize
+        // Not `minSize`, to which macOS adds the header.
+        window.contentMinSize = Self.minimumSize
         window.setFrame(NSRect(origin: .zero, size: Self.defaultSize), display: false)
         window.center()
         // Where it was left, on the display it was left on; the name is the

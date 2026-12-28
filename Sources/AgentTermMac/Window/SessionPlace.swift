@@ -20,6 +20,7 @@ final class SessionPlace: Ground {
     private var banner: ForeignSizeBanner?
     private var band: UsageBand?
     private var loading: LoadingPlace?
+    private var loadingSession: SessionID?
     /// The room a terminal has here; told while the keyboard is here, where
     /// a new session goes (#69).
     private var isFocused = false
@@ -45,7 +46,7 @@ final class SessionPlace: Ground {
         if let controller {
             terminal.show(controller, foreignSize: foreign, focused: focused && model.selectedSession == session.id)
         }
-        showLoading(controller == nil ? .canvas : model.replaying.contains(session.id) ? NSColor.canvas.withAlphaComponent(0.92) : nil)
+        showLoading(controller == nil ? .canvas : model.replaying.contains(session.id) ? NSColor.canvas.withAlphaComponent(0.92) : nil, session.id)
         showBand(controller == nil ? nil : session)
         needsLayout = true
     }
@@ -66,12 +67,18 @@ final class SessionPlace: Ground {
 
     /// The session's earlier output is on its way, megabytes of it: a
     /// terminal racing through that says less than a word that it is loading.
-    private func showLoading(_ cover: NSColor?) {
+    private func showLoading(_ cover: NSColor?, _ session: SessionID) {
         guard let cover else {
             loading?.removeFromSuperview()
             loading = nil
             return
         }
+        // Each session is waited for from its own start.
+        if loadingSession != session {
+            loading?.removeFromSuperview()
+            loading = nil
+        }
+        loadingSession = session
         if loading == nil {
             let place = LoadingPlace("Loading the session…")
             loading = place
@@ -156,7 +163,10 @@ final class LoadingPlace: Ground {
         self.column = column
         addSubview(column)
         needsLayout = true
-        alphaValue = 1
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = 0.15
+            animator().alphaValue = 1
+        }
     }
 
     private func sayItIsLong() {
@@ -181,10 +191,10 @@ final class LoadingPlace: Ground {
 
 /// Shown while another device decides the terminal's size.
 private final class ForeignSizeBanner: Ground {
-    static let height: CGFloat = 34
+    static let height: CGFloat = 30
     private let icon = NSImageView()
     private let words = NSTextField(labelWithString: "")
-    private let use = NSButton(title: StateWords.useThisSize, target: nil, action: nil)
+    private let use = PushButton(title: StateWords.useThisSize, target: nil, action: nil)
     private let line = Ground(.hairline)
     private var take: (() -> Void)?
 
@@ -212,9 +222,10 @@ private final class ForeignSizeBanner: Ground {
         super.layout()
         let button = use.shownSize, image = icon.image?.size ?? .zero, text = words.fittingSize
         use.frame = use.frame(forAlignmentRect: NSRect(x: bounds.width - 12 - button.width, y: (bounds.height - button.height) / 2, width: button.width, height: button.height))
-        icon.frame = NSRect(x: 12, y: (bounds.height - image.height) / 2, width: image.width, height: image.height)
-        let x = 12 + (image.width > 0 ? image.width + 8 : 0)
-        words.frame = NSRect(x: x, y: (bounds.height - text.height) / 2, width: max(0, min(text.width, use.frame.minX - 8 - x)), height: text.height)
+        icon.frame = backingAlignedRect(NSRect(x: 12, y: (bounds.height - image.height) / 2, width: image.width, height: image.height), options: .alignAllEdgesNearest)
+        let x = 12 + (image.width > 0 ? image.width + 8 : 0) - labelInset
+        words.frame = backingAlignedRect(
+            NSRect(x: x, y: (bounds.height - text.height) / 2, width: max(0, min(text.width, use.frame.minX - 8 - x)), height: text.height), options: .alignAllEdgesNearest)
         line.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
     }
 }

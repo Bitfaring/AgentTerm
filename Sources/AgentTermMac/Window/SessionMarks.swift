@@ -6,8 +6,13 @@ import AppKit
 /// sized for (#157).
 struct SessionMarks {
     var symbols: [(name: String, size: CGFloat, weight: NSFont.Weight, color: NSColor)] = []
-    /// What they say, for the pointer that rests on the row.
-    var words: [String] = []
+    /// What each says to the pointer that rests on it.
+    var words: [String?] = []
+
+    struct Shown: Equatable {
+        let image: NSImage
+        var words: String?
+    }
 
     @MainActor
     init(_ session: SessionInfo, model: AppModel, driverSize: CGFloat) {
@@ -34,5 +39,9 @@ struct SessionMarks {
     }
 
     @MainActor
-    var images: [NSImage] { symbols.compactMap { Symbols.image($0.name, $0.size, $0.weight, $0.color) } }
+    var shown: [Shown] {
+        zip(symbols, words).compactMap { symbol, words in
+            Symbols.image(symbol.name, symbol.size, symbol.weight, symbol.color).map { Shown(image: $0, words: words) }
+        }
+    }
 }

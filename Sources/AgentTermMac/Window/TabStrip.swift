@@ -19,6 +19,8 @@ final class TabStrip: Ground {
     private var tabs: [String: TabView] = [:]
     private var order: [TabView] = []
     private var front: String?
+    /// A tab was dropped: they slide to their new places.
+    private var slides = false
 
     init(model: AppModel) {
         self.model = model
@@ -27,8 +29,9 @@ final class TabStrip: Ground {
         for view in [scroll, right, below, line] { addSubview(view) }
         content.addSubview(end)
         end.takes = { _ in model.draggedTab != nil ? .move : [] }
-        end.take = { _ in
+        end.take = { [weak self] _ in
             guard let id = model.draggedTab else { return false }
+            self?.slides = true
             model.moveTab(id, before: nil)
             return true
         }
@@ -71,10 +74,13 @@ final class TabStrip: Ground {
         let parts = model.shownParts
         right.show(parts.contains(.right), .right, on: "Hide the tab on the right", off: "Show a tab on the right")
         below.show(parts.contains(.below), .below, on: "Hide the tab below", off: "Show a tab below")
-        place()
+        slide(slides) { place() }
+        slides = false
         if front != pane.front {
+            // Nothing to scroll from when the strip is new.
+            let wasShown = front != nil
             front = pane.front
-            if let tab = front.flatMap({ tabs[$0] }) { _ = tab.scrollToVisible(tab.bounds.insetBy(dx: -8, dy: 0)) }
+            if let tab = front.flatMap({ tabs[$0] }) { slide(wasShown) { bring(tab) } }
         }
     }
 
@@ -85,11 +91,12 @@ final class TabStrip: Ground {
         tab.look = .init(
             title: session.displayName, symbol: Theme.symbol(for: agent), symbolColor: NSColor(Theme.accent(for: agent)), number: number <= 9 ? number : nil,
             isPinned: isPinned, isSelected: selected, hasKeyboard: keyboard)
-        tab.marks = marks.images
+        tab.marks = marks.shown
         tab.name(
             AgentStateMark.label(session.displayName, session), id: "tab-\(session.id)",
-            help: ([session.summary.map { "\(session.title): \($0)" } ?? session.title] + marks.words + [(session.cwd as NSString).abbreviatingWithTildeInPath])
-                .joined(separator: "\n"))
+            help: nil)
+        tab.help = (session.summary.map { "\(session.title): \($0)" } ?? session.title) + "\n" + (session.cwd as NSString).abbreviatingWithTildeInPath
+        tab.setAccessibilityHelp(tab.help)
         tab.press = { model.selectTab(id: id) }
         tab.close.press = { model.requestEnd(session.id) }
         tab.contextMenu = { [weak self] in self?.menu(for: id, session: session.id, pane: pane) ?? [] }
@@ -104,8 +111,9 @@ final class TabStrip: Ground {
         tab.pickUp = { model.pickUpTab(id) }
         tab.letGo = { model.draggedTab = nil }
         tab.takes = { _ in model.draggedTab != nil && model.draggedTab != id ? .move : [] }
-        tab.take = { _ in
+        tab.take = { [weak self] _ in
             guard let dragged = model.draggedTab else { return false }
+            self?.slides = true
             model.moveTab(dragged, before: id)
             return true
         }
@@ -161,10 +169,29 @@ final class TabStrip: Ground {
         place()
     }
 
+    private func slide(_ slides: Bool, _ change: () -> Void) {
+        guard slides, window != nil else { return change() }
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = 0.15
+            $0.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            $0.allowsImplicitAnimation = true
+            change()
+        }
+    }
+
+    /// Scrolls no further than it takes to see all of a tab.
+    private func bring(_ tab: TabView) {
+        let clip = scroll.contentView, seen = clip.bounds
+        let x = min(max(seen.minX, tab.frame.maxX + 8 - seen.width), max(0, tab.frame.minX - 8))
+        guard x != seen.minX else { return }
+        if NSAnimationContext.current.allowsImplicitAnimation { clip.animator().setBoundsOrigin(NSPoint(x: x, y: 0)) } else { clip.scroll(to: NSPoint(x: x, y: 0)) }
+        scroll.reflectScrolledClipView(clip)
+    }
+
     private func place() {
         var x: CGFloat = 8
         for tab in order {
-            tab.frame = NSRect(x: x, y: 4.5, width: tab.width, height: 28)
+            tab.frame = backingAlignedRect(NSRect(x: x, y: (Self.height - tab.height) / 2, width: tab.width, height: tab.height), options: .alignAllEdgesNearest)
             x += tab.width + 4
         }
         end.frame = NSRect(x: x, y: 6.5, width: 28, height: 24)
@@ -199,20 +226,13 @@ private final class SidewaysScroll: NSScrollView {
     }
 }
 
-/// Where a dragged tab will land.
-@MainActor
-private func drawInsertionMark(atX x: CGFloat, middle: CGFloat) {
-    NSColor.controlAccentColor.setFill()
-    NSBezierPath(roundedRect: NSRect(x: x, y: middle - 10, width: 2.5, height: 20), xRadius: 1.25, yRadius: 1.25).fill()
-}
-
 private final class TabEnd: DragView {
     init() {
         super.init(frame: .zero)
         setAccessibilityElement(false)
     }
 
-    override func draw(_ dirtyRect: NSRect) { if isTarget { drawInsertionMark(atX: 0, middle: bounds.midY) } }
+    override var landingPlace: NSRect { NSRect(x: -3.25, y: bounds.midY - 10, width: 2.5, height: 20) }
 }
 
 private final class TabView: DragView {
@@ -231,8 +251,12 @@ private final class TabView: DragView {
 
     let close = CloseMark(help: "End this session")
     var look = Look() { didSet { if look != oldValue { measure() } } }
-    var marks: [NSImage] = [] { didSet { if marks != oldValue { measure() } } }
+    var marks: [SessionMarks.Shown] = [] { didSet { if marks != oldValue { measure() } } }
     private(set) var width: CGFloat = 0
+    /// Its words and the room around them, or the × it has.
+    var height: CGFloat { look.isPinned ? 25 : 28 }
+    /// What the pointer reads where no mark or pin has words of its own.
+    var help = "" { didSet { if help != oldValue { placeHelp() } } }
     private var symbol: NSImage?
     private var title: Words?
     private var trailing: Words?
@@ -252,15 +276,27 @@ private final class TabView: DragView {
         symbol = Symbols.image(look.symbol, 10.5, .semibold, look.symbolColor)
         title = Words(look.title, .systemFont(ofSize: 12, weight: look.isSelected ? .medium : .regular), look.isSelected ? .labelColor : .secondaryLabelColor)
         trailing = look.isPinned ? nil : look.number.map { Words("⌘\($0)", .monospacedSystemFont(ofSize: 10.5, weight: .regular), .tertiaryLabelColor) }
-        let marked = marks.reduce(0) { $0 + $1.size.width + Self.gap }
-        width = (10 + (symbol?.size.width ?? 0) + Self.gap + titleWidth + marked + Self.gap + trailingWidth + 6).rounded(.up)
+        let marked = marks.reduce(0) { $0 + $1.image.size.width + Self.gap }
+        width = (10 + (symbol?.size.width ?? 0) + Self.gap + titleWidth + marked + Self.gap + trailingWidth + 6)
         setAccessibilitySelected(look.isSelected)
         setAccessibilityValue(look.hasKeyboard ? "has the keyboard" : "")
+        needsLayout = true
         hoverChanged()
     }
 
     private var titleWidth: CGFloat { min(title?.size.width ?? 0, Self.widest) }
     private var trailingWidth: CGFloat { look.isPinned ? 14 : 22 }
+
+    private func placeHelp() {
+        var parts: [(from: CGFloat, to: CGFloat, words: String)] = []
+        var x = 10 + (symbol?.size.width ?? 0) + Self.gap + titleWidth
+        for mark in marks {
+            if let words = mark.words { parts.append((x + Self.gap, x + Self.gap + mark.image.size.width, words)) }
+            x += Self.gap + mark.image.size.width
+        }
+        if look.isPinned { parts.append((bounds.width - 6 - trailingWidth, bounds.width - 6, "Pinned. Closing many tabs at once leaves it open.")) }
+        help(help, parts)
+    }
 
     /// The close button takes the shortcut's place under the pointer, so the
     /// tab does not change width. A pinned tab shows a pin instead and is
@@ -272,6 +308,7 @@ private final class TabView: DragView {
 
     override func layout() {
         super.layout()
+        placeHelp()
         close.setFrameOrigin(NSPoint(x: bounds.width - 6 - 11 - CloseMark.side / 2, y: (bounds.height - CloseMark.side) / 2))
     }
 
@@ -286,8 +323,8 @@ private final class TabView: DragView {
         title?.draw(atX: x, middle: bounds.midY, width: titleWidth)
         x += titleWidth
         for mark in marks {
-            mark.draw(atX: x + Self.gap, middle: bounds.midY)
-            x += Self.gap + mark.size.width
+            mark.image.draw(atX: x + Self.gap, middle: bounds.midY)
+            x += Self.gap + mark.image.size.width
         }
         let middle = bounds.width - 6 - trailingWidth / 2
         if look.isPinned {
@@ -299,8 +336,10 @@ private final class TabView: DragView {
             NSColor.controlAccentColor.withAlphaComponent(0.7).setFill()
             NSRect(x: 6, y: bounds.height - 1.5, width: bounds.width - 12, height: 1.5).fill()
         }
-        if isTarget { drawInsertionMark(atX: 0, middle: bounds.midY) }
     }
+
+    /// In the gap before it.
+    override var landingPlace: NSRect { NSRect(x: -3.25, y: bounds.midY - 10, width: 2.5, height: 20) }
 
     private func drawPin(at x: CGFloat) {
         guard let pin = Self.pin else { return }
@@ -322,6 +361,7 @@ private final class SplitToggle: PressView {
     init(symbol: String) {
         self.symbol = symbol
         super.init(frame: .zero)
+        isButton = true
     }
 
     func show(_ isShown: Bool, _ part: SplitPart, on: String, off: String) {

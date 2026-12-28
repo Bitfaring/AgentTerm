@@ -33,23 +33,28 @@ final class UsageBand: Ground {
             link.show(said, typed: typed)
             link.press = { [weak self] in
                 guard let self else { return }
-                self.open(LinkPopover(session: session.id, first: said, typed: typed).environmentObject(self.model), from: self.link)
+                self.open(LinkPopover(session: session.id, first: said, typed: typed).environmentObject(self.model), from: self.link, edge: .minY)
             }
         }
         needsLayout = true
     }
 
     private func showDetails(_ session: SessionID, agent: String, name: String) {
-        open(UsagePopover(session: session, agent: agent, name: name).environmentObject(model), from: figures)
+        open(UsagePopover(session: session, agent: agent, name: name).environmentObject(model), from: figures, edge: .maxY)
     }
 
-    private func open(_ view: some View, from anchor: NSView) {
+    private func open(_ view: some View, from anchor: NSView, edge: NSRectEdge) {
         popover?.close()
         let popover = NSPopover()
         popover.behavior = .transient
         popover.appearance = NSAppearance(named: .darkAqua)
-        popover.contentViewController = NSHostingController(rootView: view)
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        let content = NSHostingController(rootView: view)
+        // As large as what it holds, before it is placed and while it is
+        // open: placed for another size, its arrow is not at the anchor.
+        content.sizingOptions = .preferredContentSize
+        popover.contentViewController = content
+        popover.contentSize = content.view.fittingSize
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: edge)
         self.popover = popover
     }
 
@@ -120,23 +125,23 @@ private final class UsageFigures: PressView {
             symbol.draw(atX: x, middle: bounds.midY)
             x += symbol.size.width + 6
         }
-        let words = Words(look.words, .systemFont(ofSize: 12, weight: .medium), .labelColor)
+        let words = Words(look.words, .systemFont(ofSize: 12, weight: .medium), .labelColor.withAlphaComponent(0.9 * NSColor.labelColor.alphaComponent))
         words.draw(atX: x, middle: bounds.midY)
         x += words.size.width + Self.sides
         // The arrow at the end says it opens.
         let arrow = Symbols.image("chevron.up", 9.5, .bold, .tertiaryLabelColor)
         let end = bounds.width - Self.sides * 2 - (arrow?.size.width ?? 0)
         arrow?.draw(atX: end + Self.sides, middle: bounds.midY)
-        guard !look.cells.isEmpty else {
-            drawDivider(at: x)
-            Words(look.problem, .systemFont(ofSize: 11.5), .secondaryLabelColor).draw(atX: x + 1 + Self.sides, middle: bounds.midY, width: min(392, end - x))
-            return
-        }
         // Fewer figures on a narrow screen, rather than squeezed until they
         // cannot be read.
         let each = Self.cellWidth + 2 * Self.sides + 1, more: CGFloat = 32
         var count = look.cells.count
         while count > 0, x + CGFloat(count) * each + (count < look.cells.count ? more : 0) > end { count -= 1 }
+        guard count > 0 else {
+            drawDivider(at: x)
+            Words(look.problem, .systemFont(ofSize: 11.5), .secondaryLabelColor).draw(atX: x + 1 + Self.sides, middle: bounds.midY, width: max(0, min(392, end - x)))
+            return
+        }
         for cell in look.cells.prefix(count) {
             drawDivider(at: x)
             draw(cell, atX: x + 1 + Self.sides)
@@ -153,10 +158,12 @@ private final class UsageFigures: PressView {
     }
 
     private func draw(_ cell: UsageCell, atX x: CGFloat) {
-        let upper = bounds.midY - 8.5, lower = bounds.midY + 9.5
-        Words(cell.label, .systemFont(ofSize: 10.5), .secondaryLabelColor).draw(atX: x, middle: upper)
+        // Its second line is as high as the note, or only as the bar.
+        let upper = bounds.midY - (cell.note == nil ? 4 : 8.5), lower = bounds.midY + (cell.note == nil ? 9 : 9.5)
+        let label = Words(cell.label, .systemFont(ofSize: 10.5), .secondaryLabelColor)
+        label.draw(atX: x, middle: upper)
         let value = Words(cell.value, .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium), NSColor(cell.valueColor))
-        value.draw(atX: x + Self.cellWidth - value.size.width, middle: upper)
+        value.draw(atX: x + label.size.width + 14, middle: upper)
         var width = Self.cellWidth
         if let note = cell.note {
             let words = Words(note, .monospacedDigitSystemFont(ofSize: 10, weight: .regular), .tertiaryLabelColor)
@@ -175,6 +182,12 @@ private final class UsageFigures: PressView {
 /// Says whether the session's hooks talk to the host (#129).
 private final class LinkMark: PressView {
     private var symbol: NSImage?
+
+    init() {
+        super.init(frame: .zero)
+        isButton = true
+    }
+
     var width: CGFloat { 1 + 24 + (symbol?.size.width ?? 14) }
 
     func show(_ link: AgentLink, typed: String?) {

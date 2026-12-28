@@ -8,12 +8,10 @@ import AppKit
 @MainActor
 final class WindowToolbar: NSObject, NSToolbarDelegate {
     let toolbar = NSToolbar(identifier: "main")
-    private let model: AppModel
     private let bar: HeaderBar
     private static let header = NSToolbarItem.Identifier("header")
 
     init(model: AppModel) {
-        self.model = model
         bar = HeaderBar(model: model)
         super.init()
         toolbar.delegate = self
@@ -114,7 +112,7 @@ private final class HeaderBar: NSView {
         func put(_ view: NSView, _ size: NSSize, gap: CGFloat) {
             guard !view.isHidden else { return }
             if x > 0 { x += gap }
-            view.frame = NSRect(x: x, y: ((Self.height - size.height) / 2).rounded(toMultipleOf: 0.5), width: size.width, height: size.height)
+            view.frame = backingAlignedRect(NSRect(x: x, y: (Self.height - size.height) / 2, width: size.width, height: size.height), options: .alignAllEdgesNearest)
             x += size.width
         }
         let line = NSSize(width: 1, height: 16)
@@ -123,6 +121,7 @@ private final class HeaderBar: NSView {
         for (index, button) in launches.enumerated() { put(button, button.fittingSize, gap: index == 0 ? 10 : 6) }
         put(lines[1], line, gap: 10)
         put(pair, pair.fittingSize, gap: 10)
+        x = x.rounded(.up)
         guard x != width else { return }
         width = x
         invalidateIntrinsicContentSize()

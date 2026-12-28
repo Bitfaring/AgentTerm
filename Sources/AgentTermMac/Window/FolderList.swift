@@ -17,6 +17,9 @@ final class FolderList: DragView {
     /// The rows from the top, and the room each has above it.
     private var order: [(view: NSView, height: CGFloat, above: CGFloat)] = []
 
+    /// A session was dropped: the rows slide to their new places.
+    private var slides = false
+
     private static let headerHeight: CGFloat = 34
 
     init(model: AppModel) {
@@ -67,9 +70,9 @@ final class FolderList: DragView {
         let loose = model.looseSessions
         if !loose.isEmpty {
             order.append((other, 14, 16))
-            addSessions(model.inTabOrder(loose), loose: true, &used, first: 4)
+            addSessions(model.inTabOrder(loose), loose: true, &used, first: 6)
         }
-        if model.folders.isEmpty, loose.isEmpty { order.append((empty, 48, 6)) }
+        if model.folders.isEmpty, loose.isEmpty { order.append((empty, 0, 6)) }
         for (key, row) in rows where !used.contains(key) {
             row.removeFromSuperview()
             rows[key] = nil
@@ -79,7 +82,14 @@ final class FolderList: DragView {
         for view in shown where view.superview !== content { content.addSubview(view) }
         // VoiceOver goes through them as they are seen.
         content.setAccessibilityChildrenInNavigationOrder(shown)
-        place()
+        guard slides, window != nil else { return place() }
+        slides = false
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = 0.15
+            $0.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            $0.allowsImplicitAnimation = true
+            place()
+        }
     }
 
     private func row(_ key: String, _ used: inout Set<String>) -> ListRow {
@@ -109,11 +119,15 @@ final class FolderList: DragView {
             title: folder.name, titleFont: .systemFont(ofSize: 13, weight: .medium), titleCut: .byTruncatingMiddle, symbol: "folder.fill", symbolSize: 12,
             symbolWeight: .regular, symbolColor: model.selectedFolder == folder.path ? .controlAccentColor : .secondaryLabelColor, symbolWidth: nil, gap: 7, leading: 6,
             trailing: 6, markLeading: 2, selected: selected)
-        row.marks = waiting > 0 ? [Symbols.image(AgentCard.Kind.waitingSymbol, 10, .regular, .systemOrange)].compactMap { $0 } : []
         let waits = waiting == 1 ? "A session waits for you" : "\(waiting) sessions wait for you"
+        let mark = waiting > 0 ? Symbols.image(AgentCard.Kind.waitingSymbol, 10, .regular, .systemOrange) : nil
+        row.marks = mark.map { [.init(image: $0, words: waits)] } ?? []
+        row.help = folder.path
         row.name(
             "\(folder.name), folder" + (waiting == 0 ? "" : waiting == 1 ? ", a session waits" : ", \(waiting) sessions wait"), id: "folder-" + folder.path,
-            help: waiting > 0 ? folder.path + "\n" + waits : folder.path)
+            help: nil)
+        row.setAccessibilityHelp(folder.path)
+        row.landsAbove = 4
         row.press = {
             model.selectedFolder = folder.path
             // Its panes, as they were left (#69), or its launch screen; the
@@ -151,10 +165,12 @@ final class FolderList: DragView {
             title: session.displayName, titleFont: .systemFont(ofSize: 12.5), titleCut: .byTruncatingTail,
             detail: loose ? (session.cwd as NSString).abbreviatingWithTildeInPath : nil, symbol: Theme.symbol(for: agent), symbolSize: 10.5, symbolWeight: .semibold,
             symbolColor: NSColor(Theme.accent(for: agent)), symbolWidth: 14, gap: 8, leading: loose ? 8 : 24, trailing: 8, markLeading: 22, selected: selected)
-        row.marks = marks.images
+        row.marks = marks.shown
+        row.help = session.summary.map { "\(session.title): \($0)" } ?? session.title
         row.name(
             AgentStateMark.label("\(session.displayName), session", session), id: "session-\(session.id)",
-            help: ([session.summary.map { "\(session.title): \($0)" } ?? session.title] + marks.words).joined(separator: "\n"))
+            help: nil)
+        row.setAccessibilityHelp(row.help)
         row.press = { model.select(session: session) }
         // Asks first, as everything that ends a session does.
         row.closes("End this session", action: nil) { model.requestEnd(session.id) }
@@ -176,9 +192,15 @@ final class FolderList: DragView {
         // not, and the phones see the new order.
         row.pickUp = { model.pickUpTab(id) }
         row.letGo = { model.draggedTab = nil }
-        row.takes = { _ in model.draggedTab != nil && model.draggedFolder == nil && model.draggedTab != id ? .move : [] }
-        row.take = { _ in
-            guard let dragged = model.draggedTab else { return false }
+        row.takes = { info in
+            guard model.draggedFolder == nil else { return [] }
+            // A folder dragged in from the Finder is taken anywhere.
+            guard let dragged = model.draggedTab else { return DragView.files(info).isEmpty ? [] : .copy }
+            return dragged != id ? .move : []
+        }
+        row.take = { [weak self] info in
+            guard let dragged = model.draggedTab else { return self?.addFiles(info) ?? false }
+            self?.slides = true
             model.moveTab(dragged, before: id)
             return true
         }
@@ -211,7 +233,7 @@ final class FolderList: DragView {
         super.layout()
         title.sizeToFit()
         title.setFrameOrigin(NSPoint(x: 12, y: 12))
-        plus.frame = NSRect(x: bounds.width - 29, y: 10, width: 18, height: 18)
+        plus.frame = NSRect(x: bounds.width - 29.5, y: 10, width: 18, height: 18)
         scroll.frame = NSRect(x: 0, y: Self.headerHeight, width: bounds.width, height: max(0, bounds.height - Self.headerHeight))
         place()
     }
@@ -222,6 +244,11 @@ final class FolderList: DragView {
         for (view, height, above) in order {
             y += above
             let inset: CGFloat = view is ListRow ? 8 : 12
+            var height = height
+            if view === empty {
+                let fits = empty.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: max(0, width - 2 * inset), height: 10_000))
+                height = (fits?.height ?? 0).rounded(.up)
+            }
             view.frame = NSRect(x: inset, y: y, width: max(0, width - 2 * inset), height: height)
             y += height
         }
@@ -233,6 +260,7 @@ private final class AddFolderButton: PressView {
     init() {
         super.init(frame: .zero)
         name("Add", id: "plus", help: "Add a folder")
+        isButton = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -272,7 +300,19 @@ final class ListRow: DragView {
             needsDisplay = true
         }
     }
-    var marks: [NSImage] = [] { didSet { if marks != oldValue { needsDisplay = true } } }
+    var marks: [SessionMarks.Shown] = [] {
+        didSet {
+            guard marks != oldValue else { return }
+            needsDisplay = true
+            needsLayout = true
+        }
+    }
+    /// What the pointer reads where no mark has words of its own.
+    var help = "" { didSet { if help != oldValue { needsLayout = true } } }
+    /// How far above it the line is that says something will land before it.
+    var landsAbove: CGFloat = 0
+
+    override var landingPlace: NSRect { NSRect(x: look.markLeading, y: -landsAbove, width: bounds.width - look.markLeading - 2, height: 2.5) }
 
     private var title: Words?
     private var detail: Words?
@@ -310,25 +350,37 @@ final class ListRow: DragView {
         } else {
             close?.removeFromSuperview()
             close = nil
+            needsLayout = true
         }
     }
 
     override func layout() {
         super.layout()
+        if press != nil { help(help, markPlaces.compactMap { place in place.mark.words.map { (place.x, place.x + place.mark.image.size.width, $0) } }) }
         close?.setFrameOrigin(NSPoint(x: bounds.width - look.trailing - CloseMark.side, y: (bounds.height - CloseMark.side) / 2))
     }
 
+    /// The marks from the right, each with its left edge.
+    private var markPlaces: [(mark: SessionMarks.Shown, x: CGFloat)] {
+        var right = bounds.width - look.trailing
+        if close != nil { right -= CloseMark.side + look.gap }
+        return marks.reversed().map { mark in
+            let x = right - mark.image.size.width
+            right = x - look.gap
+            return (mark, x)
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        if look.selected || isHovered {
+        if look.selected || isHovered && press != nil {
             NSColor(white: 1, alpha: look.selected ? 0.11 : 0.05).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
         }
         var right = bounds.width - look.trailing
         if close != nil { right -= CloseMark.side + look.gap }
-        for mark in marks.reversed() {
-            right -= mark.size.width
-            mark.draw(atX: right, middle: bounds.midY)
-            right -= look.gap
+        for (mark, x) in markPlaces {
+            mark.image.draw(atX: x, middle: bounds.midY)
+            right = x - look.gap
         }
         var x = look.leading
         if let symbol = Symbols.image(look.symbol, look.symbolSize, look.symbolWeight, look.symbolColor) {
@@ -342,11 +394,6 @@ final class ListRow: DragView {
             detail.draw(atX: x, middle: bounds.midY + 8, width: room)
         } else {
             title?.draw(atX: x, middle: bounds.midY, width: room)
-        }
-        // Where what is dragged will land.
-        if isTarget {
-            NSColor.controlAccentColor.setFill()
-            NSBezierPath(roundedRect: NSRect(x: look.markLeading, y: 0, width: bounds.width - look.markLeading - 2, height: 2.5), xRadius: 1.25, yRadius: 1.25).fill()
         }
     }
 }

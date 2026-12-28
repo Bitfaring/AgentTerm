@@ -20,7 +20,24 @@ class DragView: PressView, NSDraggingSource {
     private static let farEnough: CGFloat = 4
     private var pressedAt: NSPoint?
 
-    func targetChanged() { needsDisplay = true }
+    /// Where what is dragged will land.
+    private lazy var landing: CALayer = {
+        let mark = CALayer()
+        mark.backgroundColor = NSColor.controlAccentColor.cgColor
+        mark.cornerRadius = 1.25
+        return mark
+    }()
+    /// Where its mark is; it may be beside the view, in the gap before it.
+    var landingPlace: NSRect { .zero }
+
+    func targetChanged() {
+        guard isTarget else { return landing.removeFromSuperlayer() }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        landing.frame = landingPlace
+        layer?.addSublayer(landing)
+        CATransaction.commit()
+    }
 
     func acceptDrops() { registerForDraggedTypes([Self.carried, .fileURL]) }
 
@@ -34,6 +51,7 @@ class DragView: PressView, NSDraggingSource {
     override func mouseDown(with event: NSEvent) { pressedAt = event.locationInWindow }
 
     override func mouseDragged(with event: NSEvent) {
+        super.mouseDragged(with: event)
         guard let pickUp, let from = pressedAt, hypot(event.locationInWindow.x - from.x, event.locationInWindow.y - from.y) > Self.farEnough else { return }
         pressedAt = nil
         pickUp()
@@ -68,7 +86,8 @@ class DragView: PressView, NSDraggingSource {
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         let operation = takes?(sender) ?? []
-        isTarget = !operation.isEmpty
+        // A file from the Finder goes to the end wherever it is dropped.
+        isTarget = operation == .move
         return operation
     }
 

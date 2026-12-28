@@ -382,6 +382,8 @@ stays. What makes each kind of bug show:
 | WIN-5 | The window on Settings | Start a shell or an agent from the header | It is shown in Sessions | M |
 | WIN-6 | The app staying in the menu bar (on by default), its window closed (#182) | Open the app again, from the Dock, Launchpad or the Finder | Its window is shown, in front | M |
 | WIN-7 (#372) | A window with no session, then with two terminals beside each other | Look for SwiftUI views in it; open Settings; leave them | None before; some while Settings is shown; none after | M |
+| WIN-8 (#372) | The window made as small as it goes | Look at its size | 940 by 592 points, the header with it, as in 0.16.0 | M (with LAUNCH-9) |
+| WIN-9 (#372) | The pictures of `ALL_SHOTS=1`, taken on one display of 0.16.0 and of the build | Lay one over the other | The same but for what a test names or times differently; the words of the header, of an agent's notice and of the install sheet are whole where 0.16.0 cut them | hand |
 | TAB-1 | A shell and two agents | Pick the shell in the sidebar | Each of the three has a tab, at one level, and the shell's terminal is shown | M |
 | TAB-2 | The same | Pin an agent's tab | The host has the pin | H, M |
 | TAB-3 | The arrangement from TAB-2 | Quit the Mac app and open it again; look on a second device | The same arrangement on both, also after the restart | H, M |

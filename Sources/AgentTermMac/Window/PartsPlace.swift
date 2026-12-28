@@ -157,10 +157,10 @@ private final class PartPlace: Ground {
 
     /// Where it is in the window, for a click to find it.
     private func tellFrame() {
-        guard let content = window?.contentView else { return model.setPaneFrame(nil, for: .part(part), by: token) }
+        guard let content = window?.contentView else { return model.setPaneFrame(nil, for: part, by: token) }
         var frame = convert(bounds, to: content)
         if !content.isFlipped { frame.origin.y = content.bounds.height - frame.maxY }
-        model.setPaneFrame(frame, for: .part(part), by: token)
+        model.setPaneFrame(frame, for: part, by: token)
     }
 
     // MARK: A tab dropped here is shown here
@@ -254,7 +254,7 @@ private final class SplitDivider: NSView {
     func divide(_ room: NSRect, share fixed: Double) -> (NSRect, NSRect) {
         total = isSideBySide ? room.width : room.height
         start = isSideBySide ? room.minX : room.minY
-        let first = max(0, (total - Self.gutter) * CGFloat(share ?? fixed)).rounded(), second = max(0, total - Self.gutter - first)
+        let first = max(0, (total - Self.gutter) * CGFloat(share ?? fixed)).rounded(toMultipleOf: 1 / (window?.backingScaleFactor ?? 2)), second = max(0, total - Self.gutter - first)
         let over = (Self.handle - Self.gutter) / 2
         if isSideBySide {
             frame = NSRect(x: room.minX + first - over, y: room.minY, width: Self.handle, height: room.height)

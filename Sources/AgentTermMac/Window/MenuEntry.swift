@@ -48,6 +48,8 @@ final class EntryItem: NSMenuItem, NSMenuItemValidation {
             menu.show(entries)
             submenu = menu
         } else {
+            // The item may have opened a menu before.
+            submenu = nil
             target = self
             action = #selector(chosen)
         }

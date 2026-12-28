@@ -213,16 +213,39 @@ Of an empty window: one made with AppKit alone takes 14 MB, one of SwiftUI
 with a line of text 19. The app took 33 with no session while its window was
 SwiftUI's.
 
-Since 0.17.0 the window is AppKit's (#372). The app with one empty session, a
-release build on the same day: 26.5 MB, and the host 4.0, 30.5 together
-where it was 42; with no session the app takes 24. The window was on the
-MacBook's own display and not in front. Most of what is left is macOS's: of
-the 28 MB weighed on two displays, some 12 were its tables for converting
-colours to a display (84 of 140 KB each). Giving the window one colour space
-halved their number and saved nothing, and
+### The window made with AppKit (#372)
+
+Two release builds of 2026-12-28, one after the other on the MacBook's own
+display, not in front: the last one with SwiftUI's window (`5dcc234`) and the
+one with AppKit's. One run each, of `MEASURE=1 RELEASE_APP=1 BEHIND=1
+scripts/test-mac.sh MainThreadMeasurements`. Memory is the app and the host
+together; Terminal's is that of the table above.
+
+| Case | Terminal | SwiftUI's window | AppKit's window |
+|---|---|---|---|
+| No session | not taken | 37 MB | **29 MB** |
+| One empty session | 45 MB | 41.3 MB | **30.3 MB** |
+| Each further empty session | not taken | +0.9 MB | **+0.3 MB** |
+| Ten sessions of 20,000 lines, one on show | 187 to 306 MB | 71 MB | **50 MB** |
+| A while after each of the ten was looked at | not taken | 82 MB | **65 MB** |
+| One on show writing 500 lines a second, after those | 232 MB, 7.7% of a core | 83 MB, 3.8% | **66 MB**, 4.1% |
+| Agents at work, after 71 s (PERF-21) | not taken | 52 MB | **37 MB** |
+| Start to the first screen: median of 7 | not taken | 217 ms | **166 ms** |
+| A key to its echo drawn: median, 99th percentile | not taken | 1.40 ms, 2.31 | 1.23 ms, 2.14 |
+| `cat` of 100,000 lines | 0.22 to 0.23 s | 0.08 to 0.09 s | 0.08 to 0.09 s |
+| Wake-ups a second at rest, the app and the host | 1.4 to 1.8 | 0.4 | 0.5 |
+| The main thread held up over 16 ms | not taken | never | never |
+
+The processor's share while a session writes is the same within what one run
+tells: the drawing of the terminal did not change. One key of the run with
+AppKit's window took 25 ms to its echo; the cause is not known.
+
+Most of what is left is macOS's: of the 28 MB weighed on two displays, some
+12 were its tables for converting colours to a display (84 of 140 KB each).
+Giving the window one colour space halved their number and saved nothing, and
 `malloc_zone_pressure_relief` had nothing to give back.
 
-Three sessions that draw as an agent does, looked at in turn (PERF-21): 43 MB
+With SwiftUI's window, three sessions that draw as an agent does, looked at in turn (PERF-21): 43 MB
 after 10 s, 45 after 21, 45 after 72.
 
 ## The agents' files, looked at every 6 seconds (PERF-22)

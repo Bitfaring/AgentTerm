@@ -11,6 +11,7 @@ final class MainMenu {
     private let view = NSMenu(title: "View")
     private let tab = NSMenu(title: "Tab")
     private var viewItems: [EntryItem] = []
+    // periphery:ignore - held for as long as the menus are to follow the model
     private var observer: ModelObserver?
 
     init(model: AppModel, showWindow: @escaping () -> Void) {

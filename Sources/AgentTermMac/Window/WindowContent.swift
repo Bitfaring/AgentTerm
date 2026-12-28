@@ -139,6 +139,7 @@ private final class MiddlePlace: Ground {
     private var reaching: ReachingPlace?
     private var settings: NSView?
     private let notices: FloatingNoticeStack
+    // periphery:ignore - held for as long as the notices are to follow the model
     private var noticesObserver: ModelObserver?
 
     init(model: AppModel, questions: WindowQuestions) {

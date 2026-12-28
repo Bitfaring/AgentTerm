@@ -13,6 +13,19 @@ func label(_ words: String = "", _ font: NSFont, _ color: NSColor = .labelColor,
     return label
 }
 
+/// The room macOS leaves in a label before its words.
+let labelInset: CGFloat = 2
+
+/// macOS's push button, as wide as SwiftUI makes it: 2 points less on each
+/// side of its words.
+final class PushButton: NSButton {
+    override var intrinsicContentSize: NSSize {
+        var size = super.intrinsicContentSize
+        size.width -= 4
+        return size
+    }
+}
+
 extension NSView {
     /// How large it is seen: a button's own size has room for its shadow in it.
     var shownSize: NSSize {
@@ -25,12 +38,12 @@ extension NSView {
 final class EmptyPlace: Ground {
     private let model: AppModel
     private let picture = NSImageView()
-    private let title = label("", .systemFont(ofSize: 22, weight: .semibold))
-    private let detail = label("", .systemFont(ofSize: 13), .secondaryLabelColor)
-    private let add = NSButton(title: "Add Folder…", target: nil, action: nil)
+    private let title = label("", .systemFont(ofSize: 22, weight: .semibold), lines: 0)
+    private let detail = label("", .systemFont(ofSize: 13), .secondaryLabelColor, lines: 0)
+    private let add = PushButton(title: "Add Folder…", target: nil, action: nil)
     private var launches: [PillButton] = []
-    private let noAgent = label("", .preferredFont(forTextStyle: .callout), .secondaryLabelColor)
-    private let again = NSButton(title: "Check Again", target: nil, action: nil)
+    private let noAgent = label("", .preferredFont(forTextStyle: .callout), .secondaryLabelColor, lines: 0)
+    private let again = PushButton(title: "Check Again", target: nil, action: nil)
     private let problem = label("", .preferredFont(forTextStyle: .callout), NSColor(Theme.removed), lines: 0)
 
     init(model: AppModel) {
@@ -126,7 +139,7 @@ final class EmptyPlace: Ground {
             let sizes = line.views.map(size)
             var x = (bounds.width - sizes.reduce(0) { $0 + $1.width } - CGFloat(line.views.count - 1) * 10) / 2
             for (view, size) in zip(line.views, sizes) {
-                view.frame = NSRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
+                view.frame = backingAlignedRect(NSRect(x: x, y: y, width: size.width, height: size.height), options: .alignAllEdgesNearest)
                 x += size.width + 10
             }
             y += height
@@ -140,6 +153,7 @@ final class ReachingPlace: Ground {
     private let model: AppModel
     private let column = NSStackView()
     private var shown: [String] = []
+    private var wrapped: [NSTextField] = []
 
     init(model: AppModel) {
         self.model = model
@@ -184,9 +198,11 @@ final class ReachingPlace: Ground {
         picture.image = Symbols.image("bolt.horizontal.circle", 34, .regular, .secondaryLabelColor)
         let detail = label(reason, .preferredFont(forTextStyle: .callout), .secondaryLabelColor, lines: 0)
         detail.alignment = .center
-        detail.preferredMaxLayoutWidth = 520
-        var views: [NSView] = [picture, label(title, .preferredFont(forTextStyle: .headline)), detail, NSButton(title: StateWords.tryAgain, target: self, action: #selector(tryAgain))]
-        if model.isRemote { views.append(NSButton(title: "Use This Mac", target: self, action: #selector(useThisMac))) }
+        let headline = label(title, .preferredFont(forTextStyle: .headline), lines: 0)
+        headline.alignment = .center
+        wrapped = [headline, detail]
+        var views: [NSView] = [picture, headline, detail, PushButton(title: StateWords.tryAgain, target: self, action: #selector(tryAgain))]
+        if model.isRemote { views.append(PushButton(title: "Use This Mac", target: self, action: #selector(useThisMac))) }
         column.setViews(views, in: .center)
     }
 
@@ -195,7 +211,10 @@ final class ReachingPlace: Ground {
 
     override func layout() {
         super.layout()
+        let room = max(80, bounds.width - 80)
+        for (index, text) in wrapped.enumerated() { text.preferredMaxLayoutWidth = index == 0 ? room : min(520, room) }
         let size = column.fittingSize
-        column.frame = NSRect(x: ((bounds.width - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+        column.frame = backingAlignedRect(
+            NSRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height), options: .alignAllEdgesNearest)
     }
 }

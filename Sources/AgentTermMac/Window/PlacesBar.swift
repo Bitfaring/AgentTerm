@@ -1,4 +1,3 @@
-import AgentTermProtocol
 import AppKit
 
 /// The bar at the window's left edge: Sessions and Settings, the window's
@@ -52,6 +51,7 @@ private final class PlaceButton: PressView {
     init(symbol: String) {
         self.symbol = symbol
         super.init(frame: .zero)
+        isButton = true
     }
 
     override func draw(_ dirtyRect: NSRect) {

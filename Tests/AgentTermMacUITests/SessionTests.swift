@@ -577,6 +577,7 @@ final class LaunchButtonsTests: MacUITestCase {
 
         let window = try shrinkTheWindow()
         XCTAssertEqual(window.width, 940, accuracy: 1, "the window is not at its smallest width")
+        XCTAssertEqual(window.height, 592, accuracy: 1, "the window is not at its smallest height, 540 below its header")
         app.wait("the five buttons still in the middle", timeout: 15) { self.middleButtons().count == Self.titles.count }
         let narrow = middleButtons()
         shot("launch-buttons")

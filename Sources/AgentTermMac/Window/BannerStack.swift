@@ -91,7 +91,7 @@ final class BannerStack: Ground {
     private func otherCopy(_ path: String) -> Banner.Says {
         .init(
             symbol: "exclamationmark.triangle.fill", color: .systemYellow, title: "These sessions are held by the host of another copy of AgentTerm.",
-            detail: (path as NSString).abbreviatingWithTildeInPath + ". It may be another version, and things may not work as they should.", button: "Use This App's Host…"
+            detail: (path as NSString).abbreviatingWithTildeInPath + ". It may be another version, and things may not work as they should.", button: "Use This App's Host…", isPath: true
         ) { [weak self] in
             self?.askToRestart("Restart the host with this app's own?", "The other host is stopped and this app's own is started. Whatever runs in its sessions stops.") {
                 $0.replaceOtherHost()
@@ -125,6 +125,8 @@ private final class Banner: Ground {
         var id = ""
         var button: String?
         var help: String?
+        /// Its detail on one line, cut in the middle; else on two.
+        var isPath = false
         var press: (() -> Void)?
 
         static func == (one: Says, other: Says) -> Bool {
@@ -136,15 +138,15 @@ private final class Banner: Ground {
     private let icon = NSImageView()
     private let title: NSTextField
     private let detail: NSTextField
-    private let button = NSButton(title: "", target: nil, action: nil)
+    private let button = PushButton(title: "", target: nil, action: nil)
 
     init(_ says: Says) {
         self.says = says
         title = label(says.title, .systemFont(ofSize: 12, weight: .medium), lines: 0)
-        detail = label(says.detail, .systemFont(ofSize: 11), .secondaryLabelColor, lines: 2)
+        detail = label(says.detail, .systemFont(ofSize: 11), .secondaryLabelColor, lines: says.isPath ? 1 : 2)
         super.init(says.color.withAlphaComponent(0.12))
         detail.cell?.truncatesLastVisibleLine = true
-        detail.toolTip = says.detail
+        if says.isPath { detail.lineBreakMode = .byTruncatingMiddle }
         icon.image = Symbols.image(says.symbol, 13, .regular, says.color)
         button.title = says.button ?? ""
         button.isHidden = says.button == nil
@@ -162,9 +164,9 @@ private final class Banner: Ground {
 
     @objc private func pressed() { says.press?() }
 
-    private static let textX: CGFloat = 38
+    private var textX: CGFloat { 12 + (icon.image?.size.width ?? 0) + 10 - labelInset }
 
-    private func textWidth(in width: CGFloat) -> CGFloat { max(40, width - Self.textX - 12 - (button.isHidden ? 0 : button.shownSize.width + 18)) }
+    private func textWidth(in width: CGFloat) -> CGFloat { max(40, width - textX - 12 - (button.isHidden ? 0 : button.shownSize.width + 18)) }
 
     private func height(_ text: NSTextField, _ width: CGFloat) -> CGFloat {
         (text.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 10_000)).height ?? 0).rounded(.up)
@@ -178,8 +180,8 @@ private final class Banner: Ground {
     override func layout() {
         super.layout()
         let width = textWidth(in: bounds.width), upper = height(title, width)
-        title.frame = NSRect(x: Self.textX, y: 8, width: width, height: upper)
-        detail.frame = NSRect(x: Self.textX, y: 10 + upper, width: width, height: min(height(detail, width), 28))
+        title.frame = NSRect(x: textX, y: 8, width: width, height: upper)
+        detail.frame = NSRect(x: textX, y: 10 + upper, width: width, height: min(height(detail, width), 28))
         let image = icon.image?.size ?? .zero, size = button.shownSize
         icon.frame = NSRect(x: 12, y: (bounds.height - image.height) / 2, width: image.width, height: image.height)
         button.frame = button.frame(forAlignmentRect: NSRect(x: bounds.width - 12 - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height))

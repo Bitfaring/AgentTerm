@@ -1451,6 +1451,10 @@ The parts, in `Sources/AgentTermMac/Window/`:
   its menu and what may be dragged. A row, a tab and a button are each one
   view with one layer, not a tree of them.
 
+What is drawn is where SwiftUI put it in 0.16.0: a symbol is as wide as its
+`alignmentRect`, not its `size`, which is rounded up; widths are not rounded,
+places are, to a pixel of the display (`CGFloat.pixel`).
+
 ### Panes
 
 The middle of the window shows the project on show's one pane (#69). The

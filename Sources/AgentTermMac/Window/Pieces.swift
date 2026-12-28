@@ -11,7 +11,8 @@ extension NSColor {
     static let hairline = NSColor(white: 1, alpha: 0.08)
 }
 
-/// The system's symbols, drawn in one colour. Each is made once: the same
+/// The system's symbols, drawn in one colour, with the lighter parts some of
+/// them have. Each is made once: the same
 /// few are shown many times over.
 @MainActor
 enum Symbols {
@@ -20,12 +21,14 @@ enum Symbols {
     static func image(_ name: String, _ size: CGFloat, _ weight: NSFont.Weight = .regular, _ color: NSColor) -> NSImage? {
         let key = "\(name) \(size) \(weight.rawValue) \(color)"
         if let known = made[key] { return known }
-        let look = NSImage.SymbolConfiguration(pointSize: size, weight: weight).applying(.preferringMonochrome())
+        let look = NSImage.SymbolConfiguration(pointSize: size, weight: weight)
         guard let shape = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(look) else { return nil }
-        let image = NSImage(size: shape.size, flipped: false) { room in
-            shape.draw(in: room)
+        // As wide as SwiftUI takes it to be: without the rounding up its
+        // own size has.
+        let image = NSImage(size: NSSize(width: shape.alignmentRect.width, height: shape.size.height), flipped: false) { room in
+            shape.draw(in: NSRect(origin: .zero, size: shape.size))
             color.set()
-            room.fill(using: .sourceAtop)
+            NSRect(origin: .zero, size: shape.size).fill(using: .sourceIn)
             return true
         }
         made[key] = image
@@ -37,13 +40,23 @@ extension NSImage {
     /// Drawn upright in a view whose top is its zero, centred on a height.
     @MainActor
     func draw(atX x: CGFloat, middle: CGFloat, alpha: CGFloat = 1) {
-        let room = NSRect(x: x, y: (middle - size.height / 2).rounded(toMultipleOf: 0.5), width: size.width, height: size.height)
+        let step = CGFloat.pixel
+        let room = NSRect(x: x.rounded(toMultipleOf: step), y: (middle - size.height / 2).rounded(toMultipleOf: step), width: size.width, height: size.height)
         draw(in: room, from: .zero, operation: .sourceOver, fraction: alpha, respectFlipped: true, hints: nil)
     }
 }
 
 extension CGFloat {
     func rounded(toMultipleOf step: CGFloat) -> CGFloat { (self / step).rounded() * step }
+
+    /// A pixel of what is drawn into now, in points: half a point, or a
+    /// whole one on a display that is not Retina, where a symbol begun
+    /// halfway would be blurred.
+    @MainActor
+    static var pixel: CGFloat {
+        guard let scale = NSGraphicsContext.current?.cgContext.userSpaceToDeviceSpaceTransform.a, abs(scale) > 0 else { return 0.5 }
+        return 1 / abs(scale)
+    }
 }
 
 /// Words on one line, cut where they do not fit.
@@ -57,12 +70,13 @@ struct Words {
         line.lineBreakMode = cut
         text = NSAttributedString(string: words, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: line])
         let exact = text.size()
-        size = NSSize(width: exact.width.rounded(.up), height: exact.height.rounded(.up))
+        size = NSSize(width: (exact.width * 2).rounded(.up) / 2, height: exact.height.rounded(.up))
     }
 
     func draw(atX x: CGFloat, middle: CGFloat, width: CGFloat? = nil) {
         text.draw(
-            with: NSRect(x: x, y: (middle - size.height / 2).rounded(toMultipleOf: 0.5), width: width ?? size.width, height: size.height),
+            with: NSRect(
+                x: x.rounded(toMultipleOf: .pixel), y: (middle - size.height / 2).rounded(toMultipleOf: .pixel), width: width ?? size.width, height: size.height),
             options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }
@@ -74,7 +88,12 @@ class PressView: NSView {
     var press: (() -> Void)?
     /// What its menu holds, asked each time it is opened.
     var contextMenu: (() -> [MenuEntry])?
-    var isOn = true { didSet { if isOn != oldValue { alphaValue = isOn ? 1 : 0.5 } } }
+    var isOn = true { didSet { if isOn != oldValue { showWhetherItCanBePressed() } } }
+    /// A button, not a row or a tab: dimmed while it is held, as macOS's
+    /// plain ones are, and reached with Tab where the user has the keyboard
+    /// go through all controls.
+    var isButton = false
+    private var isHeld = false { didSet { if isHeld != oldValue { showWhetherItCanBePressed() } } }
     private(set) var isHovered = false { didSet { if isHovered != oldValue { hoverChanged() } } }
 
     override init(frame: NSRect) {
@@ -116,13 +135,63 @@ class PressView: NSView {
     override func mouseEntered(with event: NSEvent) { isHovered = isOn }
     override func mouseExited(with event: NSEvent) { isHovered = false }
 
-    override func mouseDown(with event: NSEvent) {}
+    private func showWhetherItCanBePressed() { alphaValue = !isOn ? 0.5 : isHeld ? 0.75 : 1 }
+
+    private func isOver(_ event: NSEvent) -> Bool { bounds.contains(convert(event.locationInWindow, from: nil)) }
+
+    override func mouseDown(with event: NSEvent) { isHeld = isButton && isOn }
+    override func mouseDragged(with event: NSEvent) { isHeld = isButton && isOn && isOver(event) }
 
     override func mouseUp(with event: NSEvent) {
-        if isOn, bounds.contains(convert(event.locationInWindow, from: nil)) { press?() }
+        isHeld = false
+        if isOn, isOver(event) { press?() }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? { contextMenu.map { NSMenu($0()) } }
+
+    // MARK: The keyboard
+
+    private var takesKeys: Bool { isButton && isOn && press != nil && NSApp.isFullKeyboardAccessEnabled }
+
+    /// Not by a click: the keyboard stays in the terminal then.
+    override var acceptsFirstResponder: Bool { takesKeys && NSApp.currentEvent?.type != .leftMouseDown }
+    override var canBecomeKeyView: Bool { takesKeys && !isHiddenOrHasHiddenAncestor }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill() }
+
+    override func keyDown(with event: NSEvent) {
+        if takesKeys, event.charactersIgnoringModifiers == " " { press?() } else { super.keyDown(with: event) }
+    }
+
+    // MARK: Words for the pointer
+
+    /// What the parts of it say, each from its left edge to its right; the
+    /// rest of it says `rest`. Side by side, as macOS shows the words of one
+    /// part only.
+    func help(_ rest: String, _ parts: [(from: CGFloat, to: CGFloat, words: String)]) {
+        let parts = parts.sorted { $0.from < $1.from }
+        var strips: [(from: CGFloat, to: CGFloat, words: String)] = []
+        var x: CGFloat = 0
+        for part in parts {
+            if part.from > x { strips.append((x, part.from, rest)) }
+            strips.append(part)
+            x = part.to
+        }
+        if x < bounds.width { strips.append((x, bounds.width, rest)) }
+        guard helpStrips.count != strips.count || !zip(helpStrips, strips).allSatisfy({ $0 == $1 }) || helpHeight != bounds.height else { return }
+        helpStrips = strips
+        // macOS does not keep them.
+        helpWords = strips.map { $0.words as NSString }
+        helpHeight = bounds.height
+        removeAllToolTips()
+        for (strip, words) in zip(strips, helpWords) {
+            addToolTip(NSRect(x: strip.from, y: 0, width: strip.to - strip.from, height: bounds.height), owner: words, userData: nil)
+        }
+    }
+
+    private var helpStrips: [(from: CGFloat, to: CGFloat, words: String)] = []
+    private var helpWords: [NSString] = []
+    private var helpHeight: CGFloat = 0
 
     // MARK: VoiceOver and the tests
 
@@ -169,6 +238,9 @@ final class PillButton: PressView {
         }
     }
 
+    /// Not a colour of macOS's: the header would dim that once more.
+    private static let markColor = NSColor(white: 1, alpha: 0.64)
+
     private var symbol: NSImage?
     private var mark: NSImage?
     private var title: Words?
@@ -178,7 +250,7 @@ final class PillButton: PressView {
 
     private func measure() {
         symbol = Symbols.image(look.symbol, look.large ? 13 : 11, look.symbolWeight, look.fill == nil ? look.symbolColor : .white)
-        mark = look.mark.flatMap { Symbols.image($0, look.large ? 12 : 10.5, .semibold, .secondaryLabelColor) }
+        mark = look.mark.flatMap { Symbols.image($0, look.large ? 12 : 10.5, .semibold, Self.markColor) }
         let weight: NSFont.Weight = look.fill == nil ? .medium : .semibold
         title = look.mark == nil ? Words(look.title, .systemFont(ofSize: look.large ? 13 : 12, weight: weight), look.fill == nil ? .labelColor : .white) : nil
         setFrameSize(fittingSize)
@@ -188,10 +260,15 @@ final class PillButton: PressView {
     override var fittingSize: NSSize {
         let content = (symbol?.size.width ?? 0) + gap + (title?.size.width ?? mark?.size.width ?? 0)
         let height = max(symbol?.size.height ?? 0, title?.size.height ?? mark?.size.height ?? 0)
-        return NSSize(width: (content + 2 * sides).rounded(.up), height: (height + (look.large ? 18 : 10)).rounded(.up))
+        return NSSize(width: content + 2 * sides, height: (height + (look.large ? 18 : 10)).rounded(.up))
     }
 
     override var intrinsicContentSize: NSSize { fittingSize }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isButton = true
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let radius: CGFloat = look.large ? 9 : 7
@@ -224,6 +301,7 @@ final class CloseMark: PressView {
     init(help: String) {
         super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
         name("Close", id: "xmark", help: help)
+        isButton = true
     }
 
     override func draw(_ dirtyRect: NSRect) {

@@ -2,13 +2,6 @@ import AgentTermProtocol
 import AppKit
 import SwiftUI
 
-/// A place in the middle of the window a click can land in (#69): the
-/// project's pane, or a part of it.
-enum PanePlace: Hashable {
-    case pane(String)
-    case part(SplitPart)
-}
-
 /// The middle of the window (#69). Each project has a strip of its own:
 /// every agent and every shell of it is a tab there, at one level (the
 /// owner's decision, 2026-12-27). One tab is shown, or several split
@@ -133,8 +126,7 @@ extension AppModel {
     /// landed in.
     func paneClicked(at point: CGPoint) {
         guard place == .sessions else { return }
-        for (place, frame) in paneFrames where frame.contains(point) {
-            guard case .part(let part) = place else { continue }
+        for (part, frame) in paneFrames where frame.contains(point) {
             let members = tabs(in: shownProject)
             if tabSplit.focusedPart(members: members) != part || frontTabID != tabSplit.tab(in: part, members: members) { focusPart(part) }
             return

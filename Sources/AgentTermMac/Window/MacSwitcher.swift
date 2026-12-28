@@ -1,4 +1,3 @@
-import AgentTermProtocol
 import AppKit
 
 /// Which Mac is on screen: this one, or one it is paired with. In the
@@ -72,7 +71,7 @@ final class MacSwitcher: NSPopUpButton {
 
     override var fittingSize: NSSize {
         let content = (symbol?.size.width ?? 0) + 6 + words.size.width + 6 + (Self.arrows?.size.width ?? 0)
-        return NSSize(width: (content + 22).rounded(.up), height: words.size.height + 10)
+        return NSSize(width: content + 22, height: words.size.height + 10)
     }
 
     override var intrinsicContentSize: NSSize { fittingSize }

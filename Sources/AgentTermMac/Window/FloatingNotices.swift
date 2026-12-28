@@ -12,6 +12,8 @@ final class FloatingNoticeStack: NSView {
     private var order: [NoticeCard] = []
     private let scroll = NSScrollView()
     private let content = Ground()
+    /// Where each card is once it is still.
+    private var wanted: [ObjectIdentifier: NSRect] = [:]
 
     /// As wide as a notice gets, so that a long answer does not span the
     /// window; less in a narrow middle.
@@ -45,6 +47,8 @@ final class FloatingNoticeStack: NSView {
     }
 
     func update() {
+        var arriving: [NoticeCard] = []
+        let before = order
         let floating = model.notices.floating
         order = floating.shown.map { one in
             let isNew = cards[one.id] == nil
@@ -54,30 +58,50 @@ final class FloatingNoticeStack: NSView {
             card.show(one.notice, goes: one.goes, stays: floating.stays)
             if isNew {
                 card.alphaValue = 0
+                arriving.append(card)
                 content.addSubview(card)
-                NSAnimationContext.runAnimationGroup {
-                    $0.duration = 0.2; card.animator().alphaValue = 1
-                }
             }
             return card
         }
         let kept = Set(floating.shown.map(\.id))
         for (id, card) in cards where !kept.contains(id) {
             cards[id] = nil
-            card.leave()
+            card.leave { [weak self] in
+                guard let self else { return }
+                self.scroll.isHidden = self.order.isEmpty
+            }
         }
-        scroll.isHidden = order.isEmpty
+        if !order.isEmpty { scroll.isHidden = false }
         content.setAccessibilityChildrenInNavigationOrder(order)
         needsLayout = true
+        guard before != order else { return }
+        // The ones there make room, and one that comes slides in from the
+        // top, as one that goes leaves by it.
+        let places = before.map { ($0, $0.frame) }
+        layoutSubtreeIfNeeded()
+        for (card, place) in places where order.contains(card) { card.frame = place }
+        let ends = order.map { ($0, wanted[ObjectIdentifier($0)] ?? $0.frame) }
+        for card in arriving { card.setFrameOrigin(NSPoint(x: card.frame.minX, y: -card.frame.height)) }
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = 0.2
+            $0.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            for (card, end) in ends {
+                card.animator().frame = end
+                card.animator().alphaValue = 1
+            }
+        }
     }
 
     override func layout() {
         super.layout()
+        wanted = [:]
         let width = min(Self.widest, max(0, bounds.width - 24))
         var y: CGFloat = 10
         for card in order {
             let height = card.height(in: width)
-            card.frame = NSRect(x: 0, y: y, width: width, height: height)
+            let place = NSRect(x: 0, y: y, width: width, height: height)
+            wanted[ObjectIdentifier(card)] = place
+            card.frame = place
             y += height + 8
         }
         let height = y + 6
@@ -116,10 +140,10 @@ private final class NoticeCard: Ground {
     private let title = label("", .systemFont(ofSize: 12, weight: .medium))
     private let detail = label("", .systemFont(ofSize: 11), .secondaryLabelColor, lines: 6)
     private var whole: NSScrollView?
-    private let more = NSButton(title: "Show All", target: nil, action: nil)
+    private let more = PushButton(title: "Show All", target: nil, action: nil)
     private let countdown = label("", .monospacedDigitSystemFont(ofSize: 11, weight: .regular), .secondaryLabelColor)
-    private let open = NSButton(title: "Open", target: nil, action: nil)
-    private let dismiss = NSButton(title: "Dismiss", target: nil, action: nil)
+    private let open = PushButton(title: "Open", target: nil, action: nil)
+    private let dismiss = PushButton(title: "Dismiss", target: nil, action: nil)
     private let timeLeft = CALayer()
     private var clock: Timer?
 
@@ -168,11 +192,22 @@ private final class NoticeCard: Ground {
         }
     }
 
+    /// The state's colour, thin over the panel's, which is a little darker
+    /// for it. Mixed by hand: AppKit's `blended` mixes in another space and
+    /// comes out lighter.
+    private static func fill(tint: NSColor) -> NSColor? {
+        guard let panel = NSColor.panel.usingColorSpace(.sRGB), let tint = tint.usingColorSpace(.sRGB) else { return nil }
+        let share: CGFloat = 0.14, kept = (1 - share) * 0.937
+        return NSColor(
+            srgbRed: panel.redComponent * kept + tint.redComponent * share, green: panel.greenComponent * kept + tint.greenComponent * share,
+            blue: panel.blueComponent * kept + tint.blueComponent * share, alpha: 1)
+    }
+
     private func showWords(_ notice: AgentNotice) {
         let color = SessionMarks.color(for: notice.state)
         icon.image = Symbols.image(notice.state.symbol, 13, .regular, color)
         // Not see-through: it is read over a terminal's text.
-        self.color = NSColor.panel.blended(withFraction: 0.14, of: color)
+        self.color = Self.fill(tint: color)
         layer?.borderColor = color.withAlphaComponent(0.45).cgColor
         timeLeft.backgroundColor = color.withAlphaComponent(0.7).cgColor
         title.stringValue = "\(notice.name) \(notice.why)"
@@ -267,15 +302,23 @@ private final class NoticeCard: Ground {
     override func mouseEntered(with event: NSEvent) { model.notices.hover(notice: id, true) }
     override func mouseExited(with event: NSEvent) { model.notices.hover(notice: id, false) }
 
-    func leave() {
+    func leave(_ left: @escaping () -> Void) {
         clock?.invalidate()
         clock = nil
         setAccessibilityElement(false)
         NSAnimationContext.runAnimationGroup(
             { context in
                 context.duration = 0.2
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 animator().alphaValue = 0
-            }, completionHandler: { [weak self] in MainActor.assumeIsolated { self?.removeFromSuperview() } })
+                animator().setFrameOrigin(NSPoint(x: frame.minX, y: -frame.height))
+            },
+            completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.removeFromSuperview()
+                    left()
+                }
+            })
     }
 
     // MARK: Where it all goes
@@ -284,7 +327,12 @@ private final class NoticeCard: Ground {
         [more, countdown, open, dismiss].filter { !$0.isHidden }.map { ($0, $0.shownSize.width) }
     }
 
-    private func textWidth(in width: CGFloat) -> CGFloat { max(40, width - 38 - 12 - buttons().reduce(0) { $0 + $1.width + 10 }) }
+    /// After the icon.
+    private var textX: CGFloat { 12 + (icon.image?.size.width ?? 0) + 10 - labelInset }
+    private static let titleHeight: CGFloat = 15
+
+    /// Of a label: at least 18 points of nothing after its words.
+    private func textWidth(in width: CGFloat) -> CGFloat { max(40, width - textX - 12 - 18 + labelInset - buttons().reduce(0) { $0 + $1.width + 10 }) }
 
     private func detailHeight(_ width: CGFloat) -> CGFloat {
         if whole != nil { return min(220, wholeSize(width).height) }
@@ -324,7 +372,7 @@ private final class NoticeCard: Ground {
 
     func height(in width: CGFloat) -> CGFloat {
         let below = detailHeight(textWidth(in: width))
-        return max(18 + 16 + (below > 0 ? 2 + below : 0), 36)
+        return max(18 + Self.titleHeight + (below > 0 ? 2 + below : 0), 20 + (icon.image?.size.height ?? 0))
     }
 
     override func layout() {
@@ -332,8 +380,8 @@ private final class NoticeCard: Ground {
         let width = textWidth(in: bounds.width)
         let image = icon.image?.size ?? .zero
         icon.frame = NSRect(x: 12, y: 11, width: image.width, height: image.height)
-        title.frame = NSRect(x: 38, y: 9, width: width, height: 16)
-        let below = NSRect(x: 38, y: 27, width: width, height: detailHeight(width))
+        title.frame = NSRect(x: textX, y: 9, width: width, height: Self.titleHeight)
+        let below = NSRect(x: textX, y: 11 + Self.titleHeight, width: width, height: detailHeight(width))
         detail.frame = below
         whole?.frame = below
         if let text = whole?.documentView, text.frame.size != wholeSize(width) {
@@ -343,7 +391,7 @@ private final class NoticeCard: Ground {
         }
         var x = bounds.width - 12
         for (view, wide) in buttons().reversed() {
-            view.frame = view.frame(forAlignmentRect: NSRect(x: x - wide, y: view === countdown ? 11 : 9, width: wide, height: view.shownSize.height))
+            view.frame = view.frame(forAlignmentRect: NSRect(x: x - wide, y: view === countdown ? 12 : 9, width: wide, height: view.shownSize.height))
             x -= wide + 10
         }
         layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: 10, cornerHeight: 10, transform: nil)
