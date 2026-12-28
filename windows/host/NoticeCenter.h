@@ -67,12 +67,26 @@ public:
     std::vector<std::string> PushedTo(uint64_t id) const;
     void Forget(const std::string& device);
 
+    /// While there is one, what changes is written once, as it goes.
+    class Saving {
+    public:
+        explicit Saving(NoticeCenter& center) : center_(center) { ++center_.savings_; }
+        ~Saving() {
+            if (--center_.savings_ == 0 && center_.isUnsaved_) center_.Save();
+        }
+        Saving(const Saving&) = delete;
+        Saving& operator=(const Saving&) = delete;
+
+    private:
+        NoticeCenter& center_;
+    };
+
     static constexpr double kKept = 30.0 * 24 * 3600;
 
 private:
     std::optional<Notice> HandleAt(size_t index, const std::string& how, double now);
     void Prune(double now);
-    void Save() const;
+    void Save();
 
     const std::filesystem::path file_;
     std::vector<Notice> log_;
@@ -81,6 +95,8 @@ private:
     std::map<SessionId, AgentState> states_;
     std::map<std::string, std::set<uint64_t>> told_, pushed_;
     std::set<uint64_t> due_;
+    int savings_ = 0;
+    bool isUnsaved_ = false;
 };
 
 }

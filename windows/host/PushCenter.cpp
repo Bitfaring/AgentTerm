@@ -213,7 +213,7 @@ void PushCenter::Register(const Json& registration, const std::string& device, s
     if (!KeyIn(target.key) || target.mac.empty()) return done(UnavailableState(RegistrationFailed("the iPhone's key is not one")));
     const uint64_t request = ++requests_;
     asked_[device] = request;
-    post_(*relay_ + "/v1/register", Dump({{"token", target.token}}), [this, device, request, target, done = std::move(done)](const HttpAnswer& answer) mutable {
+    post_(device, *relay_ + "/v1/register", Dump({{"token", target.token}}), [this, device, request, target, done = std::move(done)](const HttpAnswer& answer) mutable {
         // Taken off, or registered again, while the relay was asked.
         if (const auto asked = asked_.find(device); asked == asked_.end() || asked->second != request) return;
         asked_.erase(device);
@@ -269,7 +269,7 @@ void PushCenter::Send(const Push& push, std::function<void(std::string reason, b
     if (!relay_) return;
     // The device's number cut short, and what it is; never what it says.
     Log("push to " + push.device.substr(0, 8) + ": " + push.kind);
-    post_(*relay_ + "/v1/push", push.body, [this, device = push.device, failed = std::move(failed)](const HttpAnswer& answer) {
+    post_(push.device + (push.kind.starts_with("activity") ? " activity" : ""), *relay_ + "/v1/push", push.body, [this, device = push.device, failed = std::move(failed)](const HttpAnswer& answer) {
         if (answer.status == 200) return;
         // A token Apple no longer knows: the device registers again when it comes back.
         const bool isForgotten = answer.status == 410 || answer.status == 401;

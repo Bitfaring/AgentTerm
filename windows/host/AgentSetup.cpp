@@ -235,7 +235,7 @@ std::optional<std::string> AgentSetup::PlainPath(const fs::path& file) {
 
 // ---- Asked and done
 
-AgentSetup::AgentSetup() : folders_(AgentFolders::OfUser()), tool_(ProgramDirectory() / "agenttermd-cli.exe") {
+AgentSetup::AgentSetup(HANDLE stopping) : stopping_(stopping), folders_(AgentFolders::OfUser()), tool_(ProgramDirectory() / "agenttermd-cli.exe") {
     // Codex itself is to read what is written here, not the user's when this is a test's.
     if (Variable("AGENTTERM_HOME")) {
         std::error_code ignored;
@@ -258,7 +258,7 @@ std::optional<Ran> AgentSetup::Ask(const std::wstring& program, const std::vecto
     // cmd's own, taken off by /s.
     std::wstring line = Quoted(shell) + L" /d /s /c \"\"" + program + L"\"";
     for (const std::wstring& argument : arguments) line += L" " + argument;
-    return RunLine(shell, line + L" 2>&1\"", kPatience);
+    return RunLine(shell, line + L" 2>&1\"", kPatience, std::nullopt, stopping_);
 }
 
 void AgentSetup::Do(const std::wstring& program, const std::vector<std::wstring>& arguments) const {

@@ -172,7 +172,8 @@ TEST(AntigravitysHooksKeepWhatIsTheUsers) {
     const Json ours = Json::parse(with)[std::string(channel::kSetupName)];
     CHECK_EQUAL(ours["Stop"][0]["command"].get<std::string>(), kTool + " hook agy Stop");
     CHECK_EQUAL(ours["PreToolUse"][0]["hooks"][0]["timeout"].get<int>(), 10);
-    CHECK_EQUAL(antigravity_store::FolderIn(R"(["file:///c%3A/a%20b"])"), NormalizedPath("c:/a b"));
+    CHECK_EQUAL(antigravity_store::FoldersIn(R"(["file:///c%3A/a%20b", "https://a.b", "file:///D:/c"])").size(), size_t(2));
+    CHECK_EQUAL(antigravity_store::FoldersIn(R"(["file:///c%3A/a%20b"])").front(), NormalizedPath("c:/a b"));
 }
 
 TEST(AHooksPathHasNoSpace) {
@@ -197,6 +198,9 @@ TEST(ASessionHasItsOwnConversation) {
     const auto found = AgentRecords::Assign({Running{2, "claude", "C:/a", 200, {}, {}}, Running{1, "claude", "c:/A", 100, {}, {}}, Running{3, "claude", "C:/a", 300, "old", {}}, Running{4, "codex", "C:/a", 100, {}, {}}}, all);
     CHECK_EQUAL(found.size(), 3u);
     CHECK(found.at(1).id == "one" && found.at(2).id == "two" && found.at(3).id == "old");
+    // One that was gone on with inside the agent: the one written last since the session began.
+    const auto touched = AgentRecords::Assign({Running{1, "agy", "C:/a", 100, {}, {}}}, {{"agy", "before", "A", "C:/a", 10, {}, 90}, {"agy", "goneOn", "B", "C:/a", 20, {}, 150}, {"agy", "elsewhere", "C", "C:/b", 20, {}, 200}});
+    CHECK(touched.size() == 1 && touched.at(1).id == "goneOn");
     CHECK(AgentRecords::ResumedIn("claude --resume abc-1") == "abc-1");
     CHECK(AgentRecords::ResumedIn("codex resume 7f") == "7f");
     CHECK(AgentRecords::ResumedIn("copilot --resume=ab-1") == "ab-1");
@@ -210,6 +214,8 @@ TEST(AConversationsFileSaysItsUsage) {
     CHECK(claude && claude->model == "m1" && claude->contextTokens == 100);
     const auto codex = AgentRecords::UsageIn("codex",
         "{\"payload\":{\"model\":\"g\",\"effort\":\"low\"},\"type\":\"turn_context\"}\n{\"payload\":{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{\"total_tokens\":70},\"model_context_window\":1000},\"rate_limits\":{\"primary\":{\"used_percent\":3,\"window_minutes\":300}}}}\n");
+    const auto copilot = AgentRecords::UsageIn("copilot", "{\"type\":\"session.model_change\",\"data\":{\"newModel\":\"m2\",\"reasoningEffort\":\"low\"}}\n");
+    CHECK(copilot && copilot->model == "m2" && copilot->effort == "low");
     CHECK(codex && codex->model == "g" && codex->effort == "low" && codex->contextTokens == 70 && codex->contextWindow == 1000 && codex->limits.size() == 1);
 }
 

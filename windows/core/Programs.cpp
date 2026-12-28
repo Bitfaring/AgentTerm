@@ -29,7 +29,7 @@ std::optional<Ran> Run(const std::wstring& program, const std::vector<std::wstri
     return RunLine(program, CommandLine(program, arguments), patience);
 }
 
-std::optional<Ran> RunLine(const std::wstring& program, std::wstring line, std::chrono::milliseconds patience, std::optional<std::string_view> input) {
+std::optional<Ran> RunLine(const std::wstring& program, std::wstring line, std::chrono::milliseconds patience, std::optional<std::string_view> input, HANDLE stopping) {
     SECURITY_ATTRIBUTES inherited{sizeof inherited, nullptr, TRUE};
     HANDLE read = nullptr, write = nullptr;
     if (!CreatePipe(&read, &write, &inherited, 0)) return std::nullopt;
@@ -90,7 +90,8 @@ std::optional<Ran> RunLine(const std::wstring& program, std::wstring line, std::
         while (input && at < input->size() && WriteFile(telling.Get(), input->data() + at, DWORD(std::min<size_t>(input->size() - at, 1 << 16)), &count, nullptr)) at += count;
         telling.Close();
     });
-    const bool isDone = WaitForSingleObject(process.Get(), DWORD(patience.count())) == WAIT_OBJECT_0;
+    const HANDLE waited[] = {process.Get(), stopping};
+    const bool isDone = WaitForMultipleObjects(stopping ? 2 : 1, waited, FALSE, DWORD(patience.count())) == WAIT_OBJECT_0;
     if (!isDone && !TerminateJobObject(all.Get(), 1)) TerminateProcess(process.Get(), 1);
     // A child it left behind may hold the pipes: what it wrote itself is there by now.
     for (std::thread* one : {&writer, &reader}) {

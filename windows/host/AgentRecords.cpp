@@ -84,12 +84,36 @@ bool IsPlainId(const std::string& id) {
     return !id.empty() && id.size() <= 128 && id[0] != '-' && std::all_of(id.begin(), id.end(), [](char sign) { return isalnum(uint8_t(sign)) || sign == '-' || sign == '_' || sign == '.'; });
 }
 
+double SecondsOf(const FILETIME& time) {
+    const uint64_t ticks = uint64_t(time.dwHighDateTime) << 32 | time.dwLowDateTime;
+    // From 1601, in tenths of a microsecond.
+    return double(ticks) / 1e7 - 11'644'473'600.0;
+}
+
+/// "2026-11-20T01:02:03.123Z", or with "+07:00" at its end.
+std::optional<double> DateIn(const std::string& text) {
+    std::tm day{};
+    double seconds = 0;
+    int length = 0;
+    if (sscanf_s(text.c_str(), "%4d-%2d-%2dT%2d:%2d:%lf%n", &day.tm_year, &day.tm_mon, &day.tm_mday, &day.tm_hour, &day.tm_min, &seconds, &length) != 6) return std::nullopt;
+    day.tm_year -= 1900, day.tm_mon -= 1;
+    const std::string zone = text.substr(size_t(length));
+    int hours = 0, minutes = 0;
+    if (zone != "Z" && sscanf_s(zone.c_str(), "%3d:%2d", &hours, &minutes) != 2) return std::nullopt;
+    const int64_t began = _mkgmtime64(&day);
+    if (began < 0) return std::nullopt;
+    return double(began) + seconds - (hours * 60 + (zone.starts_with('-') ? -minutes : minutes)) * 60;
+}
+
+double TouchedAt(const fs::path& file) {
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    return GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &data) ? SecondsOf(data.ftLastWriteTime) : 0;
+}
+
 double BeganAt(const fs::path& file) {
     WIN32_FILE_ATTRIBUTE_DATA data;
     if (!GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &data)) return 0;
-    const uint64_t ticks = uint64_t(data.ftCreationTime.dwHighDateTime) << 32 | data.ftCreationTime.dwLowDateTime;
-    // From 1601, in tenths of a microsecond.
-    return double(ticks) / 1e7 - 11'644'473'600.0;
+    return SecondsOf(data.ftCreationTime);
 }
 
 /// What the user wrote, of a line of Claude Code's: not its commands, which are written in tags.
@@ -169,6 +193,14 @@ SessionUsage CopilotUsage(const std::string& text) {
         usage.contextWindow = WholeIn(used, "maxPromptTokens");
         return true;
     });
+    // Before the first reply it only says which model it is to use.
+    if (!usage.model)
+        EachLine(text, "session.model_change", true, [&](const Json& line) {
+            const Json& data = PartIn(line, "data");
+            usage.model = TextIn(data, "newModel");
+            if (usage.model) usage.effort = TextIn(data, "reasoningEffort");
+            return usage.model.has_value();
+        });
     EachLine(text, "totalPremiumRequests", true, [&](const Json& line) { return (usage.premiumRequests = NumberIn(PartIn(line, "data"), "totalPremiumRequests")).has_value(); });
     return usage;
 }
@@ -254,6 +286,10 @@ std::map<SessionId, AgentRecords::Conversation> AgentRecords::Assign(const std::
         const Conversation* first = nullptr;
         for (const Conversation& one : conversations)
             if (one.agent == session.agent && !taken.contains(one.id) && SameIgnoringCase(one.cwd, session.cwd) && one.startedAt >= session.createdAt - kSlack && (!first || one.startedAt < first->startedAt)) first = &one;
+        const Conversation* last = nullptr;
+        for (const Conversation& one : conversations)
+            if (one.agent == session.agent && !taken.contains(one.id) && SameIgnoringCase(one.cwd, session.cwd) && one.touchedAt >= session.createdAt - kSlack && (!last || one.touchedAt > last->touchedAt)) last = &one;
+        if (!first) first = last;
         if (!first) continue;
         assigned[session.id] = *first;
         taken.insert(first->id);
@@ -269,6 +305,7 @@ AgentRecords::Kept* AgentRecords::Of(const fs::path& file) {
     if (error) return nullptr;
     Kept& kept = kept_[file];
     if (kept.modified != modified || kept.size != size) kept = {modified, size, std::nullopt, std::nullopt, false};
+    kept.look = look_;
     return &kept;
 }
 
@@ -326,8 +363,8 @@ std::optional<AgentRecords::Conversation> AgentRecords::Copilot(const fs::path& 
         title.reset();
         EachLine(ReadEnd(events, kHead, false), "\"user.message\"", false, [&](const Json& line) { return (title = TextIn(PartIn(line, "data"), "content")).has_value(); });
     }
-    if (!title) return std::nullopt;
-    return Conversation{"copilot", id, Cleaned(*title), NormalizedPath(fields["cwd"]), BeganAt(workspace), events};
+    // Before the first message it has no title, but its file names the model already.
+    return Conversation{"copilot", id, title ? Cleaned(*title) : std::string(), NormalizedPath(fields["cwd"]), DateIn(fields["created_at"]).value_or(BeganAt(workspace)), events};
 }
 
 std::vector<AgentRecords::Conversation> AgentRecords::Antigravity(const std::vector<Running>& sessions) {
@@ -337,21 +374,25 @@ std::vector<AgentRecords::Conversation> AgentRecords::Antigravity(const std::vec
         antigravity_ = antigravity_store::Read(store);
         if (!antigravity_.empty()) antigravityRead_ = modified;
     }
+    const fs::path old = root / "cache" / "conversation_metadata.json";
+    if (const auto modified = fs::last_write_time(old, error); !error && modified != antigravityOldRead_) antigravityOld_ = antigravity_store::ReadOldList(old), antigravityOldRead_ = modified;
     const auto conversationOf = [&](const std::string& id, const std::string& title, const std::string& folder) {
         const fs::path logs = root / "brain" / ToPath(id) / ".system_generated" / "logs";
         std::error_code ignored;
         // The full one is that without messages cut short.
         const fs::path full = logs / "transcript_full.jsonl", file = fs::exists(full, ignored) ? full : logs / "transcript.jsonl";
-        return Conversation{"agy", id, Cleaned(title), folder, BeganAt(file), file};
+        return Conversation{"agy", id, Cleaned(title), folder, BeganAt(file), file, TouchedAt(file)};
     };
     std::vector<Conversation> found;
     std::set<std::string> listed;
-    for (const antigravity_store::Row& row : antigravity_) {
-        const std::string& title = row.title.empty() ? row.preview : row.title;
-        if (title.empty() || !IsPlainId(row.id)) continue;
-        found.push_back(conversationOf(row.id, title, row.folder));
-        listed.insert(row.id);
-    }
+    const auto isRunIn = [&](const std::string& folder) { return std::any_of(sessions.begin(), sessions.end(), [&](const Running& one) { return one.agent == "agy" && SameIgnoringCase(one.cwd, folder); }); };
+    for (const auto* rows : {&antigravity_, &antigravityOld_})
+        for (const antigravity_store::Row& row : *rows) {
+            const std::string& title = row.title.empty() ? row.preview : row.title;
+            const auto folder = std::find_if(row.folders.begin(), row.folders.end(), isRunIn);
+            if (title.empty() || !IsPlainId(row.id) || folder == row.folders.end() || !listed.insert(row.id).second) continue;
+            found.push_back(conversationOf(row.id, title, *folder));
+        }
     // One its hooks named, which the store may list only once Antigravity ends.
     for (const Running& session : sessions) {
         if (session.agent != "agy" || !session.conversation || listed.contains(*session.conversation) || !IsPlainId(*session.conversation)) continue;
@@ -385,12 +426,14 @@ std::optional<std::string> AgentRecords::ConfiguredModel(const std::string& agen
 }
 
 std::map<SessionId, AgentRecords::Found> AgentRecords::Look(const std::vector<Running>& sessions) {
+    ++look_;
     std::vector<Conversation> conversations;
     std::error_code error;
     const auto keep = [&](const fs::path& file, const std::function<std::optional<Conversation>()>& read) {
         Kept* kept = Of(file);
         if (!kept) return;
-        if (!kept->conversation) kept->conversation = read();
+        // One without a title gets it from another file than the one it is kept by.
+        if (!kept->conversation || kept->conversation->title.empty()) kept->conversation = read();
         if (kept->conversation) conversations.push_back(*kept->conversation);
     };
     double oldest = Now();
@@ -444,8 +487,10 @@ std::map<SessionId, AgentRecords::Found> AgentRecords::Look(const std::vector<Ru
             kept->usage = UsageIn(conversation.agent, ReadEnd(conversation.file, kUsageTail, true));
             kept->isUsageRead = true;
         }
-        found[id] = {conversation.title, conversation.id, kept ? kept->usage : std::nullopt};
+        const bool isBegun = !conversation.title.empty();
+        found[id] = {isBegun ? std::optional(conversation.title) : std::nullopt, isBegun ? std::optional(conversation.id) : std::nullopt, kept ? kept->usage : std::nullopt};
     }
+    std::erase_if(kept_, [this](const auto& one) { return one.second.look != look_; });
     // What Claude Code said itself says more: its limits, and how large its context is.
     for (const Running& session : sessions)
         if (session.agent == "claude")

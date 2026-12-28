@@ -42,9 +42,11 @@ public:
         std::string agent, id, title, cwd;
         double startedAt = 0;
         std::filesystem::path file;
+        /// When it was last written, of an agent that may go on with an old one by itself, unsaid.
+        double touchedAt = 0;
     };
     /// Which session has which: one known keeps its own; else the first that began after the session
-    /// did, the oldest session first.
+    /// did, the oldest session first; else the one touched last since then.
     static std::map<SessionId, Conversation> Assign(const std::vector<Running>& sessions, const std::vector<Conversation>& conversations);
     /// "claude --resume ID", "codex resume ID": one that began before its session.
     static std::optional<std::string> ResumedIn(const std::optional<std::string>& command);
@@ -60,6 +62,8 @@ private:
         std::optional<Conversation> conversation;
         std::optional<SessionUsage> usage;
         bool isUsageRead = false;
+        /// The look it was last of use in: one that was in none of late is dropped.
+        uint64_t look = 0;
     };
     /// What is kept of a file, emptied when the file changed. Nothing when it is not there.
     Kept* Of(const std::filesystem::path& file);
@@ -72,11 +76,14 @@ private:
 
     const AgentFolders folders_;
     std::map<std::filesystem::path, Kept> kept_;
+    uint64_t look_ = 0;
     /// The first prompt of each of Codex's conversations, and what they were read from.
     std::map<std::string, std::string> prompts_;
     std::filesystem::file_time_type promptsRead_;
     std::vector<antigravity_store::Row> antigravity_;
     std::filesystem::file_time_type antigravityRead_;
+    std::vector<antigravity_store::Row> antigravityOld_;
+    std::filesystem::file_time_type antigravityOldRead_;
 };
 
 }

@@ -38,17 +38,19 @@ void Server::Accept(SOCKET socket, std::optional<RemoteWay> way) {
     client.connection = Connection::Accepted(socket);
     client.connection->LimitMessages(kLargestUnknown);
     const std::weak_ptr<Connection> weak = client.connection;
+    // The connection's thread is not waited for, and may end after the host's.
+    const Loop::Mailbox box = loop_.Box();
     client.connection->Start({
         .message =
-            [this, id, weak](Opcode opcode, Bytes data) {
-                loop_.Post([this, id, weak, opcode, data = std::move(data)] {
+            [this, box, id, weak](Opcode opcode, Bytes data) {
+                box.Post([this, id, weak, opcode, data = std::move(data)] {
                     Received(id, opcode, data);
                     if (const auto connection = weak.lock()) connection->Handled(data.size());
                 });
             },
         .sent =
-            [this, id](size_t count) {
-                loop_.Post([this, id, count] {
+            [this, box, id](size_t count) {
+                box.Post([this, id, count] {
                     Client* client = Find(id);
                     if (!client) return;
                     client->unsent -= std::min(client->unsent, count);
@@ -56,7 +58,7 @@ void Server::Accept(SOCKET socket, std::optional<RemoteWay> way) {
                 });
             },
         .heard = [] {},
-        .closed = [this, id](std::string) { loop_.Post([this, id] { Drop(id); }); },
+        .closed = [this, box, id](std::string) { box.Post([this, id] { Drop(id); }); },
     });
     loop_.After(kSignInWithin, [this, id] {
         const Client* client = Find(id);

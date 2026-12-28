@@ -1,6 +1,7 @@
 #include <shlwapi.h>
 
 #include <algorithm>
+#include <thread>
 
 #include "Files.h"
 #include "Log.h"
@@ -210,23 +211,34 @@ void Server::Handle(Client& client, const DataFrame& frame) {
     Used(client);
     session->pty->Write(frame.payload);
     Typed(*session, frame.payload);
+    LookAfterTyping(frame.payload);
 }
 
 void Server::TellAgents(Client& client, bool refresh) {
     if (agents_ && !refresh) return Send(client, Message::Of("agents", *agents_));
-    work_.Post([this, id = client.id] {
+    // One look for all that ask meanwhile.
+    agentsAsked_.push_back(client.id);
+    if (agentsAsked_.size() > 1) return;
+    work_.Post([this] {
         auto found = FindAgents();
-        loop_.Post([this, id, found = std::move(found)]() mutable {
+        loop_.Post([this, found = std::move(found)]() mutable {
             agents_ = std::move(found);
-            if (Client* client = Find(id)) Send(*client, Message::Of("agents", *agents_));
+            for (const ClientId id : std::exchange(agentsAsked_, {}))
+                if (Client* client = Find(id)) Send(*client, Message::Of("agents", *agents_));
         });
     });
 }
 
 void Server::ListDirectory(Client& client, const std::optional<std::string>& path) {
-    work_.Post([this, id = client.id, path = path.value_or(home_)] {
-        const auto listing = Listing(path, home_);
-        loop_.Post([this, id, listing] {
+    constexpr int kMostAtOnce = 8;
+    if (listings_ >= kMostAtOnce) return SendError(client, "cannot open that folder");
+    ++listings_;
+    // A thread of its own, which nobody waits for: a folder on another computer that does not answer
+    // takes Windows a minute to give up.
+    std::thread([this, box = loop_.Box(), id = client.id, path = path.value_or(home_), home = home_] {
+        const auto listing = Listing(path, home);
+        box.Post([this, id, listing] {
+            --listings_;
             Client* client = Find(id);
             if (!client) return;
             if (listing)
@@ -234,7 +246,7 @@ void Server::ListDirectory(Client& client, const std::optional<std::string>& pat
             else
                 SendError(*client, "cannot open that folder");
         });
-    });
+    }).detach();
 }
 
 void Server::Used(const Client& client) {

@@ -52,7 +52,8 @@ void to_json(Json& json, const AgentsStatus& value);
 /// Used on the host's loop; `post` answers there.
 class PushCenter {
 public:
-    using Post = std::function<void(const std::string& url, const std::string& body, std::function<void(HttpAnswer)> done)>;
+    /// What has the same `lane` goes out in order.
+    using Post = std::function<void(const std::string& lane, const std::string& url, const std::string& body, std::function<void(HttpAnswer)> done)>;
 
     PushCenter(std::optional<std::string> relay, std::filesystem::path file, Post post);
 

@@ -44,6 +44,7 @@ void Server::TellEveryone(const Notice& notice) {
 void Server::Alert(uint64_t id) {
     const auto notice = notices_.Pending(id);
     if (!notice) return;
+    const NoticeCenter::Saving saving(notices_);
     notices_.BecameDue(id);
     std::set<std::string> reached;
     for (auto& [one, client] : clients_) {
@@ -67,6 +68,7 @@ void Server::Alert(uint64_t id) {
 void Server::TellUntold(Client& client) {
     const auto key = NoticeKey(client);
     if (!key) return;
+    const NoticeCenter::Saving saving(notices_);
     for (const Notice& notice : notices_.Untold(*key)) {
         Send(client, {"noticeAlert", {{"id", notice.id}, {"notice", notice}}});
         notices_.Told(notice.id, *key, false);

@@ -5,12 +5,13 @@
 namespace agentterm {
 
 void ScreenMirror::Feed(ByteView data) {
+    primary_.reset();
     tracker_.Consume(data);
     emulator_.Feed(data);
 }
 
 void ScreenMirror::Resize(TermSize size) {
-    if (size != emulator_.Size()) emulator_.Resize(size);
+    if (size != emulator_.Size()) primary_.reset(), emulator_.Resize(size);
 }
 
 Bytes ScreenMirror::Snapshot(std::optional<int> wanted) const {
@@ -46,13 +47,18 @@ Bytes ScreenMirror::Snapshot(std::optional<int> wanted) const {
     return out;
 }
 
-std::unique_ptr<ScreenEmulator> ScreenMirror::PrimaryScreen() const {
+const ScreenEmulator* ScreenMirror::PrimaryScreen() const {
+    if (primary_) return primary_.get();
+    int entered = 1049;
     // Left the way it was entered: 1049 puts the cursor back where it was.
     for (const int mode : {1049, 1047, 47}) {
         const auto found = tracker_.Modes().find(mode);
-        if (found != tracker_.Modes().end() && found->second) return emulator_.PrimaryScreen(mode);
+        if (found == tracker_.Modes().end() || !found->second) continue;
+        entered = mode;
+        break;
     }
-    return emulator_.PrimaryScreen(1049);
+    primary_ = emulator_.PrimaryScreen(entered);
+    return primary_.get();
 }
 
 int ScreenMirror::LinesAbove() const {

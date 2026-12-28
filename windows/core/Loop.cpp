@@ -4,12 +4,13 @@
 
 #include <future>
 #include <memory>
+#include <utility>
 
 #include "Text.h"
 
 namespace agentterm {
 
-Loop::Loop(const char* name) : thread_([this] { Run(); }) {
+Loop::Loop(const char* name) : thread_([queue = queue_] { queue->Run(); }) {
     SetThreadDescription(thread_.native_handle(), ToWide(name).c_str());
 }
 
@@ -17,22 +18,22 @@ Loop::~Loop() {
     Stop();
 }
 
-void Loop::Post(Work work) {
+void Loop::Mailbox::Post(Work work) const {
     {
-        std::lock_guard lock(mutex_);
-        if (isStopping_) return;
-        work_.push_back(std::move(work));
+        std::lock_guard lock(queue_->mutex);
+        if (queue_->isStopping) return;
+        queue_->work.push_back(std::move(work));
     }
-    wake_.notify_one();
+    queue_->wake.notify_one();
 }
 
 void Loop::After(std::chrono::milliseconds delay, Work work) {
     {
-        std::lock_guard lock(mutex_);
-        if (isStopping_) return;
-        timers_.emplace(Clock::now() + delay, std::move(work));
+        std::lock_guard lock(queue_->mutex);
+        if (queue_->isStopping) return;
+        queue_->timers.emplace(Clock::now() + delay, std::move(work));
     }
-    wake_.notify_one();
+    queue_->wake.notify_one();
 }
 
 void Loop::Every(std::chrono::milliseconds interval, Work work) {
@@ -56,42 +57,45 @@ void Loop::Sync(Work work) {
 
 void Loop::Stop() {
     {
-        std::lock_guard lock(mutex_);
-        isStopping_ = true;
+        std::lock_guard lock(queue_->mutex);
+        queue_->isStopping = true;
     }
-    wake_.notify_one();
+    queue_->wake.notify_one();
     if (thread_.joinable() && !IsCurrent()) thread_.join();
 }
 
-void Loop::Run() {
-    std::unique_lock lock(mutex_);
+void Loop::Queue::Run() {
+    std::unique_lock lock(mutex);
     while (true) {
         const auto now = Clock::now();
         Work next;
         // Due timers and posted work take turns, so that neither keeps the other waiting.
-        if (!isStopping_ && !timers_.empty() && timers_.begin()->first <= now) {
-            next = std::move(timers_.begin()->second);
-            timers_.erase(timers_.begin());
+        if (!isStopping && !timers.empty() && timers.begin()->first <= now) {
+            next = std::move(timers.begin()->second);
+            timers.erase(timers.begin());
             lock.unlock();
             next();
             next = nullptr;
             lock.lock();
         }
-        if (!work_.empty()) {
-            next = std::move(work_.front());
-            work_.pop_front();
+        if (!work.empty()) {
+            next = std::move(work.front());
+            work.pop_front();
             lock.unlock();
             next();
             next = nullptr;
             lock.lock();
             continue;
         }
-        if (isStopping_) return;
-        if (timers_.empty())
-            wake_.wait(lock);
+        if (isStopping) break;
+        if (timers.empty())
+            wake.wait(lock);
         else
-            wake_.wait_until(lock, timers_.begin()->first);
+            wake.wait_until(lock, timers.begin()->first);
     }
+    // What they hold ends with the loop, not with the last that could still post to it.
+    const auto dropped = std::exchange(timers, {});
+    lock.unlock();
 }
 
 }

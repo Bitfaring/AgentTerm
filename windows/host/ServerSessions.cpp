@@ -19,7 +19,9 @@ constexpr size_t kReplayPiece = 256 * 1024 - DataFrame::kHeaderSize;
 constexpr size_t kMostUnsent = 8 * 1024 * 1024;
 constexpr auto kKillAfter = std::chrono::seconds(3);
 constexpr auto kPromptDelay = std::chrono::milliseconds(300);
-constexpr auto kLookSoon = std::chrono::milliseconds(700);
+/// How soon the programs are looked at after a line was typed, which may start one, and after
+/// output: every program of the PC is listed for it.
+constexpr auto kLookAfterReturn = std::chrono::milliseconds(700), kLookAfterOutput = std::chrono::milliseconds(2000);
 
 /// Whether output has any text in it, and not only what a terminal is told at its start.
 bool HasText(ByteView output) {
@@ -214,7 +216,7 @@ void Server::Record(SessionId id, const Bytes& output) {
     const int64_t before = session->written;
     session->recent.Add(output);
     session->written += int64_t(output.size());
-    LookAtProgramsSoon();
+    LookAtProgramsWithin(kLookAfterOutput);
     const DataFrame frame{DataFrame::Kind::Output, id, output};
     for (const ClientId one : session->arbiter.Clients()) {
         Client* client = Find(one);
@@ -316,38 +318,53 @@ void Server::Exited(SessionId id, int32_t status) {
     BroadcastSessions();
 }
 
-void Server::LookAtProgramsSoon() {
-    if (isLookingSoon_) return;
-    isLookingSoon_ = true;
-    loop_.After(kLookSoon, [this] {
-        std::vector<DWORD> programs;
-        for (const auto& [id, session] : sessions_)
-            if (!session->info.agent) programs.push_back(session->pty->ProcessId());
-        // Off the loop: with thousands of programs on the PC a look takes some milliseconds.
-        work_.Post([this, programs] {
-            const auto found = LookAtDescendants(programs);
-            loop_.Post([this, found] {
-                isLookingSoon_ = false;
-                bool isChanged = false;
-                for (auto& [id, session] : sessions_) {
-                    const auto one = found.find(session->pty->ProcessId());
-                    if (session->info.agent || one == found.end()) continue;
-                    SessionInfo& info = session->info;
-                    const bool isRunning = !session->isShell || one->second.hasProgram;
-                    auto agent = one->second.agent;
-                    // One that is no program of its own name, a script of Node's, says who it is by its hooks.
-                    if (!agent && isRunning && info.link && info.link->hooks == true) agent = info.typedAgent;
-                    if (info.running == isRunning && info.typedAgent == agent) continue;
-                    info.running = isRunning;
-                    if (info.typedAgent != agent) TypedAgentEnded(*session);
-                    if (agent && info.typedAgent != agent) TypedAgentFound(*session, *agent);
-                    isChanged = true;
-                }
-                if (LookAtLinks()) isChanged = true;
-                if (isChanged) BroadcastSessions();
-            });
+void Server::LookAtProgramsWithin(std::chrono::milliseconds delay) {
+    const auto due = Loop::Clock::now() + delay;
+    if (lookDue_ && *lookDue_ <= due) return;
+    lookDue_ = due;
+    loop_.After(delay, [this, due] {
+        // One that is to be sooner took its place.
+        if (lookDue_ != due) return;
+        lookDue_.reset();
+        // After the one that is under way, which may have begun too early.
+        if (isLookingAtPrograms_) return LookAtProgramsWithin(kLookAfterReturn);
+        LookAtPrograms();
+    });
+}
+
+void Server::LookAtPrograms() {
+    std::vector<DWORD> programs;
+    for (const auto& [id, session] : sessions_)
+        if (!session->info.agent) programs.push_back(session->pty->ProcessId());
+    isLookingAtPrograms_ = true;
+    // Off the loop: with thousands of programs on the PC a look takes some milliseconds.
+    work_.Post([this, programs] {
+        const auto found = LookAtDescendants(programs);
+        loop_.Post([this, found] {
+            isLookingAtPrograms_ = false;
+            bool isChanged = false;
+            for (auto& [id, session] : sessions_) {
+                const auto one = found.find(session->pty->ProcessId());
+                if (session->info.agent || one == found.end()) continue;
+                SessionInfo& info = session->info;
+                const bool isRunning = !session->isShell || one->second.hasProgram;
+                auto agent = one->second.agent;
+                // One that is no program of its own name, a script of Node's, says who it is by its hooks.
+                if (!agent && isRunning && info.link && info.link->hooks == true) agent = info.typedAgent;
+                if (info.running == isRunning && info.typedAgent == agent) continue;
+                info.running = isRunning;
+                if (info.typedAgent != agent) TypedAgentEnded(*session);
+                if (agent && info.typedAgent != agent) TypedAgentFound(*session, *agent);
+                isChanged = true;
+            }
+            if (LookAtLinks()) isChanged = true;
+            if (isChanged) BroadcastSessions();
         });
     });
+}
+
+void Server::LookAfterTyping(ByteView input) {
+    if (std::find(input.begin(), input.end(), uint8_t('\r')) != input.end()) LookAtProgramsWithin(kLookAfterReturn);
 }
 
 }

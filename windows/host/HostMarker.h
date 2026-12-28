@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "HostSignal.h"
 #include "Protocol.h"
 
 namespace agentterm {
@@ -22,8 +23,8 @@ struct HostMarker {
     std::vector<double> deaths;
     std::optional<std::string> stopReason;
 
-    static constexpr size_t kDeathsThatBreak = 3;
-    static constexpr double kDeathWindow = 60;
+    static constexpr size_t kDeathsThatBreak = host_exit::kDeathsThatBreak;
+    static constexpr double kDeathWindow = host_exit::kDeathWindow;
 
     static std::filesystem::path File(uint16_t port);
     /// With when its host was last known to be alive.

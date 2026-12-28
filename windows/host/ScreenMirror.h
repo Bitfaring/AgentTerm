@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include <optional>
 
 #include "OutputTracker.h"
@@ -16,7 +17,7 @@ public:
 
     void Feed(ByteView data);
     void Resize(TermSize size);
-    void Compress() { emulator_.Compress(); }
+    void Compress() { primary_.reset(), emulator_.Compress(); }
     std::string Text() const { return emulator_.Text(); }
     std::string Title() const { return emulator_.Title(); }
     /// Whether the program asked the terminal to mark what is pasted.
@@ -30,7 +31,9 @@ public:
     int LinesAbove() const;
 
 private:
-    std::unique_ptr<ScreenEmulator> PrimaryScreen() const;
+    /// What is behind a program that has the whole screen. Made once, until more is fed.
+    const ScreenEmulator* PrimaryScreen() const;
+    mutable std::unique_ptr<ScreenEmulator> primary_;
 
     ScreenEmulator emulator_;
     int scrollback_;

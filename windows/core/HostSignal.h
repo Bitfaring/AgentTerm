@@ -21,6 +21,9 @@ inline constexpr int kStopped = 0, kFailed = 1;
 inline constexpr int kPortInUse = 2;
 /// The hosts before it died one after another, so it did not run.
 inline constexpr int kKeepsDying = 3;
+/// So many deaths within so many seconds are too many.
+inline constexpr int kDeathsThatBreak = 3;
+inline constexpr double kDeathWindow = 60;
 }
 
 }

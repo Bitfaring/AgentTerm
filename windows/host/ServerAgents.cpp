@@ -34,11 +34,29 @@ std::filesystem::path Server::EventsFile(SessionId id) const { return StateDirec
 
 void Server::ForgetFiles(SessionId id) {
     std::error_code ignored;
-    for (const auto& file : {UsageFile(id), status_line::FailureFile(UsageFile(id)), EventsFile(id)}) std::filesystem::remove(file, ignored);
+    for (const auto& file : {UsageFile(id), status_line::FailureFile(UsageFile(id)), EventsFile(id)}) {
+        std::filesystem::remove(file, ignored);
+        // And what a hook that was ended in the middle of it left: its name with the hook's number.
+        const std::wstring part = file.filename().wstring() + L".";
+        std::vector<std::filesystem::path> left;
+        for (const auto& entry : std::filesystem::directory_iterator(file.parent_path(), ignored))
+            if (entry.path().filename().wstring().starts_with(part)) left.push_back(entry.path());
+        for (const auto& one : left) std::filesystem::remove(one, ignored);
+    }
 }
 
 void Server::WatchEvents() {
-    eventsWatch_ = std::make_unique<FolderWatch>(EventsFile(0).parent_path(), [this] { loop_.Post([this] { ReadEvents(); }); });
+    eventsWatch_ = std::make_unique<FolderWatch>(EventsFile(0).parent_path(), [this] { loop_.Post([this] { ReadEventsSoon(); }); });
+}
+
+void Server::ReadEventsSoon() {
+    // A file put in its place is told of three times.
+    constexpr auto kGather = std::chrono::milliseconds(20);
+    if (std::exchange(isReadingSoon_, true)) return;
+    loop_.After(kGather, [this] {
+        isReadingSoon_ = false;
+        ReadEvents();
+    });
 }
 
 void Server::ReadEvents() {
@@ -226,14 +244,18 @@ void Server::Answer(Client& client, SessionId id, const AgentState& state, const
 // ---- Setting them up
 
 void Server::TellAgentSetup(std::optional<ClientId> to) {
-    setups_.Post([this, to] {
-        if (!setup_) setup_ = std::make_unique<AgentSetup>();
+    setupAsked_.push_back(to);
+    if (setupAsked_.size() > 1) return;
+    setups_.Post([this] {
+        if (!setup_) setup_ = std::make_unique<AgentSetup>(stopping_.Get());
         AgentSetupReport report = setup_->Report();
-        loop_.Post([this, to, report = std::move(report)]() mutable {
+        loop_.Post([this, report = std::move(report)]() mutable {
             report.busy.assign(settingUp_.begin(), settingUp_.end());
             setupReport_ = std::move(report);
-            if (!to) return Broadcast(Message::Of("agentSetup", *setupReport_));
-            if (Client* client = Find(*to)) Send(*client, Message::Of("agentSetup", *setupReport_));
+            const auto asked = std::exchange(setupAsked_, {});
+            if (std::find(asked.begin(), asked.end(), std::nullopt) != asked.end()) return Broadcast(Message::Of("agentSetup", *setupReport_));
+            for (const auto& to : asked)
+                if (Client* client = Find(*to)) Send(*client, Message::Of("agentSetup", *setupReport_));
         });
     });
 }
@@ -255,8 +277,9 @@ void Server::RunAgentSetup(const std::optional<std::string>& agent, bool isRemov
         Broadcast(Message::Of("agentSetup", *setupReport_));
     }
     setups_.Post([this, agents, isRemoving] {
-        if (!setup_) setup_ = std::make_unique<AgentSetup>();
+        if (!setup_) setup_ = std::make_unique<AgentSetup>(stopping_.Get());
         for (const std::string& one : agents) {
+            if (WaitForSingleObject(stopping_.Get(), 0) == WAIT_OBJECT_0) return;
             if (isRemoving) setup_->Remove(one);
             else setup_->Install(one);
         }

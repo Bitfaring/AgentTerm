@@ -59,7 +59,12 @@ void Server::SaveSettings() {
 }
 
 Message Server::ShellMessage() const {
-    return {"shellSettings", {{"_0", shell_}, {"loginShell", DefaultShell()}, {"shells", AvailableShells()}}};
+    // Looked for in every folder of the user's path: not anew for each of the apps that sign in.
+    constexpr double kFresh = 10;
+    auto& [at, said] = shellSaid_;
+    if (!said || Now() - at > kFresh) said = Message{"shellSettings", {{"loginShell", DefaultShell()}, {"shells", AvailableShells()}}}, at = Now();
+    said->body["_0"] = shell_;
+    return *said;
 }
 
 void Server::SetShell(Client& client, const ShellSettings& settings) {

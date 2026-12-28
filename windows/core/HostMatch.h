@@ -24,6 +24,7 @@ struct HostMatchWords {
     /// The button that puts this app's host in its place; none for another computer's, which is
     /// restarted there.
     std::string action;
+    bool isOtherCopy = false;
     /// `computer` is the name of another one; empty for this PC. `release` is the host's own when only
     /// the build is another, not the protocol.
     static HostMatchWords Of(HostMatch match, const std::string& computer, const std::optional<std::string>& release);

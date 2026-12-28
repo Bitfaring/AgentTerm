@@ -54,8 +54,8 @@ Server::Server()
               .failed = [this](const PartFailure& failure) { Report(failure); },
               .recovered = [this](const std::string& id) { TakeBack(id); }}),
       push_(PushCenter::RelayOfThisBuild(), StateDirectory() / "push.json",
-          [this](const std::string& url, const std::string& body, std::function<void(HttpAnswer)> done) {
-              pushes_.Post([this, url, body, done = std::move(done)] {
+          [this](const std::string& lane, const std::string& url, const std::string& body, std::function<void(HttpAnswer)> done) {
+              pushes_[std::hash<std::string>()(lane) % pushes_.size()].Post([this, url, body, done = std::move(done)] {
                   HttpAnswer answer = http_.PostJson(url, body);
                   loop_.Post([done, answer = std::move(answer)] { done(answer); });
               });
@@ -76,15 +76,16 @@ std::string Server::Start() {
     if (!loopback_) return problem;
     port_ = loopback_->Port();
     loop_.Sync([&] {
-        if (!NoteStart()) {
-            isBroken_ = true;
-            return;
-        }
-        // First, and not after what takes long: a host that dies in between is started again too.
-        // A test has no start at login, and says so itself.
+        // First of all: a host that dies from here on is started again too. A test has no start at
+        // login, and says so itself.
         const auto keepRunning = [this] { KeepRunning(login_ ? login_->IsOn() : Variable("AGENTTERM_KEEP_RUNNING").has_value()); };
         login_ = StartAtLogin::OfThisBuild();
         keepRunning();
+        if (!NoteStart()) {
+            isBroken_ = true;
+            watcher_.Stop();
+            return;
+        }
         std::vector<std::string> aside = LoadSettings();
         const auto kept = [&](const std::string& what, const std::filesystem::path& where) { aside.push_back(what + "\n" + FromPath(where)); };
         if (registry_.WasSetAside()) kept("paired devices", *registry_.WasSetAside());
@@ -106,6 +107,7 @@ void Server::Stop() {
     if (!loopback_) return;
     eventsWatch_.reset();
     http_.Stop();
+    SetEvent(stopping_.Get());
     loop_.Sync([this] {
         // A stop that was asked for is not a death. Before the clients are let go: an app that sees
         // its connection close looks for the marker to know which of the two it was.
@@ -181,7 +183,7 @@ void Server::LookRegularly() {
     // Power may have been plugged in or pulled since the last look.
     awake_.Update();
     UpdateInUse();
-    LookAtProgramsSoon();
+    LookAtProgramsWithin(std::chrono::milliseconds(0));
     // Should the watch of their folder have failed.
     ReadEvents();
     LookAtStatusLines();

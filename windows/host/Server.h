@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <map>
 #include <memory>
 #include <optional>
@@ -148,7 +149,10 @@ private:
     void Titled(SessionId id, const std::string& title);
     void End(Session& session);
     void Exited(SessionId id, int32_t status);
-    void LookAtProgramsSoon();
+    /// Within so long, once for all that ask.
+    void LookAtProgramsWithin(std::chrono::milliseconds delay);
+    void LookAtPrograms();
+    void LookAfterTyping(ByteView input);
 
     // ServerAgents.cpp
     std::filesystem::path UsageFile(SessionId id) const;
@@ -156,6 +160,8 @@ private:
     void ForgetFiles(SessionId id);
     void WatchEvents();
     void ReadEvents();
+    /// A moment later, once for all that is told of meanwhile.
+    void ReadEventsSoon();
     /// Whether the session changed by it.
     bool HooksHeard(Session& session, const std::string& agent);
     void TypedAgentFound(Session& session, const std::string& agent);
@@ -214,7 +220,9 @@ private:
     std::optional<std::vector<AgentInfo>> agents_;
     std::vector<PartFailure> failures_;
     std::optional<HostMarker> marker_;
-    bool isLookingSoon_ = false;
+    /// When the programs are looked at next.
+    std::optional<Loop::Clock::time_point> lookDue_;
+    bool isLookingAtPrograms_ = false;
 
     std::vector<std::string> folders_;
     TabLayout tabs_;
@@ -234,6 +242,15 @@ private:
     /// Of the loop `work_`.
     std::unique_ptr<AgentRecords> records_;
     bool isReadingRecords_ = false;
+    /// Who waits for the look at the agents, and at what they are set up with, that is under way.
+    std::vector<ClientId> agentsAsked_;
+    std::vector<std::optional<ClientId>> setupAsked_;
+    int listings_ = 0;
+    bool isReadingSoon_ = false;
+    /// What was last said of the shells, and when they were looked for.
+    mutable std::pair<double, std::optional<Message>> shellSaid_;
+    /// Set as it stops: what an agent was asked is not waited for any more.
+    const OwnedHandle stopping_{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
     bool isBroken_ = false;
     Watcher watcher_;
 
@@ -246,7 +263,10 @@ private:
     ActivityFeed activity_;
     Loop work_{"work"};
     /// Apart from the rest: an agent takes seconds to answer, and the relay may.
-    Loop setups_{"setup"}, pushes_{"push"};
+    Loop setups_{"setup"};
+    /// What goes to one device goes in order. Another's does not wait for it, nor does a notice for
+    /// a Live Activity.
+    std::array<Loop, 4> pushes_{Loop{"push"}, Loop{"push"}, Loop{"push"}, Loop{"push"}};
     std::unique_ptr<FolderWatch> eventsWatch_;
 };
 

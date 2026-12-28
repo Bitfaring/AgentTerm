@@ -82,7 +82,8 @@ int SetUp(const std::vector<std::string>& words) {
         if (state.problem) {
             printf("  %s\n", state.problem->c_str());
             hasFailed = true;
-        } else if (!isRemoving && state.sharedServerOff == false && !state.steps.empty()) {
+        }
+        if (!isRemoving && state.sharedServerOff == false && !state.steps.empty()) {
             // Codex's own command for it, which this leaves to the user.
             printf("  %s\n    %s\n", state.steps.front().title.c_str(), state.steps.front().command.c_str());
         }

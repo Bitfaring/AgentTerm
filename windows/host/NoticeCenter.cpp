@@ -103,6 +103,7 @@ std::optional<Notice> NoticeCenter::Handle(uint64_t id, const std::string& how, 
 
 std::vector<Notice> NoticeCenter::Handle(SessionId session, const AgentState& state, const std::string& how, double now) {
     std::vector<Notice> handled;
+    const Saving saving(*this);
     for (size_t index = 0; index < log_.size(); ++index)
         if (!log_[index].handled && log_[index].session == session && log_[index].state == state) handled.push_back(*HandleAt(index, how, now));
     return handled;
@@ -110,6 +111,7 @@ std::vector<Notice> NoticeCenter::Handle(SessionId session, const AgentState& st
 
 std::vector<Notice> NoticeCenter::HandleFailure(const std::string& failure, double now) {
     std::vector<Notice> handled;
+    const Saving saving(*this);
     for (size_t index = 0; index < log_.size(); ++index)
         if (!log_[index].handled && log_[index].failure && log_[index].failure->id == failure) handled.push_back(*HandleAt(index, "dismissed", now));
     return handled;
@@ -152,13 +154,17 @@ void NoticeCenter::Forget(const std::string& device) {
 
 void NoticeCenter::Prune(double now) {
     std::erase_if(log_, [&](const Notice& notice) { return notice.at < now - kKept; });
-    const auto isGone = [&](uint64_t id) { return std::none_of(log_.begin(), log_.end(), [id](const Notice& notice) { return notice.id == id; }); };
+    std::set<uint64_t> left;
+    for (const Notice& notice : log_) left.insert(notice.id);
+    const auto isGone = [&](uint64_t id) { return !left.contains(id); };
     for (auto* devices : {&told_, &pushed_})
         for (auto& [device, ids] : *devices) std::erase_if(ids, isGone);
     std::erase_if(due_, isGone);
 }
 
-void NoticeCenter::Save() const {
+void NoticeCenter::Save() {
+    if (savings_ > 0) return void(isUnsaved_ = true);
+    isUnsaved_ = false;
     if (!WriteText(file_, Dump({{"log", log_}, {"nextID", next_}, {"told", told_}, {"pushed", pushed_}, {"due", due_}}))) Log("the notices could not be saved");
 }
 

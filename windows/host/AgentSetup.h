@@ -32,7 +32,8 @@ public:
     /// `agenttermd-cli setup` does.
     enum class Part { All, Own };
 
-    AgentSetup();
+    /// `stopping`: once set, no agent is waited for any more.
+    explicit AgentSetup(HANDLE stopping = nullptr);
     AgentSetupReport Report();
     void Install(const std::string& agent, Part part = Part::All);
     void Remove(const std::string& agent, Part part = Part::All);
@@ -64,6 +65,7 @@ public:
     static std::optional<std::string> PlainPath(const std::filesystem::path& file);
 
 private:
+    const HANDLE stopping_;
     std::optional<std::wstring> Find(const std::string& agent) const;
     AgentSetupState StateOf(const AgentInfo& agent);
     std::optional<Ran> Ask(const std::wstring& program, const std::vector<std::wstring>& arguments) const;

@@ -37,13 +37,8 @@ std::string Escaped(const std::string& path) {
     return text;
 }
 
-}
-
-std::string FolderIn(const std::string& addresses) {
-    const auto list = ParseJson(addresses);
+std::string FolderOf(const std::string& address) {
     constexpr std::string_view kFile = "file:///";
-    if (!list || !list->is_array() || list->empty() || !list->front().is_string()) return {};
-    const std::string address = list->front();
     if (!address.starts_with(kFile)) return {};
     std::string path;
     for (size_t index = kFile.size(); index < address.size(); ++index) {
@@ -57,6 +52,41 @@ std::string FolderIn(const std::string& addresses) {
         index += 2;
     }
     return NormalizedPath(path);
+}
+
+std::vector<std::string> FoldersOf(const Json& addresses) {
+    std::vector<std::string> folders;
+    if (!addresses.is_array()) return folders;
+    for (const Json& address : addresses)
+        if (address.is_string())
+            if (std::string folder = FolderOf(address); !folder.empty()) folders.push_back(std::move(folder));
+    return folders;
+}
+
+std::string TextIn(const Json& json, const char* key) {
+    const auto found = json.is_object() ? json.find(key) : json.end();
+    return json.is_object() && found != json.end() && found->is_string() ? found->get<std::string>() : std::string();
+}
+
+}
+
+std::vector<std::string> FoldersIn(const std::string& addresses) {
+    const auto list = ParseJson(addresses);
+    return list ? FoldersOf(*list) : std::vector<std::string>();
+}
+
+std::vector<Row> ReadOldList(const std::filesystem::path& file) {
+    const auto root = ParseJson(ReadText(file).value_or(""));
+    std::vector<Row> rows;
+    if (!root || !root->is_object() || !root->contains("conversations") || !(*root)["conversations"].is_object()) return rows;
+    for (const auto& [id, entry] : (*root)["conversations"].items()) {
+        if (!entry.is_object() || entry.value("is_internal", Json()) == true || !entry.contains("summary")) continue;
+        const Json& summary = entry["summary"];
+        if (!summary.is_object() || summary.value("Internal", Json()) == true) continue;
+        Row row{id, TextIn(summary, "Title"), TextIn(summary, "Preview"), FoldersOf(summary.value("WorkspaceURIs", Json()))};
+        if (!row.folders.empty()) rows.push_back(std::move(row));
+    }
+    return rows;
 }
 
 std::vector<Row> Read(const std::filesystem::path& file) {
@@ -75,7 +105,7 @@ std::vector<Row> Read(const std::filesystem::path& file) {
     std::vector<Row> rows;
     int step = 0;
     while ((step = sqlite3_step(statement.get())) == SQLITE_ROW)
-        if (Row row{TextAt(prepared, 0), TextAt(prepared, 1), TextAt(prepared, 2), FolderIn(TextAt(prepared, 3))}; !row.id.empty() && !row.folder.empty()) rows.push_back(std::move(row));
+        if (Row row{TextAt(prepared, 0), TextAt(prepared, 1), TextAt(prepared, 2), FoldersIn(TextAt(prepared, 3))}; !row.id.empty() && !row.folders.empty()) rows.push_back(std::move(row));
     // Read without a lock, so only as good as the file was still. It is looked at again soon.
     if (step != SQLITE_DONE || std::filesystem::last_write_time(file, error) != modified) return {};
     return rows;

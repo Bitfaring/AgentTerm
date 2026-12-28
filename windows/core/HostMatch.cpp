@@ -53,7 +53,7 @@ HostMatchWords HostMatchWords::Of(HostMatch match, const std::string& computer, 
 }
 
 HostMatchWords HostMatchWords::OfOtherCopy(const std::string& path) {
-    return {"These sessions are held by the host of another copy of AgentTerm.", path + ". It may be another version, and things may not work as they should.", "Use This App's Host…"};
+    return {"These sessions are held by the host of another copy of AgentTerm.", path + ". It may be another version, and things may not work as they should.", "Use This App's Host…", true};
 }
 
 }

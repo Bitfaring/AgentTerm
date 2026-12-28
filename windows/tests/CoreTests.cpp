@@ -16,6 +16,24 @@
 
 using namespace agentterm;
 
+// A thread that is not waited for may have something to tell a loop that has gone.
+TEST(ALoopThatHasGoneTakesNothing) {
+    int done = 0;
+    auto held = std::make_shared<int>(1);
+    std::optional<Loop::Mailbox> box;
+    {
+        Loop loop("test");
+        box = loop.Box();
+        box->Post([&] { ++done; });
+        loop.After(std::chrono::hours(1), [held] {});
+        loop.Sync([] {});
+    }
+    box->Post([&] { ++done; });
+    CHECK_EQUAL(done, 1);
+    // Nor does it keep what was still to come.
+    CHECK_EQUAL(held.use_count(), 1L);
+}
+
 namespace {
 
 Key32 ToKey(std::string_view hex) {
