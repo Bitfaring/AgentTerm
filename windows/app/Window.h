@@ -64,6 +64,9 @@ private:
     static LRESULT CALLBACK Receive(HWND window, UINT message, WPARAM first, LPARAM second);
     LRESULT Handle(UINT message, WPARAM first, LPARAM second);
 
+    enum class Place { Sessions, Settings };
+    enum class SettingsTab { General, Shell, Hooks, Permissions, Privacy };
+
     // Window.cpp
     void Post(std::function<void()> work);
     void DoPosted();
@@ -80,74 +83,156 @@ private:
     void PairComputer(const std::string& link);
     void Fail(const std::string& words);
 
+    void ShowPlace(Place place, bool isToggling);
+    void ShowSettings(SettingsTab tab);
+    /// Closing the window leaves the app in the notification area, when that is wanted.
+    void CloseWindow();
+    void Quit();
+    void ShowAgain();
+    void AddTrayIcon();
+    void TrayMenu();
+    /// Has Windows tell of an agent that is done or waits.
+    void Alert(const std::string& title, const std::string& text, SessionId session);
+    void KeepSplits();
+    void WatchNotices();
+
     // WindowDraw.cpp
     void Draw();
     void DrawTitleBar(Rect bar);
-    void DrawStrip(Rect strip);
+    void DrawPlaces(Rect strip);
     void DrawFolders(Rect side);
+    void DrawFolderRow(const std::string& folder, Rect& at);
+    void DrawSessionRow(const SessionInfo& session, Rect& at, bool isLoose);
     void DrawTabs(Rect strip);
+    void DrawTab(const SessionInfo& session, const Rect& at, size_t place);
+    void DrawSplitToggles(Rect at);
     void DrawBanners(Rect& area);
-    void DrawTerminal(Rect area);
-    Grid* GridFor(const Screen& screen, const Rect& area);
-    void DrawFindBar(const Rect& area);
     void DrawWelcome(const Rect& area);
     void DrawAway(const Rect& area);
-    void DrawStatus(Rect bar);
     void DrawTip();
-    void SessionMenu(const SessionInfo& session, Point at);
+    void DrawStateMark(const SessionInfo& session, const Rect& at, float size, Color ground);
+    /// The sign of the device whose size a session has, when it is not this window's.
+    const wchar_t* SizedElsewhere(const SessionInfo& session);
+    void SessionMenu(const SessionInfo& session, Point at, bool isTab);
     void FolderMenu(const std::string& path, Point at);
     void ComputerMenu(const Rect& below);
     void AskToEnd(const SessionInfo& session);
+    void AskToForget(const std::string& id, const std::string& name);
+    /// Ends those of the strip that are not pinned, but for one.
+    void CloseTabs(const std::string& keep);
+    std::vector<const SessionInfo*> ThoseToClose(const std::string& keep);
+    void MoveTabBy(const std::string& id, int by);
+    /// Calls what is given with the session, if it is still there.
+    std::function<void()> With(const SessionInfo& session, std::function<void(const SessionInfo&)> act);
+    std::string ComputerName() { return Host().IsLocal() ? "this PC" : Host().Name(); }
+
+    // WindowTerminals.cpp
+    /// A part of the window with a terminal in it.
+    struct Pane {
+        SplitPart part = SplitPart::Main;
+        std::string session;
+        Rect whole, terminal, scrollTrack;
+        Point origin;
+        Grid* grid = nullptr;
+        bool isForeign = false;
+    };
+    void DrawPanes(Rect area);
+    void DrawGutter(const Rect& at, bool isAcross);
+    void DrawPane(SplitPart part, const std::string& id, Rect area);
+    void DrawTerminal(OpenTerminal& open, Pane& pane, Rect area);
+    Grid* GridFor(const Screen& screen, const Rect& area);
+    void DrawFindBar(const Rect& area);
+    void DrawUsageBand(const SessionInfo& session, Rect band);
+    void DrawMeter(const Rect& at, double part, double used);
+    void UsageDetails(Rect& at, SessionId id);
+    void LinkDetails(Rect& at, SessionId id);
+    void DrawNotices(const Rect& area);
+    void DrawNotice(const FloatingNotices::Shown& shown, Rect& at);
+    const Pane* PaneAt(Point at) const;
+    const Pane* FrontPane() const;
+    OpenTerminal* TerminalAt(const Pane* pane) { return pane ? Host().ShownIn(pane->session) : nullptr; }
+    OpenTerminal* Front() { return TerminalAt(FrontPane()); }
 
     // WindowPanels.cpp
-    enum class Panel { None, PairDevice, Settings, PairComputer, AddFolder };
+    enum class Panel { None, PairDevice, PairComputer, AddFolder, Install };
     void OpenPanel(Panel panel);
     void ClosePanel();
     void DrawPanel();
-    /// Ends what scrolls of a panel: where its buttons go.
-    Rect PanelFooter();
-    void DoneFooter();
     void DrawMenu();
+    void DrawPopover();
     void DrawQuestion();
+    /// What stands in front of all else, with a shadow around it, and what a click beside it does.
+    void DrawSheet(const Rect& box, const Rect& whole, bool hasShade, std::function<void()> beside);
     void PairDevicePanel(Rect& at);
+    void CodePart(Rect& at, const std::string& link);
     void WaysPart(Rect& at);
     void DevicesPart(Rect& at);
-    void SettingsPanel(Rect& at);
     void PairComputerPanel(Rect& at);
     void AddFolderPanel(Rect& at);
+    void InstallPanel(Rect& at);
+    void PanelButtons(Rect row);
+    void CommandBox(Rect& at, const std::string& command);
     void AddFolder();
+    void AddFolderAt(const std::string& path);
     void CheckFirewall();
     void AllowDevices();
-    void KeepStartup();
 
-    // Widgets, all of them drawn and told where they are at once.
+    // WindowSettings.cpp
+    void DrawSettingsList(Rect side);
+    void DrawSettings(const Rect& area);
+    void GeneralSettings(Rect& at);
+    void ShellSettingsPart(Rect& at);
+    void TerminalSettings(Rect& at);
+    void AgentSettings(Rect& at);
+    void AgentCard(Rect& at, const AgentSetupState& state, bool isBusy);
+    void PermissionSettings(Rect& at);
+    void PrivacySettings(Rect& at);
+    void SettingsHeader(Rect& at, const wchar_t* sign, Color tint, const std::string& title, const std::string& text);
+    void Card(Rect& at, const std::function<void(Rect&)>& draw);
+    void SettingSwitch(Rect& at, const std::string& label, const std::string& detail, const std::string& help, bool isOn, std::function<void(bool)> act);
+    void CheckBox(Rect& at, const std::string& label, bool isOn, std::function<void(bool)> act);
+    void KeepLooks();
+
+    // WindowWidgets.cpp. Widgets are drawn and told where they are at once.
     float Px(float size) const { return float(int(size * scale_ + 0.5f)); }
     TextStyle Style(float size) const { return {.size = size * scale_}; }
-    TextStyle IconStyle(float size) const { return TextStyle::Icon(size * scale_); }
     enum class Look { Plain, Raised, Main, Destructive, Away };
+    /// On the bar, in a card, in a panel, on the welcome.
+    enum class Size { Bar, Small, Usual, Large };
     struct ButtonWords {
         std::string label;
         const wchar_t* icon = nullptr;
         std::optional<Color> iconColor;
         std::string tip;
         bool hasMenu = false;
+        /// Its program is not there.
+        bool isMissing = false;
     };
-    float ButtonWidth(const ButtonWords& words);
-    void Button(const Rect& at, const ButtonWords& words, Look look, std::function<void()> act, bool isEnabled = true);
-    void IconButton(const Rect& at, const wchar_t* icon, float size, const std::string& tip, std::function<void()> act, bool isChosen = false);
-    void Switch(const Rect& row, bool isOn, std::function<void(bool)> act);
+    float ButtonWidth(const ButtonWords& words, Size size = Size::Usual);
+    float ButtonHeight(Size size) const;
+    void Button(const Rect& at, const ButtonWords& words, Look look, std::function<void()> act, bool isEnabled = true, Size size = Size::Usual);
+    /// Cut off the right of a row, in the middle of its height.
+    void ButtonIn(Rect& row, const ButtonWords& words, Look look, std::function<void()> act, bool isEnabled = true, Size size = Size::Usual);
+    void IconButton(const Rect& at, const wchar_t* icon, float size, const std::string& tip, std::function<void()> act, Color color = theme::kDim);
+    void Sign(const wchar_t* sign, const Rect& at, float size, Color color, Color ground = theme::kPanel);
+    void Switch(const Rect& at, bool isOn, std::function<void(bool)> act, const std::string& tip = {});
     void Label(Rect& at, const std::string& text, const TextStyle& style, Color color, float gap = 0);
-    Rect SettingRow(Rect& at, const std::string& label, const std::string& note = {});
+    /// A sign and words beside it, on as many lines as they take.
+    void SignLabel(Rect& at, const wchar_t* sign, const std::string& text, float size, Color signColor, Color color, float gap = 0);
     void Choice(const Rect& at, const std::string& label, std::function<std::vector<MenuItem>()> items);
+    void Line(Rect& at, float around = 0);
+    /// How high something drawn from the top down is at a width: it is drawn without being seen.
+    float HeightOf(float width, const std::function<void(Rect&)>& draw);
+    Rect Whole() const;
 
     struct Hit {
         Rect area;
         std::function<void()> act;
         std::function<void(Point)> menu;
         std::string tip;
-        /// The tab that is dragged by it.
-        std::string tab;
-        bool isHand = false;
+        /// The tab or the folder that is dragged by it, and whether by its row in the list.
+        std::string tab, folder;
+        bool isRow = false;
     };
     /// By a copy of it: what it does may draw anew, which drops the one it was called by.
     static void Act(std::function<void()> act) { act(); }
@@ -155,10 +240,12 @@ private:
     bool IsOver(const Rect& area) const;
     const Hit* HitAt(Point at) const;
     void OpenMenu(const Rect& below, std::vector<MenuItem> items, float width = 0);
+    void OpenPopover(const Rect& above, float width, std::function<void(Rect&)> draw);
 
     /// A text field of Windows' own, in which every input method works as anywhere else.
-    enum class Field { Link, Startup, Find };
-    void PlaceField(Field field, const Rect& at, bool isMultiline = false);
+    enum class Field { Link, Startup, Find, Program };
+    static bool IsLong(Field field) { return field == Field::Startup; }
+    void PlaceField(Field field, const Rect& at);
     void HideFields();
     HWND FieldWindow(Field field) const;
     std::string FieldText(Field field) const;
@@ -180,10 +267,11 @@ private:
     void FocusChanged(bool hasFocus);
     void SetCursorShape();
     void KeepSelecting();
-    void DragTab(Point at);
-    TerminalPoint InTerminal(Point at) const;
-    bool IsInTerminal(Point at) const { return isTerminalShown_ && terminalArea_.Contains(at); }
-    bool HasModal() const { return menu_ || question_ || panel_ != Panel::None; }
+    /// Where what is dragged would go.
+    void AimDrag(Point at);
+    void Drop();
+    static TerminalPoint InTerminal(const Pane& pane, Point at);
+    bool HasModal() const { return menu_ || popover_ || question_ || panel_ != Panel::None; }
     void Copy();
     void Paste();
     void PutInClipboard(const std::string& text);
@@ -209,18 +297,21 @@ private:
 
     std::unique_ptr<Canvas> canvas_;
     std::unique_ptr<Grid> grid_;
-    /// For a terminal another device made larger than this window.
-    std::unique_ptr<Grid> smallGrid_;
-    float smallSize_ = 0;
-    /// The one the terminal in view was drawn with: one of the two.
-    Grid* shownGrid_ = nullptr;
+    /// For terminals another device made larger than their part of the window, by their letters.
+    std::map<float, std::unique_ptr<Grid>> smallGrids_;
     float scale_ = 1;
     std::vector<Hit> hits_;
     std::optional<Rect> hitClip_;
-    Rect titleBar_, maximizeButton_, terminalArea_, scrollTrack_, sideEdge_;
-    Point gridOrigin_;
-    bool isTerminalShown_ = false;
+    Rect titleBar_, maximizeButton_, sideEdge_, acrossEdge_, downEdge_, splitArea_, stripArea_, listArea_, settingsArea_;
+    std::vector<Pane> panes_;
     std::function<void()> defaultAct_;
+
+    Place place_ = Place::Sessions;
+    SettingsTab settingsTab_ = SettingsTab::General;
+    bool isTrayShown_ = false, isLeaving_ = false;
+    UINT trayMade_ = 0;
+    /// Whose notification Windows showed last: clicked, it is opened.
+    SessionId alerted_ = 0;
 
     Point pointer_{-1, -1};
     bool isTracking_ = false;
@@ -229,11 +320,20 @@ private:
     bool isTipShown_ = false;
     std::optional<std::string> link_;
 
-    enum class Drag { None, Select, Mouse, Scroll, Tab, SideEdge };
+    enum class Drag { None, Select, Mouse, Scroll, Tab, Folder, SideEdge, Across, Down };
     Drag drag_ = Drag::None;
     GhosttyMouseButton dragButton_ = GHOSTTY_MOUSE_BUTTON_UNKNOWN;
-    std::string draggedTab_;
-    std::vector<std::pair<std::string, Rect>> tabPlaces_;
+    std::string dragged_;
+    bool isRowDragged_ = false;
+    struct Target {
+        /// Over a part of the split; or else before one of the strip or the list, or after all.
+        std::optional<SplitPart> part;
+        std::optional<std::string> before;
+        /// Where the mark is that shows it.
+        Rect mark;
+    };
+    std::optional<Target> target_;
+    std::vector<std::pair<std::string, Rect>> tabPlaces_, rowPlaces_, folderPlaces_;
     Point dragFrom_;
     bool isDragMoved_ = false;
     float scrollGrab_ = 0;
@@ -244,8 +344,7 @@ private:
     wchar_t highSurrogate_ = 0;
 
     Panel panel_ = Panel::None;
-    float panelScroll_ = 0, panelHeight_ = 0, panelOverflow_ = 0;
-    Rect panelFooter_;
+    float panelScroll_ = 0, panelOverflow_ = 0;
     std::optional<Question> question_;
     struct Menu {
         Rect below;
@@ -254,10 +353,20 @@ private:
         float scroll = 0, overflow = 0;
     };
     std::optional<Menu> menu_;
-    float foldersScroll_ = 0, foldersOverflow_ = 0;
+    struct Popover {
+        Rect above;
+        float width = 0;
+        std::function<void(Rect&)> draw;
+    };
+    std::optional<Popover> popover_;
+    float foldersScroll_ = 0, foldersOverflow_ = 0, tabsScroll_ = 0, tabsOverflow_ = 0, settingsScroll_ = 0, settingsOverflow_ = 0, noticesScroll_ = 0, noticesOverflow_ = 0;
+    /// The tab in front as last drawn: another one is brought into sight.
+    std::string tabInSight_;
+    bool showsAllNotices_ = false;
+    Rect noticesArea_;
     std::map<Field, HWND> fields_;
     std::vector<Field> placed_;
-    HFONT fieldFont_ = nullptr;
+    HFONT fieldFont_ = nullptr, codeFont_ = nullptr;
     HBRUSH fieldBrush_ = nullptr;
 
     std::string failure_;
@@ -266,7 +375,17 @@ private:
     std::string allowProblem_;
     std::vector<std::string> knownDevices_;
     std::string justPaired_;
-    bool isCopied_ = false;
+    /// The text copied last, whose button says so for a moment.
+    std::string copied_;
+    ULONGLONG copiedAt_ = 0;
+    bool WasCopied(const std::string& text) const { return copied_ == text && GetTickCount64() - copiedAt_ < 2000; }
+    void CopyFrom(const std::string& text);
+    /// The agent whose install is told of, and whether it was looked for again.
+    std::string installing_;
+    bool hasLookedAgain_ = false;
+    /// The commands of the host's settings as last put in their field.
+    std::optional<std::string> startupShown_;
+    bool isOtherProgram_ = false;
     std::unique_ptr<HostModel> pairing_;
     std::string pairProblem_;
     bool isFinding_ = false;

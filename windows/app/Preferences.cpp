@@ -30,7 +30,10 @@ Preferences Preferences::Load() {
         kept.cursorBlinks = json->value("cursorBlinks", kept.cursorBlinks);
         kept.scrollback = std::clamp(json->value("scrollback", kept.scrollback), 1'000, 100'000);
         kept.showsFolders = json->value("showsFolders", kept.showsFolders);
-        kept.foldersWidth = std::clamp(json->value("foldersWidth", kept.foldersWidth), 160, 480);
+        kept.foldersWidth = std::clamp(json->value("foldersWidth", kept.foldersWidth), kNarrowestList, kWidestList);
+        kept.staysInTray = json->value("staysInTray", kept.staysInTray);
+        kept.notifies = json->value("notifies", kept.notifies);
+        if (const auto splits = json->find("splits"); splits != json->end()) kept.splits = splits->get<decltype(kept.splits)>();
         kept.host = json->value("host", kept.host);
         if (const auto place = json->find("place"); place != json->end())
             kept.place = Place{place->at("x"), place->at("y"), place->at("width"), place->at("height"), place->value("isMaximized", false)};
@@ -42,7 +45,7 @@ Preferences Preferences::Load() {
 
 void Preferences::Save() const {
     Json json = {{"font", font}, {"fontSize", fontSize}, {"cursor", kCursors[int(cursor)]}, {"cursorBlinks", cursorBlinks}, {"scrollback", scrollback}, {"showsFolders", showsFolders},
-        {"foldersWidth", foldersWidth}, {"host", host}};
+        {"foldersWidth", foldersWidth}, {"host", host}, {"staysInTray", staysInTray}, {"notifies", notifies}, {"splits", splits}};
     if (place) json["place"] = {{"x", place->x}, {"y", place->y}, {"width", place->width}, {"height", place->height}, {"isMaximized", place->isMaximized}};
     if (!WriteText(File(), Dump(json, 2))) Log("the window's settings could not be written");
 }

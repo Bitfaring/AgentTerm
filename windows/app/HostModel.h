@@ -3,6 +3,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,7 @@
 #include "Preferences.h"
 #include "Protocol.h"
 #include "TabLayout.h"
+#include "TabSplit.h"
 #include "Terminal.h"
 
 namespace agentterm {
@@ -46,6 +48,10 @@ public:
         std::function<void(const std::string&)> failed;
         /// The host was paired with by a link: to be kept.
         std::function<void(PairedHost)> paired;
+        /// An agent is done or waits, and nobody looked at it on any device: Windows tells of it.
+        std::function<void(const std::string& title, const std::string& text, SessionId)> alert;
+        /// What is on show of its projects changed: to be kept.
+        std::function<void()> arranged;
         /// A program put this in the clipboard.
         std::function<void(const std::string&)> copied;
     };
@@ -75,6 +81,8 @@ public:
     const std::optional<DirectoryListing>& Directory() const { return directory_; }
     const ShellSettings& Shell() const { return shell_; }
     const std::string& LoginShell() const { return loginShell_; }
+    /// Whether it is on Windows: its shells are not at places as "/bin/zsh".
+    bool IsWindows() const { return IsLocal() || !loginShell_.starts_with('/'); }
     const std::vector<std::string>& Shells() const { return shells_; }
     std::optional<bool> StartsAtLogin() const { return startsAtLogin_; }
     bool KeepsAwake() const { return keepsAwake_; }
@@ -85,30 +93,68 @@ public:
     bool HasCode() const { return code_.has_value(); }
     double CodeEnds() const { return codeEnds_; }
 
+    /// What an agent's account has left, when its service said.
+    const AccountUsage* Account(const std::string& agent) const;
+    const std::optional<AgentSetupReport>& Setup() const { return setup_; }
+    /// The name of an agent, installed or not.
+    std::string AgentName(const std::string& agent) const;
+    FloatingNotices& Notices() { return notices_; }
+
     /// The sessions in the order of their tabs.
     std::vector<const SessionInfo*> Tabs() const;
-    /// Those of a folder, or of none of the folders.
-    std::vector<const SessionInfo*> TabsIn(const std::optional<std::string>& folder) const;
+    /// Those of a project: a folder of the list, or, for an empty one, those in none of them.
+    std::vector<const SessionInfo*> TabsIn(const std::string& project) const;
     bool IsPinned(const SessionInfo& session) const { return tabs_.IsPinned(session.LayoutId()); }
+    const SessionInfo* Find(const std::string& layoutId) const;
+    const SessionInfo* Find(SessionId id) const;
 
     // What this window shows of it.
+    /// The project whose tabs are in the strip.
+    const std::string& Project() const { return project_; }
+    TabSplit::Members Members() const { return MembersOf(project_); }
+    const TabSplit& Split() const;
+    const std::map<std::string, TabSplit>& Splits() const { return splits_; }
+    /// The session the keyboard is in.
     const SessionInfo* Selected() const { return Find(selected_); }
     OpenTerminal* Shown() { return ShownIn(selected_); }
+    OpenTerminal* ShownIn(const std::string& layoutId);
+    /// Where the next session starts.
     const std::optional<std::string>& SelectedFolder() const { return folder_; }
+    /// The folder picked in the list, until a session is.
+    const std::string& PickedFolder() const { return picked_; }
     void Select(const SessionInfo& session);
     void SelectFolder(const std::string& path);
-    /// The next or the one before, from the selected one on and around.
+    /// The next or the one before in the strip, from the selected one on and around.
     void SelectBeside(int by);
+    void FocusPart(SplitPart part);
+    /// Shows a tab on the right or below, a new shell when none is left, or hides it.
+    void TogglePart(SplitPart part);
+    void ShowIn(const std::string& layoutId, SplitPart part);
+    void SetAcross(double share);
+    void SetDown(double share);
 
-    /// How many cells a terminal has room for in the window, and how large they are.
-    void SetGrid(TermSize size, int cellWidth, int cellHeight);
+    /// That a session is on show, in so many cells: has the host send it, and tells it the size.
+    void Follow(const std::string& layoutId, TermSize size, int cellWidth, int cellHeight);
+    /// The sessions on show, all of them.
+    void SetOnShow(std::vector<std::string> layoutIds) { onShow_ = std::move(layoutIds); }
     void SetLooks(const Preferences& looks);
 
     // What the user asks.
+    /// Whether something can be started now; says why not otherwise.
+    bool CanStart();
     void Launch(const AgentInfo* agent);
+    /// A shell in the home folder with a command typed in, not run.
+    void LaunchTyped(const std::string& title, const std::string& command);
     void End(const SessionInfo& session);
     void Type(const Bytes& data);
-    void TakeControl();
+    void TypeTo(const OpenTerminal& open, const Bytes& data);
+    void TakeControl(const std::string& layoutId);
+    /// The program in the session in front is looked at: what it told of is seen.
+    void SeeFront();
+    void DismissNotice(uint64_t id);
+    void RefreshAccounts();
+    void AskForSetup();
+    void RunSetup(const std::optional<std::string>& agent, bool isRemoval);
     void Pin(const SessionInfo& session, bool isPinned);
     void MoveTab(const std::string& id, const std::optional<std::string>& before);
     void AddFolder(const std::string& path);
@@ -139,12 +185,17 @@ private:
     void Attached(const Json& body);
     void ReplaceOldHost();
 
-    const SessionInfo* Find(const std::string& layoutId) const;
-    OpenTerminal* ShownIn(const std::string& layoutId);
+    std::string ProjectOf(const SessionInfo& session) const;
+    TabSplit::Members MembersOf(const std::string& project) const;
+    /// After the sessions, the folders or the tabs changed. `before` are the tabs there were of
+    /// each project.
+    void Tidy(const std::map<std::string, TabSplit::Members>& before);
+    std::map<std::string, TabSplit::Members> AllMembers() const;
+    /// The session in front is the one the split says.
+    void AdoptFront();
+    void Refused(const std::string& words, std::optional<int64_t> request);
     OpenTerminal* OpenOf(SessionId id);
     OpenTerminal& Open(const SessionInfo& info);
-    /// Has the host send the selected session, and tells it the size there is room for.
-    void Follow();
     void Send(std::string name, Json body = Json::object());
     void SendUnnamed(std::string name, Json value);
 
@@ -177,11 +228,26 @@ private:
     double codeEnds_ = 0;
 
     std::map<std::string, std::unique_ptr<OpenTerminal>> terminals_;
-    std::string selected_;
+    std::string project_, picked_, selected_;
+    std::map<std::string, TabSplit> splits_;
+    std::vector<std::string> onShow_;
+    std::map<std::string, AccountUsage> accounts_;
+    std::optional<AgentSetupReport> setup_;
+    FloatingNotices notices_;
+    /// The last told as seen, not to say it again with every picture.
+    std::pair<SessionId, std::optional<AgentState>> seen_;
+    /// What was told and may still be due as a notification.
+    std::map<uint64_t, AgentNotice> told_;
     std::optional<std::string> folder_;
     TermSize grid_{80, 24};
     int cellWidth_ = 8, cellHeight_ = 16;
     int64_t request_ = 0;
+    /// Those this window asked for that did not come yet.
+    std::set<int64_t> launched_;
+    /// The folder being added, picked once the host has it.
+    std::optional<std::string> adding_;
+    /// The sessions were said once.
+    bool isListed_ = false;
     bool isInFront_ = false;
 
     std::unique_ptr<HostLink> link_;

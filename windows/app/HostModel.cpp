@@ -29,6 +29,8 @@ HostModel::HostModel(const PairingInfo& info, ToWindow toWindow, const Preferenc
 
 HostModel::HostModel(HostLink::Target target, HostKeeper* keeper, std::string id, std::string name, uint16_t port, ToWindow toWindow, const Preferences& looks, Events events)
     : keeper_(keeper), id_(std::move(id)), name_(std::move(name)), port_(port), looks_(looks), events_(std::move(events)) {
+    if (const auto kept = looks.splits.find(id_); kept != looks.splits.end()) splits_ = kept->second;
+    if (const auto stays = Variable("AGENTTERM_NOTICE_SECONDS")) notices_ = FloatingNotices(std::max(0.1, std::atof(stays->c_str())));
     link_ = std::make_unique<HostLink>(std::move(target), std::move(toWindow),
         HostLink::Events{
             .changed = [this](HostLink::State state, const std::string& reason) { Changed(state, reason); },
@@ -55,6 +57,10 @@ void HostModel::Changed(HostLink::State state, const std::string& reason) {
     if (state != HostLink::State::Connected) {
         for (auto& [id, open] : terminals_) open->isAttached = false;
         code_.reset();
+        setup_.reset();
+        notices_.Clear();
+        told_.clear();
+        for (auto& [project, split] : splits_) split.StopWaiting();
     }
     events_.changed();
 }
@@ -75,6 +81,7 @@ void HostModel::Read(const Message& message) {
         name_ = body.at("host").get<std::string>();
         release_ = body.value("release", std::string());
         Send("agents", {{"refresh", false}});
+        Send("accountUsage", {{"refresh", false}});
         if (IsLocal())
             SendUnnamed("appInFront", isInFront_);
         else
@@ -82,10 +89,39 @@ void HostModel::Read(const Message& message) {
     } else if (name == "sessions") {
         TookSessions(body.at("_0").get<std::vector<SessionInfo>>());
     } else if (name == "folders") {
+        const auto before = AllMembers();
         folders_ = body.at("_0").get<std::vector<std::string>>();
-        if (folder_ && std::find(folders_.begin(), folders_.end(), *folder_) == folders_.end()) folder_.reset();
+        const auto isListed = [this](const std::string& path) { return std::find(folders_.begin(), folders_.end(), path) != folders_.end(); };
+        // One just added is picked before the host has it in its list.
+        if (adding_ && isListed(*adding_)) SelectFolder(*std::exchange(adding_, std::nullopt));
+        if (!folder_ || !isListed(*folder_)) folder_ = folders_.empty() ? std::nullopt : std::optional(folders_.front());
+        if (!isListed(picked_)) picked_.clear();
+        if (!project_.empty() && !isListed(project_)) project_.clear();
+        if (!Selected() && project_.empty() && MembersOf({}).empty() && folder_) project_ = *folder_;
+        Tidy(before);
     } else if (name == "tabLayout") {
         tabs_ = body.at("_0").get<TabLayout>();
+    } else if (name == "accountUsage") {
+        accounts_.clear();
+        for (AccountUsage& account : body.at("_0").get<std::vector<AccountUsage>>()) accounts_[account.agent] = std::move(account);
+    } else if (name == "agentSetup") {
+        setup_ = body.at("_0").get<AgentSetupReport>();
+    } else if (name == "notice") {
+        const Json& notice = body.at("_0");
+        const auto agent = AgentNotice::Of(notice);
+        if (!agent || notice.contains("handled")) return;
+        told_[agent->id] = *agent;
+        notices_.Show(*agent, Now());
+        SeeFront();
+    } else if (name == "noticeAlert") {
+        const auto own = Optional<Json>(body, "notice");
+        const auto kept = told_.find(body.at("id").get<uint64_t>());
+        const auto due = own ? AgentNotice::Of(*own) : kept != told_.end() ? std::optional(kept->second) : std::nullopt;
+        if (due) events_.alert(due->name + " " + due->Why(), due->Detail(), due->session);
+    } else if (name == "noticeHandled") {
+        const auto id = body.at("id").get<uint64_t>();
+        told_.erase(id);
+        notices_.Remove(id);
     } else if (name == "agents") {
         agents_ = body.at("_0").get<std::vector<AgentInfo>>();
     } else if (name == "failures") {
@@ -126,7 +162,7 @@ void HostModel::Read(const Message& message) {
             open->by = Optional<SizeDriver>(body, "by");
         }
     } else if (name == "error") {
-        events_.failed(body.at("_0").get<std::string>());
+        Refused(body.at("_0").get<std::string>(), Optional<int64_t>(body, "request"));
     } else if (name == "paired") {
         id_ = body.at("device").get<std::string>();
         pairedToken_ = body.at("token").get<std::string>();
@@ -142,21 +178,104 @@ void HostModel::Read(const Message& message) {
 }
 
 void HostModel::TookSessions(std::vector<SessionInfo> sessions) {
-    // Where the selected one stood, for the one that takes its place once it ended.
-    const auto before = Tabs();
-    const auto place = std::find_if(before.begin(), before.end(), [this](const SessionInfo* session) { return session->LayoutId() == selected_; }) - before.begin();
+    const auto before = AllMembers();
     std::vector<std::string> live;
     for (const SessionInfo& session : sessions) live.push_back(session.LayoutId());
     sessions_ = std::move(sessions);
     tabs_.Sync(live, IsSessionTab);
     std::erase_if(terminals_, [this](const auto& one) { return !Find(one.first); });
-    if (!Find(selected_)) {
-        const auto tabs = Tabs();
-        selected_ = tabs.empty() ? std::string() : tabs[std::min(size_t(place), tabs.size() - 1)]->LayoutId();
+    notices_.Keep([this](const AgentNotice& notice) {
+        const SessionInfo* session = Find(notice.session);
+        return session && session->state == notice.state;
+    });
+    Tidy(before);
+    if (!isListed_ && !sessions_.empty()) {
+        // As the window opens: the project of the first one, with the tab the keyboard was in.
+        isListed_ = true;
+        project_ = ProjectOf(sessions_.front());
+        AdoptFront();
     }
+    SeeFront();
     ReplaceOldHost();
-    // After a connection that was lost, too.
-    Follow();
+}
+
+std::map<std::string, TabSplit::Members> HostModel::AllMembers() const {
+    std::map<std::string, TabSplit::Members> all;
+    for (const SessionInfo* session : Tabs()) all[ProjectOf(*session)].push_back(session->LayoutId());
+    return all;
+}
+
+void HostModel::Tidy(const std::map<std::string, TabSplit::Members>& before) {
+    const auto now = AllMembers();
+    const auto kept = splits_;
+    for (const auto& [project, members] : now) splits_.try_emplace(project);
+    for (auto& [project, split] : splits_) {
+        const auto there = now.find(project), then = before.find(project);
+        const TabSplit::Members& members = there == now.end() ? TabSplit::Members{} : there->second;
+        // The left's own ended: the one before it in the strip, or else after it, takes its place.
+        std::string next;
+        if (then != before.end()) {
+            const std::string own = split.Tab(SplitPart::Main, then->second);
+            const auto isLeft = [&](const std::string& id) { return std::find(members.begin(), members.end(), id) != members.end(); };
+            const auto at = std::find(then->second.begin(), then->second.end(), own);
+            for (auto one = at; one != then->second.begin() && next.empty();)
+                if (isLeft(*--one)) next = *one;
+        }
+        split.Tidy(members, next);
+    }
+    // Before the host said its sessions there is nothing to tidy by: what was kept waits.
+    if (!isListed_ && sessions_.empty()) splits_ = kept;
+    else std::erase_if(splits_, [&](const auto& one) { return !now.contains(one.first) && one.second.Waits().empty(); });
+    if (splits_ != kept) events_.arranged();
+    if (const SessionInfo* session = Selected()) project_ = ProjectOf(*session);
+    const std::string picked = picked_;
+    AdoptFront();
+    picked_ = picked;
+}
+
+void HostModel::AdoptFront() {
+    const std::string front = Split().FocusedTab(Members());
+    selected_ = front;
+    if (front.empty()) return;
+    picked_.clear();
+    if (!project_.empty()) folder_ = project_;
+}
+
+const TabSplit& HostModel::Split() const {
+    static const TabSplit kNone;
+    const auto found = splits_.find(project_);
+    return found == splits_.end() ? kNone : found->second;
+}
+
+std::string HostModel::ProjectOf(const SessionInfo& session) const {
+    for (const std::string& folder : folders_)
+        if (SameIgnoringCase(folder, session.cwd)) return folder;
+    return {};
+}
+
+TabSplit::Members HostModel::MembersOf(const std::string& project) const {
+    TabSplit::Members members;
+    for (const SessionInfo* session : TabsIn(project)) members.push_back(session->LayoutId());
+    return members;
+}
+
+const AccountUsage* HostModel::Account(const std::string& agent) const {
+    const auto found = accounts_.find(agent);
+    return found == accounts_.end() ? nullptr : &found->second;
+}
+
+std::string HostModel::AgentName(const std::string& agent) const {
+    if (agents_)
+        for (const AgentInfo& one : *agents_)
+            if (one.id == agent) return one.name;
+    return agent;
+}
+
+void HostModel::Refused(const std::string& words, std::optional<int64_t> request) {
+    // The part that waits for the launch this refuses waits no more.
+    if (request)
+        for (auto& [project, split] : splits_) split.StopWaiting(*request);
+    events_.failed(words);
 }
 
 void HostModel::ReplaceOldHost() {
@@ -176,11 +295,19 @@ void HostModel::Attached(const Json& body) {
     open.isAttached = true;
     if (info.size != open.terminal.Size()) open.terminal.Resize(info.size, cellWidth_, cellHeight_);
     const auto request = Optional<int64_t>(body, "request");
-    if (!request || *request != request_) return;
-    // The one just started by this window.
+    if (!request) return;
+    for (auto& [project, split] : splits_) split.Launched(*request, info.LayoutId());
+    if (launched_.erase(*request) == 0) return;
+    // Started by this window: it is looked at.
     open.asked = info.size;
-    selected_ = open.layoutId;
-    Follow();
+    if (const SessionInfo* session = Find(info.LayoutId())) {
+        tabs_.Sync([this] {
+            std::vector<std::string> live;
+            for (const SessionInfo& one : sessions_) live.push_back(one.LayoutId());
+            return live;
+        }(), IsSessionTab);
+        Select(*session);
+    }
 }
 
 void HostModel::Output(SessionId id, const Bytes& data) {
@@ -194,11 +321,16 @@ void HostModel::Output(SessionId id, const Bytes& data) {
         if (!replies.empty()) link_->SendInput(id, replies);
         if (copied) events_.copied(*copied);
     }
-    if (open->layoutId == selected_) events_.changed();
+    if (std::find(onShow_.begin(), onShow_.end(), open->layoutId) != onShow_.end()) events_.changed();
 }
 
 const SessionInfo* HostModel::Find(const std::string& layoutId) const {
     const auto found = std::find_if(sessions_.begin(), sessions_.end(), [&](const SessionInfo& session) { return session.LayoutId() == layoutId; });
+    return found == sessions_.end() ? nullptr : &*found;
+}
+
+const SessionInfo* HostModel::Find(SessionId id) const {
+    const auto found = std::find_if(sessions_.begin(), sessions_.end(), [id](const SessionInfo& session) { return session.id == id; });
     return found == sessions_.end() ? nullptr : &*found;
 }
 
@@ -219,19 +351,22 @@ OpenTerminal& HostModel::Open(const SessionInfo& info) {
     return *open;
 }
 
-void HostModel::Follow() {
-    const SessionInfo* session = Selected();
+void HostModel::Follow(const std::string& layoutId, TermSize size, int cellWidth, int cellHeight) {
+    size = size.Clamped();
+    cellWidth_ = cellWidth, cellHeight_ = cellHeight;
+    if (layoutId == selected_ || layoutId.empty()) grid_ = size;
+    const SessionInfo* session = Find(layoutId);
     if (!session || state_ != HostLink::State::Connected) return;
     OpenTerminal& open = Open(*session);
     if (!open.isAttached) {
         open.isAttached = true;
-        open.asked = grid_;
-        Json body = {{"session", open.id}, {"size", grid_}};
+        open.asked = size;
+        Json body = {{"session", open.id}, {"size", size}};
         SetOptional(body, "have", open.have);
         Send("attach", body);
-    } else if (open.asked != grid_) {
-        open.asked = grid_;
-        Send("resize", {{"session", open.id}, {"size", grid_}});
+    } else if (open.asked != size) {
+        open.asked = size;
+        Send("resize", {{"session", open.id}, {"size", size}});
     }
 }
 
@@ -245,69 +380,151 @@ std::vector<const SessionInfo*> HostModel::Tabs() const {
     return tabs;
 }
 
-std::vector<const SessionInfo*> HostModel::TabsIn(const std::optional<std::string>& folder) const {
+std::vector<const SessionInfo*> HostModel::TabsIn(const std::string& project) const {
     std::vector<const SessionInfo*> tabs = Tabs();
-    std::erase_if(tabs, [&](const SessionInfo* session) {
-        const auto isIn = [&](const std::string& path) { return SameIgnoringCase(path, session->cwd); };
-        return folder ? !isIn(*folder) : std::any_of(folders_.begin(), folders_.end(), isIn);
-    });
+    std::erase_if(tabs, [&](const SessionInfo* session) { return ProjectOf(*session) != project; });
     return tabs;
 }
 
 void HostModel::Select(const SessionInfo& session) {
-    selected_ = session.LayoutId();
-    folder_.reset();
-    for (const std::string& folder : folders_)
-        if (SameIgnoringCase(folder, session.cwd)) folder_ = folder;
-    Follow();
+    const std::string id = session.LayoutId();
+    project_ = ProjectOf(session);
+    splits_[project_].Place(id, Members());
+    AdoptFront();
+    SeeFront();
+    events_.arranged();
     events_.changed();
 }
 
 void HostModel::SelectFolder(const std::string& path) {
+    project_ = path;
+    AdoptFront();
     folder_ = path;
+    picked_ = path;
+    SeeFront();
     events_.changed();
 }
 
 void HostModel::SelectBeside(int by) {
-    const auto tabs = Tabs();
-    if (tabs.empty()) return;
-    const int count = int(tabs.size());
-    const int at = int(std::find(tabs.begin(), tabs.end(), Selected()) - tabs.begin()) % count;
-    Select(*tabs[size_t(((at + by) % count + count) % count)]);
+    const auto members = Members();
+    if (members.empty()) return;
+    const int count = int(members.size());
+    const int at = int(std::find(members.begin(), members.end(), selected_) - members.begin()) % count;
+    if (const SessionInfo* session = Find(members[size_t(((at + by) % count + count) % count)])) Select(*session);
 }
 
-void HostModel::SetGrid(TermSize size, int cellWidth, int cellHeight) {
-    size = size.Clamped();
-    if (size == grid_ && cellWidth == cellWidth_ && cellHeight == cellHeight_) return;
-    grid_ = size, cellWidth_ = cellWidth, cellHeight_ = cellHeight;
-    Follow();
+void HostModel::FocusPart(SplitPart part) {
+    if (!Split().Has(part, Members())) return;
+    splits_[project_].Focus(part);
+    AdoptFront();
+    SeeFront();
+    events_.arranged();
+    events_.changed();
 }
+
+void HostModel::TogglePart(SplitPart part) {
+    const auto members = Members();
+    TabSplit split = Split();
+    if (split.Has(part, members)) {
+        split.TurnOff(part);
+    } else if (split.TurnOn(part, members, request_ + 1).empty()) {
+        if (!CanStart()) return;
+        splits_[project_] = split;
+        return Launch(nullptr);
+    }
+    splits_[project_] = split;
+    AdoptFront();
+    SeeFront();
+    events_.arranged();
+    events_.changed();
+}
+
+void HostModel::ShowIn(const std::string& layoutId, SplitPart part) {
+    TabSplit split = Split();
+    const auto members = Members();
+    if (std::find(members.begin(), members.end(), layoutId) == members.end()) return;
+    if (!split.Show(layoutId, part, members)) return events_.failed(kLeftKeepsIt);
+    splits_[project_] = split;
+    AdoptFront();
+    SeeFront();
+    events_.arranged();
+    events_.changed();
+}
+
+void HostModel::SetAcross(double share) { splits_[project_].SetAcross(share), events_.changed(); }
+void HostModel::SetDown(double share) { splits_[project_].SetDown(share), events_.changed(); }
 
 void HostModel::SetLooks(const Preferences& looks) {
     looks_ = looks;
     for (auto& [id, open] : terminals_) open->terminal.SetLooks(looks.cursor, looks.cursorBlinks);
 }
 
+bool HostModel::CanStart() {
+    if (state_ == HostLink::State::Connected) return true;
+    events_.failed("Nothing was started: AgentTerm is not connected to the host on " + (IsLocal() ? std::string("this PC") : name_) + ". Start it again once it is connected; the window says why it is not.");
+    return false;
+}
+
 void HostModel::Launch(const AgentInfo* agent) {
+    if (!CanStart()) return;
     CreateRequest request;
     if (agent) request.command = agent->id, request.title = agent->name;
     request.cwd = folder_;
-    if (!folder_)
-        if (const SessionInfo* session = Selected()) request.cwd = session->cwd;
     request.size = grid_;
     request.requestId = ++request_;
+    launched_.insert(request_);
+    SendUnnamed("create", request);
+}
+
+void HostModel::LaunchTyped(const std::string& title, const std::string& command) {
+    if (!CanStart()) return;
+    CreateRequest request;
+    if (IsLocal()) request.cwd = HomeDirectory();
+    request.title = title, request.typed = command, request.size = grid_;
+    request.requestId = ++request_;
+    launched_.insert(request_);
     SendUnnamed("create", request);
 }
 
 void HostModel::End(const SessionInfo& session) { Send("kill", {{"session", session.id}}); }
 
 void HostModel::Type(const Bytes& data) {
-    const OpenTerminal* open = Shown();
-    if (open && !data.empty()) link_->SendInput(open->id, data);
+    if (const OpenTerminal* open = Shown()) TypeTo(*open, data);
 }
 
-void HostModel::TakeControl() {
-    if (const OpenTerminal* open = Shown()) Send("takeControl", {{"session", open->id}, {"size", grid_}});
+void HostModel::TypeTo(const OpenTerminal& open, const Bytes& data) {
+    if (!data.empty()) link_->SendInput(open.id, data);
+}
+
+void HostModel::TakeControl(const std::string& layoutId) {
+    if (const OpenTerminal* open = ShownIn(layoutId)) Send("takeControl", {{"session", open->id}, {"size", open->asked}});
+}
+
+void HostModel::SeeFront() {
+    const SessionInfo* front = Selected();
+    if (!isInFront_ || !front) return;
+    notices_.RemoveOf(front->id);
+    if (!front->state || front->state->kind == AgentState::Kind::Working) return;
+    const std::pair<SessionId, std::optional<AgentState>> now{front->id, front->state};
+    if (front->unseen != true && seen_ == now) return;
+    seen_ = now;
+    Send("noticeSeen", {{"session", front->id}, {"state", *front->state}});
+}
+
+void HostModel::DismissNotice(uint64_t id) {
+    notices_.Remove(id);
+    Send("handleNotice", {{"id", id}, {"how", "dismissed"}});
+    events_.changed();
+}
+
+void HostModel::RefreshAccounts() { Send("accountUsage", {{"refresh", true}}); }
+
+void HostModel::AskForSetup() { Send("agentSetupStatus"); }
+
+void HostModel::RunSetup(const std::optional<std::string>& agent, bool isRemoval) {
+    Json body = {{"remove", isRemoval}};
+    SetOptional(body, "agent", agent);
+    Send("runAgentSetup", body);
 }
 
 void HostModel::Pin(const SessionInfo& session, bool isPinned) {
@@ -327,9 +544,8 @@ void HostModel::MoveTab(const std::string& id, const std::optional<std::string>&
 }
 
 void HostModel::AddFolder(const std::string& path) {
+    adding_ = path;
     Send("addFolder", {{"path", path}});
-    // Shown as chosen once the host says it is one.
-    folder_ = path;
 }
 
 void HostModel::RemoveFolder(const std::string& path) { Send("removeFolder", {{"path", path}}); }
@@ -378,6 +594,7 @@ void HostModel::DismissFailure(const std::string& id) { Send("dismissFailure", {
 void HostModel::SayInFront(bool isInFront) {
     isInFront_ = isInFront;
     if (IsLocal()) SendUnnamed("appInFront", isInFront);
+    SeeFront();
 }
 
 void HostModel::SayUsed() {

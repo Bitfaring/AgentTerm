@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 
 #include "Files.h"
 #include "Icons.h"
@@ -81,24 +82,49 @@ bool IsNoCharacter(WPARAM key) {
 
 bool Window::Shortcut(WPARAM key, bool isControl, bool isShift, bool isAlt) {
     HostModel& host = Host();
-    OpenTerminal* open = isTerminalShown_ ? host.Shown() : nullptr;
+    OpenTerminal* open = Front();
+    const bool isAtSessions = place_ == Place::Sessions;
     if (key == VK_F11 && !isControl && !isAlt) return SetFullScreen(!isFullScreen_), true;
     if (isControl && key == VK_TAB) return host.SelectBeside(isShift ? -1 : 1), true;
     if (isControl && isAlt && key >= '1' && key <= '9') {
-        const auto tabs = host.Tabs();
-        if (const size_t place = size_t(key - '1'); place < tabs.size()) host.Select(*tabs[place]);
+        const auto tabs = host.TabsIn(host.Project());
+        if (const size_t place = size_t(key - '1'); place < tabs.size()) ShowPlace(Place::Sessions, false), host.Select(*tabs[place]);
         return true;
     }
+    // The keyboard to another part, when there are more.
+    if (isControl && isAlt && isAtSessions && host.Split().Parts(host.Members()).size() > 1) {
+        if (key == VK_LEFT) return host.FocusPart(SplitPart::Main), true;
+        if (key == VK_RIGHT) return host.FocusPart(SplitPart::Right), true;
+        if (key == VK_DOWN) return host.FocusPart(SplitPart::Below), true;
+        if (key == VK_UP) return host.FocusPart(SplitPart::Main), true;
+    }
     if (isControl && !isAlt) {
-        if (key == VK_OEM_COMMA) return OpenPanel(Panel::Settings), true;
+        if (key == VK_OEM_COMMA) return ShowPlace(Place::Settings, false), true;
         if (key == VK_OEM_PLUS || key == VK_ADD) return Zoom(1), true;
         if ((key == VK_OEM_MINUS && !isShift) || key == VK_SUBTRACT) return Zoom(-1), true;
         if (key == '0' && !isShift) return Zoom(0), true;
         if (isShift && key == 'T') return host.Launch(nullptr), true;
+        if (isShift && key == 'O') return AddFolder(), true;
+        if (isShift && key == 'S') {
+            looks_.showsFolders = !looks_.showsFolders;
+            return SavePreferences(), Changed(), true;
+        }
+        if (isShift && (key == VK_PRIOR || key == VK_NEXT)) {
+            if (const SessionInfo* session = host.Selected()) MoveTabBy(session->LayoutId(), key == VK_PRIOR ? -1 : 1);
+            return true;
+        }
+        if (isShift && key >= '1' && key <= '9' && host.Agents()) {
+            // The installed ones, in their order on the bar.
+            size_t place = size_t(key - '1');
+            for (const AgentInfo& agent : *host.Agents())
+                if (agent.path && place-- == 0) return host.Launch(&agent), true;
+            return true;
+        }
         if (isShift && key == 'W') {
             if (const SessionInfo* session = host.Selected()) AskToEnd(*session);
             return true;
         }
+        if (!isAtSessions) return false;
         if (isShift && key == 'F') return OpenFind(), true;
         if (isShift && key == 'C') return Copy(), true;
         if (isShift && key == 'A' && open) return open->terminal.SelectAll(), Changed(), true;
@@ -128,6 +154,7 @@ bool Window::KeyDown(WPARAM key, LPARAM about) {
     if (HasModal()) {
         if (key == VK_ESCAPE) {
             if (menu_) menu_.reset();
+            else if (popover_) popover_.reset();
             else if (question_) question_.reset();
             else ClosePanel();
             Changed();
@@ -139,7 +166,7 @@ bool Window::KeyDown(WPARAM key, LPARAM about) {
     }
     if (!isAltGr && Shortcut(key, isControl, isShift, isAlt)) return true;
     if (isAlt && !isControl && (key == VK_F4 || key == VK_SPACE)) return false;
-    OpenTerminal* open = isTerminalShown_ ? Host().Shown() : nullptr;
+    OpenTerminal* open = Front();
     if (!open) return false;
     const bool isExtended = about & (1 << 24);
     KeyPress press;
@@ -165,7 +192,7 @@ bool Window::KeyDown(WPARAM key, LPARAM about) {
 }
 
 void Window::Character(wchar_t unit) {
-    if (HasModal() || !isTerminalShown_) return;
+    if (HasModal() || !FrontPane()) return;
     // These were keys. Ctrl+Space, too, comes as a space.
     if (unit < 0x20 || unit == 0x7F || (unit == ' ' && IsDown(VK_CONTROL) && !IsDown(VK_MENU))) return;
     if (unit >= 0xD800 && unit < 0xDC00) {
@@ -212,10 +239,11 @@ void Window::Composing(LPARAM what) {
 }
 
 void Window::PlaceInputMethod() {
-    OpenTerminal* open = Host().Shown();
-    if (!open || !shownGrid_ || !open->terminal.View().cursor) return;
+    const Pane* pane = FrontPane();
+    OpenTerminal* open = TerminalAt(pane);
+    if (!open || !pane->grid || !open->terminal.View().cursor) return;
     const Cursor cursor = *open->terminal.View().cursor;
-    const Rect cell = shownGrid_->CellRect(gridOrigin_, cursor.x, cursor.y);
+    const Rect cell = pane->grid->CellRect(pane->origin, cursor.x, cursor.y);
     const HIMC method = ImmGetContext(window_);
     if (!method) return;
     COMPOSITIONFORM form{};
@@ -249,7 +277,9 @@ void Window::RestartBlink() {
 
 // ---- The pointer
 
-TerminalPoint Window::InTerminal(Point at) const { return {double(at.x - gridOrigin_.x), double(at.y - gridOrigin_.y), shownGrid_ ? double(shownGrid_->CellWidth()) : 1, shownGrid_ ? double(shownGrid_->CellHeight()) : 1}; }
+TerminalPoint Window::InTerminal(const Pane& pane, Point at) {
+    return {double(at.x - pane.origin.x), double(at.y - pane.origin.y), pane.grid ? double(pane.grid->CellWidth()) : 1, pane.grid ? double(pane.grid->CellHeight()) : 1};
+}
 
 void Window::MouseDown(Point at, GhosttyMouseButton button, WPARAM keys) {
     pointer_ = at;
@@ -261,38 +291,45 @@ void Window::MouseDown(Point at, GhosttyMouseButton button, WPARAM keys) {
             return;
         }
         if (button == GHOSTTY_MOUSE_BUTTON_MIDDLE) {
-            if (hit->tab.empty()) return;
-            for (const SessionInfo& session : Host().Sessions())
-                if (session.LayoutId() == hit->tab) return AskToEnd(session);
+            if (const SessionInfo* session = Host().Find(hit->tab)) AskToEnd(*session);
             return;
         }
-        if (!hit->tab.empty()) {
-            draggedTab_ = hit->tab;
-            drag_ = Drag::Tab;
+        if (!hit->tab.empty() || !hit->folder.empty()) {
+            drag_ = hit->tab.empty() ? Drag::Folder : Drag::Tab;
+            dragged_ = hit->tab.empty() ? hit->folder : hit->tab;
+            isRowDragged_ = hit->isRow;
             dragFrom_ = at;
             isDragMoved_ = false;
             SetCapture(window_);
-            for (const SessionInfo& session : Host().Sessions())
-                if (session.LayoutId() == draggedTab_) return Host().Select(session);
-            return;
         }
         // What it does may draw anew, and take the hit away with it.
         if (hit->act) Act(hit->act);
         return;
     }
     if (HasModal()) return;
-    if (sideEdge_.Contains(at) && button == GHOSTTY_MOUSE_BUTTON_LEFT) {
-        drag_ = Drag::SideEdge;
-        SetCapture(window_);
-        return;
+    if (button == GHOSTTY_MOUSE_BUTTON_LEFT) {
+        for (const auto& [edge, drag] : {std::pair(sideEdge_, Drag::SideEdge), std::pair(acrossEdge_, Drag::Across), std::pair(downEdge_, Drag::Down)}) {
+            if (!edge.Contains(at)) continue;
+            drag_ = drag;
+            SetCapture(window_);
+            return;
+        }
     }
     if (GetFocus() != window_) SetFocus(window_);
-    OpenTerminal* open = Host().Shown();
-    if (!IsInTerminal(at) || !open) return;
-    if (button == GHOSTTY_MOUSE_BUTTON_LEFT && scrollTrack_.Contains(at)) {
+    const Pane* under = PaneAt(at);
+    if (!under) return;
+    // Kept: the next picture makes them anew.
+    const Pane pane = *under;
+    if (!Host().Selected() || Host().Selected()->LayoutId() != pane.session) {
+        if (isFinding_) CloseFind();
+        Host().FocusPart(pane.part);
+    }
+    OpenTerminal* open = TerminalAt(&pane);
+    if (!open) return;
+    if (button == GHOSTTY_MOUSE_BUTTON_LEFT && pane.scrollTrack.Contains(at)) {
         const Screen& screen = open->terminal.View();
-        const float height = std::max(Px(28), scrollTrack_.h * float(screen.inView) / float(screen.total));
-        const float top = scrollTrack_.y + (scrollTrack_.h - height) * float(screen.above) / float(screen.total - screen.inView);
+        const float height = std::max(Px(28), pane.scrollTrack.h * float(screen.inView) / float(screen.total));
+        const float top = pane.scrollTrack.y + (pane.scrollTrack.h - height) * float(screen.above) / float(screen.total - screen.inView);
         // Beside the bar it comes to the pointer.
         scrollGrab_ = at.y >= top && at.y < top + height ? at.y - top : height / 2;
         drag_ = Drag::Scroll;
@@ -301,7 +338,7 @@ void Window::MouseDown(Point at, GhosttyMouseButton button, WPARAM keys) {
     }
     const bool isShift = keys & MK_SHIFT;
     if ((keys & MK_CONTROL) && button == GHOSTTY_MOUSE_BUTTON_LEFT) {
-        if (const auto link = open->terminal.LinkAt(InTerminal(at))) {
+        if (const auto link = open->terminal.LinkAt(InTerminal(pane, at))) {
             ShellExecuteW(window_, L"open", ToWide(*link).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             return;
         }
@@ -311,7 +348,7 @@ void Window::MouseDown(Point at, GhosttyMouseButton button, WPARAM keys) {
         drag_ = Drag::Mouse;
         dragButton_ = button;
         SetCapture(window_);
-        return Host().Type(open->terminal.EncodeMouse(Terminal::MouseAction::Press, button, InTerminal(at), Mods()));
+        return Host().Type(open->terminal.EncodeMouse(Terminal::MouseAction::Press, button, InTerminal(pane, at), Mods()));
     }
     if (button == GHOSTTY_MOUSE_BUTTON_RIGHT) return TerminalMenu(at);
     if (button != GHOSTTY_MOUSE_BUTTON_LEFT) return;
@@ -320,7 +357,7 @@ void Window::MouseDown(Point at, GhosttyMouseButton button, WPARAM keys) {
     LARGE_INTEGER now{}, second{};
     QueryPerformanceCounter(&now);
     QueryPerformanceFrequency(&second);
-    open->terminal.SelectFrom(InTerminal(at), uint64_t(double(now.QuadPart) / double(second.QuadPart) * 1e9));
+    open->terminal.SelectFrom(InTerminal(pane, at), uint64_t(double(now.QuadPart) / double(second.QuadPart) * 1e9));
     Changed();
 }
 
@@ -328,40 +365,47 @@ void Window::MouseMove(Point at, WPARAM keys) {
     // Windows says so again and again of a pointer that rests.
     const bool isMoved = at.x != pointer_.x || at.y != pointer_.y;
     pointer_ = at;
-    OpenTerminal* open = Host().Shown();
+    const Pane* pane = FrontPane();
+    OpenTerminal* open = TerminalAt(pane);
     switch (drag_) {
     case Drag::Select:
         if (open && isMoved) {
-            open->terminal.SelectTo(InTerminal(at), IsDown(VK_MENU));
+            open->terminal.SelectTo(InTerminal(*pane, at), IsDown(VK_MENU));
             SetTimer(window_, kSelectTimer, kSelectEvery, nullptr);
         }
         return Changed();
     case Drag::Mouse:
-        if (open && isMoved) Host().Type(open->terminal.EncodeMouse(Terminal::MouseAction::Move, dragButton_, InTerminal(at), Mods()));
+        if (open && isMoved) Host().Type(open->terminal.EncodeMouse(Terminal::MouseAction::Move, dragButton_, InTerminal(*pane, at), Mods()));
         return;
     case Drag::Scroll:
         if (open) {
             const Screen& screen = open->terminal.View();
-            const float height = std::max(Px(28), scrollTrack_.h * float(screen.inView) / float(screen.total));
-            const float part = std::clamp((at.y - scrollGrab_ - scrollTrack_.y) / std::max(1.0f, scrollTrack_.h - height), 0.0f, 1.0f);
+            const Rect& track = pane->scrollTrack;
+            const float height = std::max(Px(28), track.h * float(screen.inView) / float(screen.total));
+            const float part = std::clamp((at.y - scrollGrab_ - track.y) / std::max(1.0f, track.h - height), 0.0f, 1.0f);
             open->terminal.ScrollToRow(uint64_t(std::round(double(part) * double(screen.total - screen.inView))));
         }
         return Changed();
-    case Drag::Tab: return DragTab(at);
+    case Drag::Tab:
+    case Drag::Folder: return AimDrag(at);
     case Drag::SideEdge:
-        looks_.foldersWidth = std::clamp(int((at.x - Px(46)) / scale_), 160, 480);
+        looks_.foldersWidth = std::clamp(int((at.x - Px(46)) / scale_), Preferences::kNarrowestList, Preferences::kWidestList);
         return Changed();
+    case Drag::Across: return Host().SetAcross(double(at.x - splitArea_.x) / std::max(1.0f, splitArea_.w));
+    case Drag::Down: return Host().SetDown(double(at.y - splitArea_.y) / std::max(1.0f, splitArea_.h));
     case Drag::None: break;
     }
     if (!isMoved) return;
     const Hit* hit = HitAt(at);
     link_.reset();
     std::string tip = hit ? hit->tip : std::string();
-    if (!hit && !HasModal() && open && IsInTerminal(at)) {
-        if ((keys & MK_CONTROL) && !scrollTrack_.Contains(at)) link_ = open->terminal.LinkAt(InTerminal(at));
+    const Pane* under = !hit && !HasModal() ? PaneAt(at) : nullptr;
+    if (OpenTerminal* there = TerminalAt(under)) {
+        if ((keys & MK_CONTROL) && !under->scrollTrack.Contains(at)) link_ = there->terminal.LinkAt(InTerminal(*under, at));
         if (link_) tip = *link_;
-        else if (open->terminal.WantsMouse() && !(keys & MK_SHIFT)) Host().Type(open->terminal.EncodeMouse(Terminal::MouseAction::Move, GHOSTTY_MOUSE_BUTTON_UNKNOWN, InTerminal(at), Mods()));
+        else if (there->terminal.WantsMouse() && !(keys & MK_SHIFT)) Host().TypeTo(*there, there->terminal.EncodeMouse(Terminal::MouseAction::Move, GHOSTTY_MOUSE_BUTTON_UNKNOWN, InTerminal(*under, at), Mods()));
     }
+    WatchNotices();
     if (tip != tip_) {
         tip_ = tip;
         isTipShown_ = false;
@@ -375,38 +419,71 @@ void Window::MouseMove(Point at, WPARAM keys) {
 
 void Window::MouseUp(Point at, GhosttyMouseButton button) {
     if (drag_ == Drag::None || (drag_ == Drag::Mouse && button != dragButton_) || (drag_ != Drag::Mouse && button != GHOSTTY_MOUSE_BUTTON_LEFT)) return;
+    if (drag_ == Drag::Tab || drag_ == Drag::Folder) Drop();
     const Drag drag = std::exchange(drag_, Drag::None);
     KillTimer(window_, kSelectTimer);
     ReleaseCapture();
-    OpenTerminal* open = Host().Shown();
-    if (drag == Drag::Mouse && open) Host().Type(open->terminal.EncodeMouse(Terminal::MouseAction::Release, button, InTerminal(at), Mods()));
-    if (drag == Drag::Select && open) open->terminal.EndSelect(InTerminal(at));
+    const Pane* pane = FrontPane();
+    OpenTerminal* open = TerminalAt(pane);
+    if (drag == Drag::Mouse && open) Host().Type(open->terminal.EncodeMouse(Terminal::MouseAction::Release, button, InTerminal(*pane, at), Mods()));
+    if (drag == Drag::Select && open) open->terminal.EndSelect(InTerminal(*pane, at));
+    if (drag == Drag::Across || drag == Drag::Down) KeepSplits();
     if (drag == Drag::SideEdge) SavePreferences();
     Changed();
 }
 
 void Window::KeepSelecting() {
-    OpenTerminal* open = Host().Shown();
-    if (drag_ != Drag::Select || !open || !open->terminal.SelectOnward(InTerminal(pointer_), IsDown(VK_MENU))) {
+    const Pane* pane = FrontPane();
+    OpenTerminal* open = TerminalAt(pane);
+    if (drag_ != Drag::Select || !open || !open->terminal.SelectOnward(InTerminal(*pane, pointer_), IsDown(VK_MENU))) {
         KillTimer(window_, kSelectTimer);
         return;
     }
     Changed();
 }
 
-void Window::DragTab(Point at) {
-    if (!isDragMoved_ && std::abs(at.x - dragFrom_.x) < Px(5)) return;
+void Window::AimDrag(Point at) {
+    if (!isDragMoved_ && std::hypot(at.x - dragFrom_.x, at.y - dragFrom_.y) < Px(5)) return;
     isDragMoved_ = true;
-    // To before the one whose first half it is over, or to the end.
-    std::optional<std::string> before;
-    size_t own = tabPlaces_.size(), target = tabPlaces_.size();
-    for (size_t index = 0; index < tabPlaces_.size(); ++index) {
-        if (tabPlaces_[index].first == draggedTab_) own = index;
-        if (target == tabPlaces_.size() && at.x < tabPlaces_[index].second.Center().x) target = index;
+    target_.reset();
+    const float thick = Px(2.5f);
+    if (drag_ == Drag::Tab)
+        for (const Pane& pane : panes_)
+            if (pane.whole.Contains(at) && pane.session != dragged_) {
+                // Only its own project's are shown beside it.
+                const auto members = Host().Members();
+                if (std::find(members.begin(), members.end(), dragged_) != members.end()) target_ = Target{.part = pane.part, .mark = pane.whole};
+                return Changed();
+            }
+    if (drag_ == Drag::Tab && !isRowDragged_) {
+        if (!stripArea_.Contains(at) || tabPlaces_.empty()) return Changed();
+        // Before the one whose first half it is over, or after all.
+        const auto next = std::find_if(tabPlaces_.begin(), tabPlaces_.end(), [&](const auto& one) { return at.x < one.second.Center().x; });
+        const bool isLast = next == tabPlaces_.end();
+        const Rect& beside = isLast ? tabPlaces_.back().second : next->second;
+        target_ = Target{.before = isLast ? std::nullopt : std::optional(next->first), .mark = {isLast ? beside.Right() + Px(1) : beside.x - Px(3), beside.y + Px(2), thick, beside.h - Px(4)}};
+        return Changed();
     }
-    if (own == tabPlaces_.size() || target == own || target == own + 1) return Changed();
-    if (target < tabPlaces_.size()) before = tabPlaces_[target].first;
-    Host().MoveTab(draggedTab_, before);
+    if (!listArea_.Contains(at)) return Changed();
+    // Rows of its own folder only: a session is where it was started.
+    std::vector<std::pair<std::string, Rect>> rows;
+    const SessionInfo* own = drag_ == Drag::Tab ? Host().Find(dragged_) : nullptr;
+    for (const auto& [id, row] : drag_ == Drag::Folder ? folderPlaces_ : rowPlaces_)
+        if (const SessionInfo* one = own ? Host().Find(id) : nullptr; drag_ == Drag::Folder || (one && SameIgnoringCase(one->cwd, own->cwd))) rows.emplace_back(id, row);
+    if (rows.empty()) return Changed();
+    const auto next = std::find_if(rows.begin(), rows.end(), [&](const auto& one) { return at.y < one.second.Center().y; });
+    const bool isLast = next == rows.end();
+    const Rect& beside = isLast ? rows.back().second : next->second;
+    target_ = Target{.before = isLast ? std::nullopt : std::optional(next->first), .mark = {beside.x, isLast ? beside.Bottom() : beside.y - Px(2), beside.w, thick}};
+    Changed();
+}
+
+void Window::Drop() {
+    const auto target = std::exchange(target_, std::nullopt);
+    if (!isDragMoved_ || !target) return;
+    if (target->part) return Host().ShowIn(dragged_, *target->part);
+    if (target->before == dragged_) return;
+    drag_ == Drag::Folder ? Host().MoveFolder(dragged_, target->before) : Host().MoveTab(dragged_, target->before);
 }
 
 void Window::Wheel(Point at, int delta, WPARAM keys) {
@@ -424,9 +501,15 @@ void Window::Wheel(Point at, int delta, WPARAM keys) {
         wheelRest_ = 0;
         return Changed();
     }
-    OpenTerminal* open = Host().Shown();
-    if (!IsInTerminal(at)) {
-        foldersScroll_ = std::clamp(foldersScroll_ + pixels, 0.0f, foldersOverflow_);
+    if (popover_) return;
+    const Pane* pane = noticesArea_.Contains(at) ? nullptr : PaneAt(at);
+    OpenTerminal* open = TerminalAt(pane);
+    if (!pane) {
+        const auto scroll = [&](float& now, float most) { now = std::clamp(now + pixels, 0.0f, most); };
+        if (noticesArea_.Contains(at)) scroll(noticesScroll_, noticesOverflow_);
+        else if (stripArea_.Contains(at)) scroll(tabsScroll_, tabsOverflow_);
+        else if (settingsArea_.Contains(at)) scroll(settingsScroll_, settingsOverflow_);
+        else if (listArea_.Contains(at) && place_ == Place::Sessions) scroll(foldersScroll_, foldersOverflow_);
         wheelRest_ = 0;
         return Changed();
     }
@@ -444,7 +527,7 @@ void Window::Wheel(Point at, int delta, WPARAM keys) {
         // A program counts steps, not lines.
         const int steps = std::max(1, std::abs(count) / std::max(1, int(isPage ? 1 : lines)));
         for (int index = 0; index < steps; ++index)
-            Host().Type(open->terminal.EncodeMouse(Terminal::MouseAction::Press, count > 0 ? GHOSTTY_MOUSE_BUTTON_FOUR : GHOSTTY_MOUSE_BUTTON_FIVE, InTerminal(at), Mods()));
+            Host().TypeTo(*open, open->terminal.EncodeMouse(Terminal::MouseAction::Press, count > 0 ? GHOSTTY_MOUSE_BUTTON_FOUR : GHOSTTY_MOUSE_BUTTON_FIVE, InTerminal(*pane, at), Mods()));
         return;
     }
     if (open->terminal.IsAlternate()) {
@@ -454,7 +537,7 @@ void Window::Wheel(Point at, int delta, WPARAM keys) {
         press.virtualKey = count > 0 ? VK_UP : VK_DOWN;
         press.scanCode = uint16_t(MapVirtualKeyW(press.virtualKey, MAPVK_VK_TO_VSC));
         press.isExtended = true;
-        for (int index = 0; index < std::abs(count); ++index) Host().Type(open->terminal.Encode(press));
+        for (int index = 0; index < std::abs(count); ++index) Host().TypeTo(*open, open->terminal.Encode(press));
         return;
     }
     open->terminal.Scroll(-count);
@@ -463,10 +546,13 @@ void Window::Wheel(Point at, int delta, WPARAM keys) {
 
 void Window::SetCursorShape() {
     LPCWSTR shape = IDC_ARROW;
-    if (drag_ == Drag::SideEdge || (!HasModal() && sideEdge_.Contains(pointer_) && !HitAt(pointer_))) shape = IDC_SIZEWE;
+    const bool isFree = !HasModal() && !HitAt(pointer_);
+    const Pane* pane = isFree ? PaneAt(pointer_) : nullptr;
+    if (drag_ == Drag::SideEdge || drag_ == Drag::Across || (isFree && (sideEdge_.Contains(pointer_) || acrossEdge_.Contains(pointer_)))) shape = IDC_SIZEWE;
+    else if (drag_ == Drag::Down || (isFree && downEdge_.Contains(pointer_))) shape = IDC_SIZENS;
     else if (link_) shape = IDC_HAND;
-    else if (drag_ == Drag::Select || (!HasModal() && !HitAt(pointer_) && IsInTerminal(pointer_) && !scrollTrack_.Contains(pointer_))) {
-        const OpenTerminal* open = Host().Shown();
+    else if (drag_ == Drag::Select || (pane && !pane->scrollTrack.Contains(pointer_))) {
+        const OpenTerminal* open = drag_ == Drag::Select ? Front() : TerminalAt(pane);
         shape = open && open->terminal.WantsMouse() && !IsDown(VK_SHIFT) ? IDC_ARROW : IDC_IBEAM;
     }
     SetCursor(LoadCursorW(nullptr, shape));
@@ -493,7 +579,7 @@ void Window::Copy() {
 }
 
 void Window::Paste() {
-    OpenTerminal* open = isTerminalShown_ ? Host().Shown() : nullptr;
+    OpenTerminal* open = Front();
     if (!open || !OpenClipboard(window_)) return;
     std::wstring text;
     if (const HANDLE memory = GetClipboardData(CF_UNICODETEXT)) {
@@ -507,27 +593,44 @@ void Window::Paste() {
 }
 
 void Window::DropFiles(HDROP drop) {
-    std::string paths;
+    std::vector<std::string> paths;
     const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
     for (UINT index = 0; index < count; ++index) {
         std::wstring path(size_t(DragQueryFileW(drop, index, nullptr, 0)) + 1, L'\0');
         path.resize(DragQueryFileW(drop, index, path.data(), UINT(path.size())));
-        if (!paths.empty()) paths += ' ';
-        paths += path.find(L' ') == std::wstring::npos ? ToUtf8(path) : "\"" + ToUtf8(path) + "\"";
+        paths.push_back(ToUtf8(path));
     }
+    POINT where{};
+    DragQueryPoint(drop, &where);
     DragFinish(drop);
-    OpenTerminal* open = isTerminalShown_ && !HasModal() ? Host().Shown() : nullptr;
-    if (!open || paths.empty()) return;
+    const Point at{float(where.x), float(where.y)};
+    if (HasModal() || paths.empty() || place_ != Place::Sessions) return;
+    if (listArea_.Contains(at)) {
+        if (!Host().IsLocal()) return Fail("Those folders are on this PC, and not on " + Host().Name() + ".");
+        // Onto the list: folders to work in.
+        for (const std::string& path : paths) {
+            std::error_code problem;
+            if (std::filesystem::is_directory(ToPath(path), problem)) AddFolderAt(path);
+            else Fail(LastPart(NormalizedPath(path)) + " is not a folder, and was not added.");
+        }
+        return;
+    }
+    const Pane* pane = PaneAt(at);
+    OpenTerminal* open = pane ? TerminalAt(pane) : Front();
+    if (!open) return;
     // Only this PC's own programs find them.
     if (!Host().IsLocal()) return Fail("Those files are on this PC, and " + Host().Name() + " cannot open them.");
-    Host().Type(open->terminal.EncodePaste(paths));
+    std::string typed;
+    for (const std::string& path : paths) typed += (typed.empty() ? "" : " ") + (path.find(' ') == std::string::npos ? path : "\"" + path + "\"");
+    Host().TypeTo(*open, open->terminal.EncodePaste(typed));
 }
 
 void Window::TerminalMenu(Point at) {
-    OpenTerminal* open = Host().Shown();
+    const Pane* pane = FrontPane();
+    OpenTerminal* open = TerminalAt(pane);
     if (!open) return;
     std::vector<MenuItem> items;
-    if (const auto link = open->terminal.LinkAt(InTerminal(at))) {
+    if (const auto link = open->terminal.LinkAt(InTerminal(*pane, at))) {
         items.push_back({"Open Link", [this, link = *link] { ShellExecuteW(window_, L"open", ToWide(link).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }, icons::kOpen, "Ctrl+Click"});
         items.push_back({"Copy Link", [this, link = *link] { PutInClipboard(link); }, icons::kCopy});
         items.push_back(MenuItem::Separator());
@@ -541,7 +644,7 @@ void Window::TerminalMenu(Point at) {
 }
 
 void Window::OpenFind() {
-    if (!Host().Shown()) return;
+    if (!Front()) return;
     isFinding_ = true;
     if (const HWND field = FieldWindow(Field::Find)) {
         SetFocus(field);
@@ -564,8 +667,7 @@ void Window::Zoom(int by) {
     if (size == looks_.fontSize) return;
     looks_.fontSize = size;
     DropGrids();
-    SavePreferences();
-    Changed();
+    KeepLooks();
 }
 
 void Window::SetFullScreen(bool isFull) {

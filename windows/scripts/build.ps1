@@ -6,17 +6,19 @@ Builds AgentTerm for Windows and runs its tests.
     build.ps1                    the development build (AgentTerm Dev) into windows\build\dev, and the tests
     build.ps1 -Channel release   the released app's name, port, link and data folder, into windows\build\release
     build.ps1 -SkipTests         without the tests
+    build.ps1 -Into check        into windows\build\check: beside a build whose programs are in use
 
 Needs Visual Studio 2022 or its Build Tools with the C++ workload, CMake and Ninja
 (winget install Kitware.CMake Ninja-build.Ninja).
 #>
 param(
     [ValidateSet("dev", "release")] [string]$Channel = "dev",
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [string]$Into = $Channel
 )
 $ErrorActionPreference = "Stop"
 $windows = Split-Path -Parent $PSScriptRoot
-$build = Join-Path $windows "build\$Channel"
+$build = Join-Path $windows "build\$Into"
 
 function Add-DeveloperTools {
     if (Get-Command cl.exe -ErrorAction SilentlyContinue) { return }

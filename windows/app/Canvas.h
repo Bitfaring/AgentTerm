@@ -10,6 +10,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "Rect.h"
@@ -33,12 +34,15 @@ struct TextStyle {
     enum class Family : uint8_t { Text, Icon, Code };
     float size = 13;
     Family family = Family::Text;
-    bool isStrong = false;
+    enum class Weight : uint8_t { Light, Regular, Medium, Strong };
+    Weight weight = Weight::Regular;
     bool wraps = false;
     Align align = Align::Start;
 
     static TextStyle Icon(float size) { return {.size = size, .family = Family::Icon, .align = Align::Middle}; }
-    TextStyle Strong() const { return With([](TextStyle& style) { style.isStrong = true; }); }
+    TextStyle Strong() const { return With([](TextStyle& style) { style.weight = Weight::Strong; }); }
+    TextStyle Medium() const { return With([](TextStyle& style) { style.weight = Weight::Medium; }); }
+    TextStyle Code() const { return With([](TextStyle& style) { style.family = Family::Code; }); }
     TextStyle Wrapped() const { return With([](TextStyle& style) { style.wraps = true; }); }
     TextStyle Aligned(Align to) const { return With([to](TextStyle& style) { style.align = to; }); }
     auto operator<=>(const TextStyle&) const = default;
@@ -65,6 +69,11 @@ public:
     /// Shows what was drawn. Throws `DrawingFailed` when it could not.
     void End();
 
+    /// Muted it draws nothing, and only says how large texts are: to find out how much room
+    /// something takes before what is behind it is drawn. Returns whether it was.
+    bool Mute(bool isMuted) { return std::exchange(isMuted_, isMuted); }
+    bool IsMuted() const { return isMuted_; }
+
     void Fill(const Rect& rect, Color color);
     void Round(const Rect& rect, float radius, Color color);
     void Outline(const Rect& rect, float radius, float width, Color color);
@@ -72,6 +81,8 @@ public:
     /// By way of the corner `by`.
     void Curve(Point from, Point by, Point to, float width, Color color);
     void Shape(const std::vector<Point>& points, Color color);
+    /// A closed shape whose sides bend: each by way of its first point to its second.
+    void Bent(Point first, const std::vector<std::pair<Point, Point>>& sides, Color color);
     /// A soft shadow under a panel.
     void Shadow(const Rect& rect, float radius, float reach);
     void Clip(const Rect& rect);
@@ -100,6 +111,7 @@ private:
     ComPtr<ID2D1Bitmap1> target_;
     std::map<TextStyle, ComPtr<IDWriteTextFormat>> formats_;
     std::wstring families_[3];
+    bool isMuted_ = false;
 };
 
 /// The first of these that is installed, or the last.

@@ -1,6 +1,7 @@
 #include "Terminal.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iterator>
 #include <stdexcept>
@@ -81,6 +82,10 @@ Terminal::Terminal(TermSize size, int scrollback) : size_(size) {
     Set(terminal_, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, uint64_t(0));
     Set(terminal_, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, Native(theme::kTerminalText));
     Set(terminal_, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, Native(theme::kTerminal));
+    std::array<GhosttyColorRgb, 256> palette{};
+    ghostty_color_palette_default(palette.data());
+    for (size_t index = 0; index < std::size(theme::kPalette); ++index) palette[index] = Native(Color::Rgb(theme::kPalette[index]));
+    ghostty_terminal_set(terminal_, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, palette.data());
     ghostty_terminal_set(terminal_, GHOSTTY_TERMINAL_OPT_USERDATA, this);
     const GhosttyTerminalWritePtyFn answer = [](GhosttyTerminal, void* self, const uint8_t* data, size_t count) { Append(static_cast<Terminal*>(self)->replies_, {data, count}); };
     ghostty_terminal_set(terminal_, GHOSTTY_TERMINAL_OPT_WRITE_PTY, reinterpret_cast<const void*>(answer));

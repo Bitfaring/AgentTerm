@@ -37,6 +37,8 @@ void ShowOther(const std::string& link) {
         if (!other) Sleep(50);
     }
     if (!other) return;
+    // It may be only in the notification area.
+    if (!IsWindowVisible(other)) ShowWindow(other, SW_SHOW);
     if (IsIconic(other)) ShowWindow(other, SW_RESTORE);
     SetForegroundWindow(other);
     if (link.empty()) return;

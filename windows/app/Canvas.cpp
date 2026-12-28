@@ -112,6 +112,7 @@ void Canvas::Resize(UINT width, UINT height) {
 }
 
 void Canvas::Begin(Color background) {
+    isMuted_ = false;
     context_->BeginDraw();
     context_->Clear(Native(background));
 }
@@ -126,17 +127,24 @@ ID2D1SolidColorBrush* Canvas::Paint(Color color) {
     return brush_.Get();
 }
 
-void Canvas::Fill(const Rect& rect, Color color) { context_->FillRectangle(Native(rect), Paint(color)); }
-
-void Canvas::Round(const Rect& rect, float radius, Color color) { context_->FillRoundedRectangle({Native(rect), radius, radius}, Paint(color)); }
-
-void Canvas::Outline(const Rect& rect, float radius, float width, Color color) {
-    context_->DrawRoundedRectangle({Native(rect.Inset(width / 2)), radius, radius}, Paint(color), width);
+void Canvas::Fill(const Rect& rect, Color color) {
+    if (!isMuted_) context_->FillRectangle(Native(rect), Paint(color));
 }
 
-void Canvas::Line(Point from, Point to, float width, Color color) { context_->DrawLine(Native(from), Native(to), Paint(color), width); }
+void Canvas::Round(const Rect& rect, float radius, Color color) {
+    if (!isMuted_) context_->FillRoundedRectangle({Native(rect), radius, radius}, Paint(color));
+}
+
+void Canvas::Outline(const Rect& rect, float radius, float width, Color color) {
+    if (!isMuted_) context_->DrawRoundedRectangle({Native(rect.Inset(width / 2)), radius, radius}, Paint(color), width);
+}
+
+void Canvas::Line(Point from, Point to, float width, Color color) {
+    if (!isMuted_) context_->DrawLine(Native(from), Native(to), Paint(color), width);
+}
 
 void Canvas::Trace(Point first, bool isFilled, const std::function<void(ID2D1GeometrySink&)>& trace, const std::function<void(ID2D1Geometry*)>& draw) {
+    if (isMuted_) return;
     ComPtr<ID2D1PathGeometry> shape;
     ComPtr<ID2D1GeometrySink> pen;
     Check(factory_->CreatePathGeometry(&shape));
@@ -164,6 +172,15 @@ void Canvas::Shape(const std::vector<Point>& points, Color color) {
         [&](ID2D1Geometry* shape) { context_->FillGeometry(shape, Paint(color)); });
 }
 
+void Canvas::Bent(Point first, const std::vector<std::pair<Point, Point>>& sides, Color color) {
+    Trace(
+        first, true,
+        [&](ID2D1GeometrySink& pen) {
+            for (const auto& [by, end] : sides) pen.AddQuadraticBezier({Native(by), Native(end)});
+        },
+        [&](ID2D1Geometry* shape) { context_->FillGeometry(shape, Paint(color)); });
+}
+
 void Canvas::Shadow(const Rect& rect, float radius, float reach) {
     constexpr int kSteps = 12;
     for (int step = 0; step < kSteps; ++step) {
@@ -173,12 +190,16 @@ void Canvas::Shadow(const Rect& rect, float radius, float reach) {
     }
 }
 
-void Canvas::Clip(const Rect& rect) { context_->PushAxisAlignedClip(Native(rect), D2D1_ANTIALIAS_MODE_ALIASED); }
+void Canvas::Clip(const Rect& rect) {
+    if (!isMuted_) context_->PushAxisAlignedClip(Native(rect), D2D1_ANTIALIAS_MODE_ALIASED);
+}
 
-void Canvas::Unclip() { context_->PopAxisAlignedClip(); }
+void Canvas::Unclip() {
+    if (!isMuted_) context_->PopAxisAlignedClip();
+}
 
 void Canvas::Text(std::wstring_view text, const Rect& rect, const TextStyle& style, Color color) {
-    if (rect.w <= 0 || rect.h <= 0) return;
+    if (isMuted_ || rect.w <= 0 || rect.h <= 0) return;
     // Icons have few and thin lines: a color of their own on each edge would show.
     const bool isIcon = style.family == TextStyle::Family::Icon;
     if (isIcon) context_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -200,7 +221,8 @@ Point Canvas::Measure(std::string_view text, const TextStyle& style, float width
 IDWriteTextFormat* Canvas::Format(const TextStyle& style) {
     ComPtr<IDWriteTextFormat>& format = formats_[style];
     if (format) return format.Get();
-    const DWRITE_FONT_WEIGHT weight = style.isStrong ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL;
+    constexpr DWRITE_FONT_WEIGHT kWeights[] = {DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_SEMI_BOLD};
+    const DWRITE_FONT_WEIGHT weight = kWeights[size_t(style.weight)];
     Check(write_->CreateTextFormat(families_[size_t(style.family)].c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, style.size, L"en-us", &format));
     format->SetTextAlignment(style.align == Align::Start ? DWRITE_TEXT_ALIGNMENT_LEADING : style.align == Align::Middle ? DWRITE_TEXT_ALIGNMENT_CENTER : DWRITE_TEXT_ALIGNMENT_TRAILING);
     if (style.wraps) {

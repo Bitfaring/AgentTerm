@@ -21,8 +21,13 @@ namespace agentterm {
 
 namespace {
 
-constexpr UINT kWorkMessage = WM_APP + 1;
-constexpr UINT_PTR kBlinkTimer = 1, kSecondTimer = 2, kSelectTimer = 3, kTipTimer = 4;
+constexpr UINT kWorkMessage = WM_APP + 1, kTrayMessage = WM_APP + 2;
+constexpr UINT_PTR kBlinkTimer = 1, kSecondTimer = 2, kSelectTimer = 3, kTipTimer = 4, kNoticeTimer = 5;
+constexpr UINT kNoticeEvery = 100;
+/// The one sign of the app in the notification area.
+constexpr UINT kTrayIcon = 1;
+/// A usual window, and the smallest there is room to work in.
+constexpr float kUsualWidth = 1440, kUsualHeight = 860, kSmallestWidth = 940, kSmallestHeight = 540;
 constexpr UINT kTipDelay = 600, kSelectEvery = 40;
 /// Work of others is left for later after this long, and a picture is due after this long.
 constexpr ULONGLONG kWorkFor = 12, kPictureEvery = 16;
@@ -57,7 +62,11 @@ Window::Window(HINSTANCE instance, HostKeeper& keeper) : keeper_(keeper), looks_
     const BOOL isDark = TRUE;
     DwmSetWindowAttribute(window_, DWMWA_USE_IMMERSIVE_DARK_MODE, &isDark, sizeof isDark);
     DragAcceptFiles(window_, TRUE);
-    SetWindowPos(window_, nullptr, 0, 0, int(Px(1180)), int(Px(760)), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    // No larger than leaves something of the screen around it.
+    MONITORINFO screen{sizeof screen};
+    GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &screen);
+    const Point usual{std::min(Px(kUsualWidth), float(screen.rcWork.right - screen.rcWork.left) * 0.92f), std::min(Px(kUsualHeight), float(screen.rcWork.bottom - screen.rcWork.top) * 0.92f)};
+    SetWindowPos(window_, nullptr, 0, 0, int(usual.x), int(usual.y), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     if (const auto place = looks_.place) {
         const RECT area{place->x, place->y, place->x + place->width, place->y + place->height};
         // Its screen may be gone.
@@ -67,11 +76,15 @@ Window::Window(HINSTANCE instance, HostKeeper& keeper) : keeper_(keeper), looks_
     if (!paired_.Problem().empty()) failure_ = paired_.Problem();
     if (!looks_.host.empty()) ShowComputer(looks_.host);
     SetTimer(window_, kSecondTimer, 1000, nullptr);
+    // Said when Windows' own bar was started anew, without the signs that were in it.
+    trayMade_ = RegisterWindowMessageW(L"TaskbarCreated");
+    AddTrayIcon();
 }
 
 Window::~Window() {
     if (window_) DestroyWindow(window_);
     if (fieldFont_) DeleteObject(fieldFont_);
+    if (codeFont_) DeleteObject(codeFont_);
     if (fieldBrush_) DeleteObject(fieldBrush_);
 }
 
@@ -97,8 +110,147 @@ HostModel::Events Window::EventsOf(bool isRemote) {
                     ClosePanel();
                 });
             },
+        .alert = [this](const std::string& title, const std::string& text, SessionId session) { Alert(title, text, session); },
+        .arranged = [this] { KeepSplits(); },
         .copied = [this](const std::string& text) { PutInClipboard(text); },
     };
+}
+
+void Window::KeepSplits() {
+    // Told while it is only being made, too.
+    for (const HostModel* host : {local_.get(), remote_.get()})
+        if (host) looks_.splits[host->Id()] = host->Splits();
+    SavePreferences();
+}
+
+void Window::ShowPlace(Place place, bool isToggling) {
+    CloseFind();
+    if (place == place_) {
+        if (isToggling) looks_.showsFolders = !looks_.showsFolders, SavePreferences();
+        return Changed();
+    }
+    place_ = place;
+    popover_.reset();
+    if (place == Place::Settings) return ShowSettings(settingsTab_);
+    DropField(Field::Startup);
+    DropField(Field::Program);
+    startupShown_.reset();
+    isOtherProgram_ = false;
+    SetFocus(window_);
+    Changed();
+}
+
+void Window::ShowSettings(SettingsTab tab) {
+    CloseFind();
+    place_ = Place::Settings;
+    settingsTab_ = tab;
+    settingsScroll_ = 0;
+    if (tab == SettingsTab::Hooks) Host().AskForSetup();
+    if (tab == SettingsTab::Permissions) CheckFirewall();
+    Changed();
+}
+
+// ---- The notification area
+
+void Window::AddTrayIcon() {
+    // A test's app leaves nothing where the user looks.
+    if (Variable("AGENTTERM_QUIET")) return;
+    NOTIFYICONDATAW icon{sizeof icon};
+    icon.hWnd = window_;
+    icon.uID = kTrayIcon;
+    icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    icon.uCallbackMessage = kTrayMessage;
+    icon.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
+    wcsncpy_s(icon.szTip, ToWide(channel::kAppName).c_str(), _TRUNCATE);
+    isTrayShown_ = Shell_NotifyIconW(NIM_ADD, &icon) != FALSE;
+}
+
+void Window::Alert(const std::string& title, const std::string& text, SessionId session) {
+    if (!looks_.notifies) return;
+    Log("told of session " + std::to_string(session));
+    alerted_ = session;
+    if (!isTrayShown_) return;
+    NOTIFYICONDATAW icon{sizeof icon};
+    icon.hWnd = window_;
+    icon.uID = kTrayIcon;
+    icon.uFlags = NIF_INFO;
+    icon.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON;
+    icon.hBalloonIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
+    wcsncpy_s(icon.szInfoTitle, ToWide(title).c_str(), _TRUNCATE);
+    // Without a text Windows shows nothing.
+    wcsncpy_s(icon.szInfo, text.empty() ? L"Open it to look at it." : ToWide(text).c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &icon);
+}
+
+void Window::ShowAgain() {
+    ShowWindow(window_, IsIconic(window_) ? SW_RESTORE : SW_SHOW);
+    SetForegroundWindow(window_);
+}
+
+void Window::TrayMenu() {
+    HostModel& host = Host();
+    std::vector<std::function<void()>> acts;
+    const HMENU menu = CreatePopupMenu();
+    const auto add = [&](const std::string& label, std::function<void()> act, UINT flags = 0) {
+        acts.push_back(std::move(act));
+        AppendMenuW(menu, MF_STRING | flags | (acts.back() ? 0u : MF_GRAYED), acts.size(), ToWide(ReplaceAll(label, "&", "&&")).c_str());
+    };
+    const auto divide = [&] { AppendMenuW(menu, MF_SEPARATOR, 0, nullptr); };
+    const std::string name(channel::kAppName);
+    add("Open " + name, [this] { ShowAgain(); }, MF_DEFAULT);
+    divide();
+    const auto& sessions = host.Sessions();
+    add(sessions.empty() ? "No sessions running" : sessions.size() == 1 ? "1 session running" : std::to_string(sessions.size()) + " sessions running", nullptr);
+    for (const SessionInfo& session : sessions)
+        add(session.DisplayName(), [this, act = With(session, [this](const SessionInfo& one) { Host().Select(one); })] { ShowAgain(), ShowPlace(Place::Sessions, false), act(); });
+    divide();
+    if (host.Agents())
+        for (const AgentInfo& agent : *host.Agents())
+            if (agent.path) add("New " + agent.name, [this, agent] { ShowAgain(), ShowPlace(Place::Sessions, false), Host().Launch(&agent); });
+    add("New Shell", [this] { ShowAgain(), ShowPlace(Place::Sessions, false), Host().Launch(nullptr); });
+    divide();
+    if (local_->State() == HostLink::State::Connected) add("Keep PC Awake", [this] { local_->SetKeepAwake(!local_->KeepsAwake()); }, local_->KeepsAwake() ? MF_CHECKED : 0);
+    add("Pair Device…", remote_ ? nullptr : std::function<void()>([this] { ShowAgain(), OpenPanel(Panel::PairDevice); }));
+    add("Settings and Permissions…", [this] { ShowAgain(), ShowPlace(Place::Settings, false); });
+    divide();
+    add("Quit " + name, [this] { Quit(); });
+    POINT at{};
+    GetCursorPos(&at);
+    // Without it the menu stays when something else is clicked.
+    SetForegroundWindow(window_);
+    const int chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, window_, nullptr);
+    DestroyMenu(menu);
+    if (chosen > 0 && acts[size_t(chosen - 1)]) acts[size_t(chosen - 1)]();
+}
+
+void Window::CloseWindow() {
+    KeepPlace();
+    SavePreferences();
+    // A window with nothing to bring it back would only be gone.
+    if (looks_.staysInTray && isTrayShown_ && !isLeaving_) ShowWindow(window_, SW_HIDE);
+    else Quit();
+}
+
+void Window::Quit() {
+    isLeaving_ = true;
+    KeepPlace();
+    SavePreferences();
+    // The sessions go on in the host.
+    DestroyWindow(window_);
+}
+
+void Window::WatchNotices() {
+    FloatingNotices& notices = Host().Notices();
+    const double now = Now();
+    const auto shown = notices.All();
+    bool goesOn = false;
+    for (const auto& one : shown) {
+        notices.Hover(one.notice.id, place_ == Place::Sessions && noticesArea_.Contains(pointer_), now);
+        goesOn |= one.goes.has_value();
+    }
+    if (notices.Expire(now)) Changed();
+    if (goesOn && !shown.empty()) SetTimer(window_, kNoticeTimer, kNoticeEvery, nullptr);
+    else KillTimer(window_, kNoticeTimer);
 }
 
 void Window::ShowComputer(const std::string& id) {
@@ -201,16 +353,19 @@ void Window::Paint() {
 
 void Window::DropGrids() {
     grid_.reset();
-    smallGrid_.reset();
-    shownGrid_ = nullptr;
+    smallGrids_.clear();
+    // They have a grid each.
+    panes_.clear();
 }
 
 void Window::SetScale(UINT dpi) {
     scale_ = float(dpi) / 96;
     DropGrids();
     if (fieldFont_) DeleteObject(fieldFont_);
+    if (codeFont_) DeleteObject(codeFont_);
+    codeFont_ = CreateFontW(-int(Px(12)), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH, L"Consolas");
     fieldFont_ = CreateFontW(-int(Px(13)), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-    for (const auto& [field, handle] : fields_) SendMessageW(handle, WM_SETFONT, WPARAM(fieldFont_), TRUE);
+    for (const auto& [field, handle] : fields_) SendMessageW(handle, WM_SETFONT, WPARAM(field == Field::Find ? fieldFont_ : codeFont_), TRUE);
 }
 
 void Window::KeepPlace() {
@@ -236,7 +391,7 @@ LRESULT Window::HitTest(LPARAM where) {
         GetClientRect(window_, &area);
         return point.x < corner ? HTTOPLEFT : point.x > float(area.right) - corner ? HTTOPRIGHT : HTTOP;
     }
-    if (menu_) return HTCLIENT;
+    if (menu_ || popover_) return HTCLIENT;
     // Told so that Windows shows its layouts over it.
     if (maximizeButton_.Contains(point)) return HTMAXBUTTON;
     if (titleBar_.Contains(point) && !HitAt(point)) return HTCAPTION;
@@ -291,7 +446,7 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
         break;
     case WM_GETMINMAXINFO: {
         auto* limits = reinterpret_cast<MINMAXINFO*>(second);
-        limits->ptMinTrackSize = {LONG(Px(560)), LONG(Px(360))};
+        limits->ptMinTrackSize = {LONG(Px(kSmallestWidth)), LONG(Px(kSmallestHeight))};
         return 0;
     }
     case WM_ERASEBKGND: return 1;
@@ -339,7 +494,12 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
             Changed();
         } else if (first == kSecondTimer) {
             // The time a code is still good for, and what waits for a connection.
-            if (panel_ == Panel::PairDevice) Changed();
+            if (panel_ == Panel::PairDevice || !copied_.empty()) Changed();
+            if (!copied_.empty() && !WasCopied(copied_)) copied_.clear();
+        } else if (first == kNoticeTimer) {
+            // The time each still stays, and those that went.
+            WatchNotices();
+            Changed();
         } else if (first == kSelectTimer) {
             KeepSelecting();
         } else if (first == kTipTimer) {
@@ -394,6 +554,7 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
     }
     case WM_CAPTURECHANGED:
         drag_ = Drag::None;
+        target_.reset();
         KillTimer(window_, kSelectTimer);
         return 0;
     case WM_SETCURSOR:
@@ -419,14 +580,32 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
         Post([this, link = std::string(static_cast<const char*>(data->lpData), data->cbData)] { OpenLink(link); });
         return TRUE;
     }
-    case WM_CLOSE:
-        KeepStartup();
-        KeepPlace();
-        SavePreferences();
-        // The sessions go on in the host.
-        DestroyWindow(window_);
+    case kTrayMessage:
+        switch (LOWORD(second)) {
+        case WM_LBUTTONUP: ShowAgain(); break;
+        case WM_RBUTTONUP: TrayMenu(); break;
+        case NIN_BALLOONUSERCLICK:
+            ShowAgain();
+            ShowPlace(Place::Sessions, false);
+            for (const auto& host : {local_.get(), remote_.get()})
+                if (host == &Host())
+                    if (const SessionInfo* session = host->Find(alerted_)) host->Select(*session);
+            break;
+        default: break;
+        }
+        return 0;
+    case WM_CLOSE: CloseWindow(); return 0;
+    case WM_ENDSESSION:
+        // Windows is being shut down.
+        if (first) KeepPlace(), SavePreferences();
         return 0;
     case WM_DESTROY:
+        if (isTrayShown_) {
+            NOTIFYICONDATAW icon{sizeof icon};
+            icon.hWnd = window_;
+            icon.uID = kTrayIcon;
+            Shell_NotifyIconW(NIM_DELETE, &icon);
+        }
         PostQuitMessage(0);
         return 0;
     case WM_NCDESTROY:
@@ -435,6 +614,7 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
         return 0;
     default: break;
     }
+    if (trayMade_ && message == trayMade_) AddTrayIcon();
     return DefWindowProcW(window_, message, first, second);
 }
 

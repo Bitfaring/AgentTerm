@@ -22,7 +22,7 @@ TermSize TermSize::Clamped() const {
 
 bool SessionInfo::IsBusy() const {
     // An agent whose state is not known is taken to be at work.
-    if (agent || typedAgent) return !(state && state->contains("done"));
+    if (agent || typedAgent) return !(state && state->kind == AgentState::Kind::Done);
     return running == true;
 }
 
@@ -137,9 +137,13 @@ void to_json(Json& json, const SessionInfo& value) {
     json = {{"id", value.id}, {"title", value.title}, {"cwd", value.cwd}, {"size", value.size}, {"createdAt", value.createdAt}};
     SetOptional(json, "agent", value.agent);
     SetOptional(json, "summary", value.summary);
+    SetOptional(json, "conversationID", value.conversationId);
+    SetOptional(json, "usage", value.usage);
     SetOptional(json, "state", value.state);
+    SetOptional(json, "stateNote", value.stateNote);
     SetOptional(json, "unseen", value.unseen);
     SetOptional(json, "typedAgent", value.typedAgent);
+    SetOptional(json, "link", value.link);
     SetOptional(json, "running", value.running);
 }
 
@@ -151,9 +155,13 @@ void from_json(const Json& json, SessionInfo& value) {
     json.at("createdAt").get_to(value.createdAt);
     value.agent = Optional<std::string>(json, "agent");
     value.summary = Optional<std::string>(json, "summary");
-    value.state = Optional<Json>(json, "state");
+    value.conversationId = Optional<std::string>(json, "conversationID");
+    value.usage = Optional<SessionUsage>(json, "usage");
+    value.state = Optional<AgentState>(json, "state");
+    value.stateNote = Optional<std::string>(json, "stateNote");
     value.unseen = Optional<bool>(json, "unseen");
     value.typedAgent = Optional<std::string>(json, "typedAgent");
+    value.link = Optional<AgentLink>(json, "link");
     value.running = Optional<bool>(json, "running");
 }
 

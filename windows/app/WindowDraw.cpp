@@ -15,563 +15,559 @@ namespace agentterm {
 
 namespace {
 
-constexpr float kTitleHeight = 44, kStripWidth = 46, kTabsHeight = 37, kStatusHeight = 26, kTerminalPadding = 10;
+constexpr float kTitleHeight = 48, kPlacesWidth = 46, kTabsHeight = 37;
+constexpr Color kWhite = Color::Rgb(0xFFFFFF);
 
-/// What a session is doing, by a color; nothing when that is not known.
-std::optional<Color> StateColor(const SessionInfo& session) {
-    if (!session.state) return std::nullopt;
-    if (session.state->contains("working")) return theme::kBlue;
-    if (session.state->contains("waitingForPermission") || session.state->contains("waitingForAnswer")) return theme::kOrange;
-    if (session.state->contains("done")) return theme::kGreen;
-    return std::nullopt;
+/// Windows' own three buttons are as wide as this.
+constexpr float kWindowButton = 46;
+
+struct Mark {
+    const wchar_t* sign;
+    Color color;
+};
+Mark MarkOf(const AgentState& state) {
+    switch (state.kind) {
+    case AgentState::Kind::Working: return {icons::kWorking, theme::kBlue};
+    case AgentState::Kind::Permission: return {icons::kNeedsLeave, theme::kOrange};
+    case AgentState::Kind::Asking: return {icons::kAsks, theme::kOrange};
+    case AgentState::Kind::Done: break;
+    }
+    return {icons::kDone, theme::kGreen};
 }
 
-icons::AgentLook LookOf(const SessionInfo& session) { return icons::Agent(session.agent ? session.agent : session.typedAgent); }
+bool HasMark(const SessionInfo& session) { return session.state || session.stateNote; }
 
 }
 
 void Window::Draw() {
     hits_.clear();
     placed_.clear();
+    panes_.clear();
+    tabPlaces_.clear(), rowPlaces_.clear(), folderPlaces_.clear();
     hitClip_.reset();
     defaultAct_ = nullptr;
-    canvas_->Begin(theme::kChrome);
-    RECT client{};
-    GetClientRect(window_, &client);
-    Rect area{0, 0, float(client.right), float(client.bottom)};
-    isTerminalShown_ = false;
-    titleBar_ = maximizeButton_ = sideEdge_ = scrollTrack_ = {};
+    canvas_->Begin(theme::kTerminal);
+    Rect area = Whole();
+    titleBar_ = maximizeButton_ = sideEdge_ = acrossEdge_ = downEdge_ = splitArea_ = stripArea_ = listArea_ = settingsArea_ = noticesArea_ = {};
     if (!isFullScreen_) {
         titleBar_ = area.CutTop(Px(kTitleHeight));
         DrawTitleBar(titleBar_);
-        DrawStatus(area.CutBottom(Px(kStatusHeight)));
-        DrawStrip(area.CutLeft(Px(kStripWidth)));
+        DrawPlaces(area.CutLeft(Px(kPlacesWidth)));
         if (looks_.showsFolders) {
             // Never more than leaves the terminal the larger part.
             const float width = std::min(Px(float(looks_.foldersWidth)), area.w * 0.45f);
-            const Rect side = area.CutLeft(width);
-            DrawFolders(side);
-            sideEdge_ = {side.Right() - Px(3), side.y, Px(6), side.h};
+            listArea_ = area.CutLeft(width);
+            place_ == Place::Settings ? DrawSettingsList(listArea_) : DrawFolders(listArea_);
+            sideEdge_ = {listArea_.Right() - Px(4), listArea_.y, Px(8), listArea_.h};
         }
-        DrawTabs(area.CutTop(Px(kTabsHeight)));
     }
+    HostModel& host = Host();
     DrawBanners(area);
-    const HostModel& host = Host();
-    canvas_->Fill(area, theme::kTerminal);
-    if (host.State() != HostLink::State::Connected && (host.Sessions().empty() || host.State() == HostLink::State::Refused))
+    if (place_ == Place::Settings) {
+        host.SetOnShow({});
+        DrawSettings(area);
+    } else if (host.State() != HostLink::State::Connected && (host.Sessions().empty() || host.State() == HostLink::State::Refused)) {
         DrawAway(area);
-    else if (host.Selected())
-        DrawTerminal(area);
-    else
-        DrawWelcome(area);
+    } else {
+        if (!host.Members().empty() && !isFullScreen_) {
+            stripArea_ = area.CutTop(Px(kTabsHeight));
+            DrawTabs(stripArea_);
+        }
+        host.Selected() ? DrawPanes(area) : DrawWelcome(area);
+    }
+    if (target_ && drag_ != Drag::None) {
+        if (target_->part) canvas_->Fill(target_->mark, theme::kAccent.Faded(0.18f)), canvas_->Outline(target_->mark, 0, Px(2), theme::kAccent);
+        else canvas_->Round(target_->mark, Px(1.25f), theme::kAccent);
+    }
+    DrawNotices(area);
     if (panel_ != Panel::None) DrawPanel();
+    if (popover_) DrawPopover();
     if (question_) DrawQuestion();
     if (menu_) DrawMenu();
     DrawTip();
     HideFields();
 }
 
-// ---- Widgets
-
-bool Window::IsOver(const Rect& area) const { return (!hitClip_ || hitClip_->Contains(pointer_)) && area.Contains(pointer_) && drag_ == Drag::None; }
-
-void Window::AddHit(Hit hit) {
-    if (hitClip_) {
-        const float right = std::min(hit.area.Right(), hitClip_->Right()), bottom = std::min(hit.area.Bottom(), hitClip_->Bottom());
-        hit.area.x = std::max(hit.area.x, hitClip_->x), hit.area.y = std::max(hit.area.y, hitClip_->y);
-        hit.area.w = right - hit.area.x, hit.area.h = bottom - hit.area.y;
-        if (hit.area.w <= 0 || hit.area.h <= 0) return;
+void Window::DrawStateMark(const SessionInfo& session, const Rect& at, float size, Color ground) {
+    if (session.state) {
+        const Mark mark = MarkOf(*session.state);
+        Sign(mark.sign, at, size, mark.color, ground);
+        AddHit({.area = at, .act = With(session, [this](const SessionInfo& one) { Host().Select(one); }), .tip = session.state->Help()});
+    } else if (session.stateNote) {
+        Sign(icons::kNote, at, size, theme::kDim, ground);
+        AddHit({.area = at, .act = With(session, [this](const SessionInfo& one) { Host().Select(one); }), .tip = *session.stateNote});
     }
-    hits_.push_back(std::move(hit));
 }
 
-const Window::Hit* Window::HitAt(Point at) const {
-    const auto found = std::find_if(hits_.rbegin(), hits_.rend(), [&](const Hit& hit) { return hit.area.Contains(at); });
-    return found == hits_.rend() ? nullptr : &*found;
+const wchar_t* Window::SizedElsewhere(const SessionInfo& session) {
+    const OpenTerminal* open = Host().ShownIn(session.LayoutId());
+    return open && !open->isDriver ? icons::Device(open->by ? open->by->kind : std::nullopt) : nullptr;
 }
 
-float Window::ButtonWidth(const ButtonWords& words) {
-    float width = Px(12) * 2;
-    if (words.icon) width += Px(16) + (words.label.empty() ? 0 : Px(7));
-    if (!words.label.empty()) width += canvas_->Measure(words.label, Style(13).Strong()).x;
-    if (words.hasMenu) width += Px(16);
-    return width;
-}
-
-void Window::Button(const Rect& at, const ButtonWords& words, Look look, std::function<void()> act, bool isEnabled) {
-    const bool isOver = isEnabled && IsOver(at);
-    Color ground = theme::kRaised, text = theme::kText;
-    if (look == Look::Main) ground = theme::kMain, text = Color::Rgb(0xFFFFFF);
-    if (look == Look::Destructive) ground = theme::kDestructive, text = Color::Rgb(0xFFFFFF);
-    if (look == Look::Away) ground = theme::kAway, text = Color::Rgb(0xFFFFFF);
-    if (look != Look::Plain) canvas_->Round(at, Px(6), isEnabled ? ground : ground.Faded(0.4f));
-    if (isOver) canvas_->Round(at, Px(6), theme::kHover);
-    if (!isEnabled) text = text.Faded(0.4f);
-    Rect inside = at.Inset(Px(12), 0);
-    if (words.label.empty()) inside = at;
-    if (words.icon) {
-        const Color color = words.iconColor && isEnabled ? *words.iconColor : text;
-        canvas_->Text(words.icon, words.label.empty() && !words.hasMenu ? at : inside.CutLeft(Px(16)), IconStyle(14), color);
-        if (!words.label.empty()) inside.CutLeft(Px(7));
-    }
-    if (words.hasMenu) canvas_->Text(icons::kDown, inside.CutRight(Px(12)), IconStyle(9), text);
-    if (words.hasMenu && !words.label.empty()) inside.CutRight(Px(4));
-    canvas_->Text(words.label, inside, Style(13).Strong().Aligned(words.icon ? Align::Start : Align::Middle), text);
-    if (isEnabled) AddHit({.area = at, .act = std::move(act), .tip = words.tip});
-}
-
-void Window::IconButton(const Rect& at, const wchar_t* icon, float size, const std::string& tip, std::function<void()> act, bool isChosen) {
-    if (isChosen) canvas_->Round(at, Px(6), theme::kRaised);
-    if (IsOver(at)) canvas_->Round(at, Px(6), theme::kHover);
-    canvas_->Text(icon, at, IconStyle(size), isChosen || IsOver(at) ? theme::kText : theme::kDim);
-    AddHit({.area = at, .act = std::move(act), .tip = tip});
-}
-
-void Window::Label(Rect& at, const std::string& text, const TextStyle& style, Color color, float gap) {
-    const float height = canvas_->Measure(text, style, at.w).y;
-    canvas_->Text(text, at.CutTop(height), style, color);
-    at.CutTop(gap);
-}
-
-void Window::DrawTip() {
-    if (!isTipShown_ || tip_.empty() || drag_ != Drag::None) return;
-    const TextStyle style = Style(12).Wrapped();
-    const Point size = canvas_->Measure(tip_, style, Px(420));
-    RECT client{};
-    GetClientRect(window_, &client);
-    Rect box{tipAt_.x, tipAt_.y + Px(20), size.x + Px(16), size.y + Px(10)};
-    box.x = std::clamp(box.x, Px(4), std::max(Px(4), float(client.right) - box.w - Px(4)));
-    if (box.Bottom() > float(client.bottom)) box.y = tipAt_.y - box.h - Px(6);
-    canvas_->Shadow(box, Px(5), Px(6));
-    canvas_->Round(box, Px(5), theme::kPanel);
-    canvas_->Outline(box, Px(5), 1, theme::kEdge);
-    canvas_->Text(tip_, box.Inset(Px(8), Px(5)), style, theme::kText);
+std::function<void()> Window::With(const SessionInfo& session, std::function<void(const SessionInfo&)> act) {
+    return [this, id = session.LayoutId(), act = std::move(act)] {
+        if (const SessionInfo* one = Host().Find(id)) act(*one);
+    };
 }
 
 // ---- The bars
 
 void Window::DrawTitleBar(Rect bar) {
     canvas_->Fill(bar, theme::kBar);
-    canvas_->Fill({bar.x, bar.Bottom() - 1, bar.w, 1}, theme::kEdge);
-
-    // Windows' own three, as wide as it has them.
+    canvas_->Fill({bar.x, bar.Bottom() - 1, bar.w, 1}, Color::Argb(0x66000000));
     const auto windowButton = [&](const wchar_t* icon, Color over, std::function<void()> act) {
-        const Rect at = bar.CutRight(Px(46));
+        const Rect at = bar.CutRight(Px(kWindowButton));
         const bool isOver = at.Contains(pointer_);
         if (isOver) canvas_->Fill(at, over);
-        canvas_->Text(icon, at, IconStyle(10), isOver ? Color::Rgb(0xFFFFFF) : theme::kDim);
+        Sign(icon, at, 10, isOver ? kWhite : theme::kDim);
         if (act) AddHit({.area = at, .act = std::move(act)});
         return at;
     };
     windowButton(icons::kWindowClose, theme::kClose, [this] { PostMessageW(window_, WM_CLOSE, 0, 0); });
-    maximizeButton_ = windowButton(IsZoomed(window_) ? icons::kRestore : icons::kMaximize, theme::kHover, nullptr);
-    windowButton(icons::kMinimize, theme::kHover, [this] { ShowWindow(window_, SW_MINIMIZE); });
+    maximizeButton_ = windowButton(IsZoomed(window_) ? icons::kRestore : icons::kMaximize, Color::White(0.1f), nullptr);
+    windowButton(icons::kMinimize, Color::White(0.1f), [this] { ShowWindow(window_, SW_MINIMIZE); });
 
     HostModel& host = Host();
     const bool isConnected = host.State() == HostLink::State::Connected;
-    std::vector<const AgentInfo*> agents;
+    const std::string where = host.SelectedFolder() ? LastPart(*host.SelectedFolder()) : std::string("your home folder");
+    ButtonWords computer{.label = host.IsLocal() ? "This PC" : host.Name(), .icon = host.IsLocal() ? icons::kComputer : icons::kLaptop, .tip = "Use this PC, or another computer this one is paired with", .hasMenu = true};
+    ButtonWords pair{.label = "Pair Device", .icon = icons::kQr, .tip = "Pair an iPhone or another computer to use this PC's sessions from it"};
+    struct One {
+        ButtonWords words;
+        std::function<void()> act;
+    };
+    std::vector<One> launch;
     if (host.Agents())
-        for (const AgentInfo& agent : *host.Agents())
-            if (agent.path) agents.push_back(&agent);
-
-    ButtonWords computer{.label = host.IsLocal() ? "This PC" : host.Name(), .icon = icons::kComputer, .tip = "Use this PC, or another computer this one is paired with", .hasMenu = true};
-    ButtonWords shell{.label = "Shell", .icon = icons::kTerminal, .tip = "Start a shell (Ctrl+Shift+T)"};
-    ButtonWords pair{.label = "Pair Device", .icon = icons::kPhone, .tip = "Use this PC's sessions on an iPhone, a Mac or another PC"};
-    std::vector<ButtonWords> launch;
-    for (const AgentInfo* agent : agents) launch.push_back({.label = agent->name, .icon = icons::Agent(agent->id).icon, .iconColor = icons::Agent(agent->id).color, .tip = "Start " + agent->name});
-    const float gap = Px(8), wide = Px(22);
+        for (const AgentInfo& agent : *host.Agents()) {
+            const auto look = icons::Agent(agent.id);
+            const auto find = [this, id = agent.id](auto act) {
+                return [this, id, act] {
+                    if (Host().Agents())
+                        for (const AgentInfo& one : *Host().Agents())
+                            if (one.id == id) return act(one);
+                };
+            };
+            if (agent.path) launch.push_back({{.label = agent.name, .icon = look.icon, .iconColor = look.color, .tip = "Start " + agent.name + " in " + where}, find([this](const AgentInfo& one) { Host().Launch(&one); })});
+            else launch.push_back({{.icon = look.icon, .iconColor = look.color, .tip = agent.name + " is not installed on " + ComputerName() + ". Click to see how to install it.", .isMissing = true}, find([this](const AgentInfo& one) { installing_ = one.id, OpenPanel(Panel::Install); })});
+        }
+    launch.push_back({{.label = "Shell", .icon = icons::kTerminal, .iconColor = theme::kShell, .tip = "Start a shell in " + where + " (Ctrl+Shift+T)"}, [this] { Host().Launch(nullptr); }});
+    const float gap = Px(6), wide = Px(21);
     const auto total = [&] {
-        float width = ButtonWidth(computer) + wide + ButtonWidth(shell) + wide + ButtonWidth(pair);
-        for (const ButtonWords& one : launch) width += ButtonWidth(one) + gap;
-        return width;
+        float width = ButtonWidth(computer, Size::Bar) + wide - gap;
+        for (const One& one : launch) width += ButtonWidth(one.words, Size::Bar) + gap;
+        return host.IsLocal() ? width + wide + ButtonWidth(pair, Size::Bar) : width;
     };
     // Narrow, the signs say it; the words are in the tips.
     if (total() > bar.w - Px(24))
-        for (ButtonWords& one : launch) one.label.clear();
-    if (total() > bar.w - Px(24)) shell.label.clear(), pair.label.clear();
-    const float width = total();
+        for (One& one : launch) one.words.label.clear();
+    if (total() > bar.w - Px(24)) pair.label.clear();
+    const float width = total(), height = ButtonHeight(Size::Bar), y = std::round(bar.y + (bar.h - height) / 2);
     // In the middle of the window, or of what is left of it.
-    float x = std::round(std::max(bar.x + Px(12), std::min((bar.x + bar.w + Px(138)) / 2 - width / 2, bar.Right() - width - Px(12))));
-    const float height = Px(30), y = std::round(bar.y + (bar.h - height) / 2);
+    float x = std::round(std::max(bar.x + Px(12), std::min((bar.x + bar.w + Px(kWindowButton * 3)) / 2 - width / 2, bar.Right() - width - Px(12))));
     const auto place = [&](const ButtonWords& words, float after) {
-        const Rect at{x, y, std::ceil(ButtonWidth(words)), height};
+        const Rect at{x, y, ButtonWidth(words, Size::Bar), height};
         x += at.w + after;
         return at;
     };
-    const auto divide = [&] { canvas_->Fill({std::round(x - wide / 2), y + Px(7), 1, height - Px(14)}, theme::kEdge); };
+    const auto divide = [&] { canvas_->Fill({std::round(x - wide / 2), std::round(y + (height - Px(16)) / 2), 1, Px(16)}, theme::kHairline); };
     const Rect first = place(computer, wide);
-    Button(first, computer, host.IsLocal() ? Look::Main : Look::Away, [this, first] { ComputerMenu(first); });
+    Button(first, computer, host.IsLocal() ? Look::Main : Look::Away, [this, first] { ComputerMenu(first); }, true, Size::Bar);
     divide();
-    for (size_t index = 0; index < launch.size(); ++index)
-        Button(place(launch[index], gap), launch[index], Look::Raised, [this, id = agents[index]->id] {
-            for (const AgentInfo& agent : *Host().Agents())
-                if (agent.id == id) return Host().Launch(&agent);
-        }, isConnected);
-    Button(place(shell, wide), shell, Look::Raised, [this] { Host().Launch(nullptr); }, isConnected);
+    for (size_t index = 0; index < launch.size(); ++index) Button(place(launch[index].words, index + 1 == launch.size() ? wide : gap), launch[index].words, Look::Raised, launch[index].act, isConnected, Size::Bar);
+    if (!host.IsLocal()) return;
     divide();
-    Button(place(pair, 0), pair, Look::Main, [this] { OpenPanel(Panel::PairDevice); });
+    Button(place(pair, 0), pair, Look::Main, [this] { OpenPanel(Panel::PairDevice); }, true, Size::Bar);
 }
 
-void Window::DrawStrip(Rect strip) {
+void Window::DrawPlaces(Rect strip) {
     canvas_->Fill(strip, theme::kPlaces);
-    canvas_->Fill({strip.Right() - 1, strip.y, 1, strip.h}, theme::kEdge);
-    strip = strip.Inset(Px(5), Px(6));
-    const float side = Px(36), gap = Px(4);
-    const auto next = [&](bool isAtBottom) {
-        const Rect at = isAtBottom ? strip.CutBottom(side) : strip.CutTop(side);
-        isAtBottom ? strip.CutBottom(gap) : strip.CutTop(gap);
-        return at;
+    canvas_->Fill({strip.Right() - 1, strip.y, 1, strip.h}, theme::kHairline);
+    strip = {strip.x, strip.y + Px(8), strip.w - 1, strip.h - Px(16)};
+    const auto item = [&](const Rect& at, const wchar_t* sign, Place place, const std::string& title, const std::string& keys, const std::string& list) {
+        const bool isChosen = place_ == place;
+        if (isChosen) canvas_->Fill({at.x, at.y + Px(6), Px(2), at.h - Px(12)}, theme::kAccent);
+        Sign(sign, at, 17, isChosen ? theme::kText : IsOver(at) ? theme::kText.Faded(0.85f) : theme::kDim);
+        AddHit({.area = at, .act = [this, place] { ShowPlace(place, true); }, .tip = isChosen ? (looks_.showsFolders ? "Hide the list of " : "Show the list of ") + list : title + keys});
     };
-    IconButton(next(false), icons::kFolder, 16, looks_.showsFolders ? "Hide the folders" : "Show the folders", [this] {
-        looks_.showsFolders = !looks_.showsFolders;
-        SavePreferences();
-        Changed();
-    }, looks_.showsFolders);
-    IconButton(next(false), icons::kSearch, 16, "Find in the terminal (Ctrl+Shift+F)", [this] { OpenFind(); });
-    IconButton(next(true), icons::kSettings, 16, "Settings (Ctrl+,)", [this] { OpenPanel(Panel::Settings); });
+    item(strip.CutTop(Px(40)), icons::kTerminal, Place::Sessions, "Sessions", "", "Sessions");
+    item(strip.CutBottom(Px(40)), icons::kSettings, Place::Settings, "Settings", " (Ctrl+,)", "Settings");
 }
+
+// ---- The list of folders
 
 void Window::DrawFolders(Rect side) {
-    canvas_->Fill(side, theme::kChrome);
-    canvas_->Fill({side.Right() - 1, side.y, 1, side.h}, theme::kEdge);
-    side.w -= 1;
+    canvas_->Fill(side, theme::kPanel);
     HostModel& host = Host();
-    Rect head = side.CutTop(Px(37));
-    IconButton(head.CutRight(Px(34)).Inset(Px(4), Px(5)), icons::kAdd, 12, "Add a folder", [this] { AddFolder(); });
-    canvas_->Text("FOLDERS", head.Inset(Px(14), 0), Style(11).Strong(), theme::kFaint);
+    Rect head = side.CutTop(Px(36));
+    IconButton(Rect{head.Right() - Px(34), head.y + Px(8), Px(24), Px(22)}, icons::kAdd, 12, "Add a folder", [this] { AddFolder(); });
+    canvas_->Text("FOLDERS", {head.x + Px(14), head.y + Px(6), head.w - Px(50), Px(24)}, Style(11).Strong(), theme::kDim);
 
     canvas_->Clip(side);
     hitClip_ = side;
-    Rect at = side;
+    Rect at = side.Inset(Px(8), 0);
     at.y -= foldersScroll_;
-    const float start = at.y, rowHeight = Px(30);
-    const auto sessionRow = [&](const SessionInfo& session, float indent) {
-        const Rect row = at.CutTop(rowHeight).Inset(Px(6), Px(1));
-        const bool isChosen = host.Selected() == &session, isOver = IsOver(row);
-        if (isChosen) canvas_->Round(row, Px(6), theme::kChosen);
-        else if (isOver) canvas_->Round(row, Px(6), theme::kHover);
-        const std::string id = session.LayoutId();
-        const auto find = [this, id](auto act) {
-            for (const SessionInfo& one : Host().Sessions())
-                if (one.LayoutId() == id) return act(one);
-        };
-        AddHit({.area = row, .act = [this, find] { find([this](const SessionInfo& one) { Host().Select(one); }); }, .menu = [this, find](Point point) { find([&](const SessionInfo& one) { SessionMenu(one, point); }); }});
-        Rect inside = row.Inset(Px(8), 0);
-        inside.CutLeft(indent);
-        const auto look = LookOf(session);
-        canvas_->Text(look.icon, inside.CutLeft(Px(16)), IconStyle(13), look.color);
-        inside.CutLeft(Px(8));
-        if (isOver) {
-            const Rect close = inside.CutRight(Px(20));
-            canvas_->Text(icons::kClose, close, IconStyle(9), IsOver(close) ? theme::kText : theme::kDim);
-            AddHit({.area = close, .act = [this, find] { find([this](const SessionInfo& one) { AskToEnd(one); }); }, .tip = "End this session"});
-        } else if (const auto state = StateColor(session)) {
-            const Rect dot = inside.CutRight(Px(16));
-            canvas_->Round({dot.x + Px(5), dot.y + dot.h / 2 - Px(3.5f), Px(7), Px(7)}, Px(3.5f), *state);
-        } else if (host.IsPinned(session)) {
-            canvas_->Text(icons::kPin, inside.CutRight(Px(16)), IconStyle(10), theme::kFaint);
-        }
-        canvas_->Text(session.DisplayName(), inside, Style(13), isChosen ? theme::kText : theme::kDim);
-    };
-    for (const std::string& folder : host.Folders()) {
-        const Rect row = at.CutTop(rowHeight).Inset(Px(6), Px(1));
-        const bool isOver = IsOver(row);
-        if (host.SelectedFolder() == folder) canvas_->Round(row, Px(6), theme::kRaised);
-        else if (isOver) canvas_->Round(row, Px(6), theme::kHover);
-        AddHit({.area = row, .act = [this, folder] { Host().SelectFolder(folder); }, .menu = [this, folder](Point point) { FolderMenu(folder, point); }, .tip = folder});
-        Rect inside = row.Inset(Px(8), 0);
-        canvas_->Text(icons::kFolder, inside.CutLeft(Px(16)), IconStyle(13), theme::kDim);
-        inside.CutLeft(Px(8));
-        if (isOver) {
-            const Rect close = inside.CutRight(Px(20));
-            canvas_->Text(icons::kClose, close, IconStyle(9), IsOver(close) ? theme::kText : theme::kDim);
-            AddHit({.area = close, .act = [this, folder] { Host().RemoveFolder(folder); }, .tip = "Remove from List"});
-        }
-        canvas_->Text(LastPart(folder), inside, Style(13).Strong(), theme::kText);
-        for (const SessionInfo* session : host.TabsIn(folder)) sessionRow(*session, Px(16));
-        at.CutTop(Px(4));
-    }
-    const auto others = host.TabsIn(std::nullopt);
+    const float start = at.y;
+    at.CutTop(Px(2));
     if (host.Folders().empty() && host.State() == HostLink::State::Connected) {
-        at.CutTop(Px(6));
-        Rect text = at.Inset(Px(14), 0);
-        const float before = text.y;
-        Label(text, "No folders yet.\nAdd one to keep its agents together.", Style(12).Wrapped(), theme::kFaint, Px(12));
-        at.CutTop(text.y - before);
+        Rect text = at.Inset(Px(6), 0);
+        Label(text, "No folders yet.\nAdd one to keep its agents together.", Style(12).Wrapped(), theme::kDim, Px(8));
+        at.CutTop(text.y - at.y);
     }
+    for (const std::string& folder : host.Folders()) {
+        const float from = at.y;
+        at.CutTop(Px(4));
+        DrawFolderRow(folder, at);
+        for (const SessionInfo* session : host.TabsIn(folder)) DrawSessionRow(*session, at, false);
+        folderPlaces_.emplace_back(folder, Rect{at.x, from, at.w, at.y - from});
+    }
+    const auto others = host.TabsIn({});
     if (!others.empty()) {
-        canvas_->Text("OTHER", at.CutTop(Px(28)).Inset(Px(14), 0), Style(11).Strong(), theme::kFaint);
-        for (const SessionInfo* session : others) sessionRow(*session, 0);
+        if (!host.Folders().empty()) {
+            at.CutTop(Px(14));
+            canvas_->Text("OTHER", at.CutTop(Px(16)).Inset(Px(6), 0), Style(11).Strong(), theme::kDim);
+            at.CutTop(Px(4));
+        }
+        for (const SessionInfo* session : others) DrawSessionRow(*session, at, true);
     }
+    at.CutTop(Px(8));
     foldersOverflow_ = std::max(0.0f, at.y - start - side.h);
     if (foldersScroll_ > foldersOverflow_) foldersScroll_ = foldersOverflow_, Post([this] { Changed(); });
     canvas_->Unclip();
     hitClip_.reset();
 }
 
-void Window::DrawTabs(Rect strip) {
-    canvas_->Fill(strip, theme::kChrome);
-    canvas_->Fill({strip.x, strip.Bottom() - 1, strip.w, 1}, theme::kEdge);
-    strip = strip.Inset(Px(8), Px(5));
-    tabPlaces_.clear();
+void Window::DrawFolderRow(const std::string& folder, Rect& at) {
     HostModel& host = Host();
-    const auto tabs = host.Tabs();
-    const float gap = Px(4), plus = Px(30), most = Px(220);
-    std::vector<float> widths;
-    float total = 0;
-    for (const SessionInfo* session : tabs) {
-        const float width = std::min(most, canvas_->Measure(session->DisplayName(), Style(13)).x + Px(64));
-        widths.push_back(width);
-        total += width + gap;
+    const Rect row = at.CutTop(Px(28));
+    at.CutTop(Px(2));
+    const bool isOver = IsOver(row);
+    if (host.PickedFolder() == folder) canvas_->Round(row, Px(7), theme::kChosen);
+    else if (isOver) canvas_->Round(row, Px(7), theme::kHover);
+    AddHit({.area = row, .act = [this, folder] { Host().SelectFolder(folder); }, .menu = [this, folder](Point point) { FolderMenu(folder, point); }, .tip = folder, .folder = folder});
+    Rect inside = row.Inset(Px(6), 0);
+    Sign(icons::kFolder, inside.CutLeft(Px(16)), 13, host.SelectedFolder() == folder ? theme::kAccent : theme::kDim);
+    inside.CutLeft(Px(7));
+    if (isOver) {
+        const Rect close = inside.CutRight(Px(18));
+        IconButton({close.x, std::round(close.Center().y - Px(9)), Px(18), Px(18)}, icons::kClose, 9, "Remove from List", [this, folder] { Host().RemoveFolder(folder); });
     }
-    // All of them stay in sight: they share what room there is.
-    const float room = strip.w - plus;
-    const float part = total > room ? room / total : 1;
-    for (size_t index = 0; index < tabs.size(); ++index) {
-        const SessionInfo& session = *tabs[index];
-        const Rect at{strip.x, strip.y, std::max(Px(10), std::floor(widths[index] * part)), strip.h};
-        strip.CutLeft(at.w + std::floor(gap * part));
-        const std::string id = session.LayoutId();
-        tabPlaces_.emplace_back(id, at);
-        const bool isChosen = host.Selected() == &session, isOver = IsOver(at);
-        const bool isDragged = drag_ == Drag::Tab && isDragMoved_ && draggedTab_ == id;
-        if (isChosen || isDragged) canvas_->Round(at, Px(6), theme::kRaised);
-        else if (isOver) canvas_->Round(at, Px(6), theme::kHover);
-        const auto find = [this, id](auto act) {
-            for (const SessionInfo& one : Host().Sessions())
-                if (one.LayoutId() == id) return act(one);
-        };
-        AddHit({.area = at, .menu = [this, find](Point point) { find([&](const SessionInfo& one) { SessionMenu(one, point); }); }, .tip = session.DisplayName() + "\n" + ShortPath(session.cwd, HomeDirectory()), .tab = id});
-        Rect inside = at.Inset(std::min(Px(10), at.w * 0.15f), 0);
-        const auto look = LookOf(session);
-        const auto state = StateColor(session);
-        canvas_->Text(host.IsPinned(session) ? icons::kPin : look.icon, inside.CutLeft(std::min(Px(16), inside.w)), IconStyle(13), look.color);
-        if (inside.w > Px(24)) {
-            inside.CutLeft(Px(8));
-            if (isChosen || isOver) {
-                const Rect close = inside.CutRight(Px(18));
-                canvas_->Text(icons::kClose, close, IconStyle(9), IsOver(close) ? theme::kText : theme::kDim);
-                AddHit({.area = close, .act = [this, find] { find([this](const SessionInfo& one) { AskToEnd(one); }); }, .tip = "End this session"});
-            } else if (state) {
-                const Rect dot = inside.CutRight(Px(14));
-                canvas_->Round({dot.x + Px(5), dot.y + dot.h / 2 - Px(3.5f), Px(7), Px(7)}, Px(3.5f), *state);
-            }
-            canvas_->Text(session.DisplayName(), inside, Style(13), isChosen ? theme::kText : theme::kDim);
-        }
+    size_t waiting = 0;
+    for (const SessionInfo* session : host.TabsIn(folder)) waiting += session->state && session->state->IsWaiting();
+    if (waiting > 0) {
+        const Rect mark = inside.CutRight(Px(18));
+        Sign(icons::kNeedsLeave, mark, 12, theme::kOrange);
+        AddHit({.area = mark, .act = [this, folder] { Host().SelectFolder(folder); }, .tip = waiting == 1 ? "A session waits for you" : std::to_string(waiting) + " sessions wait for you"});
     }
-    if (host.State() == HostLink::State::Connected)
-        IconButton({strip.x, strip.y, std::min(plus - Px(2), strip.h), strip.h}, icons::kAdd, 12, "Start a shell (Ctrl+Shift+T)", [this] { Host().Launch(nullptr); });
+    canvas_->Text(LastPart(folder), inside, Style(13).Medium(), theme::kText);
 }
 
-void Window::DrawStatus(Rect bar) {
-    canvas_->Fill(bar, theme::kChrome);
-    canvas_->Fill({bar.x, bar.y, bar.w, 1}, theme::kEdge);
+void Window::DrawSessionRow(const SessionInfo& session, Rect& at, bool isLoose) {
     HostModel& host = Host();
-    bar = bar.Inset(Px(14), 0);
-    const bool isConnected = host.State() == HostLink::State::Connected;
-    const Rect dot = bar.CutLeft(Px(7));
-    canvas_->Round({dot.x, dot.y + dot.h / 2 - Px(3.5f), Px(7), Px(7)}, Px(3.5f), isConnected ? theme::kGreen : theme::kOrange);
-    bar.CutLeft(Px(8));
-    const SessionInfo* session = host.Selected();
-    std::string words = isConnected ? session ? ShortPath(session->cwd, host.IsLocal() ? HomeDirectory() : std::string()) : std::string("Connected to ") + host.Name() : (host.State() == HostLink::State::Refused ? "Not connected to " : "Connecting to ") + host.Name() + (host.State() == HostLink::State::Refused ? "" : "…");
-    if (session && isConnected) {
-        const TermSize size = host.Shown() ? host.Shown()->terminal.Size() : session->size;
-        canvas_->Text(std::to_string(size.cols) + " × " + std::to_string(size.rows), bar.CutRight(Px(90)), Style(12).Aligned(Align::End), theme::kFaint);
+    const Rect row = at.CutTop(Px(isLoose ? 42.0f : 27.0f));
+    at.CutTop(Px(2));
+    const std::string id = session.LayoutId();
+    rowPlaces_.emplace_back(id, row);
+    const bool isChosen = host.PickedFolder().empty() && host.Selected() == &session, isOver = IsOver(row);
+    if (isChosen) canvas_->Round(row, Px(7), theme::kChosen);
+    else if (isOver) canvas_->Round(row, Px(7), theme::kHover);
+    AddHit({.area = row,
+        .act = With(session, [this](const SessionInfo& one) { Host().Select(one); }),
+        .menu = [this, id](Point point) { if (const SessionInfo* one = Host().Find(id)) SessionMenu(*one, point, false); },
+        .tip = session.summary ? session.title + ": " + *session.summary : session.title,
+        .tab = id,
+        .isRow = true});
+    Rect inside{row.x + Px(isLoose ? 8.0f : 24.0f), row.y, row.w - Px(isLoose ? 16.0f : 32.0f), row.h};
+    const auto look = icons::Agent(session.AgentId());
+    Sign(look.icon, inside.CutLeft(Px(14)), 11.5f, look.color);
+    inside.CutLeft(Px(7));
+    if (isOver) {
+        const Rect close = inside.CutRight(Px(18));
+        IconButton({close.x, std::round(close.Center().y - Px(9)), Px(18), Px(18)}, icons::kClose, 9, "End this session", With(session, [this](const SessionInfo& one) { AskToEnd(one); }));
     }
-    canvas_->Text(words, bar, Style(12), theme::kDim);
+    if (const wchar_t* sign = SizedElsewhere(session)) {
+        const OpenTerminal* open = host.ShownIn(id);
+        const Rect mark = inside.CutRight(Px(17));
+        Sign(sign, mark, 11, theme::kDim);
+        AddHit({.area = mark, .act = With(session, [this](const SessionInfo& one) { Host().Select(one); }), .tip = "Sized for " + (open->by ? open->by->name : std::string("another device"))});
+    }
+    if (HasMark(session)) DrawStateMark(session, inside.CutRight(Px(17)), 12, theme::kPanel);
+    if (isLoose) {
+        const Rect name = inside.CutTop(Px(24));
+        canvas_->Text(session.DisplayName(), {name.x, name.y + Px(3), name.w, name.h - Px(3)}, Style(12.5f), theme::kText);
+        canvas_->Text(ShortPath(session.cwd, host.IsLocal() ? HomeDirectory() : std::string()), {inside.x, inside.y, inside.w, Px(14)}, Style(10.5f), theme::kDim);
+    } else {
+        canvas_->Text(session.DisplayName(), inside, Style(12.5f), theme::kText);
+    }
+}
+
+// ---- The strip of tabs
+
+void Window::DrawTabs(Rect strip) {
+    canvas_->Fill(strip, theme::kPanel);
+    canvas_->Fill({strip.x, strip.Bottom() - 1, strip.w, 1}, theme::kHairline);
+    strip.h -= 1;
+    DrawSplitToggles(strip.CutRight(Px(62)));
+    HostModel& host = Host();
+    const auto tabs = host.TabsIn(host.Project());
+    const Rect room = strip.Inset(Px(8), 0);
+    const float gap = Px(4), height = Px(27);
+    canvas_->Clip(strip);
+    hitClip_ = strip;
+    Rect at{room.x - tabsScroll_, std::round(room.y + (room.h - height) / 2), 0, height};
+    const float start = at.x;
+    for (size_t place = 0; place < tabs.size(); ++place) {
+        const SessionInfo& session = *tabs[place];
+        const bool isShown = host.Split().PartShowing(session.LayoutId(), host.Members()).has_value();
+        const float name = std::min(Px(190), canvas_->Measure(session.DisplayName(), isShown ? Style(12).Medium() : Style(12)).x + 1);
+        at.w = std::ceil(Px(10) + Px(12) + Px(6) + name + (HasMark(session) ? Px(17) : 0) + (SizedElsewhere(session) ? Px(16) : 0) + Px(6) + Px(place < 9 && !host.IsPinned(session) ? 48.0f : 22.0f) + Px(6));
+        DrawTab(session, at, place);
+        at.x = at.Right() + gap;
+    }
+    const float used = at.x - gap - start;
+    tabsOverflow_ = std::max(0.0f, used - room.w);
+    float scroll = std::clamp(tabsScroll_, 0.0f, tabsOverflow_);
+    // Another one in front is brought into sight.
+    const std::string front = host.Selected() ? host.Selected()->LayoutId() : std::string();
+    if (front != tabInSight_) {
+        tabInSight_ = front;
+        for (const auto& [id, tab] : tabPlaces_)
+            if (id == front) scroll = std::clamp(scroll, tab.Right() - start - room.w, std::max(tab.x - start, tab.Right() - start - room.w));
+        scroll = std::clamp(scroll, 0.0f, tabsOverflow_);
+    }
+    if (scroll != tabsScroll_) tabsScroll_ = scroll, Post([this] { Changed(); });
+    canvas_->Unclip();
+    hitClip_.reset();
+}
+
+void Window::DrawTab(const SessionInfo& session, const Rect& at, size_t place) {
+    HostModel& host = Host();
+    const std::string id = session.LayoutId();
+    tabPlaces_.emplace_back(id, at);
+    const auto members = host.Members();
+    const bool isShown = host.Split().PartShowing(id, members).has_value(), isFront = host.Selected() == &session, isOver = IsOver(at);
+    if (isShown || (drag_ == Drag::Tab && dragged_ == id && isDragMoved_)) canvas_->Round(at, Px(7), theme::kChosenTab);
+    else if (isOver) canvas_->Round(at, Px(7), theme::kHover);
+    if (isFront && host.Split().Parts(members).size() > 1) canvas_->Round({at.x + Px(6), at.Bottom() - Px(1.5f), at.w - Px(12), Px(1.5f)}, Px(0.75f), theme::kAccent.Faded(0.7f));
+    AddHit({.area = at,
+        .act = With(session, [this](const SessionInfo& one) { Host().Select(one); }),
+        .menu = [this, id](Point point) { if (const SessionInfo* one = Host().Find(id)) SessionMenu(*one, point, true); },
+        .tip = (session.summary ? session.title + ": " + *session.summary : session.title) + "\n" + ShortPath(session.cwd, host.IsLocal() ? HomeDirectory() : std::string()),
+        .tab = id});
+    Rect inside{at.x + Px(10), at.y, at.w - Px(16), at.h};
+    const auto look = icons::Agent(session.AgentId());
+    Sign(look.icon, inside.CutLeft(Px(12)), 11.5f, look.color);
+    inside.CutLeft(Px(6));
+    const bool isPinned = host.IsPinned(session);
+    const Rect end = inside.CutRight(Px(place < 9 && !isPinned ? 48.0f : 22.0f));
+    inside.CutRight(Px(6));
+    if (isOver) IconButton({end.Right() - Px(20), std::round(end.Center().y - Px(9)), Px(18), Px(18)}, icons::kClose, 9, "End this session", With(session, [this](const SessionInfo& one) { AskToEnd(one); }));
+    else if (isPinned) Sign(icons::kPin, end, 9.5f, theme::kFaint);
+    else if (place < 9) canvas_->Text("Ctrl+Alt+" + std::to_string(place + 1), end.Inset(-Px(2), 0), Style(9).Aligned(Align::End), theme::kFaint);
+    if (const wchar_t* sign = SizedElsewhere(session)) Sign(sign, inside.CutRight(Px(16)), 10, theme::kDim);
+    if (HasMark(session)) DrawStateMark(session, inside.CutRight(Px(17)), 11, theme::kPanel);
+    canvas_->Text(session.DisplayName(), inside, isShown ? Style(12).Medium() : Style(12), isShown ? theme::kText : theme::kDim);
+}
+
+void Window::DrawSplitToggles(Rect at) {
+    HostModel& host = Host();
+    at.CutRight(Px(8));
+    const auto toggle = [&](SplitPart part, const wchar_t* sign, const std::string& hide, const std::string& show) {
+        const bool isOn = host.Split().Has(part, host.Members());
+        const Rect button = at.CutRight(Px(24));
+        at.CutRight(Px(2));
+        IconButton({button.x, std::round(button.Center().y - Px(11)), button.w, Px(22)}, sign, 13, isOn ? hide : show, [this, part] { Host().TogglePart(part); }, isOn ? theme::kAccent : theme::kDim);
+    };
+    toggle(SplitPart::Below, icons::kSplitBelow, "Hide the tab below. It keeps running, in the strip.", "Show a tab below");
+    toggle(SplitPart::Right, icons::kSplitRight, "Hide the tab on the right. It keeps running, in the strip.", "Show a tab on the right");
 }
 
 void Window::DrawBanners(Rect& area) {
     HostModel& host = Host();
-    const auto banner = [&](const std::string& words, Color color, const std::string& action, std::function<void()> act, std::function<void()> close) {
-        const TextStyle style = Style(13).Wrapped();
-        const float actionWidth = action.empty() ? 0 : ButtonWidth({.label = action}) + Px(8);
-        const float room = area.w - Px(14 + 24 + 14 + 30) - actionWidth;
-        const float height = std::max(Px(38), canvas_->Measure(words, style, room).y + Px(20));
-        Rect at = area.CutTop(height);
-        canvas_->Fill(at, theme::kPanel);
-        canvas_->Fill({at.x, at.y, Px(3), at.h}, color);
-        canvas_->Fill({at.x, at.Bottom() - 1, at.w, 1}, theme::kEdge);
-        at.CutLeft(Px(14));
-        canvas_->Text(icons::kWarning, at.CutLeft(Px(24)), IconStyle(14), color);
-        if (close) IconButton(at.CutRight(Px(34)).Inset(Px(4), (at.h - Px(26)) / 2), icons::kClose, 10, "Dismiss", std::move(close));
-        else at.CutRight(Px(10));
-        if (act) Button(at.CutRight(actionWidth).Inset(0, (at.h - Px(28)) / 2), {.label = action}, Look::Raised, std::move(act));
-        canvas_->Text(words, {at.x, at.y + (at.h - canvas_->Measure(words, style, room).y) / 2, room, at.h}, style, theme::kText);
+    const auto banner = [&](const std::string& headline, const std::string& details, Color color, const std::string& action, const std::string& tip, std::function<void()> act) {
+        const ButtonWords words{.label = action, .tip = tip};
+        const TextStyle title = Style(12).Medium().Wrapped(), text = Style(11).Wrapped();
+        const float room = area.w - Px(12 + 14 + 10 + 12 + 8) - ButtonWidth(words, Size::Small);
+        const float titleHeight = canvas_->Measure(headline, title, room).y, textHeight = details.empty() ? 0 : canvas_->Measure(details, text, room).y + Px(2);
+        const Rect at = area.CutTop(titleHeight + textHeight + Px(16));
+        canvas_->Fill(at, theme::kTerminal);
+        canvas_->Fill(at, color.Faded(0.12f));
+        Rect inside = at.Inset(Px(12), 0);
+        Sign(icons::kAlert, inside.CutLeft(Px(14)), 14, color, Color::Rgb(0x2A241B));
+        inside.CutLeft(Px(10));
+        ButtonIn(inside, words, Look::Raised, std::move(act), true, Size::Small);
+        canvas_->Text(headline, {inside.x, at.y + Px(8), room, titleHeight}, title, theme::kText);
+        if (!details.empty()) canvas_->Text(details, {inside.x, at.y + Px(10) + titleHeight, room, textHeight}, text, theme::kDim);
     };
-    if (!failure_.empty()) banner(failure_, theme::kRed, {}, nullptr, [this] { failure_.clear(); Changed(); });
+    if (!failure_.empty()) banner(failure_, {}, theme::kOrange, "Dismiss", {}, [this] { failure_.clear(), Changed(); });
     for (const PartFailure& failure : host.Failures())
-        banner(failure.Headline(host.IsLocal() ? std::nullopt : std::optional(host.Name())) + (failure.Details().empty() ? "" : " " + failure.Details()), theme::kRed, {}, nullptr, [this, id = failure.id] { Host().DismissFailure(id); });
+        banner(failure.Headline(host.IsLocal() ? std::nullopt : std::optional(host.Name())), failure.Details(), theme::kOrange, "Dismiss", "Seen: no longer shown here or on the other devices", [this, id = failure.id] { Host().DismissFailure(id); });
     if (host.State() == HostLink::State::Away && !host.Sessions().empty())
-        banner("The connection to " + host.Name() + " was lost and is tried again.", theme::kOrange, "Try Now", [this] { Host().TryAgain(); }, nullptr);
+        banner("The connection to " + host.Name() + " was lost.", "It is tried again by itself.", theme::kYellow, "Try Now", {}, [this] { Host().TryAgain(); });
 }
 
-// ---- What the window is for
-
-void Window::DrawTerminal(Rect area) {
-    HostModel& host = Host();
-    OpenTerminal* open = host.Shown();
-    const float cellWidth = grid_->CellWidth(), cellHeight = grid_->CellHeight(), padding = Px(kTerminalPadding);
-    Rect inside = area.Inset(padding, padding * 0.8f);
-    // The whole width is the terminal's: the scroll bar stands in the space beside it.
-    const TermSize room{std::max(20, int(inside.w / cellWidth)), std::max(4, int(inside.h / cellHeight))};
-    host.SetGrid(room, int(cellWidth), int(cellHeight));
-    if (!open) return;
-    isTerminalShown_ = true;
-    terminalArea_ = area;
-    open->terminal.Update();
-    const Screen& screen = open->terminal.View();
-    const bool isForeign = !open->isDriver;
-    shownGrid_ = GridFor(screen, inside);
-    Rect drawn{inside.x, inside.y, float(screen.cols) * shownGrid_->CellWidth(), float(screen.rows) * shownGrid_->CellHeight()};
-    // In the middle, as something put there: not as this window's own that is too small.
-    if (isForeign) drawn.x += std::floor(std::max(0.0f, inside.w - drawn.w) / 2), drawn.y += std::floor(std::max(0.0f, inside.h - drawn.h) / 2);
-    gridOrigin_ = {drawn.x, drawn.y};
-    canvas_->Clip(area);
-    if (isForeign) canvas_->Outline(drawn.Inset(-Px(4)), Px(4), 1, theme::kEdge);
-    shownGrid_->Draw(*canvas_, screen, gridOrigin_, {.hasFocus = hasFocus_ && !HasModal(), .isLit = isLit_ || !(screen.cursor && screen.cursor->isBlinking), .composing = composing_});
-    canvas_->Unclip();
-
-    if (screen.total > screen.inView && screen.inView > 0) {
-        scrollTrack_ = {area.Right() - Px(10), area.y + Px(2), Px(10), area.h - Px(4)};
-        const float height = std::max(Px(28), scrollTrack_.h * float(screen.inView) / float(screen.total));
-        const float down = (scrollTrack_.h - height) * float(screen.above) / float(screen.total - screen.inView);
-        const bool isNear = drag_ == Drag::Scroll || scrollTrack_.Contains(pointer_);
-        if (screen.above + screen.inView < screen.total || isNear || area.Contains(pointer_))
-            canvas_->Round({scrollTrack_.x + Px(isNear ? 2.0f : 4.0f), scrollTrack_.y + down, Px(isNear ? 6.0f : 4.0f), height}, Px(3), Color::Argb(isNear ? 0x66FFFFFF : 0x30FFFFFF));
-    }
-    if (isForeign) {
-        const std::string words = InUseWords(open->by, open->terminal.Size());
-        const ButtonWords take{.label = "Use This Size", .tip = "Make it as large as this window"};
-        const float width = canvas_->Measure(words, Style(12)).x + ButtonWidth(take) + Px(30);
-        Rect note{area.Right() - width - Px(18), area.Bottom() - Px(48), width, Px(36)};
-        canvas_->Shadow(note, Px(8), Px(8));
-        canvas_->Round(note, Px(8), theme::kPanel);
-        canvas_->Outline(note, Px(8), 1, theme::kEdge);
-        Button(note.CutRight(ButtonWidth(take) + Px(4)).Inset(Px(2), Px(4)), take, Look::Raised, [this] { Host().TakeControl(); });
-        note.CutLeft(Px(12));
-        canvas_->Text(words, note, Style(12), theme::kDim);
-    }
-    if (isFinding_) DrawFindBar(area);
-}
-
-Grid* Window::GridFor(const Screen& screen, const Rect& area) {
-    // Another device's size may be larger than this window: all of it is shown, in smaller letters.
-    const float fits = std::min(area.w / (float(screen.cols) * grid_->CellWidth()), area.h / (float(screen.rows) * grid_->CellHeight()));
-    if (fits >= 1) return grid_.get();
-    float size = std::floor(float(looks_.fontSize) * scale_ * fits);
-    while (true) {
-        if (!smallGrid_ || smallSize_ != size) smallGrid_ = std::make_unique<Grid>(canvas_->Write(), looks_.font, size, 1.0f), smallSize_ = size;
-        const bool hasRoom = float(screen.cols) * smallGrid_->CellWidth() <= area.w && float(screen.rows) * smallGrid_->CellHeight() <= area.h;
-        if (hasRoom || size <= Px(5)) return smallGrid_.get();
-        size -= 1;
-    }
-}
-
-void Window::DrawFindBar(const Rect& area) {
-    Rect bar{area.Right() - Px(400), area.y + Px(10), Px(380), Px(40)};
-    canvas_->Shadow(bar, Px(8), Px(8));
-    canvas_->Round(bar, Px(8), theme::kPanel);
-    canvas_->Outline(bar, Px(8), 1, theme::kEdge);
-    AddHit({.area = bar});
-    bar = bar.Inset(Px(8), Px(6));
-    IconButton(bar.CutRight(Px(28)), icons::kClose, 10, "Close (Esc)", [this] { CloseFind(); });
-    IconButton(bar.CutRight(Px(28)), icons::kDown, 11, "Next (Shift+Return)", [this] { if (OpenTerminal* open = Host().Shown()) open->terminal.FindNext(false), Changed(); });
-    IconButton(bar.CutRight(Px(28)), icons::kUp, 11, "Previous (Return)", [this] { if (OpenTerminal* open = Host().Shown()) open->terminal.FindNext(true), Changed(); });
-    OpenTerminal* open = Host().Shown();
-    const auto found = open ? open->terminal.WhatIsFound() : Terminal::Found{};
-    const std::string words = FieldText(Field::Find).empty() ? "" : found.count == 0 ? "Not found" : std::to_string(found.chosen) + " of " + std::to_string(found.count);
-    canvas_->Text(words, bar.CutRight(Px(84)), Style(12).Aligned(Align::Middle), theme::kDim);
-    PlaceField(Field::Find, bar);
-}
+// ---- Nothing in front
 
 void Window::DrawWelcome(const Rect& area) {
     HostModel& host = Host();
-    const bool hasFolder = host.SelectedFolder().has_value();
-    std::vector<const AgentInfo*> agents;
+    canvas_->Fill(area, theme::kTerminal);
+    const bool hasFolder = host.SelectedFolder().has_value(), isConnected = host.State() == HostLink::State::Connected;
+    std::vector<std::pair<ButtonWords, std::function<void()>>> buttons;
     if (host.Agents())
-        for (const AgentInfo& agent : *host.Agents())
-            if (agent.path) agents.push_back(&agent);
-    const float height = Px(180);
-    Rect at{area.x + Px(24), area.y + std::max(Px(20), (area.h - height) / 2), area.w - Px(48), height};
-    Label(at, hasFolder ? LastPart(*host.SelectedFolder()) : std::string("AgentTerm"), Style(24).Strong().Wrapped().Aligned(Align::Middle), theme::kText, Px(8));
-    Label(at, host.Folders().empty() ? "Add a project folder, then start an agent in it." : hasFolder ? "Start an agent in this folder." : "Choose a folder, then start an agent in it.", Style(14).Wrapped().Aligned(Align::Middle),
-        theme::kDim, Px(22));
-    struct One {
-        ButtonWords words;
-        Look look;
-        std::function<void()> act;
-    };
-    std::vector<One> row;
-    if (host.Folders().empty()) row.push_back({{.label = "Add Folder…", .icon = icons::kAdd}, Look::Main, [this] { AddFolder(); }});
-    for (const AgentInfo* agent : agents)
-        row.push_back({{.label = agent->name, .icon = icons::Agent(agent->id).icon, .iconColor = icons::Agent(agent->id).color}, Look::Raised, [this, id = agent->id] {
-            for (const AgentInfo& one : *Host().Agents())
-                if (one.id == id) return Host().Launch(&one);
-        }});
-    row.push_back({{.label = "Shell", .icon = icons::kTerminal}, Look::Raised, [this] { Host().Launch(nullptr); }});
-    float width = -Px(8);
-    for (const One& one : row) width += ButtonWidth(one.words) + Px(8);
-    float x = at.x + std::max(0.0f, (at.w - width) / 2);
-    Rect line = at.CutTop(Px(34));
-    for (const One& one : row) {
-        const Rect button{std::round(x), line.y, ButtonWidth(one.words), line.h};
-        Button(button, one.words, one.look, one.act, host.State() == HostLink::State::Connected);
-        x += button.w + Px(8);
-    }
-    if (host.Agents() && agents.empty()) {
-        at.CutTop(Px(20));
-        Label(at, "No agent CLI was found on " + (host.IsLocal() ? std::string("this PC") : host.Name()) + ".", Style(13).Wrapped().Aligned(Align::Middle), theme::kFaint, Px(8));
+        for (const AgentInfo& agent : *host.Agents()) {
+            const auto look = icons::Agent(agent.id);
+            if (agent.path)
+                buttons.push_back({{.label = agent.name, .icon = look.icon, .iconColor = look.color}, [this, id = agent.id] {
+                    if (Host().Agents())
+                        for (const AgentInfo& one : *Host().Agents())
+                            if (one.id == id) return Host().Launch(&one);
+                }});
+        }
+    const bool hasNoAgent = host.Agents() && buttons.empty();
+    buttons.push_back({{.label = "Shell", .icon = icons::kTerminal, .iconColor = theme::kShell}, [this] { Host().Launch(nullptr); }});
+    const auto draw = [&](Rect& at) {
+        const Rect sign = at.CutTop(Px(40));
+        Sign(icons::kTerminal, sign, 44, theme::kDim);
+        at.CutTop(Px(22));
+        Label(at, hasFolder ? LastPart(*host.SelectedFolder()) : std::string("AgentTerm"), Style(22).Strong().Wrapped().Aligned(Align::Middle), theme::kText, Px(6));
+        Label(at, hasFolder ? "Start an agent in this folder." : "Add a project folder, then start an agent in it.", Style(13).Wrapped().Aligned(Align::Middle), theme::kDim, Px(22));
+        if (!hasFolder) {
+            const ButtonWords add{.label = "Add Folder…"};
+            const float width = ButtonWidth(add);
+            Button({std::round(at.Center().x - width / 2), at.y, width, ButtonHeight(Size::Usual)}, add, Look::Main, [this] { AddFolder(); }, isConnected);
+            defaultAct_ = nullptr;
+            at.CutTop(ButtonHeight(Size::Usual) + Px(22));
+        }
+        // In rows: in a narrow window they do not all fit in one.
+        const float gap = Px(10), height = ButtonHeight(Size::Large);
+        for (size_t first = 0; first < buttons.size();) {
+            float width = ButtonWidth(buttons[first].first, Size::Large);
+            size_t last = first + 1;
+            for (; last < buttons.size() && width + gap + ButtonWidth(buttons[last].first, Size::Large) <= at.w; ++last) width += gap + ButtonWidth(buttons[last].first, Size::Large);
+            const Rect row = at.CutTop(height);
+            float x = std::round(row.Center().x - width / 2);
+            for (; first < last; ++first) {
+                const Rect one{x, row.y, ButtonWidth(buttons[first].first, Size::Large), height};
+                Button(one, buttons[first].first, Look::Raised, buttons[first].second, isConnected, Size::Large);
+                x += one.w + gap;
+            }
+            if (first < buttons.size()) at.CutTop(gap);
+        }
+        if (!hasNoAgent) return;
+        at.CutTop(Px(22));
+        Label(at, "No agent CLI was found on " + ComputerName() + ".", Style(12).Wrapped().Aligned(Align::Middle), theme::kDim, Px(6));
         const ButtonWords again{.label = "Check Again"};
-        Button({std::round(at.Center().x - ButtonWidth(again) / 2), at.y, ButtonWidth(again), Px(28)}, again, Look::Raised, [this] { Host().RefreshAgents(); });
-    }
+        const float width = ButtonWidth(again, Size::Small);
+        Button({std::round(at.Center().x - width / 2), at.y, width, ButtonHeight(Size::Small)}, again, Look::Raised, [this] { Host().RefreshAgents(); }, true, Size::Small);
+        at.CutTop(ButtonHeight(Size::Small));
+    };
+    const float width = std::max(Px(200), area.w - Px(80)), height = HeightOf(width, draw);
+    Rect at{std::round(area.Center().x - width / 2), std::round(area.y + std::max(Px(20), (area.h - height) / 2)), width, height};
+    canvas_->Clip(area);
+    draw(at);
+    canvas_->Unclip();
 }
 
 void Window::DrawAway(const Rect& area) {
     HostModel& host = Host();
-    const bool isRefused = host.State() == HostLink::State::Refused;
-    Rect at{area.x + area.w / 2 - std::min(Px(230), area.w / 2 - Px(20)), area.y + std::max(Px(20), area.h / 2 - Px(80)), std::min(Px(460), area.w - Px(40)), Px(200)};
-    const std::string title = host.IsLocal() ? isRefused ? "AgentTerm could not start" : "Starting…" : isRefused ? "Not connected to " + host.Name() : "Connecting to " + host.Name() + "…";
-    Label(at, title, Style(20).Strong().Wrapped().Aligned(Align::Middle), theme::kText, Px(10));
-    if (!host.Reason().empty()) Label(at, host.Reason(), Style(13).Wrapped().Aligned(Align::Middle), theme::kDim, Px(18));
-    if (host.IsLocal() && !isRefused) return;
-    std::vector<std::pair<ButtonWords, std::function<void()>>> row;
-    row.push_back({{.label = "Try Again"}, [this] { Host().TryAgain(); }});
-    if (!host.IsLocal()) {
-        row.push_back({{.label = "Pair Again…"}, [this] { OpenPanel(Panel::PairComputer); }});
-        row.push_back({{.label = "Use This PC"}, [this] { ShowComputer({}); }});
-    }
-    float width = -Px(8);
-    for (const auto& [words, act] : row) width += ButtonWidth(words) + Px(8);
-    float x = at.Center().x - width / 2;
-    for (const auto& [words, act] : row) {
-        Button({std::round(x), at.y, ButtonWidth(words), Px(30)}, words, Look::Raised, act);
-        x += ButtonWidth(words) + Px(8);
-    }
+    canvas_->Fill(area, theme::kTerminal);
+    const bool isRefused = host.State() == HostLink::State::Refused, isStarting = !isRefused && host.Reason().empty();
+    const auto draw = [&](Rect& at) {
+        if (isStarting) {
+            Sign(icons::kWorking, at.CutTop(Px(18)), 16, theme::kDim);
+            at.CutTop(Px(12));
+            return Label(at, host.IsLocal() ? "Starting the AgentTerm host…" : "Connecting to " + host.Name() + "…", Style(13).Wrapped().Aligned(Align::Middle), theme::kDim);
+        }
+        Sign(icons::kUnreachable, at.CutTop(Px(36)), 32, theme::kDim);
+        at.CutTop(Px(12));
+        Label(at, "Can't reach " + (host.IsLocal() ? std::string("the AgentTerm host") : host.Name()), Style(13).Strong().Wrapped().Aligned(Align::Middle), theme::kText, Px(12));
+        if (!host.Reason().empty()) Label(at, host.Reason(), Style(12).Wrapped().Aligned(Align::Middle), theme::kDim, Px(12));
+        const auto button = [&](const std::string& label, std::function<void()> act) {
+            const ButtonWords words{.label = label};
+            const float width = ButtonWidth(words);
+            Button({std::round(at.Center().x - width / 2), at.y, width, ButtonHeight(Size::Usual)}, words, Look::Raised, std::move(act));
+            at.CutTop(ButtonHeight(Size::Usual) + Px(12));
+        };
+        button("Try Again", [this] { Host().TryAgain(); });
+        if (host.IsLocal()) return;
+        button("Pair Again…", [this] { OpenPanel(Panel::PairComputer); });
+        button("Use This PC", [this] { ShowComputer({}); });
+    };
+    const float width = std::min(Px(520), area.w - Px(40)), height = HeightOf(width, draw);
+    Rect at{std::round(area.Center().x - width / 2), std::round(area.y + std::max(Px(20), (area.h - height) / 2)), width, height};
+    draw(at);
 }
 
-// ---- Menus over them
+// ---- Menus
 
-void Window::SessionMenu(const SessionInfo& session, Point at) {
+void Window::MoveTabBy(const std::string& id, int by) {
+    const auto members = Host().Members();
+    const auto at = std::find(members.begin(), members.end(), id) - members.begin();
+    const auto to = at + by;
+    if (size_t(at) >= members.size() || to < 0 || size_t(to) >= members.size()) return;
+    // Before the one it goes before: to the right, that is the one after the next.
+    const size_t before = size_t(by > 0 ? to + 1 : to);
+    Host().MoveTab(id, before < members.size() ? std::optional(members[before]) : std::nullopt);
+}
+
+void Window::SessionMenu(const SessionInfo& session, Point at, bool isTab) {
+    HostModel& host = Host();
     const std::string id = session.LayoutId();
-    const auto find = [this, id](auto act) {
-        return [this, id, act] {
-            for (const SessionInfo& one : Host().Sessions())
-                if (one.LayoutId() == id) return act(one);
+    const auto tabs = host.TabsIn(host.Project());
+    std::vector<std::string> members;
+    for (const auto& [row, place] : isTab ? tabPlaces_ : rowPlaces_)
+        if (const SessionInfo* one = host.Find(row); one && SameIgnoringCase(one->cwd, session.cwd)) members.push_back(row);
+    const size_t place = size_t(std::find(members.begin(), members.end(), id) - members.begin());
+    const bool isPinned = host.IsPinned(session);
+    std::vector<MenuItem> items;
+    const auto move = [this, id, members, place](int by) {
+        return [this, id, members, place, by] {
+            const size_t before = by > 0 ? place + 2 : place - 1;
+            Host().MoveTab(id, before < members.size() ? std::optional(members[before]) : std::nullopt);
         };
     };
-    const auto tabs = Host().Tabs();
-    const auto place = std::find(tabs.begin(), tabs.end(), &session) - tabs.begin();
-    const bool isPinned = Host().IsPinned(session);
-    std::vector<MenuItem> items;
-    items.push_back({isPinned ? "Unpin" : "Pin", find([this, isPinned](const SessionInfo& one) { Host().Pin(one, !isPinned); }), isPinned ? icons::kUnpin : icons::kPin});
-    items.push_back({.label = "Move Up", .act = [this, id, before = place > 0 ? tabs[size_t(place - 1)]->LayoutId() : std::string()] { Host().MoveTab(id, before); }, .icon = icons::kUpward, .isEnabled = place > 0});
-    std::optional<std::string> after;
-    if (size_t(place) + 2 < tabs.size()) after = tabs[size_t(place) + 2]->LayoutId();
-    items.push_back({.label = "Move Down", .act = [this, id, after] { Host().MoveTab(id, after); }, .icon = icons::kDownward, .isEnabled = size_t(place) + 1 < tabs.size()});
+    const MenuItem pin{.label = std::string(isPinned ? "Unpin" : "Pin") + (isTab ? " Tab" : ""), .act = With(session, [this, isPinned](const SessionInfo& one) { Host().Pin(one, !isPinned); })};
+    if (isTab) items.push_back(pin);
+    items.push_back({.label = isTab ? "Move Left" : "Move Up", .act = move(-1), .keys = isTab ? "Ctrl+Shift+PgUp" : "", .isEnabled = place > 0});
+    items.push_back({.label = isTab ? "Move Right" : "Move Down", .act = move(1), .keys = isTab ? "Ctrl+Shift+PgDn" : "", .isEnabled = place + 1 < members.size()});
+    if (!isTab) items.push_back(pin);
     items.push_back(MenuItem::Separator());
-    items.push_back({.label = "End Session", .act = find([this](const SessionInfo& one) { AskToEnd(one); }), .icon = icons::kClose, .keys = "Ctrl+Shift+W"});
-    OpenMenu({at.x, at.y, 0, 0}, std::move(items));
+    if (isTab) {
+        const auto shown = host.Split().PartShowing(id, host.Members());
+        for (const auto& [label, part] : {std::pair("Show on the Left", SplitPart::Main), std::pair("Show on the Right", SplitPart::Right), std::pair("Show Below", SplitPart::Below)})
+            items.push_back({.label = label, .act = [this, id, part = part] { Host().ShowIn(id, part); }, .isEnabled = shown != part});
+        items.push_back(MenuItem::Separator());
+    }
+    items.push_back({.label = "End Session", .act = With(session, [this](const SessionInfo& one) { AskToEnd(one); }), .keys = "Ctrl+Shift+W"});
+    if (isTab) {
+        const auto asks = [&](const std::string& keep) {
+            const auto those = ThoseToClose(keep);
+            return std::any_of(those.begin(), those.end(), [](const SessionInfo* one) { return one->IsBusy(); }) ? "…" : "";
+        };
+        items.push_back({.label = std::string("Close Other Tabs") + asks(id), .act = [this, id] { CloseTabs(id); }, .isEnabled = !ThoseToClose(id).empty()});
+        items.push_back({.label = std::string("Close All Tabs") + asks({}), .act = [this] { CloseTabs({}); }, .isEnabled = !ThoseToClose({}).empty()});
+    }
+    OpenMenu({at.x, at.y, 0, 0}, std::move(items), Px(230));
+}
+
+std::vector<const SessionInfo*> Window::ThoseToClose(const std::string& keep) {
+    auto those = Host().TabsIn(Host().Project());
+    std::erase_if(those, [&](const SessionInfo* one) { return one->LayoutId() == keep || Host().IsPinned(*one); });
+    return those;
+}
+
+void Window::CloseTabs(const std::string& keep) {
+    const auto those = ThoseToClose(keep);
+    if (those.empty()) return;
+    std::vector<std::string> ids;
+    for (const SessionInfo* one : those) ids.push_back(one->LayoutId());
+    const auto end = [this, ids] {
+        for (const std::string& id : ids)
+            if (const SessionInfo* one = Host().Find(id)) Host().End(*one);
+    };
+    const auto busy = std::count_if(those.begin(), those.end(), [](const SessionInfo* one) { return one->IsBusy(); });
+    if (busy == 0) return end();
+    question_ = Question{"End " + std::to_string(busy) + (busy == 1 ? " session" : " sessions") + " and close every " + (keep.empty() ? "tab?" : "other tab?"), "What is running in the terminals stops.", "End Sessions and Close", end};
+    Changed();
 }
 
 void Window::FolderMenu(const std::string& path, Point at) {
@@ -579,40 +575,41 @@ void Window::FolderMenu(const std::string& path, Point at) {
     const size_t place = size_t(std::find(folders.begin(), folders.end(), path) - folders.begin());
     if (place >= folders.size()) return;
     std::vector<MenuItem> items;
-    if (Host().IsLocal())
-        items.push_back({"Show in Explorer", [this, path] { ShellExecuteW(window_, L"open", ToPath(path).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }, icons::kOpen});
-    items.push_back({.label = "Move Up", .act = [this, path, before = place > 0 ? folders[place - 1] : std::string()] { Host().MoveFolder(path, before); }, .icon = icons::kUpward, .isEnabled = place > 0});
+    if (Host().IsLocal()) {
+        items.push_back({.label = "Show in Explorer", .act = [this, path] { ShellExecuteW(window_, L"open", ToPath(path).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }});
+        items.push_back(MenuItem::Separator());
+    }
+    items.push_back({.label = "Move Up", .act = [this, path, before = place > 0 ? folders[place - 1] : std::string()] { Host().MoveFolder(path, before); }, .isEnabled = place > 0});
     std::optional<std::string> after;
     if (place + 2 < folders.size()) after = folders[place + 2];
-    items.push_back({.label = "Move Down", .act = [this, path, after] { Host().MoveFolder(path, after); }, .icon = icons::kDownward, .isEnabled = place + 1 < folders.size()});
+    items.push_back({.label = "Move Down", .act = [this, path, after] { Host().MoveFolder(path, after); }, .isEnabled = place + 1 < folders.size()});
     items.push_back(MenuItem::Separator());
-    items.push_back({"Remove from List", [this, path] { Host().RemoveFolder(path); }, icons::kClose});
+    items.push_back({.label = "Remove from List", .act = [this, path] { Host().RemoveFolder(path); }});
     OpenMenu({at.x, at.y, 0, 0}, std::move(items));
 }
 
 void Window::ComputerMenu(const Rect& below) {
     std::vector<MenuItem> items;
     items.push_back({"This PC", [this] { ShowComputer({}); }, remote_ ? icons::kComputer : icons::kCheck});
+    if (!paired_.All().empty()) items.push_back(MenuItem::Separator());
     for (const PairedHost& host : paired_.All())
-        items.push_back({host.name, [this, id = host.id] { ShowComputer(id); }, remote_ && remote_->Id() == host.id ? icons::kCheck : icons::kComputer});
+        items.push_back({host.name, [this, id = host.id] { ShowComputer(id); }, remote_ && remote_->Id() == host.id ? icons::kCheck : icons::kLaptop});
     items.push_back(MenuItem::Separator());
     items.push_back({"Pair with Another Computer…", [this] { OpenPanel(Panel::PairComputer); }, icons::kAdd});
-    if (remote_)
-        items.push_back({"Forget " + remote_->Name() + "…", [this, id = remote_->Id(), name = remote_->Name()] {
-            question_ = Question{"Forget " + name + "?", "Sessions keep running on " + name + ". To use it from here again you pair with it once more.", "Forget", [this, id] {
-                ShowComputer({});
-                if (const std::string problem = paired_.Remove(id); !problem.empty()) Fail(problem);
-            }};
-            Changed();
-        }, icons::kDelete});
+    for (const PairedHost& host : paired_.All()) items.push_back({"Forget " + host.name + "…", [this, id = host.id, name = host.name] { AskToForget(id, name); }});
     OpenMenu(below, std::move(items), Px(260));
 }
 
+void Window::AskToForget(const std::string& id, const std::string& name) {
+    question_ = Question{"Forget " + name + "?", "Sessions keep running on " + name + ". To use it from here again you pair with it once more.", "Forget", [this, id] {
+        if (remote_ && remote_->Id() == id) ShowComputer({});
+        if (const std::string problem = paired_.Remove(id); !problem.empty()) Fail(problem);
+    }};
+    Changed();
+}
+
 void Window::AskToEnd(const SessionInfo& session) {
-    const auto end = [this, id = session.LayoutId()] {
-        for (const SessionInfo& one : Host().Sessions())
-            if (one.LayoutId() == id) return Host().End(one);
-    };
+    const auto end = With(session, [this](const SessionInfo& one) { Host().End(one); });
     // A shell with nothing at work in it is as well started again.
     if (!session.IsBusy()) return end();
     question_ = Question{"End " + session.DisplayName() + "?", "The program running in it is stopped.", "End Session", end};

@@ -797,6 +797,10 @@ read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
 | WIN-7 | A part of the host that stopped | It is told to the app | The words the Mac says it in (`PartFailure`) | W (`FailuresAreSaidAsTheOtherAppsSayThem`) |
 | WIN-8 | Pair Device, no firewall rule; allowed | The host looks at its ways | It listens on 127.0.0.1 only; then on both ways, and the code is shown | hand |
 | WIN-9 | Two apps on hosts of their own | One pairs with the other by link, types, adds a folder; the other's host is killed; the device is removed | Each side shows the other's session; it connects again by itself; it says it has to be paired again | hand |
+| WIN-10 | The window with folders and sessions, a host that tells states, usage and notices (a stand-in between the two) | It is looked at beside `docs/screenshots/mac.png` | The same parts in the same places: marks of what each agent does, the usage line, notices with the newest on top, the one that is done counting down | hand, with pictures |
+| WIN-11 | A folder with three sessions | The terminals are split to the right and below; a tab is dragged onto another terminal | Each shows its own session, the one with the keyboard has an edge; the two change places. What a split does is `AgentTests.cpp` | W, hand |
+| WIN-12 | The settings, the panels for pairing, adding and installing | Each is opened, in a window of 1440 and of 940 points | Nothing is cut off, nothing overlaps | hand, with pictures |
+| WIN-13 | The app without `AGENTTERM_QUIET`, the switch to stay on | The window is closed; its sign in the notification area is pressed | The window goes and comes back, its sessions as they were | hand |
 
 ### The tests themselves
 

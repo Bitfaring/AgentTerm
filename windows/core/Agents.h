@@ -1,0 +1,207 @@
+#pragma once
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "Bytes.h"
+#include "Frame.h"
+#include "Json.h"
+
+// What an agent does and has used, as Sources/AgentTermProtocol has it, and what the apps say of it.
+
+namespace agentterm {
+
+/// What an agent asks, in its own words.
+struct AgentQuestion {
+    std::string text;
+    /// Empty when the agent does not say which it offers.
+    std::vector<std::string> choices;
+    bool operator==(const AgentQuestion&) const = default;
+};
+
+/// What the agent in a session is doing, as it says it itself through its hooks.
+struct AgentState {
+    enum class Kind : uint8_t { Working, Permission, Asking, Done };
+    Kind kind = Kind::Working;
+    double since = 0;
+    AgentQuestion question;
+    std::optional<std::string> said;
+
+    static AgentState Working(double since) { return {.kind = Kind::Working, .since = since}; }
+    static AgentState Permission(AgentQuestion question) { return {.kind = Kind::Permission, .question = std::move(question)}; }
+    static AgentState Asking(AgentQuestion question) { return {.kind = Kind::Asking, .question = std::move(question)}; }
+    static AgentState Done(std::optional<std::string> said) { return {.kind = Kind::Done, .said = std::move(said)}; }
+
+    bool IsWaiting() const { return kind == Kind::Permission || kind == Kind::Asking; }
+    /// "Working since 14:02", "Waiting for permission: …", for the tip of its mark.
+    std::string Help() const;
+    bool operator==(const AgentState&) const = default;
+};
+void to_json(Json& json, const AgentState& value);
+void from_json(const Json& json, AgentState& value);
+
+struct UsageLimit {
+    int windowMinutes = 0;
+    double usedPercent = 0;
+    std::optional<double> resetsAt;
+    /// "5h", "Week", "3d".
+    std::string Label() const;
+    bool operator==(const UsageLimit&) const = default;
+};
+void to_json(Json& json, const UsageLimit& value);
+void from_json(const Json& json, UsageLimit& value);
+
+/// What an agent's session has used, from the agent's own records of the conversation.
+struct SessionUsage {
+    std::optional<std::string> model;
+    std::optional<int64_t> contextTokens, contextWindow;
+    std::vector<UsageLimit> limits;
+    std::optional<double> premiumRequests;
+    std::optional<std::string> effort;
+
+    bool IsEmpty() const { return !model && !contextTokens && limits.empty() && !premiumRequests && !effort; }
+    /// From 0 to 1, when the window is known.
+    std::optional<double> ContextFraction() const;
+    /// The model, with how hard it thinks when that is known.
+    std::string ModelLine(const std::string& name) const;
+    bool operator==(const SessionUsage&) const = default;
+};
+void to_json(Json& json, const SessionUsage& value);
+void from_json(const Json& json, SessionUsage& value);
+/// "236K", "1.2M", "850".
+std::string ShortTokens(int64_t tokens);
+
+struct AccountLimit {
+    std::string id, title, shortTitle;
+    double usedPercent = 0;
+    std::optional<double> resetsAt;
+    std::optional<std::string> detail;
+    double LeftPercent() const { return usedPercent > 100 ? 0 : 100 - usedPercent; }
+    bool operator==(const AccountLimit&) const = default;
+};
+struct AccountUsageGroup {
+    std::optional<std::string> title, note;
+    std::vector<AccountLimit> limits;
+    bool operator==(const AccountUsageGroup&) const = default;
+};
+struct AccountUsageNote {
+    std::string label, value;
+    bool operator==(const AccountUsageNote&) const = default;
+};
+/// What an agent's account has used and has left, as its service reports it.
+struct AccountUsage {
+    std::string agent;
+    std::optional<std::string> plan;
+    /// Whether the agent itself speaks of what is left rather than of what is used.
+    bool showsRemaining = true;
+    std::vector<AccountUsageGroup> groups;
+    std::vector<AccountUsageNote> notes;
+    double fetchedAt = 0;
+    std::optional<std::string> problem;
+    /// "55% used" or "45% left".
+    std::string PercentText(const AccountLimit& limit) const;
+    bool operator==(const AccountUsage&) const = default;
+};
+void to_json(Json& json, const AccountUsage& value);
+void from_json(const Json& json, AccountUsage& value);
+
+/// "in 2h 10m" for today, "Fri 14:05" further out.
+std::string ShortReset(double at, double now);
+/// "Resets 18:50" today, "Resets 14 Nov at 04:00" further out.
+std::string LongReset(double at, double now);
+
+/// Whether an agent's hooks were heard from: nothing while that is not known yet.
+struct AgentLink {
+    std::optional<bool> hooks;
+    std::string Summary() const;
+    bool operator==(const AgentLink&) const = default;
+};
+void to_json(Json& json, const AgentLink& value);
+void from_json(const Json& json, AgentLink& value);
+
+/// That an agent is done or waits, told once by the host to every device.
+struct AgentNotice {
+    uint64_t id = 0;
+    SessionId session = 0;
+    std::string name, folder;
+    AgentState state;
+
+    /// Nothing for a notice that is of no agent.
+    static std::optional<AgentNotice> Of(const Json& notice);
+    /// "is done", "needs permission".
+    std::string Why() const;
+    /// All of what it said or asks.
+    std::string Full() const;
+    /// Enough of it to decide without opening the session: the end of what was said.
+    std::string Detail() const;
+};
+
+/// The notices on show over the terminals: the newest on top, ten at most. As
+/// Sources/AgentTermProtocol/FloatingNotices.swift.
+class FloatingNotices {
+public:
+    static constexpr size_t kMost = 10;
+    static constexpr double kStays = 10;
+    struct Shown {
+        AgentNotice notice;
+        /// When it goes by itself: nothing while its agent waits or the pointer is over it.
+        std::optional<double> goes;
+        bool isHovered = false;
+    };
+
+    explicit FloatingNotices(double stays = kStays) : stays_(stays) {}
+    const std::vector<Shown>& All() const { return shown_; }
+    double Stays() const { return stays_; }
+    void Show(const AgentNotice& notice, double now);
+    void Remove(uint64_t id);
+    void RemoveOf(SessionId session);
+    void Hover(uint64_t id, bool isOver, double now);
+    /// Whether any went.
+    bool Expire(double now);
+    void Clear() { shown_.clear(); }
+    /// Drops those `holds` is false of.
+    template <typename Holds>
+    void Keep(Holds holds) {
+        std::erase_if(shown_, [&](const Shown& one) { return !holds(one.notice); });
+    }
+
+private:
+    double stays_;
+    std::vector<Shown> shown_;
+};
+
+/// How an agent that is not installed is installed, as its maker says to.
+struct InstallGuide {
+    std::string agent, name, command;
+    /// With a package manager.
+    std::optional<std::string> alternative;
+    std::string docs;
+    std::optional<std::string> needs;
+    static std::optional<InstallGuide> For(const std::string& agent, const std::string& name, bool isWindows);
+};
+
+struct AgentSetupStep {
+    std::string title, command;
+    bool operator==(const AgentSetupStep&) const = default;
+};
+/// What of AgentTerm is in an agent's own configuration.
+struct AgentSetupState {
+    std::string agent, name;
+    bool isInstalled = false;
+    std::optional<bool> hooks, oldServer, statusLine, sharedServerOff;
+    std::vector<AgentSetupStep> steps, removeSteps;
+    std::optional<std::string> note, problem;
+    bool IsSetUp() const { return hooks == true && oldServer != true && statusLine != false && sharedServerOff != false; }
+    bool operator==(const AgentSetupState&) const = default;
+};
+struct AgentSetupReport {
+    std::vector<AgentSetupState> agents;
+    /// Those being changed now.
+    std::vector<std::string> busy;
+    bool NeedsSetup() const;
+    bool operator==(const AgentSetupReport&) const = default;
+};
+void to_json(Json& json, const AgentSetupReport& value);
+void from_json(const Json& json, AgentSetupReport& value);
+
+}

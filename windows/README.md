@@ -11,6 +11,7 @@ Needs Windows 10 1809 or later, Visual Studio 2022 or its Build Tools with the C
 ```powershell
 windows\scripts\build.ps1                    # AgentTerm Dev, into windows\build\dev, and the tests
 windows\scripts\build.ps1 -Channel release   # the released name, port, link and data folder
+windows\scripts\build.ps1 -Into check        # into windows\build\check, beside a build whose programs are in use
 windows\build\dev\bin\AgentTerm.exe
 ```
 
@@ -43,12 +44,30 @@ for `agenttermd.exe` with an administrator's consent. Until that rule exists the
 connection is encrypted by AgentTerm on both ways, the local network and Tailscale. The keys of the computers this PC is
 paired with are kept encrypted for the Windows user (DPAPI).
 
+## The window
+
+It is the Mac app's: the bar of places, the folders with their sessions, the tabs of the chosen folder, up to three
+terminals beside each other, the line with what the agent has used, notices over the terminals, and the settings.
+
+Closing it leaves the app in the notification area, by a switch in Settings > General; its menu there opens it, starts
+an agent and quits it. The sessions run in the host either way.
+
+| Keys | |
+|---|---|
+| Ctrl+Shift+T, Ctrl+Shift+1…9 | A new shell; a new session of an agent |
+| Ctrl+Alt+1…9, Ctrl+Tab | A tab; the next one |
+| Ctrl+Shift+PgUp, PgDn | Move the tab |
+| Ctrl+Alt+arrows | The keyboard to another terminal of the split |
+| Ctrl+Shift+O, Ctrl+Shift+S | Add a folder; show or hide the folders |
+| Ctrl+Shift+W, Ctrl+Shift+F, Ctrl+, | End the session; find; settings |
+
 ## Not there yet
 
-- What an agent is doing, notifications, and the Live Activity on the iPhone, for sessions that run on the PC: the
-  agents' hooks are not set up on Windows.
+- What an agent is doing, notifications, and the Live Activity on the iPhone, for sessions that run on the PC: the host
+  on Windows does not set up the agents' hooks, so Settings > Agent Hooks says so when Install is pressed. The window
+  shows all of it for a Mac it is paired with.
 - What each account has left, for the PC.
-- Split panes, and a screen reader's view of the window.
+- A screen reader's view of the window.
 - An installer, signing and updates.
 - An agent typed into a shell is recognized by its program: one that runs as a plain `node.exe` is not.
 
@@ -56,4 +75,5 @@ paired with are kept encrypted for the Windows user (DPAPI).
 
 `AGENTTERM_STATE_DIR`, `AGENTTERM_PORT` and `AGENTTERM_HOME` give a run its own data, port and home folder.
 `AGENTTERM_LOCAL_ADDRESS` and `AGENTTERM_TAILSCALE_ADDRESS` (for example `127.0.0.2`) stand in for the PC's addresses.
-The tests set all of them.
+`AGENTTERM_QUIET=1` keeps the app out of the notification area; its window then quits when it is closed. The tests set
+what they need of these.

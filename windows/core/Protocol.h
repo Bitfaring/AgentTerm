@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "Agents.h"
 #include "Frame.h"
 #include "Json.h"
 
@@ -35,14 +36,20 @@ struct SessionInfo {
     std::optional<std::string> agent;
     /// What the session is about.
     std::optional<std::string> summary;
-    /// What the agent is doing, as it says it itself: `AgentState` as it came.
-    std::optional<Json> state;
+    std::optional<std::string> conversationId;
+    std::optional<SessionUsage> usage;
+    std::optional<AgentState> state;
+    /// Why the state is not known, in a sentence.
+    std::optional<std::string> stateNote;
     std::optional<bool> unseen;
     /// An agent typed by hand in this shell, while it runs.
     std::optional<std::string> typedAgent;
+    std::optional<AgentLink> link;
     /// Whether ending it stops a program at work; nothing for an agent's session.
     std::optional<bool> running;
 
+    /// The agent it runs, typed by hand or not; empty for a shell.
+    std::string AgentId() const { return agent ? *agent : typedAgent.value_or(""); }
     std::string DisplayName() const { return summary ? *summary : title; }
     bool IsBusy() const;
     /// Its name in a `TabLayout`. A session's number starts over with every host, so the moment it
