@@ -22,6 +22,7 @@ by nothing automatic, which is where a bug can sit unnoticed.
 | P (watch) | Apple Watch app in the simulator paired with that iPhone's | `WATCH=only scripts/test-ios.sh` | no |
 | M | Mac app, driven through accessibility, against a throwaway host | `scripts/test-mac.sh` | no |
 | X | Mac app and iPhone app together on one host | `scripts/test-both.sh` | no |
+| W | The Windows app and host: their parts, and a client in Node.js against a real `agenttermd` | `windows/scripts/build.ps1` | no |
 | hand | Only by hand so far | | |
 
 In M a second device, a phone say, is played by a client that speaks the
@@ -782,6 +783,20 @@ read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
 | VN-2 | Telex, VNI, and a tool that retypes with backspaces | Type in zsh and in each agent on the Mac | The words come out right, with nothing doubled or lost | hand (issue #4) |
 | VN-3 | The Vietnamese keyboard on a real iPhone | Write in the message field and send | The words arrive as written | hand |
 | VN-4 | A Vietnamese word being composed on the Mac (the built-in Telex or VNI); a Japanese one | It is drawn at the cursor | The Vietnamese word has no line under it, so it looks as it will once typed; the Japanese one keeps the line. Before, every one had it: seen failing, then passing. `MacTerminalViewTests` | U |
+
+### The Windows app and host
+
+| ID | Input | Action or event | Expected response | Checked by |
+|---|---|---|---|---|
+| WIN-1 | A host on a PC, with a code | An iPhone pairs on the local network, comes back with its token, and is removed | Paired once, let in with its token, then refused | W (`pairing.test.mjs`); hand with a real iPhone |
+| WIN-2 | The local network's way and Tailscale's | A device speaks in the open; a changed message; a way turned off | Nothing in the open is answered on the local network; the connection ends; who came that way is let go | W (`pairing.test.mjs`) |
+| WIN-3 | A shell | It runs, prints 5,000 lines, ends; another client attaches | Whole and in order; the exit status arrives; the second sees the end of it | W (`sessions.test.mjs`) |
+| WIN-4 | A session, the window closed; a host killed; a host asked to stop | A client comes back | The session goes on; the death is reported once, with the sessions that ended; nothing is reported | W (`lifetime.test.mjs`) |
+| WIN-5 | The app's terminal | Text is chosen, found, pasted, scrolled; Return with Shift | As shown; a paste cannot end itself early; Shift+Return is another key than Return | W (`TerminalTests.cpp`) |
+| WIN-6 | A terminal another device sized larger than the window | It is shown; a key is typed | Whole, in smaller letters, with whose size it is; then it takes this window's size | hand |
+| WIN-7 | A part of the host that stopped | It is told to the app | The words the Mac says it in (`PartFailure`) | W (`FailuresAreSaidAsTheOtherAppsSayThem`) |
+| WIN-8 | Pair Device, no firewall rule; allowed | The host looks at its ways | It listens on 127.0.0.1 only; then on both ways, and the code is shown | hand |
+| WIN-9 | Two apps on hosts of their own | One pairs with the other by link, types, adds a folder; the other's host is killed; the device is removed | Each side shows the other's session; it connects again by itself; it says it has to be paired again | hand |
 
 ### The tests themselves
 
