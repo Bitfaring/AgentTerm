@@ -321,10 +321,10 @@ targets:
     platform: iOS
     sources:
       - Tests/AgentTermPhoneTests
-    dependencies:
       - Shared/Notifications
       - AgentTerm/Model/Drafts.swift
       - AgentTerm/Model/PrivateFiles.swift
+    dependencies:
       - package: AgentTerm
         product: AgentTermTerminal
       - package: AgentTerm

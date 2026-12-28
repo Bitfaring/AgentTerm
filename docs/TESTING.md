@@ -880,6 +880,7 @@ read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
 | TEST-14 (#310) | The hosts `test-ios.sh`, `test-both.sh` and `screenshots.sh` start | Started | Each runs with the test's home as `HOME`, `--home` and its stand-in agents, and with `--no-account-usage`: none reads the sign-ins of the person running the tests or asks the agents' services. Before the fix both hosts of `test-ios.sh` could ask them, and the second ran in the real home | H |
 | TEST-15 (#319) | `test-ios.sh` in a mode that runs one step (`PAGES=only`, `NOTE=only`, …) | The step's test ran none, or skipped itself; `NARROW=only` on an iPhone | The script fails, saying nothing was checked; `NARROW=only` is refused on a simulator that is not an iPad, before anything is built. Before the fix each said "passed", and `NARROW=only` on an iPhone, whose test returns at once, passed having checked nothing | H |
 | TEST-16 (#261) | A command the host runs, or the user's status line, that ignores SIGTERM, or leaves a program behind that keeps its output open | Its time limit is reached | It and all it started are asked to end, killed a second later, and its output is read no longer: the call is over within its limit and a second and a half. Before the fix only the first process was signalled, and the output was read to its end: a call given half a second took 12. `ReviewSubTimeoutTests` | H |
+| TEST-17 (#369) | A host whose login shell never ends its startup files | The host is asked to end (SIGTERM), or killed (SIGKILL) | Within 15 seconds none of the shell's processes is left; a command that ended by itself leaves nothing that watched over it. Before the fix they stayed as long as they ran. `CommandEndsWithHostTests` | H |
 | SET-1 | The Mac app's Settings left on Privacy | Left for Sessions, opened again with ⌘, | It opens on General | M |
 | SET-2 | A setting the host tidies (a blank model, an unknown agent; keep awake options; the display) | A client asks for what, once tidied, the host keeps already | The asker is told what the host keeps | H |
 | SET-3 | Start at Login on | The launch agent is removed outside AgentTerm | Every client is told it is off, without asking | H |
@@ -901,7 +902,6 @@ what the layers are good for:
 - Ending one session on the Mac (⌘W, End Session) did not ask first, though
   closing many tabs did and the iPhone always asks. It asks now (SES-10).
 - The two main switches of Settings > General on the Mac had no name for
-| TEST-17 (#369) | A host whose login shell never ends its startup files | The host is asked to end (SIGTERM), or killed (SIGKILL) | Within 15 seconds none of the shell's processes is left; a command that ended by itself leaves nothing that watched over it. Before the fix they stayed as long as they ran. `CommandEndsWithHostTests` | H |
   VoiceOver: they were read as "checkbox" (AWAKE-2).
 
 The review of 0.5.0 found these by reading the code. Each was then shown by

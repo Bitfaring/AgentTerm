@@ -260,6 +260,7 @@ TEST(LoopKeepsOrderAndTime) {
     Loop loop("test");
     std::vector<int> done;
     std::promise<void> last;
+    const auto began = std::chrono::steady_clock::now();
     loop.Post([&] { done.push_back(1); });
     loop.After(std::chrono::milliseconds(30), [&] { done.push_back(4); last.set_value(); });
     loop.After(std::chrono::milliseconds(5), [&] { done.push_back(3); });
@@ -276,7 +277,6 @@ TEST(LoopKeepsOrderAndTime) {
 TEST(ConnectionsTalk) {
     StartSockets();
     std::string problem;
-    const auto began = std::chrono::steady_clock::now();
     std::shared_ptr<Connection> served;
     std::promise<std::string> heard, answered;
     std::promise<void> over;
