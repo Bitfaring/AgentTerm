@@ -771,7 +771,9 @@ final class FlowTests: XCTestCase {
             capture("7-settings-tab")
 
             app.openSettings("general")
-            XCTAssertTrue(app.switches["start-at-login"].firstMatch.waitForExistence(timeout: 5), "General has no Start at Login")
+            // Start at Login is there only for a host that is in an app's
+            // bundle, which the test's is not.
+            XCTAssertTrue(app.switches["notify-agents"].firstMatch.waitForExistence(timeout: 5), "General does not say what is told")
             let awake = app.switches["keep-awake"].firstMatch
             app.scrollDown(to: awake)
             XCTAssertTrue(awake.exists, "General has no Keep Computer Awake switch")
@@ -889,9 +891,10 @@ final class FlowTests: XCTestCase {
         // stops its host): its settings stay as it last said them, and
         // cannot be changed until it is reached again.
         app.openSettings("general")
-        XCTAssertTrue(app.switches["start-at-login"].firstMatch.waitForExistence(timeout: 10), "the second Mac's settings are not shown")
+        XCTAssertTrue(app.switches["notify-agents"].firstMatch.waitForExistence(timeout: 10), "General did not open")
         let awake = app.switches["keep-awake"].firstMatch
         app.scrollDown(to: awake)
+        XCTAssertTrue(awake.exists, "the second Mac's settings are not shown")
         (awake.switches.firstMatch.exists ? awake.switches.firstMatch : awake).tap()
         let gone = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Not connected to Second Mac'")).firstMatch
         XCTAssertTrue(gone.waitForExistence(timeout: 20), "nothing says the Mac is out of reach")
