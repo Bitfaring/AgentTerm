@@ -248,9 +248,10 @@ void HostModel::TookSessions(std::vector<SessionInfo> sessions) {
     const auto stateOf = [this](const std::string& id) { const SessionInfo* one = Find(id); return one ? one->state : std::nullopt; };
     const std::optional<AgentState> stateBefore = stateOf(front);
     sessions_ = std::move(sessions);
-    if (const auto now = stateOf(front); now != stateBefore && events_.stateInFront) events_.stateInFront(stateBefore, now);
     tabs_.Sync(live, IsSessionTab);
     order_.reset();
+    // Only now: the order points at the sessions, and the ones it had are gone.
+    if (const auto now = stateOf(front); now != stateBefore && events_.stateInFront) events_.stateInFront(stateBefore, now);
     std::erase_if(terminals_, [this](const auto& one) { return !Find(one.first); });
     notices_.Keep([this](const AgentNotice& notice) {
         const SessionInfo* session = Find(notice.session);
