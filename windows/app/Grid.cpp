@@ -13,7 +13,9 @@ namespace {
 constexpr size_t kLayoutsKept = 4096;
 constexpr uint32_t kFaceBits = Cell::kBold | Cell::kItalic;
 
-DWRITE_FONT_WEIGHT Weight(uint32_t flags) { return flags & Cell::kBold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL; }
+/// Light text on a dark ground looks heavier than it is, Cascadia's more than the Mac's font: one step
+/// lighter sets bold apart again. A family without that weight gives its regular one.
+DWRITE_FONT_WEIGHT Weight(uint32_t flags) { return flags & Cell::kBold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_SEMI_LIGHT; }
 DWRITE_FONT_STYLE Slant(uint32_t flags) { return flags & Cell::kItalic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL; }
 
 /// Nothing where the terminal's own color shows.

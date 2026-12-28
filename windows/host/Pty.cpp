@@ -1,6 +1,7 @@
 #include "Pty.h"
 
 #include <algorithm>
+#include <chrono>
 #include <vector>
 
 #include "Files.h"
@@ -162,15 +163,31 @@ void Pty::AnswerFirstQuestion(Bytes& output) {
 }
 
 void Pty::Read() {
+    // ConPTY writes a line at a time, and each piece is told to every device by itself. Pieces that
+    // come right after one another are gathered for a moment; one that comes alone, as the echo of
+    // a key does, goes on at once.
+    constexpr auto kTogether = std::chrono::milliseconds(2);
+    constexpr LONGLONG kGather = -20'000;
+    const OwnedHandle timer(CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS));
+    std::chrono::steady_clock::time_point last;
+    Bytes buffer(64 * 1024);
     while (true) {
         {
             std::unique_lock lock(mutex_);
             wake_.wait(lock, [&] { return !isPaused_ || isSilent_; });
         }
-        Bytes piece(64 * 1024);
         DWORD count = 0;
-        if (!ReadFile(output_.Get(), piece.data(), DWORD(piece.size()), &count, nullptr) || count == 0) break;
-        piece.resize(count);
+        if (!ReadFile(output_.Get(), buffer.data(), DWORD(buffer.size()), &count, nullptr) || count == 0) break;
+        if (timer && std::chrono::steady_clock::now() - last < kTogether) {
+            const LARGE_INTEGER moment{.QuadPart = kGather};
+            if (SetWaitableTimer(timer.Get(), &moment, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer.Get(), 100);
+            DWORD more = 0, read = 0;
+            while (count < buffer.size() && PeekNamedPipe(output_.Get(), nullptr, 0, nullptr, &more, nullptr) && more > 0 &&
+                ReadFile(output_.Get(), buffer.data() + count, DWORD(std::min<size_t>(more, buffer.size() - count)), &read, nullptr) && read > 0)
+                count += read;
+        }
+        last = std::chrono::steady_clock::now();
+        Bytes piece(buffer.begin(), buffer.begin() + ptrdiff_t(count));
         if (!hasAsked_) AnswerFirstQuestion(piece);
         if (!piece.empty() && !isSilent_) events_.output(std::move(piece));
     }

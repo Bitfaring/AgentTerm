@@ -4,7 +4,8 @@ Builds AgentTerm for Windows and runs its tests.
 
 .DESCRIPTION
     build.ps1                    the development build (AgentTerm Dev) into windows\build\dev, and the tests
-    build.ps1 -Channel release   the released app's name, port, link and data folder, into windows\build\release
+    build.ps1 -Channel release   the released app's name, port, link and data folder, into windows\build\release;
+                                 of the tests only those of the parts
     build.ps1 -SkipTests         without the tests
     build.ps1 -Into check        into windows\build\check: beside a build whose programs are in use
     build.ps1 -Sanitize          into windows\build\sanitized: the tests, stopping at memory used wrongly
@@ -63,7 +64,9 @@ if (-not $SkipTests) {
     # What was freed is kept back to catch its use, 256 MB of it unless told: more than the test
     # of what the host holds for a slow client lets it grow.
     if ($Sanitize) { $env:ASAN_OPTIONS = "quarantine_size_mb=8:thread_local_quarantine_size_kb=64" }
-    ctest --test-dir $build --output-on-failure --parallel 4
+    # Those that play a device need a stand-in for the push relay, which the released build does not take.
+    $only = if ($Channel -eq "release") { "^unit$" } else { "." }
+    ctest --test-dir $build --output-on-failure --parallel 4 --tests-regex $only
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 Write-Host "Built $build\bin"

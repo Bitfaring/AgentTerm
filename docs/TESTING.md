@@ -822,6 +822,9 @@ read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
 | WIN-32 | Three tabs, the first on show without having been picked | It is moved to the right; pinned | It stays on show | W (`TheTabOnShowStaysWhenTheirOrderChanges`), hand |
 | WIN-34 | A host that runs; none; `--way local` | `agenttermd-cli pairing-link` | A link with the ways that are ready, which pairs a device after the command has ended; the reason and a status that is not 0 | W (`pairing.test.mjs`) |
 | WIN-35 | A tab, its row in the list | Each is dragged into the other's place | A mark says where it goes; the order is the same in both | hand, with pictures |
+| WIN-36 | A program that prints 60,000 lines; one key typed | The host passes it on | Lines that come right after one another go out together (597 messages instead of 58,729, 0.08 s of processor time instead of 2.9 s); the echo of a key goes at once (0.3 ms) | hand, measured |
+| WIN-37 | A host and a window, used the same way in rounds: sessions, clients, phones, output, menus, panels, tabs, splits, sizes | Memory, handles, threads and GDI objects after each round | They stay where they are after the first rounds | hand, measured |
+| WIN-38 | A released build with a state folder of its own | An iPhone registers for pushes | Told there are none: a trial never asks the relay | hand |
 | WIN-33 | The build with AddressSanitizer | Every W test | None stops at memory used wrongly | W (`build.ps1 -Sanitize`) |
 
 ### The tests themselves
