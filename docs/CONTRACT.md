@@ -323,7 +323,7 @@ Most are sentences for the user. These are codes, which a client puts into words
 | `AgentQuestion` | `text`, `choices`: [text] |
 | `SessionUsage` | `model?`, `contextTokens?`, `contextWindow?`, `limits`: [{`windowMinutes`, `usedPercent`, `resetsAt?`}], `premiumRequests?`, `effort?`. Percentages and requests may have a fraction |
 | `AccountUsage` | `agent`, `plan?`, `showsRemaining`, `groups`: [{`title?`, `note?`, `limits`: [{`id`, `title`, `shortTitle`, `usedPercent`, `resetsAt?`, `detail?`}]}], `notes`: [{`label`, `value`}], `fetchedAt`, `problem?` |
-| `DeviceKind` | `mac` · `iphone` · `ipad`. **Closed**, see [below](#what-may-differ) |
+| `DeviceKind` | Text: `mac` · `iphone` · `ipad`, or what a new client calls itself, such as `android`, in lower case |
 | `DeviceInfo` | `id`, `name`, `pairedAt`, `lastSeenAt?`, `isConnected`, `kind?` |
 | `SizeDriver` | `name`, `kind?` |
 | `RemoteWay` | `local` · `tailscale`. **Closed** |
@@ -379,6 +379,7 @@ of the relay. The seal and what is inside can stay as they are.
 - [ ] Keep the token in the system's safe store; never write it, or a code, in a log.
 - [ ] Ask before pairing from a link opened from outside the app.
 - [ ] Send nothing before `hello` or `pair`; keep what is asked meanwhile and send it after.
+- [ ] Say its `kind`: without one it is told no notices.
 - [ ] Replace what it shows with what the host says; never guess a state that was not told.
 - [ ] Say so when the connection is lost, and why, and try again. A host that is quiet for a few seconds is pinged.
 - [ ] Draw the size it is told when it does not drive the session.
@@ -419,17 +420,19 @@ are not the same, and goes on with what works. Not every change shows in the ver
 | A field marked `?` that is missing | As not known, never as an error |
 | A message that is not known | Not read: a host answers `malformed message`, a client says so once and goes on |
 | A value of a **closed** choice that is not known | The *whole message* is not read |
-| An agent, a `part`, a tab name that is not known | Shown or kept as it is |
+| An agent, a `kind` of device, a `part`, a tab name that is not known | Shown or kept as it is |
+
+**A client's `kind`** is always said: a host sends its notices (`notice`, `noticeAlert`, `noticeHandled`) only to a
+client that says what it is. Releases up to 0.16 read only the three kinds of the Mac and iPhone apps, and close a connection
+that says another with `malformed message`; apps of those releases cannot read a `resized` or `devices` that names
+another. A new client that has to work with them says `mac`, as the Windows app does.
 
 **Systems.** Nothing here is about macOS but names (`macInUse`, `MacRoute`, `mac` in a registration), which mean the
 host's computer whatever it runs. Paths are the host's own: a client shows them, and never takes them apart by `/`
 alone, since a host on Windows has `\`.
 
-**Closed today, to be opened first.** A new kind of client meets these:
+**Closed today, to be opened first.** A new client or way meets these:
 
-- **`DeviceKind`.** The Mac's host cannot read a `hello` or `pair` whose `kind` is not in the list, and closes the
-  connection with `malformed message`. Until the list is opened, a client of another kind **leaves `kind` out**: it
-  is then listed by its name, without an icon. The Windows app says `mac`.
 - **`RemoteWay`.** A new way needs a new protocol version on both sides.
 - **Push** is Apple's only.
 

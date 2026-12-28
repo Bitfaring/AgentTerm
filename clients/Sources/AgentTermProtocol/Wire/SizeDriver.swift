@@ -2,17 +2,25 @@ import Foundation
 
 /// What a device that connects to a host is (#157): it says so itself when
 /// it pairs and when it signs in, and the others show it by its own icon.
-public enum DeviceKind: String, Codable, Equatable, Sendable {
-    case mac, iphone, ipad
+///
+/// Text rather than a closed list: as one, a host could not read the `hello`
+/// of an app for another system, and refused it.
+public struct DeviceKind: RawRepresentable, Codable, Hashable, Sendable {
+    public var rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public static let mac = DeviceKind(rawValue: "mac")
+    public static let iphone = DeviceKind(rawValue: "iphone")
+    public static let ipad = DeviceKind(rawValue: "ipad")
 
     /// Its icon beside what it does to a session or in the list of paired
-    /// devices: none for a Mac (the owner's decision, 2026-11-18), the
-    /// device's own for an iPhone or an iPad.
+    /// devices: none for a Mac (the owner's decision, 2026-11-18) or a kind
+    /// not known here, the device's own for an iPhone or an iPad.
     public var symbol: String? {
         switch self {
-        case .mac: return nil
         case .iphone: return "iphone"
         case .ipad: return "ipad"
+        default: return nil
         }
     }
 }

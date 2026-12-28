@@ -192,6 +192,8 @@ TEST(MessagesAreChecked) {
     };
     CHECK(accepts(R"({"hello":{"token":"t","client":"iPhone","kind":"iphone"}})"));
     CHECK(accepts(R"({"hello":{"token":"t","client":"iPhone"}})"));
+    CHECK(accepts(R"({"hello":{"token":"t","client":"Pixel","kind":"android"}})"));
+    CHECK(!accepts(R"({"hello":{"token":"t","client":"Pixel","kind":7}})"));
     CHECK(!accepts(R"({"hello":{"client":"iPhone"}})"));
     CHECK(accepts(R"({"attach":{"session":3,"size":{"cols":80,"rows":24},"history":1000}})"));
     CHECK(!accepts(R"({"attach":{"session":-3,"size":{"cols":80,"rows":24}}})"));

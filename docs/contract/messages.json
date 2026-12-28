@@ -14,6 +14,13 @@
       }
     },
     {
+      "hello" : {
+        "client" : "My phone",
+        "kind" : "android",
+        "token" : "token"
+      }
+    },
+    {
       "pair" : {
         "code" : "code",
         "device" : "My phone",

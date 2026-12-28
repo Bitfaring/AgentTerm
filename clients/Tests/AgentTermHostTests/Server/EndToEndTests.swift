@@ -246,6 +246,24 @@ final class EndToEndTests: XCTestCase {
         mac.connection.send(.kill(session: id))
     }
 
+    /// An app for a system this host does not know signs in as any other, and
+    /// the others are told what it says it is.
+    func testADeviceOfAKindNotKnownIsLetIn() {
+        let mac = connect("Mac")
+        mac.connection.send(.create(CreateRequest(command: "exec sh", size: TermSize(cols: 120, rows: 40))))
+        waitUntil("attached") { mac.attached != nil }
+        let id = mac.attached!.id
+        let kind = DeviceKind(rawValue: "android")
+        let pixel = connect("Pixel", kind: kind)
+        pixel.connection.send(.attach(session: id, size: TermSize(cols: 50, rows: 40)))
+        pixel.connection.send(.takeControl(session: id, size: TermSize(cols: 50, rows: 40)))
+        waitUntil("the Mac is told the Pixel has it") {
+            mac.messages.contains { if case .resized(id, _, false, let by) = $0 { return by == SizeDriver(name: "Pixel", kind: kind) } else { return false } }
+        }
+        XCTAssertNil(kind.symbol)
+        mac.connection.send(.kill(session: id))
+    }
+
     /// SIZE-10 (#120): the device whose size a session has is named to the
     /// others: the Mac's own app by the Mac's name, a device by its own; not
     /// to the one that has it. SIZE-11 (#157): with what each is, and the
