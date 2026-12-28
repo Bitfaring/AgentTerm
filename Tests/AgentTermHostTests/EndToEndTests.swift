@@ -768,6 +768,8 @@ final class EndToEndTests: XCTestCase {
         phone.connection.send(.attach(session: id, size: phoneSize))
         phone.connection.send(.takeControl(session: id, size: phoneSize))
         waitUntil("the phone's size") { mac.lastResize?.size == phoneSize && mac.lastResize?.driver == false }
+        // Failed once in CI for a reason not known (#375): what became of the phone.
+        XCTAssertTrue(phone.attached?.id == id && !phone.isClosed, "the phone: \(phone.state), its last messages \(phone.messages.suffix(4))")
         waitUntil("no one at the Mac, its app in front notwithstanding") { inUse(mac) == false }
 
         // The phone goes: the session stays at its size, and no one is at the Mac.
