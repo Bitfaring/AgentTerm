@@ -119,6 +119,9 @@ extension PhoneModel {
 
     /// The Mac said its sessions as they are now.
     private func listed(_ list: [SessionInfo]) {
+        if let open = controller?.session, active {
+            reader.stateChanged(from: session(open)?.state, to: list.first { $0.id == open }?.state)
+        }
         sessions = list
         sessionsKnown = true
         // Back after a while away: what was handled meanwhile goes from

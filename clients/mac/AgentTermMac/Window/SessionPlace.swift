@@ -21,6 +21,7 @@ final class SessionPlace: Ground {
     private var band: UsageBand?
     private var loading: LoadingPlace?
     private var loadingSession: SessionID?
+    private var listening: ListeningCard?
     /// The room a terminal has here; told while the keyboard is here, where
     /// a new session goes (#69).
     private var isFocused = false
@@ -48,6 +49,7 @@ final class SessionPlace: Ground {
         }
         showLoading(controller == nil ? .canvas : model.replaying.contains(session.id) ? NSColor.canvas.withAlphaComponent(0.92) : nil, session.id)
         showBand(controller == nil ? nil : session)
+        showListening(controller != nil && model.dictation.session == session.id)
         needsLayout = true
     }
 
@@ -87,6 +89,16 @@ final class SessionPlace: Ground {
         loading?.color = cover
     }
 
+    private func showListening(_ isOn: Bool) {
+        guard isOn != (listening != nil) else { return }
+        listening?.removeFromSuperview()
+        listening = nil
+        guard isOn else { return }
+        let card = ListeningCard(model: model)
+        listening = card
+        addSubview(card)
+    }
+
     /// An agent typed by hand in a shell has one too, while it runs (#129).
     private func showBand(_ session: SessionInfo?) {
         guard let session, let agent = session.agent ?? session.typedAgent else {
@@ -122,6 +134,7 @@ final class SessionPlace: Ground {
         room.frame = place
         terminal.frame = room.bounds
         loading?.frame = place
+        listening?.place(in: place)
         if isFocused { model.terminalArea = isForeign ? CGSize(width: whole.width - 10, height: whole.height - 12) : place.size }
     }
 }

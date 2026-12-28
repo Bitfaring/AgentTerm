@@ -1,4 +1,5 @@
 import AgentTermProtocol
+import AgentTermTerminal
 import AppKit
 
 /// The tabs of a project (#69): each agent and each shell, at one level, to
@@ -16,6 +17,8 @@ final class TabStrip: Ground {
     private let end = TabEnd()
     private let right = SplitToggle(symbol: "rectangle.righthalf.inset.filled")
     private let below = SplitToggle(symbol: "rectangle.bottomhalf.inset.filled")
+    private let dictate = SpeechButton()
+    private let read = SpeechButton()
     private var tabs: [String: TabView] = [:]
     private var order: [TabView] = []
     private var front: String?
@@ -26,7 +29,8 @@ final class TabStrip: Ground {
         self.model = model
         super.init(.panel)
         scroll.documentView = content
-        for view in [scroll, right, below, line] { addSubview(view) }
+        for view in [scroll, read, right, below, line] { addSubview(view) }
+        if Dictation.isThere { addSubview(dictate) }
         content.addSubview(end)
         end.takes = { _ in model.draggedTab != nil ? .move : [] }
         end.take = { [weak self] _ in
@@ -38,6 +42,8 @@ final class TabStrip: Ground {
         end.acceptDrops()
         right.press = { model.togglePart(.right) }
         below.press = { model.togglePart(.below) }
+        dictate.press = { model.toggleDictation() }
+        read.press = { model.toggleReading() }
         // For the room a first session will have when it is started while
         // the strip is not there yet.
         model.tabStripHeight = Self.height
@@ -74,6 +80,12 @@ final class TabStrip: Ground {
         let parts = model.shownParts
         right.show(parts.contains(.right), .right, on: "Hide the tab on the right", off: "Show a tab on the right")
         below.show(parts.contains(.below), .below, on: "Hide the tab below", off: "Show a tab below")
+        let listens = model.dictation.session != nil, reads = model.reader.isReading
+        dictate.show(listens ? "stop.circle.fill" : "mic", listens ? .systemRed : .secondaryLabelColor)
+        dictate.name(listens ? DictationWords.stop : DictationWords.start, id: "dictate", help: listens ? DictationWords.stop : DictationWords.start + " into the terminal (⇧⌘D)")
+        read.show(reads ? "stop.circle.fill" : "speaker.wave.2", reads ? .controlAccentColor : .secondaryLabelColor)
+        read.isOn = reads || model.answerInFront != nil
+        read.name(reads ? SpokenWords.stop : SpokenWords.start, id: "read-answer", help: reads ? SpokenWords.stop : read.isOn ? SpokenWords.start + " (⇧⌘R)" : SpokenWords.nothing)
         slide(slides) { place() }
         slides = false
         if front != pane.front {
@@ -161,10 +173,12 @@ final class TabStrip: Ground {
 
     override func layout() {
         super.layout()
-        let toggles: CGFloat = 66
+        let toggles: CGFloat = Dictation.isThere ? 126 : 98
         scroll.frame = NSRect(x: 0, y: 0, width: max(0, bounds.width - toggles), height: Self.height)
         right.frame = NSRect(x: bounds.width - 58, y: 7.5, width: 24, height: 22)
         below.frame = NSRect(x: bounds.width - 32, y: 7.5, width: 24, height: 22)
+        read.frame = NSRect(x: bounds.width - 90, y: 7.5, width: 24, height: 22)
+        dictate.frame = NSRect(x: bounds.width - 118, y: 7.5, width: 24, height: 22)
         line.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
         place()
     }
@@ -372,6 +386,29 @@ private final class SplitToggle: PressView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let image = Symbols.image(symbol, 12, .regular, isShown ? .controlAccentColor : .secondaryLabelColor) else { return }
+        image.draw(atX: (bounds.width - image.size.width) / 2, middle: bounds.midY)
+    }
+}
+
+/// Starts and stops dictation, or reading aloud.
+private final class SpeechButton: PressView {
+    private var symbol = ""
+    private var color = NSColor.secondaryLabelColor
+
+    init() {
+        super.init(frame: .zero)
+        isButton = true
+    }
+
+    func show(_ symbol: String, _ color: NSColor) {
+        guard symbol != self.symbol || color != self.color else { return }
+        self.symbol = symbol
+        self.color = color
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let image = Symbols.image(symbol, 12.5, .regular, color) else { return }
         image.draw(atX: (bounds.width - image.size.width) / 2, middle: bounds.midY)
     }
 }

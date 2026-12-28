@@ -96,6 +96,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSCameraUsageDescription: AgentTerm uses the camera to scan the pairing code shown on your Mac.
+        NSMicrophoneUsageDescription: AgentTerm listens while you dictate a message to an agent. What you say is turned into text on this device and is not sent anywhere as sound.
         NSLocalNetworkUsageDescription: AgentTerm connects to the AgentTerm host running on your Mac.
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true

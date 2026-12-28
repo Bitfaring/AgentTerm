@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "Accessibility.h"
+#include "AnswerReader.h"
 #include "Canvas.h"
 #include "Grid.h"
 #include "HostKeeper.h"
@@ -82,7 +83,7 @@ private:
     LRESULT Handle(UINT message, WPARAM first, LPARAM second);
 
     enum class Place { Sessions, Settings };
-    enum class SettingsTab { General, Shell, Hooks, Permissions, Privacy };
+    enum class SettingsTab { General, Shell, Speech, Hooks, Permissions, Privacy };
 
     // Window.cpp
     void Post(std::function<void()> work) { mailbox_->Post(std::move(work)); }
@@ -157,6 +158,14 @@ private:
     void DrawTabs(Rect strip);
     void DrawTab(const SessionInfo& session, const Rect& at, size_t place);
     void DrawSplitToggles(Rect at);
+    /// Opens Windows' own voice typing, which types into the terminal.
+    void Dictate();
+    /// What the agent in front said at the end of its turn, or nothing.
+    std::string AnswerInFront();
+    void ToggleReading();
+    void StateInFront(const std::optional<AgentState>& before, const std::optional<AgentState>& now);
+    /// Another session is in front than the one whose answer is read.
+    void StopReadingOfAnother();
     void DrawBanners(Rect& area);
     void DrawWelcome(const Rect& area);
     void DrawAway(const Rect& area);
@@ -265,6 +274,7 @@ private:
     /// The agents and what each has of the app's.
     void AgentList(Rect& at);
     void AgentCard(Rect& at, const AgentSetupState& state, bool isBusy);
+    void SpeechSettings(Rect& at);
     void PermissionSettings(Rect& at);
     void PrivacySettings(Rect& at);
     void SettingsHeader(Rect& at, const wchar_t* sign, Color tint, const std::string& title, const std::string& text);
@@ -476,6 +486,9 @@ private:
     /// Whose notification Windows showed last: clicked, it is opened.
     /// None in a test's app, which leaves nothing where the user looks.
     std::unique_ptr<Notifications> notifications_;
+    std::unique_ptr<AnswerReader> reader_;
+    /// The session whose answer is read.
+    std::string readOf_;
     /// Of whom the last balloon was, where Windows has no notifications for the app.
     Notifications::Toast alerted_;
     std::map<std::pair<std::string, uint64_t>, std::pair<SessionId, AgentState>> asked_;

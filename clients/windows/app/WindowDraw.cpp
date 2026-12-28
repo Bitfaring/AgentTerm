@@ -321,7 +321,7 @@ void Window::DrawTabs(Rect strip) {
     canvas_->Fill(strip, theme::kPanel);
     canvas_->Fill({strip.x, strip.Bottom() - 1, strip.w, 1}, theme::kHairline);
     strip.h -= 1;
-    DrawSplitToggles(strip.CutRight(Px(62)));
+    DrawSplitToggles(strip.CutRight(Px(114)));
     HostModel& host = Host();
     const auto tabs = host.TabsIn(host.Project());
     const Rect room = strip.Inset(Px(8), 0);
@@ -404,6 +404,16 @@ void Window::DrawSplitToggles(Rect at) {
     };
     toggle(SplitPart::Below, icons::kSplitBelow, "Hide the tab below. It keeps running, in the strip.", "Show a tab below");
     toggle(SplitPart::Right, icons::kSplitRight, "Hide the tab on the right. It keeps running, in the strip.", "Show a tab on the right");
+    const auto button = [&](const wchar_t* sign, const std::string& tip, std::function<void()> act, Color color) {
+        const Rect place = at.CutRight(Px(24));
+        at.CutRight(Px(2));
+        IconButton({place.x, std::round(place.Center().y - Px(11)), place.w, Px(22)}, sign, 13, tip, std::move(act), color);
+    };
+    StopReadingOfAnother();
+    if (reader_ && reader_->IsReading()) button(icons::kStop, "Stop Reading (Ctrl+Shift+R)", [this] { ToggleReading(); }, theme::kAccent);
+    else if (!AnswerInFront().empty()) button(icons::kSpeaker, "Read Answer Aloud (Ctrl+Shift+R)", [this] { ToggleReading(); }, theme::kDim);
+    else button(icons::kSpeaker, "The agent's last answer is known once it is done", [] {}, theme::kFaint);
+    button(icons::kMicrophone, "Dictate into the terminal, with Windows' voice typing (Windows+H)", [this] { Dictate(); }, theme::kDim);
 }
 
 void Window::DrawBanners(Rect& area) {

@@ -138,6 +138,9 @@ private struct SettingsTab: View {
                 // As the Mac's Settings has them (#155).
                 MacSettingsSection(macName: macName)
 
+                // The phone's own: it listens and speaks.
+                SpeechSection()
+
                 Section {
                     // Off in a build with no reporting service, whatever they
                     // keep (#212).

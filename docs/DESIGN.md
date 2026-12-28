@@ -1742,6 +1742,33 @@ does nothing on an iPhone, nor on an iPad narrowed to the compact width.
   While the keyboard is up, a button at the end of the key bar puts it
   away (`KeyboardWatcher`); the other screens with something to write in
   have that button in a bar above the keyboard.
+- `Dictation` listens for the compose field, with Speech's `SpeechAnalyzer`
+  and `DictationTranscriber`: both work on the device alone, and the second
+  knows Vietnamese, which `SpeechTranscriber` does not (asked of macOS 27.3
+  on 2026-12-28; `SFSpeechRecognizer` knows it only by Apple's servers).
+  What is heard changes until it is settled, so the field is written anew
+  each time from what was there before, what is settled and what is not
+  (`DictatedText`). A text in the field that dictation did not write was
+  typed, and ends it. `DictationLanguage` picks the language: the
+  one of Settings, else the device's. The audio
+  session is the app's only while it listens. The recognizer keeps the last
+  word to itself until it hears what follows, or that the sound is over: so
+  when the user is done the microphone is turned off and the last words are
+  waited for, 2 seconds at most (`finish`); Send, and leaving, do not wait
+  (`stop`).
+- `Dictation` and `AnswerReader` are in `AgentTermTerminal`, the Mac app's
+  too. There a terminal cannot follow words that still change, so
+  `TerminalDictation` keeps them for `ListeningCard`, over the terminal and
+  not beside it (a terminal made smaller has its agent draw all anew), and
+  types them once. `DictatedText.forTerminal` makes one line of it: the
+  recognizer writes a new line by itself, which would be Return.
+- `AnswerReader` reads `AgentState.answer`, what the agent's hooks gave at
+  the end of its turn, with `AVSpeechSynthesizer`. `SpokenAnswer` takes the
+  Markdown and the code out first, and has a twin in C++
+  (`clients/windows/core/SpokenAnswer.cpp`), checked with the same cases. On
+  Windows the voices are SAPI's `ISpVoice` with those of Settings
+  (`Speech_OneCore`), and the language is found by Windows' Extended
+  Linguistic Services.
 - An open menu is not made anew under a finger (`FingerWatch`, #83). Once
   a menu is shown, SwiftUI asks UIKit to update it at its next drawing of
   the view the menu belongs to, and the list is drawn every few seconds,

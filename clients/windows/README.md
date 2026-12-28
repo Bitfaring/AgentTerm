@@ -72,11 +72,16 @@ through UI Automation (`app/Accessibility.cpp`): what the window draws and what 
 Closing it leaves the app in the notification area, by a switch in Settings > General; its menu there opens it, starts
 an agent and quits it. The sessions run in the host either way.
 
+The microphone over the terminal opens Windows' voice typing, which writes at the cursor; the speaker reads the answer of
+an agent that is done, with the voices of Windows' own settings. Settings > Speech has the switch that reads each answer
+by itself, and the ways to add languages and voices.
+
 | Keys | |
 |---|---|
 | Ctrl+Shift+T, Ctrl+Shift+1…9 | A new shell; a new session of an agent |
 | Ctrl+Alt+1…9, Ctrl+Tab | A tab; the next one |
 | Ctrl+Shift+PgUp, PgDn | Move the tab |
+| Ctrl+Shift+R | Read the agent's answer aloud, or stop |
 | Ctrl+Alt+arrows | The keyboard to another terminal of the split |
 | Ctrl+Shift+O, Ctrl+Shift+S | Add a folder; show or hide the folders |
 | Ctrl+Shift+W, Ctrl+Shift+F, Ctrl+, | End the session; find; settings |

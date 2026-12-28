@@ -22,9 +22,16 @@ struct TerminalScreen: View {
         model.controller?.session == session ? model.controller : nil
     }
 
-    /// Text size and ending the session.
+    private var readAnswer: some View { ReadAnswerButton(reader: model.reader, answer: model.session(session)?.state?.answer) }
+
+    /// Text size and ending the session; on its side, which has no room for
+    /// its button, reading the answer aloud too.
     private var sessionMenu: some View {
         Menu {
+            if isOnItsSide {
+                readAnswer
+                Divider()
+            }
             Button {
                 model.changeFontSize(by: 1)
             } label: {
@@ -76,6 +83,7 @@ struct TerminalScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(isOnItsSide ? .hidden : .visible, for: .navigationBar)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { readAnswer }
             ToolbarItem(placement: .topBarTrailing) {
                 sessionMenu
             }
@@ -85,6 +93,7 @@ struct TerminalScreen: View {
         } message: {
             Text(CloseWords.endMessage)
         }
+        .onReceive(model.reader.problems) { model.message = $0 }
         .onAppear { model.open(session) }
         .onDisappear { model.leave(session) }
     }
@@ -323,6 +332,10 @@ private struct ComposeBar: View {
     /// Why the last Send did not send, until the agent's state changes.
     @State private var held: String?
     @FocusState private var focused: Bool
+    @StateObject private var dictation = Dictation()
+    /// What dictation wrote last: anything else in the field was typed.
+    @State private var dictated: String?
+    @Environment(\.scenePhase) private var scenePhase
 
     private var state: AgentState? { model.session(controller.session)?.state }
     private var side: ComposeSend.Side { ComposeSend.side(picked, state: state) }
@@ -363,6 +376,14 @@ private struct ComposeBar: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("compose-held")
             }
+            if let words = dictationWords {
+                Text(words)
+                    .font(.footnote)
+                    .foregroundStyle(dictation.problem == nil ? Color.secondary : Color.orange)
+                    .lineLimit(isOnItsSide ? 1 : 3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("dictation-says")
+            }
             HStack(alignment: .bottom, spacing: 8) {
                 Group {
                     if side == .answer {
@@ -378,7 +399,12 @@ private struct ComposeBar: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, isOnItsSide ? 7 : 9)
                 .background(RoundedRectangle(cornerRadius: 19, style: .continuous).fill(Palette.raised))
+                if Dictation.isThere {
+                    DictationButton(dictation: dictation, isSmall: isOnItsSide, toggle: toggleDictation)
+                }
                 Button {
+                    // What is still worked on would come into the field after it was sent.
+                    dictation.stop()
                     if side == .answer { sendAnswer(answer) } else { send() }
                 } label: {
                     Image(systemName: "arrow.up.circle.fill")
@@ -396,8 +422,16 @@ private struct ComposeBar: View {
             text = model.composeDraft(for: controller.session)
             if let state, state.isWaiting { answer = model.answerDraft(for: controller.session, to: state) }
         }
-        .onChange(of: text) { _, written in model.setComposeDraft(written, for: controller.session) }
+        .onDisappear { dictation.stop() }
+        .onChange(of: dictation.phase) { _, now in model.reader.isHeld = now != .idle }
+        .onChange(of: scenePhase) { _, now in if now == .background { dictation.stop() } }
+        .onChange(of: side) { _, _ in dictation.stop() }
+        .onChange(of: text) { _, written in
+            stopDictation(ifTyped: written, on: .prompt)
+            model.setComposeDraft(written, for: controller.session)
+        }
         .onChange(of: answer) { _, written in
+            stopDictation(ifTyped: written, on: .answer)
             if let state, state.isWaiting { model.setAnswerDraft(written, for: controller.session, to: state) }
         }
         .onChange(of: model.status) { _, now in
@@ -465,6 +499,34 @@ private struct ComposeBar: View {
                 Text(held).font(.footnote).foregroundStyle(.orange).accessibilityIdentifier("compose-held")
             }
         }
+    }
+
+    private var dictationWords: String? {
+        switch dictation.phase {
+        case .idle: return dictation.problem
+        case .gettingReady(let language): return language.isEmpty ? nil : DictationWords.gettingReady(language)
+        case .listening, .finishing: return DictationWords.listening
+        }
+    }
+
+    /// What is said is written in the field on show, after what is there;
+    /// it is sent by Send only, once it was read.
+    private func toggleDictation() {
+        guard dictation.phase == .idle else { return dictation.phase == .listening ? dictation.finish() : dictation.stop() }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let into = side
+        dictated = nil
+        model.reader.stop()
+        dictation.start(after: into == .answer ? answer : text) { written in
+            dictated = written
+            if into == .answer { answer = written } else { text = written }
+        }
+    }
+
+    /// Typed or cleared by hand meanwhile: the next words heard would put
+    /// back what was there before.
+    private func stopDictation(ifTyped written: String, on edited: ComposeSend.Side) {
+        if dictation.phase != .idle, edited == side, written != dictated { dictation.stop() }
     }
 
     /// The prompt or the answer shown, the other kept as it is; the

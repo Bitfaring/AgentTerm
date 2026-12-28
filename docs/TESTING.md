@@ -589,6 +589,9 @@ A second host stands in for the other Mac, with a project of its own.
 | IOS-24 (#328) | Two banners on show on the iPhone (the host died; its settings could not be read) | The Sessions tab looked at | The banners are above every tab, in room of their own: the list starts under the last of them, and the Mac's name in the navigation bar shows. Before the fix they floated over the tab, hiding its title and the top of its list. `BADSTATE=only scripts/test/test-ios.sh "iPhone Air"` | P |
 | IOS-25 (#283) | A Mac paired on the iPhone, its host gone; another paired | The first forgotten from the list of Macs | It is tried over a connection of its own, to stop its pushes, and when it cannot be reached in 8 seconds `PushWords.notToldToStop` says so, with what to do on that Mac. One reachable is told (`pushUnregister`) whether or not it is on screen; pairing a Mac again removes what was kept under its former id. Before the fix only the Mac on screen with its pushes on was told, and nothing was said. `UNANSWERED=only scripts/test/test-ios.sh "iPhone Air"` | P |
 | IOS-26a (#320) | A notification for a question with nine choices | Build its action category | The first action accepts a written reply and the nine choices follow in order | `NoticeActionTests` | I |
+| IOS-30 | What was written in the message field; words heard that change, then are settled; the languages a device knows | Put together; the language picked | What is said follows what was written, with a space where the script has one; the user's own pick first, then the device's languages, then American English. `DictationTests` | U |
+| IOS-31 | A real iPhone on iOS 26 or later, a session open; the microphone allowed, then refused | The microphone tapped and something said, in Vietnamese and in English; typed in the field meanwhile; Send pressed; the app left | The words come into the field as they are said and nothing is sent before Send; typing, Send and leaving end it; refused, the reason and what to do are said | hand |
+| IOS-32 | iOS 26 or later | Settings > Speech | It follows the device until another language is picked, which is then shown and listened for | P |
 | IOS-22 (#287) | The drafts of messages on the iPhone; the paired Macs in the Keychain | Kept; the Macs saved; the Keychain not readable as the app starts | The drafts in files of the app's own, protected until the first unlock and out of the backups; the Macs changed in place, never deleted first, and not written over while they could not be read. Before the fix the drafts were in the preferences, in every backup, and a failed save or an unreadable Keychain lost every paired Mac. The Keychain part with a Keychain of the test's own, `PairingStoreTests` (`PairingStore` is in `AgentTermClient` for it); where the drafts are kept, by reading | H |
 
 ### Waiting
@@ -779,6 +782,23 @@ A second host stands in for the other Mac, with a project of its own.
 | SHELLS-1 | Two agents and a shell in one folder | One agent's session is ended | It ends alone; the other agent and the shell go on. `AgentShellsTests` | H |
 | SHELLPATH-1 | A login shell that prints its `PATH` among other things; one that says nothing | Asked for its `PATH` | Read from what it prints, asked once; none guessed for the one that says nothing. `LoginShellPathTests` | H |
 | SHELLPATH-2 | The host's tests | Run | The login shell of the person running them is never started | H |
+
+### Speech
+
+`AGENTTERM_DICTATION_SOUND` names a sound file the app listens to in place of
+the microphone, and `AGENTTERM_SILENT_SPEECH` has it read without a sound.
+
+| Id | Given | Steps | Expected | By |
+|---|---|---|---|---|
+| SPEECH-1 | An answer in Markdown: headings, lists, links, addresses, a table, code | Made ready to be read | The words without the marks, a link by its name and an address by its site; no code. `SpokenAnswerTests`, `CoreTests.cpp` | U, W |
+| SPEECH-2 | Words heard with a new line in them | Put in a terminal | One line, with nothing in it that is Return or another key. `DictationTests` | U |
+| SPEECH-3 | Answers in Vietnamese and English; one that is all code | Read | The language is the answer's and the voice one of that language; all code is said to be, when the user asked. `AnswerReaderTests` | U |
+| SPEECH-4 | A shell on the Mac, macOS 26 or later | The microphone pressed, a sentence heard, pressed again | It shows over the terminal while it is heard; then it is on the command line to its last word, and was not sent. `SpeechUITests` | M |
+| SPEECH-5 | A shell; an agent that is done and said something | The speaker pressed, twice | Nothing to press for the shell; the answer is read, then stopped. `SpeechUITests` | M |
+| SPEECH-6 | The Mac's Settings > Speech | Opened; Read Answers Aloud turned on | The language and the switch are there, the switch off at first. `SpeechUITests` | M |
+| SPEECH-7 | The iPhone, an agent that is done | Settings > Speech looked at; the speaker over the terminal tapped, twice | The switch is off at first; the answer is read, then stopped. `NOTNOW=only scripts/test/test-ios.sh "iPhone Air"` | P |
+| SPEECH-8 | A real Mac and iPhone; the microphone allowed, then refused | A sentence said in Vietnamese and in English; Return, Escape and another key pressed while it listens; Read Answers Aloud on and an agent's turn ended | As the spec has it; refused, the reason and what to do are said | hand |
+| SPEECH-9 | The Windows app, a shell and an agent that is done | The microphone pressed; the speaker pressed, twice; Settings > Speech | Windows' voice typing opens and writes in the terminal; the answer is read, then stopped; with no voice for its language, the app says so and where to add one | hand |
 
 ### The terminal the Mac draws
 

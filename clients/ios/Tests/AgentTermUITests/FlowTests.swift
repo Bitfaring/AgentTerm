@@ -361,6 +361,31 @@ final class FlowTests: XCTestCase {
         // Under the switches, below the screen's edge where a banner is on show: not made until it is scrolled to.
         for _ in 0..<4 where !noPush.exists { app.swipeUp() }
         XCTAssertTrue(noPush.waitForExistence(timeout: 5), "Settings does not say why Also While the App Is Closed is off")
+        readTheAnswer(app)
+    }
+
+    /// SPEECH-7: the speaker reads the answer of the agent that is done, and
+    /// stops; that it does so by itself is off until it is wanted.
+    private func readTheAnswer(_ app: XCUIApplication) {
+        let automatic = app.switches["read-aloud"].firstMatch
+        for _ in 0..<8 where !(automatic.exists && automatic.isHittable) { app.swipeUp() }
+        XCTAssertTrue(automatic.waitForExistence(timeout: 5), "Settings has no Read Answers Aloud")
+        XCTAssertEqual(automatic.value as? String, "0", "answers are read aloud though nobody asked for it")
+        capture("NN-2-speech-settings")
+        app.tab("Sessions").tap()
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'state-' AND label == %@", "done")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "the agent's session is not in the list")
+        row.tap()
+        let read = app.buttons["read-answer"].firstMatch
+        XCTAssertTrue(read.waitForExistence(timeout: 10), "no speaker over the terminal")
+        XCTAssertEqual(read.label, "Read Answer Aloud")
+        read.tap()
+        expectation(for: NSPredicate(format: "label == 'Stop Reading'"), evaluatedWith: read)
+        waitForExpectations(timeout: 10)
+        capture("NN-3-reading")
+        read.tap()
+        expectation(for: NSPredicate(format: "label == 'Read Answer Aloud'"), evaluatedWith: read)
+        waitForExpectations(timeout: 10)
     }
 
     /// PERF-25: every screen opened and closed again, a session started and
@@ -440,6 +465,7 @@ final class FlowTests: XCTestCase {
         // notify, whatever iOS was told before on this simulator.
         app.launchEnvironment["AGENTTERM_ASK_NOTIFICATIONS"] = "1"
         // Everything but the test that buys Pro has it from the start.
+        app.launchEnvironment["AGENTTERM_SILENT_SPEECH"] = "1"
         app.launchEnvironment["AGENTTERM_PRO"] = environment["AGENTTERM_ONLY_PRO"] == nil ? "1" : "0"
         app.launch()
         XCTAssertTrue(app.otherElements["notifications-ask"].firstMatch.waitForExistence(timeout: 10) || app.buttons["notifications-allow"].waitForExistence(timeout: 1))
@@ -513,6 +539,8 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(compose.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["key-Escape"].exists)
         XCTAssertTrue(app.buttons["key-Shift Tab"].exists)
+        // IOS-31: the microphone, where iOS can listen on the device alone.
+        if #available(iOS 26.0, *) { XCTAssertTrue(app.buttons["compose-dictate"].exists, "no microphone beside the message field") }
         sleep(2)
         capture("3-terminal")
 
@@ -742,6 +770,21 @@ final class FlowTests: XCTestCase {
             let said = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "this \(device) can still reach them")).firstMatch
             XCTAssertTrue(said.exists, "Settings does not say this \(device)")
             capture("7-settings-tab")
+            // IOS-32: the language dictation listens for is picked here.
+            if #available(iOS 26.0, *) {
+                let language = app.buttons["dictation-language"].firstMatch
+                for _ in 0..<4 where !language.isHittable { app.swipeUp() }
+                func picked() -> String { language.value as? String ?? "" }
+                XCTAssertTrue(picked().contains("Automatic"), "dictation does not follow the device: \(picked())")
+                capture("7-settings-dictation")
+                language.tap()
+                let vietnamese = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Vietnamese'")).firstMatch
+                for _ in 0..<12 where !vietnamese.isHittable { app.swipeUp() }
+                vietnamese.tap()
+                XCTAssertTrue(language.waitForExistence(timeout: 5))
+                XCTAssertTrue(picked().contains("Vietnamese"), "the language picked is not shown: \(picked())")
+                app.swipeDown()
+            }
             // SET-6 (#155): the Mac's Agent Hooks and Shell, as its own Settings
             // has them; Install runs on the Mac.
             let hooks = app.buttons["settings-hooks"].firstMatch

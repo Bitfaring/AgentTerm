@@ -145,6 +145,7 @@ extension PhoneModel {
     func leave(_ id: SessionID) {
         guard controller?.session == id else { return }
         connection?.send(.detach(session: id))
+        reader.stop()
         controller = nil
         foreignSize = nil
     }

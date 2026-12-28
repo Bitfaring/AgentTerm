@@ -27,7 +27,7 @@ Reports::Send SendingOfThisBuild() {
     return service ? Reports::To(*service) : nullptr;
 }
 
-constexpr UINT kWorkMessage = WM_APP + 1, kTrayMessage = WM_APP + 2;
+constexpr UINT kWorkMessage = WM_APP + 1, kTrayMessage = WM_APP + 2, kReadMessage = WM_APP + 3;
 constexpr UINT_PTR kSecondTimer = 2, kSelectTimer = 3, kTipTimer = 4, kNoticeTimer = 5;
 /// The line of the time they still stay goes smoothly.
 constexpr UINT kNoticeEvery = 50;
@@ -150,9 +150,57 @@ HostModel::Events Window::EventsOf(std::shared_ptr<std::string> computer) {
         },
         .arranged = [this] { KeepSplits(); },
         .copied = [this](const std::string& text) { PutInClipboard(text); },
+        .stateInFront = [this](const std::optional<AgentState>& before, const std::optional<AgentState>& now) { StateInFront(before, now); },
         .setUp = [this] { Post([this] { OfferOnboarding(); }); },
         .report = [this](const ReportedEvent& event) { Report(event); },
     };
+}
+
+void Window::Dictate() {
+    // As if the user pressed Windows+H: there is no other way to open it.
+    INPUT keys[4]{};
+    const WORD codes[] = {VK_LWIN, 'H', 'H', VK_LWIN};
+    for (int at = 0; at < 4; ++at) {
+        keys[at].type = INPUT_KEYBOARD;
+        keys[at].ki.wVk = codes[at];
+        if (at > 1) keys[at].ki.dwFlags = KEYEVENTF_KEYUP;
+    }
+    if (reader_) reader_->Stop();
+    SetFocus(window_);
+    if (SendInput(4, keys, sizeof(INPUT)) != 4) Fail("Windows did not let voice typing be opened. Press Windows+H.");
+    Changed();
+}
+
+std::string Window::AnswerInFront() {
+    const SessionInfo* front = Host().Selected();
+    return front && front->state && front->state->kind == AgentState::Kind::Done ? front->state->said.value_or("") : std::string();
+}
+
+void Window::ToggleReading() {
+    if (reader_ && reader_->IsReading()) return reader_->Stop(), Changed();
+    const std::string answer = AnswerInFront();
+    if (answer.empty()) return;
+    if (!reader_) reader_ = std::make_unique<AnswerReader>(window_, kReadMessage);
+    readOf_ = Host().Selected()->LayoutId();
+    if (const std::string problem = reader_->Read(answer); !problem.empty()) Fail(problem);
+    Changed();
+}
+
+void Window::StateInFront(const std::optional<AgentState>& before, const std::optional<AgentState>& now) {
+    // The user answered, or it works again: what it said before is read no further.
+    if (reader_) reader_->Stop();
+    // Not what was said before this window knew the session.
+    if (!before || !now || now->kind != AgentState::Kind::Done || now->said.value_or("").empty()) return;
+    if (!looks_.readsAnswers || !isActive_ || place_ != Place::Sessions) return;
+    if (!reader_) reader_ = std::make_unique<AnswerReader>(window_, kReadMessage);
+    readOf_ = Host().Selected() ? Host().Selected()->LayoutId() : std::string();
+    if (const std::string problem = reader_->Read(*now->said); !problem.empty() && problem != AnswerReader::kOnlyCode) Fail(problem);
+}
+
+void Window::StopReadingOfAnother() {
+    if (!reader_ || !reader_->IsReading()) return;
+    const SessionInfo* front = Host().Selected();
+    if (!front || front->LayoutId() != readOf_) reader_->Stop();
 }
 
 void Window::KeepSplits() {
@@ -597,6 +645,10 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
         if (local_) local_->SayActive(isActive_);
         UpdateLookedAt();
         break;
+    case kReadMessage:
+        if (reader_) reader_->Told();
+        Changed();
+        return 0;
     case WM_SETFOCUS: FocusChanged(true); return 0;
     case WM_KILLFOCUS: FocusChanged(false); return 0;
     case WM_TIMER:

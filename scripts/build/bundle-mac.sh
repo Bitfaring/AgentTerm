@@ -93,7 +93,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
          refused without the user ever being asked. -->
     <key>NSAppleEventsUsageDescription</key><string>A program running in ${NAME} wants to control another app.</string>
     <key>NSCameraUsageDescription</key><string>A program running in ${NAME} wants to use the camera.</string>
-    <key>NSMicrophoneUsageDescription</key><string>A program running in ${NAME} wants to use the microphone.</string>
+    <key>NSMicrophoneUsageDescription</key><string>${NAME} listens while you dictate into the terminal, and turns it into text on this Mac. A program running in ${NAME} may ask for it too.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>A program running in ${NAME} wants to use speech recognition.</string>
     <key>NSLocalNetworkUsageDescription</key><string>${NAME} lets your iPhone reach its sessions, and programs running in it may use the local network.</string>
     <key>NSBluetoothAlwaysUsageDescription</key><string>A program running in ${NAME} wants to use Bluetooth.</string>

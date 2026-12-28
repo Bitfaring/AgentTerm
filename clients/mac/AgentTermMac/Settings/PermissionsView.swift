@@ -68,7 +68,7 @@ enum Permission: String, CaseIterable, Identifiable {
             return "Lets agents read folders macOS protects, such as Mail, Messages and other apps' data. Most projects do not need it: Desktop, Documents and Downloads are asked about on their own."
         case .filesAndFolders:
             return "Lets agents read and change the protected folders you choose, such as Desktop and Documents, without the rest of the disk. macOS asks the first time a folder is used."
-        case .microphone: return "Voice dictation in Claude Code and Antigravity."
+        case .microphone: return "Dictation: AgentTerm's own, and that of Claude Code and Antigravity."
         case .camera: return "Only when a program in a session uses the camera."
         case .notifications: return NoticeWords.permissionPurpose
         }

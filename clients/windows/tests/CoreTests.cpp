@@ -8,6 +8,7 @@
 #include "Programs.h"
 #include "Protocol.h"
 #include "SecureChannel.h"
+#include "SpokenAnswer.h"
 #include "TabLayout.h"
 #include "TabSplit.h"
 #include "Test.h"
@@ -254,6 +255,16 @@ TEST(ArgumentsAreQuoted) {
     CHECK(ran && ran->status == 0 && Trim(ran->output) == "hello");
     CHECK(!Run(L"C:\\Windows\\System32\\ping.exe", {L"-n", L"20", L"127.0.0.1"}, std::chrono::milliseconds(300)));
     CHECK(!Run(L"C:\\nothing.exe", {}, std::chrono::seconds(1)));
+}
+
+// SPEECH-1: as the other apps' `SpokenAnswerTests`.
+TEST(AnAnswerIsReadWithoutItsMarksAndCode) {
+    const std::string answer = "## Done\n\nI **fixed** the *login* test in `snake_case_name.swift`, see [the guide](https://example.com/a/b).\n\n- [x] First\n* Second, 2 * 3 * 4\n1. Third\n> Quoted\n---\nMore at https://www.example.com/long/path?x=1";
+    CHECK((SpokenParagraphs(answer) == std::vector<std::string>{"Done", "I fixed the login test in snake_case_name.swift, see the guide.", "First", "Second, 2 * 3 * 4", "1. Third", "Quoted", "More at example.com"}));
+    CHECK((SpokenParagraphs("Run this:\r\n\r\n```sh\r\nrm -rf build\r\n# not a heading\r\n```\r\n\r\nThen that.\n   ~~~~\n~~~\ncode\n~~~~\nĐã xong.") == std::vector<std::string>{"Run this:", "Then that.", "Đã xong."}));
+    CHECK(SpokenParagraphs("```\nonly code\n```").empty());
+    CHECK((SpokenParagraphs("Before\n```\ncode") == std::vector<std::string>{"Before"}));
+    CHECK((SpokenParagraphs("| Test | Result |\n|---|:-:|\n| unit | passed |") == std::vector<std::string>{"Test, Result", "unit, passed"}));
 }
 
 TEST(LoopKeepsOrderAndTime) {

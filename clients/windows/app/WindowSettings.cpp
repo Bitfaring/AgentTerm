@@ -43,7 +43,7 @@ void Window::DrawSettingsList(Rect side) {
         const wchar_t* sign;
     };
     constexpr Section kSections[] = {
-        {SettingsTab::General, "General", icons::kSettings}, {SettingsTab::Shell, "Shell", icons::kTerminal}, {SettingsTab::Hooks, "Agent Hooks", icons::kPuzzle},
+        {SettingsTab::General, "General", icons::kSettings}, {SettingsTab::Shell, "Shell", icons::kTerminal}, {SettingsTab::Speech, "Speech", icons::kMicrophone}, {SettingsTab::Hooks, "Agent Hooks", icons::kPuzzle},
         {SettingsTab::Permissions, "Permissions", icons::kShield}, {SettingsTab::Privacy, "Privacy", icons::kHand}};
     for (const Section& section : kSections) {
         const Rect row = at.CutTop(Px(28));
@@ -71,6 +71,7 @@ void Window::DrawSettings(const Rect& area) {
     switch (settingsTab_) {
     case SettingsTab::General: GeneralSettings(at); break;
     case SettingsTab::Shell: ShellSettingsPart(at); break;
+    case SettingsTab::Speech: SpeechSettings(at); break;
     case SettingsTab::Hooks: AgentSettings(at); break;
     case SettingsTab::Permissions: PermissionSettings(at); break;
     case SettingsTab::Privacy: PrivacySettings(at); break;
@@ -182,6 +183,28 @@ void Window::GeneralSettings(Rect& at) {
         const std::string version = std::string(channel::kVersion) + " · protocol " + std::to_string(kProtocolVersion);
         canvas_->Text(version, row, Style(12).Code(), theme::kDim);
         AddHit({.area = row, .menu = CopyMenu(version)});
+    });
+}
+
+// ---- Speech
+
+void Window::SpeechSettings(Rect& at) {
+    SettingsHeader(at, icons::kMicrophone, kIndigoTint, "Speech", "Talk to the terminal, and hear what the agent answers.");
+    const auto open = [this](Rect& in, const char* label, const wchar_t* page) {
+        in.CutTop(Px(10));
+        Rect row = in.CutTop(ButtonHeight(Size::Small));
+        ButtonIn(row, {.label = label, .icon = icons::kOpen}, Look::Raised, [this, page] { ShellExecuteW(window_, L"open", page, nullptr, nullptr, SW_SHOWNORMAL); }, true, Size::Small);
+    };
+    Card(at, [&](Rect& in) {
+        Label(in, "Dictation", Style(13).Wrapped(), theme::kText, Px(1));
+        Label(in, "The microphone over the terminal opens Windows' voice typing (Windows+H). What you say is typed at the cursor, and Return sends it. It listens for the language of your keyboard, and Windows sends the sound to Microsoft to turn it into text.",
+            Style(11).Wrapped(), theme::kDim);
+        open(in, "Languages in Windows' Settings", L"ms-settings:regionlanguage");
+    });
+    Card(at, [&](Rect& in) {
+        SettingSwitch(in, "Read Answers Aloud", "When the agent you are looking at is done, its answer is read to you. Code is left out.",
+            "The speaker over the terminal reads the last answer at any time, and stops it.", looks_.readsAnswers, [this](bool isOn) { looks_.readsAnswers = isOn, KeepLooks(); });
+        open(in, "Voices in Windows' Settings", L"ms-settings:speech");
     });
 }
 

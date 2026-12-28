@@ -245,7 +245,10 @@ void HostModel::TookSessions(std::vector<SessionInfo> sessions) {
     const std::string front = selected_;
     std::vector<std::string> live;
     for (const SessionInfo& session : sessions) live.push_back(session.LayoutId());
+    const auto stateOf = [this](const std::string& id) { const SessionInfo* one = Find(id); return one ? one->state : std::nullopt; };
+    const std::optional<AgentState> stateBefore = stateOf(front);
     sessions_ = std::move(sessions);
+    if (const auto now = stateOf(front); now != stateBefore && events_.stateInFront) events_.stateInFront(stateBefore, now);
     tabs_.Sync(live, IsSessionTab);
     order_.reset();
     std::erase_if(terminals_, [this](const auto& one) { return !Find(one.first); });

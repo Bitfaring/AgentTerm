@@ -129,6 +129,8 @@ final class PhoneModel: ObservableObject {
     let notifications = AgentNotifications.shared
     /// Whether, and how: the switches, and the registration with the Mac.
     let switches = NotificationSwitches()
+    /// Reads what an agent answered aloud.
+    let reader = AnswerReader()
     let liveActivity = LiveActivityKeeper()
     let widgets = WidgetFeed()
     let errands = Errands()

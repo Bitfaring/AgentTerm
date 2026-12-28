@@ -590,6 +590,36 @@ rather than guessed.
   agents, they go onto a second, centred as the
   first (#223).
 
+### Speech
+
+What is said becomes text in the session, and an agent's answer can be heard
+(the owner's decisions, 2026-12-28).
+
+- **Dictation** starts and ends with a microphone in the app: over the
+  terminal on the Mac and on Windows, beside the message field on the
+  iPhone. What is said is never sent by itself.
+  - On the Mac, from macOS 26, there is no field to write in: what is heard
+    shows in a card over the terminal and is put on the command line when
+    the user is done, with the button, ⇧⌘D or Return. It is a second Return
+    that sends it. Escape drops it; any other key ends it and is typed after
+    it. Leaving the session or the app ends it too.
+  - On the Mac and the iPhone the sound is turned into text on the device
+    and never leaves it. The language is the device's own until another is
+    picked in Settings > Speech; it is downloaded from Apple the first time.
+  - On Windows the microphone opens Windows' own voice typing (Windows+H),
+    as the recognizer Windows gives to apps knows no Vietnamese. It writes
+    at the cursor in the terminal, listens for the language of the keyboard,
+    and sends the sound to Microsoft, which Settings > Speech says.
+- **An agent's answer is read aloud** with the speaker over the terminal
+  (⇧⌘R, Ctrl+Shift+R on Windows), once its turn is over; another press stops
+  it. The device's own voices read it, in the language it is written in.
+  The marks of Markdown are not said, and code is left out. With no voice
+  for the language, the app says which one to add and where.
+- **Read Answers Aloud**, in Settings > Speech, does so by itself for the
+  session looked at. It is off until it is turned on, on each device by
+  itself: it would speak in a room with others in it. It stops when the user
+  answers, picks another session, or dictates.
+
 ### macOS window
 
 A bar of places at the left edge, then two panes. The bar has the window's
@@ -763,7 +793,7 @@ asking as AgentTerm, so AgentTerm has to be able to ask.
 | Automation | Scripting another app, Chrome for one. Asked once per app |
 | Full Disk Access | Folders macOS protects, such as Mail or other apps' data. Rarely needed |
 | Files & Folders (listed since macOS 27.3) | Single protected folders, such as Desktop or Documents, without the rest of the disk. Asked once per folder |
-| Microphone | Voice dictation in Claude Code and Antigravity |
+| Microphone | AgentTerm's own dictation, and that of Claude Code and Antigravity |
 | Camera | Only for a program that uses it |
 
 Each is named as the macOS in use names it. Changes to the first two and to
@@ -947,6 +977,16 @@ of Macs.
   Shift+Tab, Ctrl, arrows, and Enter.
 - A compose field for writing a prompt with the normal iOS keyboard,
   autocorrect and input methods, sent to the terminal in one go.
+- Dictation, on iOS 26 or later (the owner's decision, 2026-12-28): the
+  microphone beside the field writes what is said into it, after what is
+  there, as it is heard. Nothing is sent by itself: it is read, put right if
+  it has to be, and sent with Send. It listens for the iPhone's own language,
+  or the one picked in Settings > Speech (the owner's decision,
+  2026-12-28). The sound is turned into text on the iPhone and never leaves it; a language is
+  downloaded from Apple the first time. An older iOS has no button, as some
+  languages would need the sound sent to Apple there. It stops at another
+  tap, at Send, when the field is typed in, and when the terminal or the app
+  is left.
 - The prompt and the answer to what the agent asks are two texts (#232,
   the owner's decision, 2026-11-22). While the agent asks something (a
   question or a permission), an "Answer the Agent" button is over the

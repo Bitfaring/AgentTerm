@@ -102,6 +102,10 @@ std::vector<MenuItem> Window::TabMenu() {
     items.push_back({.label = "Move Tab Left", .act = [this, id] { MoveTabBy(id, -1); }, .keys = "Ctrl+Shift+PgUp", .isEnabled = front && hasOthers});
     items.push_back({.label = "Move Tab Right", .act = [this, id] { MoveTabBy(id, 1); }, .keys = "Ctrl+Shift+PgDn", .isEnabled = front && hasOthers});
     items.push_back(MenuItem::Separator());
+    const bool isReading = reader_ && reader_->IsReading();
+    items.push_back({.label = "Dictate", .act = [this] { Dictate(); }, .keys = "Win+H", .isEnabled = front != nullptr});
+    items.push_back({.label = isReading ? "Stop Reading" : "Read Answer Aloud", .act = [this] { ToggleReading(); }, .keys = "Ctrl+Shift+R", .isEnabled = isReading || !AnswerInFront().empty()});
+    items.push_back(MenuItem::Separator());
     items.push_back({.label = "End Session", .act = [this, id] { if (const SessionInfo* one = Host().Find(id)) AskToEnd(*one); }, .keys = "Ctrl+Shift+W", .isEnabled = front != nullptr});
     AddCloseItems(items, id);
     return items;
