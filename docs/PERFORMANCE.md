@@ -248,6 +248,25 @@ Giving the window one colour space halved their number and saved nothing, and
 With SwiftUI's window, three sessions that draw as an agent does, looked at in turn (PERF-21): 43 MB
 after 10 s, 45 after 21, 45 after 72.
 
+### What stays of what was closed (PERF-23, PERF-24, #374)
+
+Everything the window opens, opened and closed 21 times over (a notice, a tab,
+a split, Settings, the pairing sheet, the window itself), a debug build:
+
+| After | The app holds | Allocated (`heap`) |
+|---|---|---|
+| 9 rounds | 50.9 MB | 21.6 MB |
+| 15 rounds | 51.1 MB | 21.7 MB |
+| 21 rounds | 51.1 MB | 21.6 MB |
+
+`leaks` finds nothing. Two things were found on the way:
+
+- A closed connection to the host could stay, with the last messages it
+  brought: 6.5 KB in an app that had run for 11 hours.
+- Each code of the pairing sheet left a surface of CoreImage's, which keeps
+  them as long as the app runs; the code was drawn again every second. It is
+  now drawn once, into memory of the app's own.
+
 ## The agents' files, looked at every 6 seconds (PERF-22)
 
 While an agent runs, the host lists its folder's conversations to name the

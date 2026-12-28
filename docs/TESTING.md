@@ -452,6 +452,8 @@ stays. What makes each kind of bug show:
 | PERF-20 | An app whose main thread is busy while the host answers it | It takes what came (`deliverWaiting`), and then its main queue has its turn | All that came is there, in its order, and none of it twice. `SlowLinkTests` | H |
 | PERF-21 | The Mac app, three sessions that draw as an agent does, their titles turning ten times a second | Looked at in turn for 70 seconds (`MEASURE=1 RELEASE_APP=1 scripts/test-mac.sh testWhatTheAppHoldsWhileAgentsWork`) | What the app holds is measured every 10 seconds and does not follow how long; the figures are in PERFORMANCE.md | P |
 | PERF-22 | 400 conversations of an agent, listed once | Listed again, none changed (`scripts/measure.sh`) | Measured; the figures are in PERFORMANCE.md | P |
+| PERF-23 | An app connected to its host | The connection is closed, and let go of | It is freed, with the messages it brought last (#374). `ConnectionLeakTests` | H |
+| PERF-24 | The Mac app, which lost its host once | An agent's notice, its tab, a split, Settings, the pairing sheet and the window itself opened and closed, 3 rounds and then 6 more | None of the app's own kinds of object grows with each round (`heap`), and none is leaked (`leaks`). `LeakTests`; with `AGENTTERM_HEAP_DIR` the app's memory is written there, to compare | M |
 
 ### Keeping the Mac awake, starting at login
 
