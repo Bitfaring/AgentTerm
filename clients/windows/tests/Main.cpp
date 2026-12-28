@@ -15,7 +15,7 @@ std::vector<Test>& AllTests() {
 
 void Fail(const char* file, int line, const std::string& what) {
     ++failures;
-    std::cout << "  " << file << ":" << line << ": " << what << "\n";
+    std::cout << "  " << file << ":" << line << ": " << what << std::endl;
 }
 
 namespace {

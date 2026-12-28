@@ -95,7 +95,7 @@ add_executable(agentterm-tests ${TEST_SOURCES} app/Terminal.cpp app/HostLink.cpp
   app/Reports.cpp app/CrashNote.cpp)
 target_link_libraries(agentterm-tests PRIVATE hostlib crypt32)
 target_include_directories(agentterm-tests PRIVATE app)
-add_dependencies(agentterm-tests beside agenttermd-cli)
+add_dependencies(agentterm-tests beside agenttermd agenttermd-cli AgentTerm)
 add_test(NAME unit COMMAND agentterm-tests)
 find_program(NODE node)
 if(NODE)

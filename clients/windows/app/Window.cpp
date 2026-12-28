@@ -751,6 +751,8 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
         return 0;
     }
     case WM_CAPTURECHANGED:
+        // Said to the window that has the pointer, too, when it takes it once more: nothing was lost.
+        if (HWND(second) == window_) return 0;
         drag_ = Drag::None;
         held_.reset();
         target_.reset();
