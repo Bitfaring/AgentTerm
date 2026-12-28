@@ -744,8 +744,11 @@ A turn of Claude Code's that ended is not always over (#373). Its `Stop`
 says what of it still runs in the background, and it goes on by itself when
 that ends; until then the session works, and is told as done once. A command
 that ran already when the user sent their prompt, a server say, is not waited
-for; a subagent always is. While one of them waits for permission, what
-another does leaves the session waiting: each hook of a subagent's names it.
+for; a subagent always is. It is known from the tool that started it, not
+only from the `Stop`: an interrupted turn has none. While one of them waits
+for permission, what another does, its end too, leaves the session waiting:
+each hook of a subagent's names it. Of several that wait the last to ask is
+shown, then the one before it.
 What the host has to keep for this from one hook to the next is `ClaudeTurn`.
 
 **An agent in no terminal is no session's** (#140). A session's variables
