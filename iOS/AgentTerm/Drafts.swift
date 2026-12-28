@@ -39,11 +39,13 @@ final class Drafts {
     /// what belonged to a Mac that is no longer paired under that name.
     func prune(mac: String, keeping sessions: [SessionInfo], paired: Set<String>) {
         let kept = Set(sessions.map { Self.key(mac: mac, session: $0) })
-        let before = messages.count
-        messages = messages.filter { draft in
-            guard let owner = draft.key.split(separator: "/").first.map(String.init), paired.contains(owner) else { return false }
-            return owner != mac || kept.contains(draft.key)
+        func isKept(_ key: String) -> Bool {
+            guard let owner = key.split(separator: "/").first.map(String.init), paired.contains(owner) else { return false }
+            return owner != mac || kept.contains(key)
         }
+        answers = answers.filter { isKept($0.key) }
+        let before = messages.count
+        messages = messages.filter { isKept($0.key) }
         if messages.count != before { save() }
     }
 

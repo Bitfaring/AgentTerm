@@ -109,15 +109,15 @@ final class AppModel: ObservableObject {
     /// session it made, or with its refusal.
     var lastPartLaunch = 0
 
-    /// Where the pane, and each part of it, is in the window,
-    /// in its coordinates from the top left: a click finds its place here.
-    var paneFrames: [PanePlace: CGRect] = [:]
-    /// The reader that wrote each frame (`PaneFrameReader`).
-    private var paneFrameWriters: [PanePlace: UUID] = [:]
+    /// Where each part of the middle is in the window (#69), in its coordinates
+    /// from the top left: a click finds its part here.
+    var paneFrames: [SplitPart: CGRect] = [:]
+    /// The view that wrote each frame.
+    private var paneFrameWriters: [SplitPart: UUID] = [:]
 
     /// A place's frame, from its reader; nil when the reader goes, unless
     /// another has written it since.
-    func setPaneFrame(_ frame: CGRect?, for place: PanePlace, by writer: UUID) {
+    func setPaneFrame(_ frame: CGRect?, for place: SplitPart, by writer: UUID) {
         if let frame {
             paneFrames[place] = frame
             paneFrameWriters[place] = writer
@@ -239,6 +239,8 @@ final class AppModel: ObservableObject {
 
     /// The room the terminal has in the window, measured by the view.
     var terminalArea: CGSize = .zero
+    /// How many pixels a point has on the display the window is on.
+    var terminalScale: CGFloat = 2
     /// The strip of tabs' height, as last shown: it is not there before the
     /// first session, which has less room than the launch screen once it is.
     var tabStripHeight: CGFloat = 37

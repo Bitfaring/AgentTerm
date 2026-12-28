@@ -22,5 +22,14 @@ each under the license in its own repository: GoogleAppMeasurement,
 GoogleUtilities, GoogleDataTransport, nanopb (zlib license), Promises and
 others listed in `Package.resolved`.
 
+## The Windows app
+
+| Software | Used for | License |
+|---|---|---|
+| [libghostty-vt](https://github.com/ghostty-org/ghostty) | The terminal emulator of the host and the app | MIT |
+| [Windows Console, ConPTY](https://github.com/microsoft/terminal) | Running programs in a terminal | MIT |
+| [Monocypher](https://monocypher.org) | The encrypted channel | BSD 2-Clause or CC0 |
+| [JSON for Modern C++](https://github.com/nlohmann/json) | Messages and settings | MIT |
+
 The full text of each license is in that project's repository, at the links
 above.

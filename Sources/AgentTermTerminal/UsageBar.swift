@@ -46,6 +46,63 @@ struct UsageMeter: View {
     }
 }
 
+/// One figure of the band under an agent's terminal.
+public struct UsageCell: Identifiable, Equatable {
+    public let id: String
+    public let label: String
+    public let value: String
+    /// How much of the bar is filled, from 0 to 1.
+    public let fill: Double
+    /// How much is used, which decides the color.
+    public let used: Double
+    /// Said after the bar where there is room: when the limit starts over.
+    public let note: String?
+
+    /// Every agent's band has the same cells in the same order.
+    public static func all(usage: SessionUsage?, account: AccountUsage?) -> [UsageCell] {
+        var cells: [UsageCell] = []
+        // Every agent's band has the same cells in the same order. A figure
+        // that is not known yet shows as a dash, not as a missing cell.
+        if let usage, let tokens = usage.contextTokens {
+            if let fraction = usage.contextFraction {
+                cells.append(
+                    UsageCell(
+                        id: "context", label: "Context", value: "\(Int(saturating: (fraction * 100).rounded()))%", fill: fraction, used: fraction * 100,
+                        note: usage.contextWindow.map { "of \(SessionUsage.short($0))" }))
+            } else {
+                cells.append(UsageCell(id: "context", label: "Context", value: SessionUsage.short(tokens), fill: 0, used: 0, note: "tokens"))
+            }
+        } else {
+            cells.append(UsageCell(id: "context", label: "Context", value: "–", fill: 0, used: 0, note: usage?.contextWindow.map { "of \(SessionUsage.short($0))" }))
+        }
+        if let account, let limits = account.groups.first?.limits, !limits.isEmpty {
+            // The account's own limits, as its service reports them.
+            for limit in limits {
+                cells.append(
+                    UsageCell(
+                        id: limit.id, label: limit.shortTitle, value: account.percentText(limit),
+                        fill: (account.showsRemaining ? limit.leftPercent : limit.usedPercent) / 100, used: limit.usedPercent,
+                        note: limit.resetsAt.map { UsageStyle.shortReset($0) }
+                    ))
+            }
+        } else if let usage {
+            // What the session itself recorded, until the service has answered.
+            for (index, limit) in usage.limits.enumerated() {
+                let left = max(0, 100 - limit.usedPercent)
+                cells.append(
+                    UsageCell(
+                        id: "recorded-\(index)", label: limit.label, value: "\(Int(saturating: left.rounded()))% left", fill: left / 100, used: limit.usedPercent,
+                        note: limit.resetsAt.map { UsageStyle.shortReset($0) }))
+            }
+        }
+        return cells
+    }
+
+    /// Its bar's colour: calm until most is used.
+    public var barColor: Color { used >= 70 ? UsageStyle.color(forUsed: used) : Color(red: 0.45, green: 0.62, blue: 0.98) }
+    public var valueColor: Color { UsageStyle.color(forUsed: used) }
+}
+
 /// A band under an agent's terminal with the few figures worth a glance:
 /// the model, how full the context is, and what the account's main limits
 /// have left. Each sits in a cell of its own, a number over a small bar.
@@ -68,60 +125,8 @@ public struct UsageBar: View {
         self.action = action
     }
 
-    /// One figure of the band.
-    private struct Cell: Identifiable {
-        let id: String
-        let label: String
-        let value: String
-        /// How much of the bar is filled, from 0 to 1.
-        let fill: Double
-        /// How much is used, which decides the color.
-        let used: Double
-        /// Said after the bar where there is room: when the limit starts over.
-        let note: String?
-    }
-
-    private var cells: [Cell] {
-        var cells: [Cell] = []
-        // Every agent's band has the same cells in the same order. A figure
-        // that is not known yet shows as a dash, not as a missing cell.
-        if let usage, let tokens = usage.contextTokens {
-            if let fraction = usage.contextFraction {
-                cells.append(
-                    Cell(
-                        id: "context", label: "Context", value: "\(Int(saturating: (fraction * 100).rounded()))%", fill: fraction, used: fraction * 100,
-                        note: usage.contextWindow.map { "of \(SessionUsage.short($0))" }))
-            } else {
-                cells.append(Cell(id: "context", label: "Context", value: SessionUsage.short(tokens), fill: 0, used: 0, note: "tokens"))
-            }
-        } else {
-            cells.append(Cell(id: "context", label: "Context", value: "–", fill: 0, used: 0, note: usage?.contextWindow.map { "of \(SessionUsage.short($0))" }))
-        }
-        if let account, let limits = account.groups.first?.limits, !limits.isEmpty {
-            // The account's own limits, as its service reports them.
-            for limit in limits {
-                cells.append(
-                    Cell(
-                        id: limit.id, label: limit.shortTitle, value: account.percentText(limit),
-                        fill: (account.showsRemaining ? limit.leftPercent : limit.usedPercent) / 100, used: limit.usedPercent,
-                        note: limit.resetsAt.map { UsageStyle.shortReset($0) }
-                    ))
-            }
-        } else if let usage {
-            // What the session itself recorded, until the service has answered.
-            for (index, limit) in usage.limits.enumerated() {
-                let left = max(0, 100 - limit.usedPercent)
-                cells.append(
-                    Cell(
-                        id: "recorded-\(index)", label: limit.label, value: "\(Int(saturating: left.rounded()))% left", fill: left / 100, used: limit.usedPercent,
-                        note: limit.resetsAt.map { UsageStyle.shortReset($0) }))
-            }
-        }
-        return cells
-    }
-
     public var body: some View {
-        let cells = cells
+        let cells = UsageCell.all(usage: usage, account: account)
         HStack(spacing: 0) {
             // Fewer cells on a narrow screen, rather than cells squeezed
             // until they cannot be read.
@@ -152,7 +157,7 @@ public struct UsageBar: View {
         .accessibilityIdentifier("usage-bar")
     }
 
-    private func row(_ cells: [Cell], hidden: Int) -> some View {
+    private func row(_ cells: [UsageCell], hidden: Int) -> some View {
         HStack(spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: AgentStyle.symbol(for: agent))
@@ -188,7 +193,7 @@ public struct UsageBar: View {
         }
     }
 
-    private func view(for cell: Cell) -> some View {
+    private func view(for cell: UsageCell) -> some View {
         VStack(alignment: .leading, spacing: compact ? 4 : 5) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(cell.label)
@@ -198,12 +203,12 @@ public struct UsageBar: View {
                 Text(cell.value)
                     .font(.system(size: compact ? 11 : 11.5, weight: .medium))
                     .monospacedDigit()
-                    .foregroundStyle(UsageStyle.color(forUsed: cell.used))
+                    .foregroundStyle(cell.valueColor)
             }
             .lineLimit(1)
             .fixedSize()
             HStack(spacing: 6) {
-                UsageMeter(usedFraction: cell.fill, color: cell.used >= 70 ? UsageStyle.color(forUsed: cell.used) : Color(red: 0.45, green: 0.62, blue: 0.98), width: nil, height: 3)
+                UsageMeter(usedFraction: cell.fill, color: cell.barColor, width: nil, height: 3)
                 if let note = cell.note, !compact {
                     Text(note)
                         .font(.system(size: 10))

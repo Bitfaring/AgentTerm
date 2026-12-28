@@ -410,14 +410,37 @@ final class MacTerminalViewTests: XCTestCase {
         XCTAssertFalse(view.engine.isHeld)
     }
 
-    /// The grid that fits an area is the same before a terminal is there.
+    /// TERM-7 (#372): hidden with what it is in, as the terminals are while
+    /// Settings are on show, it has no pictures; shown again, it draws what
+    /// came meanwhile, with nothing more having to come.
+    func testShownAgainItDrawsWhatCameWhileItWasHidden() throws {
+        let around = try XCTUnwrap(view.superview)
+        around.isHidden = true
+        feed("while hidden")
+        XCTAssertTrue(view.strips.isEmpty, "it draws where nobody sees it")
+        around.isHidden = false
+        XCTAssertFalse(view.strips.isEmpty, "what came is not drawn")
+        around.isHidden = true
+        XCTAssertTrue(view.strips.isEmpty, "its pictures are kept while it is hidden")
+    }
+
+    /// The grid that fits an area is the same before a terminal is there, on
+    /// a display of one pixel a point and of two (#370).
     func testTheGridWorkedOutBeforehandIsTheViews() {
         var fits: TermSize?
         view.onFit = { fits = $0 }
-        for area in [CGSize(width: 801, height: 503), CGSize(width: 1234.5, height: 777)] {
-            view.frame = NSRect(origin: .zero, size: area)
-            XCTAssertEqual(fits, TerminalMetrics.grid(for: area, fontSize: 13))
+        var grids: [TermSize?] = []
+        for scale in [1, 2] as [CGFloat] {
+            view.scale = scale
+            // Another font and back: its cells are measured again.
+            for size in [12, 13] as [CGFloat] { view.font = .monospacedSystemFont(ofSize: size, weight: .regular) }
+            for area in [CGSize(width: 801, height: 503), CGSize(width: 1234.5, height: 777)] {
+                view.frame = NSRect(origin: .zero, size: area)
+                XCTAssertEqual(fits, TerminalMetrics.grid(for: area, fontSize: 13, scale: scale), "at \(scale)")
+                grids.append(fits)
+            }
         }
+        XCTAssertNotEqual(grids.prefix(2), grids.suffix(2), "the two displays do not differ, and nothing is told by this")
     }
 }
 #endif

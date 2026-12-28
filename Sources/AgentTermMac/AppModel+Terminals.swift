@@ -11,7 +11,7 @@ extension AppModel {
     /// The grid a new session should start with: what fits the terminal's
     /// place in the window, so its first output is drawn for the right width.
     var startingSize: TermSize {
-        TerminalMetrics.grid(for: terminalArea, fontSize: looks.fontSize)
+        TerminalMetrics.grid(for: terminalArea, fontSize: looks.fontSize, scale: terminalScale)
             ?? currentController?.naturalSize
             ?? TermSize(cols: 100, rows: 30)
     }

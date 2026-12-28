@@ -110,6 +110,7 @@ Details in [SECURITY.md](SECURITY.md) and the [privacy policy](https://bitfaring
 - [docs/SPEC.md](docs/SPEC.md): everything the product does
 - [docs/DESIGN.md](docs/DESIGN.md): architecture and protocol
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): build from source, tests, code layout, contributing
+- [windows/README.md](windows/README.md): the Windows app, in development and not released yet
 - [docs/TESTING.md](docs/TESTING.md) and [docs/RELEASE.md](docs/RELEASE.md): how it is tested and released
 - [Issues](https://github.com/Bitfaring/AgentTerm/issues), [support](https://bitfaring.com/products/agentterm/support/)
   and [Discord](https://discord.gg/Ksagmsd6j): questions, bugs and ideas

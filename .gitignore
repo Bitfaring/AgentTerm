@@ -22,3 +22,7 @@ relay/.wrangler/
 relay/node_modules/
 relay/.dev.vars
 *.profraw
+
+# Windows: its build, and the native libraries windows/scripts/fetch-native.ps1 downloads.
+windows/build/
+.native/

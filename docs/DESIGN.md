@@ -26,7 +26,7 @@ iPhone can do too, and the protocol is exercised every time the Mac app is used.
 | `agenttermd` | macOS | Command line entry point around `HostServer`. |
 | `AgentTermClient` | macOS, iOS | `AgentTermConnection`, a WebSocket client built on Network.framework. |
 | `AgentTermTerminal` | macOS, iOS | `TerminalController`: a terminal view bound to one session, plus shared colors. The view is the app's own on the Mac (`MacTerminalView`) and SwiftTerm's on the iPhone (`PhoneTerminalView`), behind the same calls. |
-| `AgentTermMac` | macOS | SwiftUI app. |
+| `AgentTermMac` | macOS | AppKit app; Settings and the sheets are SwiftUI (#372). |
 | `iOS/AgentTerm` | iOS | SwiftUI app. Not part of the package. |
 | `iOS/AgentTermWatch`, `iOS/AgentTermWatchWidgets` | watchOS | The watch's app and its complications. Not part of the package; they use `AgentTermProtocol` alone. |
 
@@ -256,8 +256,7 @@ the find bar and the layers.
 
 The app has the session it opens with on show before the session's lines are
 there (`showFirstSession`), so the window is built once. The lines mostly
-come while macOS and SwiftUI put the window together, which keeps the main
-thread. They are taken in when that is done and before the first picture
+come while macOS puts the window together, which keeps the main thread. They are taken in when that is done and before the first picture
 (`AgentTermConnection.deliverWaiting`), not after it, so one picture is drawn
 and not two.
 
@@ -583,6 +582,12 @@ is not sent at all; nothing of it is logged, stored or put in a message to
 a client. The outside world is passed in as `Environment`, so the tests run
 against canned answers and never touch a keychain or the network.
 
+On Windows `windows/host/AccountUsage.cpp` does the same with the sign-ins as
+they are kept there: files of Claude Code and Codex, the Credential Manager for
+Antigravity, `gh auth token` for Copilot CLI. A host with a home or a state
+folder of its own, as a test's, asks no service but the stand-in of
+`AGENTTERM_ACCOUNT_SERVICE`.
+
 ## The agents' own records
 
 `AgentHistory` reads the files each agent CLI keeps about its own
@@ -720,6 +725,14 @@ trusts a hook by its command and asks again when it changes. For
 Antigravity's `PreToolUse` the hook answers `{"decision":"allow"}`, which
 leaves the decision to its own rules. The start's event changes no state:
 it says the hooks are there.
+
+A turn of Claude Code's that ended is not always over (#373). Its `Stop`
+says what of it still runs in the background, and it goes on by itself when
+that ends; until then the session works, and is told as done once. A command
+that ran already when the user sent their prompt, a server say, is not waited
+for; a subagent always is. While one of them waits for permission, what
+another does leaves the session waiting: each hook of a subagent's names it.
+What the host has to keep for this from one hook to the next is `ClaudeTurn`.
 
 **An agent in no terminal is no session's** (#140). A session's variables
 are in the environment of everything started from it, and stay in a program
@@ -1420,6 +1433,34 @@ only its stand-in agents, in its own home, and never the user's.
 - If the app cannot connect, it starts the `agenttermd` that sits next to its
   own executable, in a new session so it outlives the app, and retries.
 
+### The window
+
+The window, its menus, header, list, tabs and terminals are AppKit's (#372):
+SwiftUI holds megabytes from its first view on, and more with every view.
+Settings, the sheets and what the marks of a session open are SwiftUI, made
+when they are opened and let go of when they are closed.
+
+`MainWindow` watches the model (`ModelObserver`) and tells its parts to
+`update()`, at most once in a turn of the run loop however much changed. Each
+part compares what it shows with what it is told, and draws only what differs.
+What is in front is watched apart (`FrontState`, #178): only the list and the
+place of the terminals follow it. A closed window lets go of all of its views;
+the terminals belong to the model and stay.
+
+The parts, in `Sources/AgentTermMac/Window/`:
+
+- `WindowContent`: the bar of places (`PlacesBar`), the list (`FolderList`)
+  and the middle, with what stopped (`BannerStack`) above it and the agents'
+  notices (`FloatingNoticeStack`) over it.
+- `ProjectPlace`: the tabs (`TabStrip`), and a `PartPlace` for each on show.
+- `PressView`: what is drawn and pressed as one, with its name for VoiceOver,
+  its menu and what may be dragged. A row, a tab and a button are each one
+  view with one layer, not a tree of them.
+
+What is drawn is where SwiftUI put it in 0.16.0: a symbol is as wide as its
+`alignmentRect`, not its `size`, which is rounded up; widths are not rounded,
+places are, to a pixel of the display (`CGFloat.pixel`).
+
 ### Panes
 
 The middle of the window shows the project on show's one pane (#69). The
@@ -1477,8 +1518,8 @@ the tab before the one that ended, else the first not on show, else the
 right's or the one below's. The pane's `front` follows the split's focused
 tab. `splits` is told by `FrontState` only, as what is in front is (#178).
 As the window opens, the session asked for in full first is
-the one the keyboard was in (`leftInFront`). `TabSplitView` draws the parts; a click finds its part by the frames
-`PaneFrameReader` reports (`paneClicked`).
+the one the keyboard was in (`leftInFront`). `ProjectPlace` lays the parts out (`PartPlace` each); a click finds its part by the frames
+they report (`paneClicked`).
 
 A part turned on with no tab left to show is a `Wait` for the shell launched
 for it, known by its identity (#189): the Mac numbers that launch
@@ -1746,6 +1787,17 @@ screen can be looked at and tested in a build without a service,
 `AGENTTERM_REPORTING_PREVIEW=<name>` starts `Telemetry` with a sink that
 sends nothing and preferences of that name; a released build with a
 service never reads it.
+
+On Windows there is no Firebase for this, so `windows/app/Reports.cpp` is the
+gate and hands each event to AgentTerm's relay (`/v1/report`), which checks it
+against its own list and passes it on to Google Analytics; the relay holds the
+key, since Google asks for it to be kept out of what is given away. The number
+the app is counted by is made by chance with the first event and forgotten when
+usage statistics are turned off; a crash or a problem goes under a number of its
+own, used once. A report that cannot be sent is lost. `CrashNote.cpp` writes
+where the app crashed into `crash.txt` as it does: the kind and up to ten places
+in the program, as numbers, which are read and reported at the next start.
+`AGENTTERM_REPORTS_SERVICE` gives a development build a stand-in on this PC.
 
 An event's name is none of those Firebase keeps for itself, which it drops
 when an app logs them: a started session was "session_start" until 0.15.2 and

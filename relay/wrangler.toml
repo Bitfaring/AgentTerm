@@ -23,6 +23,12 @@ name = "CALLER_LIMIT"
 namespace_id = "1068"
 simple = { limit = 120, period = 60 }
 
+# At most 20 reports a minute from one address: the app sends a handful a day.
+[[ratelimits]]
+name = "REPORT_LIMIT"
+namespace_id = "1069"
+simple = { limit = 20, period = 60 }
+
 # At most 5 registrations a minute from one address: a Mac registers its
 # iPhones each time they connect, far fewer.
 [[ratelimits]]

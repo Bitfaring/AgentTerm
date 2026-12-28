@@ -75,6 +75,7 @@ another branch with `gh workflow run ci.yml --ref <branch>`. Its last job,
 | Release build | What only the optimized build shows | `swift build -c release` |
 | Address and thread sanitizer | Memory used wrongly, two threads at one value | `scripts/test-sanitized.sh address`, `... thread` |
 | iPhone app | The iPhone app or an extension that does not build; its terminal's tests | `scripts/test-phone-terminal.sh --with-app` |
+| Windows | The Windows app and host that do not build, for development or for release; a failing test; memory used wrongly | On a PC: `windows\scripts\build.ps1`, `... -Channel release`, `... -Sanitize` |
 
 The checks that need a Mac share four machines, since GitHub gives this plan
 five at once and cancels a job that waited 15 minutes for one: formatting,
@@ -84,7 +85,9 @@ app, and unused code". A job shown as cancelled with no steps got no machine:
 
 Beside it, `security.yml` looks for secrets in the history and at what a pull
 request changes in the dependencies, and `codeql.yml` analyses the code.
-Every action is pinned to a commit, which Dependabot moves on.
+Every action is pinned to a commit, which Dependabot moves on. It does not see
+the two libraries the Windows app is built with: their versions and digests are
+in `windows/scripts/fetch-native.ps1`, and are moved on by hand.
 
 `make quality` runs the first four, about a minute and a half. They need
 `brew install swiftlint shellcheck actionlint periphery xcodegen`; CI takes the
@@ -128,7 +131,7 @@ paired there has to pair again.
 | `Sources/AgentTermTerminal` | Terminal view bound to a session: the app's own on the Mac ([libghostty-vt](https://github.com/ghostty-org/ghostty)), [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) on the iPhone |
 | `Sources/AgentTermTelemetry` | The closed list of events the apps may report, and the user's choices about it; links no service |
 | `Sources/AgentTermFirebase` | Firebase behind it, used only by a released build that was given a config file |
-| `Sources/AgentTermMac` | The macOS app (SwiftUI) |
+| `Sources/AgentTermMac` | The macOS app: its window with AppKit (`Window/`), Settings and the sheets with SwiftUI |
 | `iOS/` | The iPhone app (SwiftUI) and its UI test; the Xcode project is generated from `project.yml` |
 | `scripts/` | Build, run, test and release scripts |
 | `packaging/homebrew/` | The Homebrew cask, published to [Bitfaring/homebrew-tap](https://github.com/Bitfaring/homebrew-tap) by each release |

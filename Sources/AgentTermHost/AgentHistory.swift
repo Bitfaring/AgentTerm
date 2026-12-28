@@ -12,6 +12,10 @@ public enum AgentHistory {
     private static let tailBytes = 64 * 1024
     private static let maxFilesPerAgent = 400
 
+    private static let claudeTitles = FileCache<String?>()
+    private static let codexHeads = FileCache<CodexHead?>()
+    private static let codexPrompts = FileCache<[String: String]>()
+
     /// Conversations that ran in `directory`, newest first. Blocks on file
     /// access, so call it off the main thread. `home` is replaceable for tests.
     ///
@@ -62,18 +66,22 @@ public enum AgentHistory {
         return recentFiles(in: own, suffix: ".jsonl").sorted { $0.modified > $1.modified }.prefix(maxFilesPerAgent).compactMap { file -> Conversation? in
             let session = file.url.deletingPathExtension().lastPathComponent
             guard !session.hasPrefix("agent-") else { return nil }
-            // The CLI keeps rewriting an "ai-title" line, so the newest is near the end.
-            var title = lines(of: read(file.url, tail: tailBytes), containing: "\"ai-title\"").reversed()
-                .lazy.compactMap { $0["aiTitle"] as? String }.first
-            if title == nil {
-                let data = read(file.url, head: headBytes)
-                title =
-                    lines(of: data, containing: "\"summary\"").lazy.compactMap { $0["summary"] as? String }.first
-                    ?? lines(of: data, containing: "\"user\"").lazy.compactMap(claudePrompt).first
-            }
-            guard let title else { return nil }
-            return Conversation(agent: "claude", sessionID: session, title: clean(title), updatedAt: file.modified, cwd: scope.directory, source: file.url.path, startedAt: created(file.url))
+            guard let title = claudeTitles.value(of: file.url.path, read: { claudeTitle(file.url) }) else { return nil }
+            return Conversation(agent: "claude", sessionID: session, title: title, updatedAt: file.modified, cwd: scope.directory, source: file.url.path, startedAt: created(file.url))
         }
+    }
+
+    private static func claudeTitle(_ file: URL) -> String? {
+        // The CLI keeps rewriting an "ai-title" line, so the newest is near the end.
+        var title = lines(of: read(file, tail: tailBytes), containing: "\"ai-title\"").reversed()
+            .lazy.compactMap { $0["aiTitle"] as? String }.first
+        if title == nil {
+            let data = read(file, head: headBytes)
+            title =
+                lines(of: data, containing: "\"summary\"").lazy.compactMap { $0["summary"] as? String }.first
+                ?? lines(of: data, containing: "\"user\"").lazy.compactMap(claudePrompt).first
+        }
+        return title.map(clean)
     }
 
     static func claudeProjectName(for directory: String) -> String {
@@ -115,27 +123,44 @@ public enum AgentHistory {
         files = Array(files.sorted { $0.modified > $1.modified }.prefix(maxFilesPerAgent))
         guard !files.isEmpty else { return [] }
 
-        var prompts: [String: String] = [:]
-        for line in lines(of: read(codexFolder.appendingPathComponent("history.jsonl"), tail: 2 * 1024 * 1024), containing: "session_id") {
-            if let id = line["session_id"] as? String, let text = line["text"] as? String, prompts[id] == nil { prompts[id] = text }
+        let history = codexFolder.appendingPathComponent("history.jsonl")
+        let prompts = codexPrompts.value(of: history.path) {
+            var prompts: [String: String] = [:]
+            for line in lines(of: read(history, tail: 2 * 1024 * 1024), containing: "session_id") {
+                if let id = line["session_id"] as? String, let text = line["text"] as? String, prompts[id] == nil { prompts[id] = clean(text) }
+            }
+            return prompts
         }
 
         return files.compactMap { file in
-            let head = read(file.url, head: headBytes)
-            guard let meta = lines(of: head, containing: "\"session_meta\"", limit: 1).first?["payload"] as? [String: Any],
-                let id = meta["id"] as? String, let cwd = meta["cwd"] as? String, scope.contains(cwd)
+            guard let head = codexHeads.value(of: file.url.path, read: { codexHead(file.url) }), scope.contains(head.cwd),
+                let title = prompts[head.id] ?? head.prompt
             else { return nil }
-            // Sessions an agent started for a sub-task are not the user's conversations.
-            if let source = meta["source"] as? [String: Any], source["subagent"] != nil { return nil }
-            let title =
-                prompts[id]
-                ?? lines(of: head, containing: "\"user_message\"").lazy.compactMap { line -> String? in
-                    guard let payload = line["payload"] as? [String: Any], payload["type"] as? String == "user_message" else { return nil }
-                    return payload["message"] as? String
-                }.first
-            guard let title else { return nil }
-            return Conversation(agent: "codex", sessionID: id, title: clean(title), updatedAt: file.modified, cwd: cwd, source: file.url.path, startedAt: created(file.url))
+            return Conversation(agent: "codex", sessionID: head.id, title: title, updatedAt: file.modified, cwd: head.cwd, source: file.url.path, startedAt: created(file.url))
         }
+    }
+
+    /// What the start of a session's file says of it.
+    private struct CodexHead {
+        var id: String
+        var cwd: String
+        /// The first thing the user wrote, when it is near the start.
+        var prompt: String?
+    }
+
+    /// Nil for a file that says neither, and for a session an agent started
+    /// for a sub-task, which is not the user's conversation.
+    private static func codexHead(_ file: URL) -> CodexHead? {
+        let head = read(file, head: headBytes)
+        guard let meta = lines(of: head, containing: "\"session_meta\"", limit: 1).first?["payload"] as? [String: Any],
+            let id = meta["id"] as? String, let cwd = meta["cwd"] as? String
+        else { return nil }
+        if let source = meta["source"] as? [String: Any], source["subagent"] != nil { return nil }
+        let prompt = lines(of: head, containing: "\"user_message\"").lazy.compactMap { line -> String? in
+            guard let payload = line["payload"] as? [String: Any], payload["type"] as? String == "user_message" else { return nil }
+            return payload["message"] as? String
+        }.first
+        return CodexHead(id: id, cwd: cwd, prompt: prompt.map(clean))
     }
 
     // MARK: Antigravity

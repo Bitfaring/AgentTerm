@@ -36,6 +36,26 @@ final class MoreWindowTests: MacUITestCase {
         XCTAssertEqual(Set(phone.sessions.map(\.id)), [shell.id, claude.id], "a pinned tab was closed with the others")
     }
 
+    /// WIN-7 (#372): the window and its terminals are AppKit's. SwiftUI,
+    /// which holds megabytes from its first view on, is there while Settings
+    /// or a sheet is, and its views go with them.
+    func testSwiftUIIsOnlyThereWithSettings() throws {
+        func hosted() -> [String] { app.nodes().filter { MacDriver.string($0.element, kAXSubroleAttribute) == "AXHostingView" }.map(\.summary) }
+        XCTAssertEqual(hosted(), [], "the empty window has a SwiftUI view")
+        app.menu(["File", "New Shell"])
+        app.wait(for: .id("terminal-view"))
+        app.press(.id("split-right"))
+        app.wait(for: .containing("Divider"))
+        XCTAssertEqual(hosted(), [], "a window with terminals has a SwiftUI view")
+        app.menu(["AgentTermMacUITest", "Settings…"])
+        app.wait(for: .id("settings-permissions"))
+        // What this looks for is there to be found.
+        XCTAssertNotEqual(hosted(), [], "no SwiftUI view is found where there is one")
+        app.press(.id("place-sessions"))
+        app.waitGone(.id("settings-permissions"))
+        XCTAssertEqual(hosted(), [], "Settings left a SwiftUI view behind")
+    }
+
     func testSettingsListThePermissionsAgentsNeed() throws {
         // PERM-1.
         app.menu(["AgentTermMacUITest", "Settings…"])

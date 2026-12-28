@@ -14,7 +14,6 @@ import SwiftUI
 struct PairingView: View {
     @EnvironmentObject private var model: AppModel
     let port: UInt16
-    @Environment(\.dismiss) private var dismiss
     @State private var counted = false
     /// The device whose removal waits to be confirmed (#308).
     @State private var removing: DeviceInfo?
@@ -50,13 +49,16 @@ struct PairingView: View {
             .frame(height: min(contentHeight, Self.roomForContent()))
             .accessibilityIdentifier("pairing-content")
 
-            Button("Done") { dismiss() }
+            Button("Done") { model.showPairing = false }
                 .keyboardShortcut(.defaultAction)
         }
         .padding(.vertical, Self.margin)
         .frame(width: 620)
         .onAppear(perform: check)
-        .onDisappear { model.cancelPairingCode() }
+        .onDisappear {
+            model.cancelPairingCode()
+            Self.drawn = nil
+        }
         .onReceive(recheck) { _ in check() }
         .onReceive(clock) { now = $0 }
         .onChange(of: routes) { _, _ in renewCodeIfNeeded() }
@@ -393,14 +395,40 @@ struct PairingView: View {
         Telemetry.shared.record(.pairDeviceOpened(tailscale: readiness))
     }
 
-    static func qrCode(for text: String) -> NSImage? {
+    /// The code as it was last drawn: it is asked for each second, with the
+    /// time it has left.
+    private static var drawn: (text: String, image: NSImage)?
+
+    private static func qrCode(for text: String) -> NSImage? {
+        if let drawn, drawn.text == text { return drawn.image }
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"
-        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)) else { return nil }
-        let representation = NSCIImageRep(ciImage: output)
-        let image = NSImage(size: representation.size)
-        image.addRepresentation(representation)
+        guard let output = filter.outputImage else { return nil }
+        // Into memory of its own, a pixel for each square, and made larger
+        // without CoreImage: that keeps the surfaces it draws a code on for
+        // as long as the app runs (#374).
+        let side = Int(output.extent.width), scale = 10
+        var squares = [UInt8](repeating: 0, count: side * side * 4)
+        CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
+            .render(output, toBitmap: &squares, rowBytes: side * 4, bounds: output.extent, format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        guard
+            let canvas = CGContext(
+                data: nil, width: side * scale, height: side * scale, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue)
+        else { return nil }
+        canvas.setFillColor(gray: 1, alpha: 1)
+        canvas.fill(CGRect(x: 0, y: 0, width: side * scale, height: side * scale))
+        canvas.setFillColor(gray: 0, alpha: 1)
+        for row in 0..<side {
+            for column in 0..<side where squares[(row * side + column) * 4] < 128 {
+                // The first row is the top one.
+                canvas.fill(CGRect(x: column * scale, y: (side - 1 - row) * scale, width: scale, height: scale))
+            }
+        }
+        guard let picture = canvas.makeImage() else { return nil }
+        let image = NSImage(cgImage: picture, size: NSSize(width: side * scale, height: side * scale))
+        drawn = (text, image)
         return image
     }
 }

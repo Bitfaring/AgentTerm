@@ -36,10 +36,12 @@ class MacUITestCase: XCTestCase {
 
     /// Throws away what the app under test remembered, so each test starts
     /// from the app as it is when first opened.
-    private func forgetPreferences() {
+    private func forgetPreferences() { Self.runDefaults(["delete", Self.appName]) }
+
+    private static func runDefaults(_ arguments: [String]) {
         let defaults = Process()
         defaults.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
-        defaults.arguments = ["delete", Self.appName]
+        defaults.arguments = arguments
         defaults.standardOutput = FileHandle.nullDevice
         defaults.standardError = FileHandle.nullDevice
         try? defaults.run()
@@ -266,6 +268,14 @@ class MacUITestCase: XCTestCase {
 
     /// Starts an app, kept to be quit when the test ends however it ends.
     func startDriver(executable: URL, environment: [String: String]) throws -> MacDriver {
+        var environment = environment
+        if Self.staysBehind {
+            environment["AGENTTERM_STAY_BEHIND"] = "1"
+            if let frame = Self.frameOnTheMacsOwnDisplay {
+                let bundle = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                Self.runDefaults(["write", Bundle(url: bundle)?.bundleIdentifier ?? Self.appName, "NSWindow Frame main", frame])
+            }
+        }
         let driver = try MacDriver(executable: executable, arguments: appArguments, environment: environment)
         launched.append(driver)
         return driver
@@ -273,13 +283,7 @@ class MacUITestCase: XCTestCase {
 
     func forgetBundlePreferences(_ bundle: URL) {
         guard let identifier = Bundle(url: bundle)?.bundleIdentifier, identifier.contains("uitest") else { return }
-        let defaults = Process()
-        defaults.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
-        defaults.arguments = ["delete", identifier]
-        defaults.standardOutput = FileHandle.nullDevice
-        defaults.standardError = FileHandle.nullDevice
-        try? defaults.run()
-        defaults.waitUntilExit()
+        Self.runDefaults(["delete", identifier])
     }
 
     // MARK: What the host has to show
@@ -307,13 +311,29 @@ class MacUITestCase: XCTestCase {
         try JSONEncoder().encode([project.path]).write(to: state.appendingPathComponent("folders.json"))
     }
 
+    /// `BEHIND=1 scripts/test-mac.sh`, on a Mac someone works at: the app
+    /// never takes the keyboard, and opens on the Mac's own display.
+    static let staysBehind = ProcessInfo.processInfo.environment["AGENTTERM_UI_BEHIND"] != nil
+
+    /// As macOS writes a window's place down: the window, then its screen.
+    private static var frameOnTheMacsOwnDisplay: String? {
+        let own = NSScreen.screens.first { screen in
+            (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID).map { CGDisplayIsBuiltin($0) != 0 } ?? false
+        }
+        guard let room = own?.visibleFrame else { return nil }
+        let size = NSSize(width: min(1440, room.width), height: min(860, room.height))
+        return [room.midX - size.width / 2, room.maxY - size.height, size.width, size.height, room.minX, room.minY, room.width, room.height]
+            .map { String(Int($0)) }.joined(separator: " ") + " "
+    }
+
     /// Whether the app is the one in front of every other.
     var appIsInFront: Bool { NSRunningApplication(processIdentifier: app.pid)?.isActive == true }
 
     /// Through accessibility, as the rest is done: macOS does not let a
     /// program that is not in front itself put another one there. For what
     /// the app does only while it is in front: a banner seen (NOTE-9).
-    func bringAppToFront() {
+    func bringAppToFront() throws {
+        try XCTSkipIf(Self.staysBehind, "it needs the app in front (BEHIND=1)")
         if !appIsInFront {
             NSRunningApplication(processIdentifier: app.pid)?.activate(options: [.activateAllWindows])
             AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)

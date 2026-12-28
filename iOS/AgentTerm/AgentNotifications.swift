@@ -82,6 +82,7 @@ final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate {
     func remove(mac: String, notices: [UInt64]) {
         guard !notices.isEmpty else { return }
         let identifiers = notices.map { PushNotice.identifier(mac: mac, notice: $0) }
+        for identifier in identifiers { choiceCategories[identifier] = nil }
         let center = UNUserNotificationCenter.current()
         center.removeDeliveredNotifications(withIdentifiers: identifiers)
         center.removePendingNotificationRequests(withIdentifiers: identifiers)

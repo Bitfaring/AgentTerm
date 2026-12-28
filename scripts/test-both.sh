@@ -6,6 +6,8 @@
 #   ./scripts/test-both.sh                   # the simulator "iPhone Air"
 #   ./scripts/test-both.sh "iPhone 17e"      # a simulator by name, or by UDID
 #   SHOTS=/some/folder ./scripts/test-both.sh    # screenshots of both apps
+#   BEHIND=1 ./scripts/test-both.sh              # while someone works at this Mac: the Mac app takes
+#                                                # neither the keyboard nor their display
 #
 # It goes in three parts: the Mac app does things, the iPhone app finds them
 # and does its own, the Mac app finds those. The Mac app is driven through
@@ -89,6 +91,18 @@ fi
 # The Mac app, starting from no preferences. A host it would start by itself
 # listens on 127.0.0.1 only, as the script's own does (#221).
 defaults delete "$IDENTIFIER" >/dev/null 2>&1 || true
+if [ -n "${BEHIND:-}" ]; then
+    # Its window on the Mac's own display, as macOS writes a place down: the
+    # window, then its screen.
+    FRAME="$(osascript -l JavaScript -e '
+        ObjC.import("AppKit"); ObjC.import("CoreGraphics");
+        const own = $.NSScreen.screens.js.find((screen) => $.CGDisplayIsBuiltin(screen.deviceDescription.objectForKey("NSScreenNumber").js));
+        const room = own ? own.visibleFrame : null;
+        room ? [room.origin.x, room.origin.y, Math.min(1440, room.size.width), Math.min(860, room.size.height),
+            room.origin.x, room.origin.y, room.size.width, room.size.height].map(Math.trunc).join(" ") + " " : ""')"
+    if [ -n "$FRAME" ]; then defaults write "$IDENTIFIER" "NSWindow Frame main" "$FRAME"; fi
+    export AGENTTERM_UI_BEHIND=1 AGENTTERM_STAY_BEHIND=1
+fi
 HOME="$FAKE_HOME" ZDOTDIR="$FAKE_HOME" AGENTTERM_STATE_DIR="$STATE" AGENTTERM_PORT="$PORT" CFFIXED_USER_HOME="$FAKE_HOME" AGENTTERM_NO_SYSTEM_NOTIFICATIONS=1 AGENTTERM_LOCAL_ONLY=1 "$MAC_APP" > "$STATE/mac.log" 2>&1 &
 MAC=$!
 

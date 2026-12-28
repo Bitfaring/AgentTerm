@@ -36,6 +36,36 @@ final class PhoneTerminalViewTests: XCTestCase {
         XCTAssertGreaterThan(cutOff, -row, "\(when): room is left under it", line: line)
     }
 
+    /// PERF-25 (#376): a terminal no one shows any more leaves nothing
+    /// behind. What the screen's own clock calls is held by that clock until
+    /// the terminal is closed, so it is what tells.
+    func testATerminalThatWasLeftIsClosed() throws {
+        weak var clock: AnyObject?
+        weak var view: UIView?
+        try autoreleasepool {
+            let controller = terminal(lines: 50)
+            view = controller.view
+            let driver = try XCTUnwrap(child("frameDriver", of: controller.view), "SwiftTerm has no frame driver under this name")
+            clock = try XCTUnwrap(child("displayLinkTarget", of: driver), "its clock calls nothing under this name") as AnyObject
+        }
+        for _ in 0..<20 where clock != nil { settle() }
+        XCTAssertNil(view, "the terminal itself is still held")
+        XCTAssertNil(clock, "the clock of a terminal that is gone still runs")
+    }
+
+    /// A stored property, by its name, wherever in its class's ancestry.
+    private func child(_ name: String, of object: Any) -> Any? {
+        var mirror: Mirror? = Mirror(reflecting: object)
+        while let level = mirror {
+            if let found = level.children.first(where: { $0.label == name })?.value {
+                let optional = Mirror(reflecting: found)
+                return optional.displayStyle == .optional ? optional.children.first?.value : found
+            }
+            mirror = level.superclassMirror
+        }
+        return nil
+    }
+
     /// SIZE-15: the room changes by less than a row (the place to write grows
     /// by a line, a bar comes), so the rows stay as many as they were.
     func testTheLastRowStaysInSightWhenTheRoomChangesALittle() throws {

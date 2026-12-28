@@ -86,6 +86,7 @@ extension AppModel {
         sessions = []
         stopPartWaits()
         foreignSizes = [:]
+        sizeDrivers = [:]
         attachedInFull = []
         selectedSession = nil
     }

@@ -518,6 +518,9 @@ public final class AgentTermConnection: @unchecked Sendable {
             }
         }
         while let next = turn.popFirst() { next() }
+        // A slice keeps what was taken off it, and those hold the connection
+        // and its last messages: a closed one never went (#374).
+        turn = []
     }
     private var turn: ArraySlice<() -> Void> = []
 }

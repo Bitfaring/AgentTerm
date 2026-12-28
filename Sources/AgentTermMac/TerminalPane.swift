@@ -1,25 +1,6 @@
 import AgentTermProtocol
 import AgentTermTerminal
 import AppKit
-import SwiftUI
-
-/// Hosts the terminal view of a session, in the pane that shows it.
-struct TerminalPane: NSViewRepresentable {
-    let controller: TerminalController
-    /// The grid another device imposed, while it drives the session.
-    let foreignSize: TermSize?
-    /// Whether the keyboard is to be here: with several terminals on show
-    /// (#69), only the one in front of the pane the keyboard is in.
-    var focused = true
-
-    func makeNSView(context: Context) -> TerminalContainerView {
-        TerminalContainerView()
-    }
-
-    func updateNSView(_ container: TerminalContainerView, context: Context) {
-        container.show(controller, foreignSize: foreignSize, focused: focused)
-    }
-}
 
 /// Lays the terminal out in its pane.
 ///
@@ -144,8 +125,8 @@ final class TerminalContainerView: NSView {
     }
 
     /// The keyboard is to go to the terminal, once it is in the window: a
-    /// session picked in place of another is shown by a view that SwiftUI
-    /// puts in the window later, and the keyboard then went nowhere when the
+    /// session picked in place of another may be shown by a view that is
+    /// put in the window later, and the keyboard then went nowhere when the
     /// other's terminal left (PANE-16).
     private var keyboardWanted = false
     /// The keyboard is wanted only because the terminal had it.

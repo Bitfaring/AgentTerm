@@ -172,6 +172,7 @@ extension AppModel {
     private func exited(_ id: SessionID) {
         controllers[id] = nil
         foreignSizes[id] = nil
+        sizeDrivers[id] = nil
         sessions.removeAll { $0.id == id }
         if selectedSession == id {
             // What its pane shows next, the tab before it, comes to the

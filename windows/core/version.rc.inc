@@ -1,0 +1,25 @@
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION AGENTTERM_VERSION_NUMBERS
+PRODUCTVERSION AGENTTERM_VERSION_NUMBERS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Bitfaring"
+      VALUE "FileDescription", FILE_DESCRIPTION
+      VALUE "FileVersion", AGENTTERM_VERSION
+      VALUE "InternalName", FILE_NAME
+      VALUE "LegalCopyright", "MIT License"
+      VALUE "OriginalFilename", FILE_NAME
+      VALUE "ProductName", "AgentTerm"
+      VALUE "ProductVersion", AGENTTERM_VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

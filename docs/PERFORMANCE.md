@@ -180,8 +180,8 @@ PERF-20). The two were measured in turn on the same day.
 
 - An echo is "drawn" when the picture with it was handed to macOS, not when
   the display lit up; PR #348 took the time the display was given it.
-- **The start is not as fast as PR #348's**, and cannot be while the window
-  is SwiftUI's: an app with an empty window of the same kind takes 133 ms to
+- **The start was not as fast as PR #348's**, and could not be while the window
+  was SwiftUI's (it is AppKit's since 0.17.0, #372): an app with an empty window of the same kind takes 133 ms to
   show it here, one with AppKit alone 81. Leaving out any one part of the
   window (the toolbar, the list, the menus) changed little.
 - **A full screen of long lines takes what it took**: every strip then has
@@ -190,6 +190,115 @@ PERF-20). The two were measured in turn on the same day.
 - Of the 38 MB with an empty session, the app's own code holds less than one;
   the rest is what SwiftUI and AppKit take for a window, its toolbar, menus
   and symbols. With no session at all the app takes 34 MB.
+
+## Beside macOS's Terminal
+
+Taken on 2026-12-28, macOS 27.3, Terminal 2.15 with its own default profile,
+AgentTerm a release build. Memory as Activity Monitor counts it, the shells
+and programs not counted on either side; AgentTerm's is the app and the host
+together. The windows were not of one size, which display each was on (of one or two
+pixels a point) was not noted, and a time of `cat` is until the
+program was done writing, not until the last line was drawn.
+
+| Case | Terminal | AgentTerm |
+|---|---|---|
+| One empty window | 45 MB | 42 MB |
+| Six empty sessions | 187 MB in tabs, 119 in windows | 46 MB |
+| Ten sessions of 20,000 lines | 306 MB in tabs, 187 in windows | 69 MB |
+| One on show writing 500 lines a second, after those | 232 MB, 7.7% of a core (windows) | 84 MB, 3.6% |
+| `cat` of 100,000 lines | 0.22 to 0.23 s | 0.07 to 0.09 s |
+| Wake-ups a second, one empty session at rest | 1.4 to 1.8 | 0.7 |
+
+Of an empty window: one made with AppKit alone takes 14 MB, one of SwiftUI
+with a line of text 19. The app took 33 with no session while its window was
+SwiftUI's.
+
+### The window made with AppKit (#372)
+
+Two release builds of 2026-12-28, one after the other on the MacBook's own
+display, not in front: the last one with SwiftUI's window (`5dcc234`) and the
+one with AppKit's. One run each, of `MEASURE=1 RELEASE_APP=1 BEHIND=1
+scripts/test-mac.sh MainThreadMeasurements`. Memory is the app and the host
+together; Terminal's is that of the table above.
+
+| Case | Terminal | SwiftUI's window | AppKit's window |
+|---|---|---|---|
+| No session | not taken | 37 MB | **29 MB** |
+| One empty session | 45 MB | 41.3 MB | **30.3 MB** |
+| Each further empty session | not taken | +0.9 MB | **+0.3 MB** |
+| Ten sessions of 20,000 lines, one on show | 187 to 306 MB | 71 MB | **50 MB** |
+| A while after each of the ten was looked at | not taken | 82 MB | **65 MB** |
+| One on show writing 500 lines a second, after those | 232 MB, 7.7% of a core | 83 MB, 3.8% | **66 MB**, 4.1% |
+| Agents at work, after 71 s (PERF-21) | not taken | 52 MB | **37 MB** |
+| Start to the first screen: median of 7 | not taken | 217 ms | **166 ms** |
+| A key to its echo drawn: median, 99th percentile | not taken | 1.40 ms, 2.31 | 1.23 ms, 2.14 |
+| `cat` of 100,000 lines | 0.22 to 0.23 s | 0.08 to 0.09 s | 0.08 to 0.09 s |
+| Wake-ups a second at rest, the app and the host | 1.4 to 1.8 | 0.4 | 0.5 |
+| The main thread held up over 16 ms | not taken | never | never |
+
+The processor's share while a session writes is the same within what one run
+tells: the drawing of the terminal did not change. One key of the run with
+AppKit's window took 25 ms to its echo; the cause is not known.
+
+Most of what is left is macOS's: of the 28 MB weighed on two displays, some
+12 were its tables for converting colours to a display (84 of 140 KB each).
+Giving the window one colour space halved their number and saved nothing, and
+`malloc_zone_pressure_relief` had nothing to give back.
+
+With SwiftUI's window, three sessions that draw as an agent does, looked at in turn (PERF-21): 43 MB
+after 10 s, 45 after 21, 45 after 72.
+
+### What stays of what was closed (PERF-23, PERF-24, #374)
+
+Everything the window opens, opened and closed 21 times over (a notice, a tab,
+a split, Settings, the pairing sheet, the window itself), a debug build:
+
+| After | The app holds | Allocated (`heap`) |
+|---|---|---|
+| 9 rounds | 50.9 MB | 21.6 MB |
+| 15 rounds | 51.1 MB | 21.7 MB |
+| 21 rounds | 51.1 MB | 21.6 MB |
+
+`leaks` finds nothing. Two things were found on the way:
+
+- A closed connection to the host could stay, with the last messages it
+  brought: 6.5 KB in an app that had run for 11 hours.
+- Each code of the pairing sheet left a surface of CoreImage's, which keeps
+  them as long as the app runs; the code was drawn again every second. It is
+  now drawn once, into memory of the app's own.
+
+### The same on the iPhone (PERF-25, #376)
+
+Every screen opened and closed (two terminals each round, a folder looked
+for, Settings, the Macs switched), a debug build in the simulator "iPhone
+Air", iOS 27.3:
+
+| After | The app holds | Allocated (`heap`) |
+|---|---|---|
+| 2 rounds | 52.5 MB | 34.0 MB |
+| 12 rounds | 51.8 MB | 33.8 MB |
+
+Each terminal used to leave the clock SwiftTerm draws by, five observers and
+what they hold: SwiftTerm is to be told when a terminal is let go of for good,
+and was not.
+
+What is left is Apple's, some KB for each terminal opened: SwiftUI's
+`userActivity` leaves 1.8 KB (`leaks`: 3.6 KB after 2 rounds, 42.8 KB after
+12), and iOS frees no `UIInputView`, one of which SwiftTerm makes for each
+terminal.
+
+## The agents' files, looked at every 6 seconds (PERF-22)
+
+While an agent runs, the host lists its folder's conversations to name the
+session. It read every file each time: on a Mac with 140 sessions of Codex
+198 ms of work every 6 seconds, some 2% of a core for as long as the agent
+was open. What was read of a file is now kept until the file changes
+(`FileCache`).
+
+| Case, release build, 2026-12-28 | Read each time | Nothing changed since |
+|---|---|---|
+| 400 conversations of 80 lines | 135 ms | 4 ms |
+| A real history, 140 files of Codex, 101 of Claude Code | 198 ms | 1 to 2 ms |
 
 ## Not measured yet
 

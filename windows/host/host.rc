@@ -1,0 +1,5 @@
+#include <winver.h>
+1 ICON "../app/app.ico"
+#define FILE_DESCRIPTION "AgentTerm host"
+#define FILE_NAME "agenttermd.exe"
+#include "../core/version.rc.inc"

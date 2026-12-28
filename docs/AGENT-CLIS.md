@@ -154,6 +154,46 @@ own (Mach-O): Claude Code's own installer, Codex's standalone release, Copilot
 CLI's Homebrew cask, Antigravity's. One installed with npm runs in Node,
 whose first word may be `node`: not tried.
 
+### On Windows (2026-12-27 and 28)
+
+Tried with the account of the PC's user, their configuration left out or put
+beside one of the trial's own, on the cheapest model (Haiku; `gpt-5.6-luna`
+at `low`), with `claude -p` and `codex exec` in a session of the host.
+
+| | Claude Code 2.1.358 | Codex 0.180.0 |
+|---|---|---|
+| Runs a hook | Itself, given `command` and `args`: a path with spaces is fine | With `cmd /C "…"`: **a path in quotes fails in every form tried**, one without spaces works, with `\` or `/`, and a short name (`C:/PROGRA~1/…`) |
+| The session's environment reaches it | Yes | Yes, run as `codex exec` |
+| Heard | `SessionStart` `UserPromptSubmit` `PreToolUse` `PostToolUse` `Stop` | `SessionStart` `UserPromptSubmit` `PreToolUse` `PermissionRequest` `Stop` |
+| `tool_name` of a command | `PowerShell` | `Bash`, though PowerShell runs it |
+
+So Codex's hooks name `agenttermd-cli.exe` by a path without spaces, and
+Claude Code's by its real one. `codex exec` turns a question down by itself
+after `PermissionRequest`.
+
+**Not known.** How either draws its question for a command in its own screen
+on Windows: that needs a folder the user trusts. Should it look different
+from the Mac's, Allow from another device is refused with the reason, not
+given. Whether Codex says `Interrupt` there.
+
+Copilot CLI 1.0.129 (`claude-haiku-4.5`) and Antigravity 1.6.4
+(`gemini-helium-low`) the same, with `-p`, their hooks where AgentTerm puts
+them but in a folder of the trial's own:
+
+| | Copilot CLI | Antigravity |
+|---|---|---|
+| Hooks without a plugin | Any `*.json` in `~/.copilot/hooks` (`COPILOT_HOME` moves it) | `~/.gemini/config/hooks.json`, an entry for each name; a folder's own in `.agents/hooks.json`, which is what was tried |
+| Runs a hook | In PowerShell: `& '<path>' …`, a space in the path is fine | With `cmd`: a quoted path with a space works, a short name too |
+| Heard | `sessionStart` `userPromptSubmitted` (twice, in the session of the host) `preToolUse` `permissionRequest` `postToolUse` `agentStop` | `SessionStart` `PreInvocation` `PreToolUse` `PostToolUse` `Stop` |
+| A command | `toolName` `powershell`, `toolInput.command`; `permissionRequest` comes for one that is allowed already too, with `postToolUse` after it | `toolCall.name` `run_command`, `args.CommandLine` |
+| Of two sessions at once, each hook had its own session's environment | Yes | Yes; `agy server status` said `inactive` during and after |
+
+Both ask whether to trust a folder they have not been in, before anything
+else; it was not answered, so how they draw a question for a command, and
+whether Antigravity starts its shared server in a session with its own
+screen, is not known. Antigravity's hooks say the conversation's id
+(`conversationId`) at once, its list of conversations only when it ends.
+
 ## What each asks about itself
 
 What an agent asks the user about itself (trusting a folder or a hook, an
@@ -214,6 +254,15 @@ the text.
 | Codex | `UserPromptSubmit` … `Stop` | **`Interrupt`**: "Conversation interrupted" | |
 | Copilot CLI | `userPromptSubmitted` (`preToolUse`, `permissionRequest`, `postToolUse`) `agentStop` | Esc did nothing; Ctrl+C while a command ran sent it to the background, and the turn waited for it | When a background command ended, Copilot **started a turn by itself** (`userPromptSubmitted` `agentStop`, nobody typing) |
 | Antigravity | `PreInvocation` for **each call of the model** (again after its tools), `PreToolUse` `PostToolUse`, `Stop` | **No `Stop`**: "Interrupted · What should Antigravity CLI do instead?" | `PreInvocation` is not "the user sent a prompt" |
+
+Claude Code 2.1.358 with work in the background (recorded 2026-12-28, `-p`,
+#373): `Stop` comes while it runs and lists each task with its `id`, `type`
+(`shell`, `subagent`), `status` and `description`, a subagent's `id` being the
+`agent_id` its own hooks carry, `PermissionRequest` too. When one ends, Claude
+Code begins a turn by itself: `UserPromptSubmit` with a prompt that starts
+with `<task-notification>`, then `Stop` again with what is left. A subagent
+that was waited for ends with the main conversation's `PostToolUse` of
+`Agent`, whose `tool_response` has its `agentId`.
 
 So the end of a turn is told by every agent, an interruption only by Codex;
 for the others it has to be taken from the key that interrupted

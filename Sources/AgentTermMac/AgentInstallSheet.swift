@@ -8,7 +8,6 @@ import SwiftUI
 /// more; and a look for it again once it is installed.
 struct AgentInstallSheet: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
     let guide: AgentInstallGuide
 
     private var agent: AgentInfo? { model.agents.first { $0.id == guide.agent } }
@@ -37,12 +36,12 @@ struct AgentInstallSheet: View {
                 .accessibilityIdentifier("install-docs")
             status
             HStack(spacing: 8) {
-                Button("Close") { dismiss() }
+                Button("Close") { model.installGuide = nil }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 if found, let agent {
                     Button("Start \(guide.name)") {
-                        dismiss()
+                        model.installGuide = nil
                         model.launch(agent)
                     }
                     .keyboardShortcut(.defaultAction)
