@@ -22,6 +22,11 @@ namespace agentterm {
 
 namespace {
 
+Reports::Send SendingOfThisBuild() {
+    const auto service = Reports::ServiceOfThisBuild();
+    return service ? Reports::To(*service) : nullptr;
+}
+
 constexpr UINT kWorkMessage = WM_APP + 1, kTrayMessage = WM_APP + 2;
 constexpr UINT_PTR kSecondTimer = 2, kSelectTimer = 3, kTipTimer = 4, kNoticeTimer = 5;
 /// The line of the time they still stay goes smoothly.
@@ -47,7 +52,7 @@ Point PointOf(LPARAM second) { return {float(GET_X_LPARAM(second)), float(GET_Y_
 
 std::wstring Window::ClassName() { return L"AgentTermWindow-" + std::to_wstring(LocalPort()); }
 
-Window::Window(HINSTANCE instance, HostKeeper& keeper) : keeper_(keeper), looks_(Preferences::Load()) {
+Window::Window(HINSTANCE instance, HostKeeper& keeper) : keeper_(keeper), looks_(Preferences::Load()), reports_(SendingOfThisBuild(), looks_.reporting) {
     const std::wstring name = ClassName();
     WNDCLASSEXW kind{sizeof kind};
     kind.lpfnWndProc = Receive;
@@ -78,6 +83,8 @@ Window::Window(HINSTANCE instance, HostKeeper& keeper) : keeper_(keeper), looks_
         if (MonitorFromRect(&area, MONITOR_DEFAULTTONULL)) SetWindowPos(window_, nullptr, place->x, place->y, place->width, place->height, SWP_NOZORDER | SWP_NOACTIVATE);
     }
     accessible_ = std::make_unique<Accessibility>(window_, [this] { return Parts(); }, toWindow);
+    reports_.SetClient(looks_.reportClient);
+    keeper_.died = [toWindow, this] { toWindow([this] { reports_.HostDied(); }); };
     local_ = std::make_unique<HostModel>(keeper_, toWindow, looks_, EventsOf(std::make_shared<std::string>()));
     if (!paired_.Problem().empty()) failure_ = paired_.Problem();
     if (!looks_.host.empty()) ShowComputer(looks_.host);
@@ -144,6 +151,7 @@ HostModel::Events Window::EventsOf(std::shared_ptr<std::string> computer) {
         .arranged = [this] { KeepSplits(); },
         .copied = [this](const std::string& text) { PutInClipboard(text); },
         .setUp = [this] { Post([this] { OfferOnboarding(); }); },
+        .report = [this](const ReportedEvent& event) { Report(event); },
     };
 }
 
@@ -612,6 +620,7 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
             if (panel_ == Panel::PairDevice || !copied_.empty()) Changed();
             // A way may come or go while the code is on show.
             if (panel_ == Panel::PairDevice && ++pairingSeconds_ % kWaysEvery == 0) local_->CheckWays();
+            CountPairing();
             if (!copied_.empty() && !WasCopied(copied_)) copied_.clear();
             const bool showsPermissions = (place_ == Place::Settings && settingsTab_ == SettingsTab::Permissions) || (panel_ == Panel::Onboarding && IsAtPermissions());
             if (showsPermissions && IsWindowVisible(window_) && !IsIconic(window_)) CheckPermissions();
@@ -729,6 +738,8 @@ LRESULT Window::Handle(UINT message, WPARAM first, LPARAM second) {
     case WM_ENDSESSION:
         // Windows is being shut down.
         if (first) KeepPlace(), SavePreferences(), WritePreferences();
+        // Only this app is to go: the installer puts another release in its place.
+        if (first && (second & ENDSESSION_CLOSEAPP)) DestroyWindow(window_);
         return 0;
     case WM_DESTROY:
         accessible_.reset();

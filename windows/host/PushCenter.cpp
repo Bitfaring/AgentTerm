@@ -185,7 +185,7 @@ std::optional<std::string> PushCenter::RelayOfThisBuild() {
     if constexpr (channel::kIsRelease) {
         // One with a state folder of its own is a trial or a test: nothing of it leaves this PC.
         if (Variable("AGENTTERM_STATE_DIR")) return std::nullopt;
-        return "https://agentterm-push.agentterm.workers.dev";
+        return channel::kRelay;
     } else {
         // On this PC only: nothing of a development build leaves it.
         const auto own = Variable("AGENTTERM_PUSH_RELAY");

@@ -239,3 +239,47 @@ test("RELAY-12 pushes are limited by the caller's address too, whatever the toke
   const { ticket: t, expires } = tickets[0];
   assert.equal((await call("/v1/push", { token: tokens[0], ticket: t, expires, payload }, "203.0.113.10")).status, 200, "another address is not held back");
 });
+
+const report = (more = {}) => ({ client: "0f8fad5b-d9cb-469f-a165-70867728950e", session: 1798400000, version: "0.17.0-beta.1", system: "10.0.26300", events: [{ name: "agent_started", params: { agent: "claude" }, after: 5000 }], ...more });
+
+test("RELAY-13 a report reaches Google Analytics with what is known of it, and without the caller's address", async () => {
+  assert.equal((await call("/v1/report", report())).status, 503, "with no key it reports nothing");
+  assert.equal(sent.length, 0);
+  env.GA_API_SECRET = "a key", env.GA_MEASUREMENT_ID = "G-TEST";
+  assert.equal((await call("/v1/report", report(), "198.51.100.7")).status, 200);
+  assert.equal(sent[0].url, "https://www.google-analytics.com/mp/collect?measurement_id=G-TEST&api_secret=a+key");
+  const body = JSON.parse(sent[0].body);
+  assert.deepEqual(body.events, [{ name: "agent_started", params: { agent: "claude", app_version: "0.17.0-beta.1", session_id: "1798400000", engagement_time_msec: 5000 } }]);
+  assert.deepEqual(body.consent, { ad_user_data: "DENIED", ad_personalization: "DENIED" });
+  assert.deepEqual(body.device, { category: "desktop", operating_system: "Windows", operating_system_version: "10.0.26300" });
+  assert.ok(!JSON.stringify(sent[0]).includes("198.51.100.7"));
+  const crash = { name: "app_crash", params: { code: "c0000005", at: "1a2b3c.4d5e" } };
+  assert.equal((await call("/v1/report", report({ events: [crash, { name: "app_open" }] }))).status, 200);
+});
+
+test("RELAY-14 only the words of the list are passed on", async () => {
+  env.GA_API_SECRET = "a key", env.GA_MEASUREMENT_ID = "G-TEST";
+  const wrong = [
+    { events: [{ name: "agent_started", params: { agent: "C:/Users/me" } }] },
+    { events: [{ name: "agent_started", params: { agent: "claude", folder: "secret" } }] },
+    { events: [{ name: "agent_started" }] },
+    { events: [{ name: "constructor" }] },
+    { events: [{ name: "app_crash", params: { code: "c0000005", at: "main.cpp" } }] },
+    { events: [] },
+    { events: Array(11).fill({ name: "app_open" }) },
+    { client: "me@example.com" },
+    { version: "0.17.0 on my PC" },
+    { system: "DESKTOP-1" },
+    { session: "1" },
+  ];
+  for (const one of wrong) assert.equal((await call("/v1/report", report(one))).status, 400, JSON.stringify(one));
+  assert.equal((await call("/v1/report", "null")).status, 400);
+  assert.equal(sent.length, 0);
+});
+
+test("RELAY-15 reports are limited by the caller's address", async () => {
+  env.GA_API_SECRET = "a key", env.GA_MEASUREMENT_ID = "G-TEST";
+  let count = 0;
+  env.REPORT_LIMIT = { limit: async () => ({ success: (count += 1) <= 1 }) };
+  assert.deepEqual([(await call("/v1/report", report())).status, (await call("/v1/report", report())).status], [200, 429]);
+});

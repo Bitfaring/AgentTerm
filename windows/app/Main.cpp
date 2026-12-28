@@ -3,6 +3,7 @@
 #include <shellapi.h>
 
 #include "Channel.h"
+#include "CrashNote.h"
 #include "Files.h"
 #include "HostKeeper.h"
 #include "Log.h"
@@ -55,9 +56,14 @@ int Run(HINSTANCE instance, int how) {
     }
     StartLog("app");
     Log("started, release " + std::string(channel::kVersion));
+    const auto noted = StateDirectory() / "crash.txt";
+    const auto crash = CrashNote::Take(noted);
+    if (crash) Log("it crashed the last time: " + crash->code + " at " + crash->where + ", release " + crash->release);
+    CrashNote::Install(noted);
     // For as long as the program: what still tries to reach a host as it ends uses it.
     static HostKeeper keeper;
     Window window(instance, keeper);
+    window.ReportStart(crash);
     window.Show(how);
     if (!link.empty()) window.OpenLink(link);
     MSG message;

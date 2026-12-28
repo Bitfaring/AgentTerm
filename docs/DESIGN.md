@@ -583,6 +583,12 @@ is not sent at all; nothing of it is logged, stored or put in a message to
 a client. The outside world is passed in as `Environment`, so the tests run
 against canned answers and never touch a keychain or the network.
 
+On Windows `windows/host/AccountUsage.cpp` does the same with the sign-ins as
+they are kept there: files of Claude Code and Codex, the Credential Manager for
+Antigravity, `gh auth token` for Copilot CLI. A host with a home or a state
+folder of its own, as a test's, asks no service but the stand-in of
+`AGENTTERM_ACCOUNT_SERVICE`.
+
 ## The agents' own records
 
 `AgentHistory` reads the files each agent CLI keeps about its own
@@ -1746,6 +1752,17 @@ screen can be looked at and tested in a build without a service,
 `AGENTTERM_REPORTING_PREVIEW=<name>` starts `Telemetry` with a sink that
 sends nothing and preferences of that name; a released build with a
 service never reads it.
+
+On Windows there is no Firebase for this, so `windows/app/Reports.cpp` is the
+gate and hands each event to AgentTerm's relay (`/v1/report`), which checks it
+against its own list and passes it on to Google Analytics; the relay holds the
+key, since Google asks for it to be kept out of what is given away. The number
+the app is counted by is made by chance with the first event and forgotten when
+usage statistics are turned off; a crash or a problem goes under a number of its
+own, used once. A report that cannot be sent is lost. `CrashNote.cpp` writes
+where the app crashed into `crash.txt` as it does: the kind and up to ten places
+in the program, as numbers, which are read and reported at the next start.
+`AGENTTERM_REPORTS_SERVICE` gives a development build a stand-in on this PC.
 
 An event's name is none of those Firebase keeps for itself, which it drops
 when an app logs them: a started session was "session_start" until 0.15.2 and

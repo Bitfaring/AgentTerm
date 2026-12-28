@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "AccountUsage.h"
 #include "ActivityFeed.h"
 #include "AgentRecords.h"
 #include "AgentSetup.h"
@@ -178,6 +179,8 @@ private:
     void TellAgentSetup(std::optional<ClientId> to);
     void RunAgentSetup(const std::optional<std::string>& agent, bool isRemoving);
 
+    std::set<std::string> AgentsRunning() const;
+
     // ServerNotices.cpp
     /// Who a client is told for: this PC's own app, or a device. One that does not say what it is is told none.
     std::optional<std::string> NoticeKey(const Client& client) const;
@@ -258,10 +261,13 @@ private:
     Loop loop_{"host"};
     AwakeKeeper awake_;
     RemoteListeners remote_;
-    HttpPoster http_;
+    HttpClient http_;
     PushCenter push_;
     ActivityFeed activity_;
+    AccountUsageKeeper accounts_;
     Loop work_{"work"};
+    /// The agents' services, which may be slow to answer.
+    Loop services_{"services"};
     /// Apart from the rest: an agent takes seconds to answer, and the relay may.
     Loop setups_{"setup"};
     /// What goes to one device goes in order. Another's does not wait for it, nor does a notice for

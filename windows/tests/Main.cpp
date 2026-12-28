@@ -1,7 +1,9 @@
 #include <windows.h>
 
 #include <exception>
+#include <stdexcept>
 
+#include "CrashNote.h"
 #include "Test.h"
 
 static int failures = 0;
@@ -16,7 +18,26 @@ void Fail(const char* file, int line, const std::string& what) {
     std::cout << "  " << file << ":" << line << ": " << what << "\n";
 }
 
+namespace {
+
+// Something to find in the note: not made part of what calls it.
+__declspec(noinline) void Crash(volatile int* nowhere) { *nowhere = 1; }
+
+/// Crashes as asked, for the test of what is noted then, which starts this program again.
+int CrashAs(const std::string& how, const char* note) {
+    // Windows shows and sends nothing of it.
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    agentterm::CrashNote::Install(note);
+    if (how == "memory") Crash(nullptr);
+    if (how == "terminate") std::terminate();
+    if (how == "throw") throw std::runtime_error("nobody catches it");
+    return 0;
+}
+
+}
+
 int main(int count, char** arguments) {
+    if (count == 4 && std::string(arguments[1]) == "--crash") return CrashAs(arguments[2], arguments[3]);
     SetConsoleOutputCP(CP_UTF8);
     int ran = 0, failed = 0;
     for (const Test& test : AllTests()) {

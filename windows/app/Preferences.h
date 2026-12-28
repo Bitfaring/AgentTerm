@@ -3,6 +3,7 @@
 #include <optional>
 #include <string>
 
+#include "Reports.h"
 #include "TabSplit.h"
 #include "Terminal.h"
 
@@ -26,6 +27,9 @@ struct Preferences {
     bool notifies = true;
     /// The user asked not to be shown the onboarding again.
     bool hidesOnboarding = false;
+    /// What may be sent to the developer, and the number the app is counted by.
+    ReportingChoices reporting;
+    std::string reportClient;
     /// What is on show of each project, by the computer's number and the project's folder.
     std::map<std::string, std::map<std::string, TabSplit>> splits;
     /// Where the window was, not maximized, in the screen's pixels.

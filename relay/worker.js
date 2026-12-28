@@ -13,6 +13,12 @@
 //                     ends the device's Live Activity (#168): `token` is the
 //                     activity's own, signed for by the device's ticket;
 //                     `urgent` true asks for it to be shown at once (#233)
+// POST /v1/report    {client, session, version, system, events: [{name,
+//                     params, after?}]}                    -> {ok: true} | {error, reason}
+//                     what AgentTerm for Windows may report, as the user
+//                     allows: Google Analytics gets it without the caller's
+//                     address. Firebase has no library for Windows that
+//                     does it, and the key it takes does not belong in an app.
 //
 // Priorities (#233, decided by the owner on 2026-11-22): a notification is
 // sent at once (apns-priority 10), with sound, time-sensitive, so that it
@@ -37,6 +43,10 @@
 //   REGISTER_LIMIT optional: a rate limiting binding for /v1/register, keyed
 //                  by the caller's address, so that tickets are not handed
 //                  out in bulk
+//   REPORT_LIMIT   optional: a rate limiting binding for /v1/report, keyed by
+//                  the caller's address
+//   GA_API_SECRET  secret: of the Measurement Protocol, and
+//   GA_MEASUREMENT_ID  the stream it is of; without them nothing is reported
 
 const TICKET_DAYS = 30;
 const JWT_SECONDS = 50 * 60; // Apple takes a token for an hour at most, and refuses one renewed more often than every 20 minutes.
@@ -65,6 +75,7 @@ async function route(request, env) {
   const caller = request.headers.get("cf-connecting-ip") ?? "unknown";
   if (url.pathname === "/v1/register") return register(body, env, caller);
   if (url.pathname === "/v1/push") return push(body, env, caller);
+  if (url.pathname === "/v1/report") return report(body, env, caller);
   return reply(404, { error: "path" });
 }
 
@@ -176,6 +187,57 @@ async function send(token, env, type, priority, collapse, payload, topic = env.A
   // 410 is a token the device no longer has: the host forgets it.
   const status = answer.status === 410 || reason === "BadDeviceToken" || reason === "Unregistered" ? 410 : 502;
   return reply(status, { error: "apns", reason: reason || `HTTP ${answer.status}` });
+}
+
+// MARK: reports
+
+// Everything that can be reported. A value is one of these words, or has one of these shapes: there
+// is no way to pass on a folder, a file's name or anything a terminal showed.
+const EVENTS = {
+  app_open: {},
+  agent_started: { agent: ["claude", "codex", "agy", "copilot", "shell"] },
+  pair_device_opened: { tailscale: ["ready", "not_installed", "signed_out", "not_connected"] },
+  version_mismatch: { host: ["older", "newer"] },
+  app_problem: { kind: ["host_exited_unexpectedly"] },
+  // The number Windows gives the kind of crash, and where in the program it was.
+  app_crash: { code: /^[0-9a-f]{8}$/, at: /^[0-9a-f]{1,8}(\.[0-9a-f]{1,8}){0,10}$/ },
+};
+const VERSION = /^(dev|\d{1,4}\.\d{1,4}\.\d{1,4}(-[a-z]{1,8}\.\d{1,4})?)$/;
+
+const fits = (rule, value) => typeof value === "string" && (Array.isArray(rule) ? rule.includes(value) : rule.test(value));
+
+async function report(body, env, caller) {
+  if (!env.GA_API_SECRET || !env.GA_MEASUREMENT_ID) return reply(503, { error: "report", reason: "not set up" });
+  if (env.REPORT_LIMIT) {
+    const { success } = await env.REPORT_LIMIT.limit({ key: caller });
+    if (!success) return reply(429, { error: "limit", reason: "too many reports from this address" });
+  }
+  const { client, session, version, system, events } = body ?? {};
+  const known =
+    fits(/^[0-9a-f-]{36}$/, client) && Number.isInteger(session) && session > 0 && fits(VERSION, version) && fits(/^\d{1,3}\.\d{1,3}\.\d{1,6}$/, system) && Array.isArray(events) && events.length > 0 && events.length <= 10;
+  if (!known) return reply(400, { error: "report", reason: "not a report" });
+  const told = [];
+  for (const event of events) {
+    const rules = Object.hasOwn(EVENTS, event?.name) ? EVENTS[event.name] : undefined;
+    const params = event?.params ?? {};
+    const isKnown = rules && Object.keys(params).length === Object.keys(rules).length && Object.entries(rules).every(([name, rule]) => fits(rule, params[name]));
+    if (!isKnown) return reply(400, { error: "report", reason: "not an event" });
+    // How long the app was in use since the event before, a day at most.
+    const after = Number.isInteger(event.after) ? Math.min(Math.max(event.after, 1), 86_400_000) : 1;
+    told.push({ name: event.name, params: { ...params, app_version: version, session_id: String(session), engagement_time_msec: after } });
+  }
+  const query = new URLSearchParams({ measurement_id: env.GA_MEASUREMENT_ID, api_secret: env.GA_API_SECRET });
+  const answer = await fetch(`https://www.google-analytics.com/mp/collect?${query}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      client_id: client,
+      consent: { ad_user_data: "DENIED", ad_personalization: "DENIED" },
+      device: { category: "desktop", operating_system: "Windows", operating_system_version: system },
+      events: told,
+    }),
+  });
+  return answer.ok ? reply(200, { ok: true }) : reply(502, { error: "report", reason: `HTTP ${answer.status}` });
 }
 
 // MARK: tickets

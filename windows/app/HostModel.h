@@ -83,6 +83,8 @@ public:
         std::function<void(const std::string&)> copied;
         /// What the agents have of the app's in their configuration.
         std::function<void()> setUp;
+        /// Something that is counted, when the user allows it.
+        std::function<void(const ReportedEvent&)> report;
     };
 
     /// This PC's own.

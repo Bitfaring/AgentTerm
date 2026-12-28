@@ -11,6 +11,16 @@ namespace agentterm {
 
 namespace {
 constexpr auto kLookEvery = std::chrono::seconds(6);
+
+/// Nothing where no service is to be asked.
+AccountUsageKeeper::Fetch AskingServices(HttpClient& http, HANDLE stopping) {
+    if (!account_usage::World::OfThisPc(http, stopping)) return nullptr;
+    return [&http, stopping](const std::string& agent) {
+        // Anew each time: the user may have moved an agent's folder since.
+        const auto world = account_usage::World::OfThisPc(http, stopping);
+        return world ? account_usage::Fetch(agent, *world) : std::nullopt;
+    };
+}
 }
 
 Server::Server()
@@ -61,7 +71,8 @@ Server::Server()
               });
           }),
       activity_(loop_, push_,
-          {.status = [this] { return AgentsStatus::Of(Infos(), failures_); }, .present = [this] { return PresentDevices(); }, .deliver = [this](const PushCenter::Push& push) { SendPush(push); }}) {}
+          {.status = [this] { return AgentsStatus::Of(Infos(), failures_); }, .present = [this] { return PresentDevices(); }, .deliver = [this](const PushCenter::Push& push) { SendPush(push); }}),
+      accounts_(loop_, services_, AskingServices(http_, stopping_.Get()), [this] { Broadcast(Message::Of("accountUsage", accounts_.List())); }) {}
 
 Server::~Server() {
     Stop();
@@ -188,6 +199,7 @@ void Server::LookRegularly() {
     ReadEvents();
     LookAtStatusLines();
     LookAtRecords();
+    accounts_.Refresh(AgentsRunning());
     activity_.RefreshIfOld();
     if (login_) {
         // Turned on or off outside AgentTerm, in Windows' Settings.

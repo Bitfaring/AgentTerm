@@ -33,22 +33,23 @@ HttpAnswer NotReached() {
 
 }
 
-void HttpPoster::Stop() {
+void HttpClient::Stop() {
     std::lock_guard lock(mutex_);
     isStopped_ = true;
     // Closed from here, what waits on it returns with an error.
     for (void* request : std::exchange(requests_, {})) WinHttpCloseHandle(request);
 }
 
-HttpPoster::~HttpPoster() {
+HttpClient::~HttpClient() {
     Stop();
     if (session_) WinHttpCloseHandle(session_);
 }
 
-HttpAnswer HttpPoster::PostJson(const std::string& url, const std::string& json) {
+HttpAnswer HttpClient::PostJson(const std::string& url, const std::string& json) { return Send({.url = url, .headers = {{"Content-Type", "application/json"}}, .body = json}); }
+
+HttpAnswer HttpClient::Send(const HttpRequest& asked, size_t largest) {
     constexpr int kTimeout = 20'000;
-    constexpr size_t kLargest = 64 * 1024;
-    const std::wstring address = ToWide(url);
+    const std::wstring address = ToWide(asked.url);
     URL_COMPONENTS parts{};
     parts.dwStructSize = sizeof parts;
     parts.dwHostNameLength = parts.dwUrlPathLength = DWORD(-1);
@@ -64,7 +65,7 @@ HttpAnswer HttpPoster::PostJson(const std::string& url, const std::string& json)
     }
     const Handle connection(WinHttpConnect(session_, host.c_str(), parts.nPort, 0));
     if (!connection) return NotReached();
-    Handle opened(WinHttpOpenRequest(connection.get(), L"POST", path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0));
+    Handle opened(WinHttpOpenRequest(connection.get(), asked.body ? L"POST" : L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0));
     if (!opened) return NotReached();
     void* const request = opened.get();
     {
@@ -73,23 +74,27 @@ HttpAnswer HttpPoster::PostJson(const std::string& url, const std::string& json)
         requests_.insert(opened.release());
     }
     struct Closing {
-        HttpPoster& poster;
+        HttpClient& client;
         void* const request;
         ~Closing() {
-            std::lock_guard lock(poster.mutex_);
-            if (poster.requests_.erase(request) > 0) WinHttpCloseHandle(request);
+            std::lock_guard lock(client.mutex_);
+            if (client.requests_.erase(request) > 0) WinHttpCloseHandle(request);
         }
     } closing{*this, request};
     // What is sent goes to that address and to no other it may name.
     DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof never);
-    if (!WinHttpSendRequest(request, L"content-type: application/json\r\n", DWORD(-1), const_cast<char*>(json.data()), DWORD(json.size()), DWORD(json.size()), 0) || !WinHttpReceiveResponse(request, nullptr)) return NotReached();
+    DWORD cookies = WINHTTP_DISABLE_COOKIES;
+    WinHttpSetOption(request, WINHTTP_OPTION_DISABLE_FEATURE, &cookies, sizeof cookies);
+    for (const auto& [name, value] : asked.headers) WinHttpAddRequestHeaders(request, ToWide(name + ": " + value).c_str(), DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+    std::string body = asked.body.value_or("");
+    if (!WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, body.data(), DWORD(body.size()), DWORD(body.size()), 0) || !WinHttpReceiveResponse(request, nullptr)) return NotReached();
     DWORD status = 0, size = sizeof status;
     WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX);
     HttpAnswer answer{int(status), {}};
     char piece[4096];
     DWORD count = 0;
-    while (answer.body.size() < kLargest && WinHttpReadData(request, piece, sizeof piece, &count) && count > 0) answer.body.append(piece, count);
+    while (answer.body.size() < largest && WinHttpReadData(request, piece, sizeof piece, &count) && count > 0) answer.body.append(piece, count);
     return answer;
 }
 

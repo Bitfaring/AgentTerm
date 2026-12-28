@@ -41,12 +41,27 @@ std::string ProgramOnPort(uint16_t port) {
     return {};
 }
 
+/// What the host leaves where the next one looks for it.
+std::optional<Json> Marker() {
+    auto marker = ParseJson(ReadText(StateDirectory() / ("host-" + std::to_string(LocalPort()) + ".json")).value_or(""));
+    if (!marker || !marker->is_object()) return std::nullopt;
+    return marker;
+}
+
 bool IsRunning() { return IsHostRunning(LocalPort()); }
 
 }
 
 std::string HostKeeper::EnsureRunning() {
-    if (IsRunning()) return {};
+    if (IsRunning()) {
+        wasRunning_ = true;
+        return {};
+    }
+    // One that stops as asked, by whomever, takes its marker away or says in it why.
+    if (wasRunning_.exchange(false)) {
+        const auto marker = Marker();
+        if (marker && !marker->contains("stopReason") && died) died();
+    }
     if (keepsDying_) return KeepsDyingWords();
     const std::wstring program = (ProgramDirectory() / "agenttermd.exe").wstring();
     std::wstring command = CommandLine(program, {});
@@ -67,7 +82,10 @@ std::string HostKeeper::EnsureRunning() {
     DWORD status = 0;
     if (WaitForSingleObject(process.Get(), 50) == WAIT_OBJECT_0 && GetExitCodeProcess(process.Get(), &status)) {
         // Another start of it was quicker.
-        if (IsRunning()) return {};
+        if (IsRunning()) {
+            wasRunning_ = true;
+            return {};
+        }
         if (status == host_exit::kKeepsDying) {
             keepsDying_ = true;
             return KeepsDyingWords();
@@ -78,13 +96,13 @@ std::string HostKeeper::EnsureRunning() {
         }
         return "The part of AgentTerm that keeps the sessions stopped as it was started. Its log is " + FromPath(StateDirectory() / "host.log") + ".";
     }
+    wasRunning_ = true;
     return {};
 }
 
 std::optional<std::string> HostKeeper::OtherCopy() {
-    // It leaves its number where the next host looks for it.
-    const auto marker = ParseJson(ReadText(StateDirectory() / ("host-" + std::to_string(LocalPort()) + ".json")).value_or(""));
-    if (!marker || !marker->is_object()) return std::nullopt;
+    const auto marker = Marker();
+    if (!marker) return std::nullopt;
     const OwnedHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, marker->value("pid", DWORD(0))));
     wchar_t path[1024];
     DWORD size = DWORD(std::size(path));
@@ -98,6 +116,7 @@ std::optional<std::string> HostKeeper::OtherCopy() {
 }
 
 void HostKeeper::Stop() {
+    wasRunning_ = false;
     const OwnedHandle stop(OpenEventW(EVENT_MODIFY_STATE, FALSE, StopEventName(LocalPort()).c_str()));
     if (stop) SetEvent(stop.Get());
 }

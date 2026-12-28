@@ -172,9 +172,10 @@ void Window::Line(Rect& at, float around) {
 
 void Window::Switch(const Rect& at, bool isOn, std::function<void(bool)> act, const std::string& tip, const std::string& name) {
     const Rect track{at.Right() - Px(32), std::round(at.Center().y - Px(9)), Px(32), Px(18)};
-    canvas_->Round(track, Px(9), isOn ? theme::kAccent : Color::White(0.18f));
+    canvas_->Round(track, Px(9), isOn ? theme::kAccent : Color::White(act ? 0.18f : 0.09f));
     const float knob = Px(14);
-    canvas_->Round({isOn ? track.Right() - knob - Px(2) : track.x + Px(2), track.y + Px(2), knob, knob}, knob / 2, kWhite);
+    canvas_->Round({isOn ? track.Right() - knob - Px(2) : track.x + Px(2), track.y + Px(2), knob, knob}, knob / 2, act ? kWhite : kWhite.Faded(0.4f));
+    if (!act) return Read(name + ", off, cannot be changed", at);
     AddHit({.area = at, .act = [act = std::move(act), isOn] { act(!isOn); }, .tip = tip, .role = Role::Switch, .name = name, .isOn = isOn});
 }
 

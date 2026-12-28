@@ -15,6 +15,7 @@
 #include "Canvas.h"
 #include "Grid.h"
 #include "HostKeeper.h"
+#include "CrashNote.h"
 #include "HostModel.h"
 #include "Notifications.h"
 #include "PairedHosts.h"
@@ -65,6 +66,9 @@ public:
     Window& operator=(const Window&) = delete;
 
     void Show(int how);
+    /// The app was opened, and how it ended the last time, when that was a crash. Asks what may be
+    /// reported, when nobody said yet.
+    void ReportStart(const std::optional<CrashNote>& crash);
     /// Opens a pairing link the app was started with.
     void OpenLink(const std::string& link);
     HWND Handle() const { return window_; }
@@ -242,6 +246,11 @@ private:
     void OfferOnboarding();
     void OnboardingPanel(Rect& at);
     void DrawOnboarding();
+    void ReportingStep(Rect& at);
+    void SetReporting(const ReportingChoices& choices);
+    /// Counts it, when the user allows it.
+    void Report(const ReportedEvent& event);
+    void CountPairing();
     void ShowStep(int step);
     bool IsAtPermissions() const;
     void FinishOnboarding();
@@ -422,6 +431,7 @@ private:
     HWND window_ = nullptr;
     HostKeeper& keeper_;
     Preferences looks_;
+    Reports reports_;
     bool isUnsaved_ = false;
     PairedHosts paired_;
     std::unique_ptr<HostModel> local_, remote_;
@@ -574,6 +584,11 @@ private:
     HBRUSH fieldBrush_ = nullptr;
 
     int step_ = 0;
+    /// The onboarding has the step that asks what may be reported, and what its switches say.
+    bool asksReporting_ = false;
+    ReportingChoices offered_;
+    /// This opening of the pairing panel was counted.
+    bool isPairingCounted_ = false;
     bool hidesOnboarding_ = false, isOnboardingOffered_ = false;
     /// Seconds the pairing panel is open.
     int pairingSeconds_ = 0;

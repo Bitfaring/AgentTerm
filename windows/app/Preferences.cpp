@@ -34,6 +34,9 @@ Preferences Preferences::Load() {
         kept.staysInTray = json->value("staysInTray", kept.staysInTray);
         kept.notifies = json->value("notifies", kept.notifies);
         kept.hidesOnboarding = json->value("hidesOnboarding", kept.hidesOnboarding);
+        kept.reporting.usage = json->value("usageStatistics", kept.reporting.usage);
+        kept.reporting.crashes = Optional<bool>(*json, "crashReports");
+        kept.reportClient = json->value("reportClient", kept.reportClient);
         if (const auto splits = json->find("splits"); splits != json->end()) kept.splits = splits->get<decltype(kept.splits)>();
         kept.host = json->value("host", kept.host);
         if (const auto place = json->find("place"); place != json->end())
@@ -46,7 +49,9 @@ Preferences Preferences::Load() {
 
 void Preferences::Save() const {
     Json json = {{"font", font}, {"fontSize", fontSize}, {"cursor", kCursors[int(cursor)]}, {"cursorBlinks", cursorBlinks}, {"scrollback", scrollback}, {"showsFolders", showsFolders},
-        {"foldersWidth", foldersWidth}, {"host", host}, {"staysInTray", staysInTray}, {"notifies", notifies}, {"hidesOnboarding", hidesOnboarding}, {"splits", splits}};
+        {"foldersWidth", foldersWidth}, {"host", host}, {"staysInTray", staysInTray}, {"notifies", notifies}, {"hidesOnboarding", hidesOnboarding}, {"splits", splits}, {"usageStatistics", reporting.usage}};
+    if (reporting.crashes) json["crashReports"] = *reporting.crashes;
+    if (!reportClient.empty()) json["reportClient"] = reportClient;
     if (place) json["place"] = {{"x", place->x}, {"y", place->y}, {"width", place->width}, {"height", place->height}, {"isMaximized", place->isMaximized}};
     if (!WriteText(File(), Dump(json, 2))) Log("the window's settings could not be written");
 }

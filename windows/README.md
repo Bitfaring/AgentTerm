@@ -84,15 +84,30 @@ an agent and quits it. The sessions run in the host either way.
 
 ## Not there yet
 
-- What each account has left, for the PC.
-- Crash reports and usage statistics: nothing is sent.
-- An installer, signing and updates.
+- A signature on the installer (docs/RELEASE.md, "Windows"), and updates by itself: another version is installed over
+  the one that is there.
+- Reports from a released build, until the relay that passes them on has its key (relay/README.md).
 - An agent typed into a shell is recognized by its program: one that runs as a plain `node.exe` is not.
+
+## What an account has left
+
+While an agent has a session, the host asks that agent's own service what the account has used, with the sign-in the
+agent keeps on this PC: Claude Code's `.credentials.json`, Codex's `auth.json`, Antigravity's in the Credential
+Manager, and `gh auth token` for Copilot CLI. It goes to that service only, over HTTPS, and is neither renewed, kept
+nor logged.
+
+## The installer
+
+`windows\scripts\package.ps1` makes it (docs/RELEASE.md, "Windows"). It needs Inno Setup
+(`winget install JRSoftware.InnoSetup`). A crash of the app is noted in `crash.txt` in its data folder, as numbers
+only, and written in `app.log` when it is opened again; `windows\scripts\crash-place.ps1` names its places.
 
 ## Trying it without touching your own
 
 `AGENTTERM_STATE_DIR`, `AGENTTERM_PORT` and `AGENTTERM_HOME` give a run its own data, port and home folder.
 `AGENTTERM_LOCAL_ADDRESS` and `AGENTTERM_TAILSCALE_ADDRESS` (for example `127.0.0.2`) stand in for the PC's addresses.
 `AGENTTERM_GRACE_SECONDS` shortens how long the host waits before it tells other devices, and `AGENTTERM_PUSH_RELAY`, in
-a development build, names a stand-in for the relay on `127.0.0.1`. `AGENTTERM_NO_ONBOARDING=1` leaves the onboarding out. `AGENTTERM_QUIET=1` keeps the app out of the notification area; its window then quits when it is closed. The tests set
+a development build, names a stand-in for the relay on `127.0.0.1`, as
+`AGENTTERM_ACCOUNT_SERVICE` does for the agents' services and `AGENTTERM_REPORTS_SERVICE` for the relay's reports.
+`AGENTTERM_NO_ONBOARDING=1` leaves the onboarding out. `AGENTTERM_QUIET=1` keeps the app out of the notification area; its window then quits when it is closed. The tests set
 what they need of these.

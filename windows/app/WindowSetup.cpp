@@ -13,8 +13,8 @@ namespace agentterm {
 
 namespace {
 
-constexpr const char* kSteps[] = {"Welcome", "Folders", "Permissions", "Agent Hooks", "iPhone"};
-enum Step { kWelcome, kFolders, kPermissions, kHooks, kPhone, kStepCount };
+constexpr const char* kSteps[] = {"Welcome", "Reports", "Folders", "Permissions", "Agent Hooks", "iPhone"};
+enum Step { kWelcome, kReports, kFolders, kPermissions, kHooks, kPhone, kStepCount };
 
 }
 
@@ -28,6 +28,8 @@ void Window::OfferOnboarding() {
 }
 
 void Window::ShowStep(int step) {
+    // Reports only while it is to be answered.
+    if (step == kReports && !asksReporting_) step += step_ > step ? -1 : 1;
     step_ = std::clamp(step, 0, kStepCount - 1);
     panelScroll_ = 0;
     if (IsAtPermissions()) CheckPermissions();
@@ -59,6 +61,7 @@ void Window::OnboardingPanel(Rect& at) {
         Label(at, "Welcome to " + std::string(channel::kAppName), Style(22).Strong().Wrapped(), theme::kText, Px(12));
         Label(at, "A terminal for coding agents. Start Claude Code, Codex, Copilot CLI and Antigravity in your projects, see what each is doing, answer them when they wait for you, and carry on from your iPhone.", Style(13).Wrapped(), theme::kText, Px(12));
         return Label(at, "The next steps set it up. Each can be skipped, and done later in Settings.", Style(13).Wrapped(), theme::kDim);
+    case kReports: return ReportingStep(at);
     case kFolders:
         heading("Your projects", "Add the folders of your projects: their agents are kept together, and your iPhone lists them too.");
         if (host.Folders().empty()) Label(at, "No folders yet.", Style(13).Wrapped(), theme::kDim, Px(14));
@@ -80,6 +83,50 @@ void Window::OnboardingPanel(Rect& at) {
     }
 }
 
+// ---- What is reported to the developer
+
+void Window::ReportStart(const std::optional<CrashNote>& crash) {
+    if (crash) reports_.Crashed(crash->code, crash->where, crash->release);
+    Report(ReportedEvent::AppOpen());
+    // At once, whatever else is: until it is answered nothing is sent.
+    if (reports_.ShouldAsk() && !Variable("AGENTTERM_NO_ONBOARDING")) isOnboardingOffered_ = true, OpenPanel(Panel::Onboarding);
+}
+
+void Window::Report(const ReportedEvent& event) {
+    reports_.Record(event);
+    if (reports_.Client() == looks_.reportClient) return;
+    looks_.reportClient = reports_.Client();
+    SavePreferences();
+}
+
+void Window::SetReporting(const ReportingChoices& choices) {
+    const bool isAnswer = !reports_.Choices().crashes;
+    reports_.SetChoices(choices);
+    looks_.reporting = choices;
+    looks_.reportClient = reports_.Client();
+    SavePreferences();
+    // The app was open before it was allowed to say so.
+    if (isAnswer) Report(ReportedEvent::AppOpen());
+    Changed();
+}
+
+void Window::CountPairing() {
+    if (panel_ != Panel::PairDevice || isPairingCounted_) return;
+    for (const RemoteWayState& way : local_->Ways())
+        if (way.way == RemoteWay::Tailscale) isPairingCounted_ = true, Report(ReportedEvent::PairDeviceOpened(way.readiness));
+}
+
+void Window::ReportingStep(Rect& at) {
+    Rect head = at.CutTop(Px(24));
+    Sign(icons::kHand, head.CutLeft(Px(24)), 18, theme::kDim, theme::kDim);
+    canvas_->Text(reporting_words::kTitle, head.Inset(Px(6), 0), Style(16).Strong(), theme::kText);
+    at.CutTop(Px(10));
+    Label(at, reporting_words::kIntro, Style(13).Wrapped(), theme::kDim, Px(14));
+    Card(at, [&](Rect& in) { SettingSwitch(in, reporting_words::kCrashTitle, reporting_words::kCrashDetail, {}, offered_.crashes == true, [this](bool isOn) { offered_.crashes = isOn, Changed(); }); });
+    Card(at, [&](Rect& in) { SettingSwitch(in, reporting_words::kUsageTitle, reporting_words::kUsageDetail, {}, offered_.usage, [this](bool isOn) { offered_.usage = isOn, Changed(); }); });
+    Label(at, reporting_words::kFooter, Style(11.5f).Wrapped(), theme::kDim);
+}
+
 void Window::DrawOnboarding() {
     const Rect whole = Whole();
     const float head = Px(54), foot = Px(56), width = std::min(Px(720), whole.w - Px(24)), height = std::min(Px(460) + head + foot, whole.h - Px(24));
@@ -92,10 +139,13 @@ void Window::DrawOnboarding() {
     canvas_->Fill({top.x, top.Bottom() - 1, top.w, 1}, theme::kHairline);
     canvas_->Fill({bottom.x, bottom.y, bottom.w, 1}, theme::kHairline);
 
-    float used = Px(18) * (kStepCount - 1);
-    for (const char* step : kSteps) used += canvas_->Measure(step, Style(12).Strong()).x + Px(20);
+    const auto isShown = [this](int step) { return step != kReports || asksReporting_; };
+    float used = -Px(18);
+    for (int index = 0; index < kStepCount; ++index)
+        if (isShown(index)) used += canvas_->Measure(kSteps[index], Style(12).Strong()).x + Px(38);
     float x = std::round(top.Center().x - used / 2);
     for (int index = 0; index < kStepCount; ++index) {
+        if (!isShown(index)) continue;
         const bool isNow = index == step_;
         const Rect at{x, std::round(top.Center().y - Px(12)), canvas_->Measure(kSteps[index], Style(12).Strong()).x + Px(20), Px(24)};
         if (isNow || IsOver(at)) canvas_->Round(at, Px(12), Color::White(isNow ? 0.12f : 0.06f));
@@ -114,7 +164,11 @@ void Window::DrawOnboarding() {
 
     Rect row = bottom.Inset(Px(14), 0);
     const bool isLast = step_ == kStepCount - 1;
-    const auto next = [this, isLast] { isLast ? FinishOnboarding() : ShowStep(step_ + 1); };
+    const auto next = [this, isLast] {
+        // Its Next is the answer: what its switches say is kept.
+        if (step_ == kReports) SetReporting(offered_);
+        isLast ? FinishOnboarding() : ShowStep(step_ + 1);
+    };
     Rect buttons = row;
     ButtonIn(buttons, {.label = isLast ? "Done" : "Next"}, Look::Main, next);
     if (step_ > 0) ButtonIn(buttons, {.label = "Back"}, Look::Raised, [this] { ShowStep(step_ - 1); });

@@ -43,9 +43,10 @@ void Window::OpenPanel(Panel panel) {
     menu_.reset();
     popover_.reset();
     focused_.clear();
-    if (panel == Panel::Onboarding) hidesOnboarding_ = false, ShowStep(0);
+    if (panel == Panel::Onboarding) hidesOnboarding_ = false, asksReporting_ = reports_.ShouldAsk(), offered_ = {.usage = true, .crashes = true}, ShowStep(0);
     if (panel == Panel::PairDevice) {
         pairingSeconds_ = 0;
+        isPairingCounted_ = false;
         justPaired_.clear();
         allowProblem_.clear();
         knownDevices_.clear();

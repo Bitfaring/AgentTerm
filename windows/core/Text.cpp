@@ -197,4 +197,18 @@ std::string ClockTime(double at) {
     return ToUtf8(text);
 }
 
+std::optional<double> DateIn(const std::string& text) {
+    std::tm day{};
+    double seconds = 0;
+    int length = 0;
+    if (sscanf_s(text.c_str(), "%4d-%2d-%2dT%2d:%2d:%lf%n", &day.tm_year, &day.tm_mon, &day.tm_mday, &day.tm_hour, &day.tm_min, &seconds, &length) != 6) return std::nullopt;
+    day.tm_year -= 1900, day.tm_mon -= 1;
+    const std::string zone = text.substr(size_t(length));
+    int hours = 0, minutes = 0;
+    if (zone != "Z" && sscanf_s(zone.c_str(), "%3d:%2d", &hours, &minutes) != 2) return std::nullopt;
+    const int64_t began = _mkgmtime64(&day);
+    if (began < 0) return std::nullopt;
+    return double(began) + seconds - (hours * 60 + (zone.starts_with('-') ? -minutes : minutes)) * 60;
+}
+
 }

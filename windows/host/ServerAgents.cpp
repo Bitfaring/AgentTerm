@@ -208,6 +208,13 @@ void Server::LookAtRecords() {
     });
 }
 
+std::set<std::string> Server::AgentsRunning() const {
+    std::set<std::string> agents;
+    for (const auto& [id, session] : sessions_)
+        if (const std::string agent = session->info.AgentId(); !agent.empty()) agents.insert(agent);
+    return agents;
+}
+
 // ---- Answering
 
 void Server::Answer(Client& client, SessionId id, const AgentState& state, const std::string& text) {

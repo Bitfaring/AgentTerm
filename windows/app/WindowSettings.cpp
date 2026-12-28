@@ -107,7 +107,8 @@ void Window::Card(Rect& at, const std::function<void(Rect&)>& draw) {
 void Window::SettingSwitch(Rect& at, const std::string& label, const std::string& detail, const std::string& help, bool isOn, std::function<void(bool)> act) {
     const Rect all = at;
     Rect words{at.x, at.y, at.w - Px(48), 0};
-    Label(words, label, Style(13).Wrapped(), theme::kText, Px(1));
+    // With nothing to do it is one that cannot be changed.
+    Label(words, label, Style(13).Wrapped(), act ? theme::kText : theme::kDim, Px(1));
     Label(words, detail, Style(11).Wrapped(), theme::kDim);
     const Rect row = at.CutTop(words.y - all.y);
     Switch(row, isOn, std::move(act), help, label);
@@ -433,15 +434,20 @@ void Window::PermissionSettings(Rect& at) {
 }
 
 void Window::PrivacySettings(Rect& at) {
-    SettingsHeader(at, icons::kHand, kBlueTint, "Privacy", "What leaves this PC, and to whom.");
-    Card(at, [&](Rect& in) {
-        Label(in, std::string(channel::kAppName) + " for Windows reports nothing", Style(13).Strong().Wrapped(), theme::kText, Px(6));
-        Label(in, "It sends no usage numbers and no reports of what went wrong, to anyone.", Style(12).Wrapped(), theme::kDim);
-    });
-    Card(at, [&](Rect& in) {
-        Label(in, "Your devices", Style(13).Strong().Wrapped(), theme::kText, Px(6));
-        Label(in, "What is in your sessions goes only to the devices you paired, straight to them and encrypted, over your own network or Tailscale.", Style(12).Wrapped(), theme::kDim);
-    });
+    SettingsHeader(at, icons::kHand, kBlueTint, "Privacy", "What " + std::string(channel::kAppName) + " reports to its developer. Your terminals and prompts are never part of it.");
+    // Off in a build with nobody to report to, whatever is kept.
+    const bool isAvailable = reports_.IsAvailable();
+    const ReportingChoices& choices = reports_.Choices();
+    const auto set = [&](auto change) {
+        return isAvailable ? std::function<void(bool)>([this, change](bool isOn) {
+            ReportingChoices changed = reports_.Choices();
+            change(changed, isOn);
+            SetReporting(changed);
+        }) : nullptr;
+    };
+    Card(at, [&](Rect& in) { SettingSwitch(in, reporting_words::kCrashTitle, reporting_words::kCrashDetail, {}, isAvailable && choices.crashes == true, set([](ReportingChoices& one, bool isOn) { one.crashes = isOn; })); });
+    Card(at, [&](Rect& in) { SettingSwitch(in, reporting_words::kUsageTitle, reporting_words::kUsageDetail, {}, isAvailable && choices.usage, set([](ReportingChoices& one, bool isOn) { one.usage = isOn; })); });
+    if (!isAvailable) SignLabel(at, icons::kNote, reporting_words::kUnavailable, 11.5f, theme::kDim, theme::kDim, Px(14));
     Card(at, [&](Rect& in) {
         Label(in, "Its log", Style(13).Strong().Wrapped(), theme::kText, Px(6));
         Label(in, "What the app and its host did is written in files on this PC, without what is in your sessions.", Style(12).Wrapped(), theme::kDim, Px(10));

@@ -162,7 +162,9 @@ void Server::Handle(Client& client, const Message& message) {
     } else if (name == "listDirectory") {
         ListDirectory(client, Optional<std::string>(body, "path"));
     } else if (name == "accountUsage") {
-        Send(client, Message::Of("accountUsage", Json::array()));
+        // Asking again is allowed, but not in a tight loop.
+        if (body.value("refresh", false)) accounts_.Refresh(AgentsRunning(), AccountUsageKeeper::kAgain);
+        Send(client, Message::Of("accountUsage", accounts_.List()));
     } else if (name == "setTabLayout") {
         SetTabs(client, body["_0"].get<TabLayout>());
     } else if (name == "setStartAtLogin") {

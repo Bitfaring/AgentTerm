@@ -240,6 +240,7 @@ void Server::Admit(Client& client, DeviceRegistry::Identity identity) {
     Send(client, Message::Of("keepAwake", awake_.IsOn()));
     Send(client, Message::Of("keepAwakeOptions", awake_.Options()));
     Send(client, Message::Of("macInUse", isInUse_));
+    if (const auto usage = accounts_.List(); !usage.empty()) Send(client, Message::Of("accountUsage", usage));
     // What was seen on another device while this one was away, as far as its agent still says it.
     std::erase_if(noticesSeen_, [this](const auto& one) {
         const Session* session = FindSession(one.first);

@@ -36,6 +36,8 @@ std::string ReplaceAll(std::string text, std::string_view from, std::string_view
 
 /// "14:05", or "2:05 PM": as the user has Windows write it.
 std::string ClockTime(double at);
+/// Seconds since 1970 of "2026-11-20T01:02:03.123Z", or with "+07:00" at its end.
+std::optional<double> DateIn(const std::string& text);
 
 /// Each character of a text by its number.
 template <typename Each>

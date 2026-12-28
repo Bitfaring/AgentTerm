@@ -147,6 +147,7 @@ void Server::Create(Client& client, const CreateRequest& request) {
     // The creator learns of its session with its request.
     Attach(client, *raw, request.size, std::nullopt, std::nullopt, request.requestId);
     BroadcastSessions();
+    accounts_.Refresh(AgentsRunning());
 }
 
 void Server::Attach(Client& client, Session& session, TermSize size, std::optional<int64_t> have, std::optional<int> history, std::optional<int64_t> request) {

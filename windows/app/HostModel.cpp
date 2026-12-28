@@ -378,6 +378,7 @@ void HostModel::Compare(const Json& welcome) {
     if (const auto match = MatchOfProtocol(welcome.value("version", 0), kProtocolVersion); match != HostMatch::Same) {
         otherHost_ = HostMatchWords::Of(match, IsLocal() ? std::string() : name_, std::nullopt);
         isOld_ = IsLocal() && match == HostMatch::HostOlder;
+        events_.report(ReportedEvent::VersionMismatch(match == HostMatch::HostOlder));
         return;
     }
     if (!IsLocal()) return;
@@ -661,6 +662,7 @@ void HostModel::Launch(const AgentInfo* agent) {
     if (!CanStart()) return;
     CreateRequest request;
     if (agent) request.command = agent->id, request.title = agent->name;
+    events_.report(ReportedEvent::AgentStarted(agent ? std::optional(agent->id) : std::nullopt));
     request.cwd = folder_;
     request.size = grid_;
     request.requestId = ++request_;

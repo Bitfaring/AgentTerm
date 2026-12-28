@@ -18,6 +18,11 @@ no push (principle 7); a build made from the source has none either.
 | `POST /v1/push` | `{token, ticket, expires, activity: {token, event, state, mac, urgent?}}` | The Live Activity (#168): `liveactivity` to the activity's own token (or its push-to-start token for `start`), at `<topic>.push-type.liveactivity`, priority 10 to start and for an update or end marked `urgent: true`, 5 otherwise (#233); `state` is `AgentsStatus`, in the clear, since iOS draws the activity from it |
 | `POST /v1/push` | `{token, ticket, expires, payload, collapse?}` | An alert at priority 10, with sound, `interruption-level: time-sensitive` (#233); `{ok: true}`; 400 for a payload that is not a sealed notice (base64, 3000 characters at most); 401 for a ticket it did not sign or that expired; 410 for a token APNs no longer knows; 429 for more than 30 a minute to one device, or 120 from one address (#312); 502 with APNs' reason otherwise |
 
+| `POST /v1/report` | `{client, session, version, system, events: [{name, params, after?}]}` | What the Windows app may report, as the user allows: passed on to Google Analytics (the Measurement Protocol), without the caller's address; 400 for anything that is not in the list of events in `worker.js`; 429 for more than 20 a minute from one address; 503 while it has no key |
+
+The Mac and iPhone apps report through Firebase's own library, which has none for this on Windows. The key the
+Measurement Protocol takes is to be kept secret, so the relay holds it, not the app, and checks every word again.
+
 ## Priorities (#233)
 
 Decided by the owner on 2026-11-22. What needs the user is high: a
@@ -56,8 +61,18 @@ npx wrangler secret put TICKET_SECRET     # a long random string: openssl rand -
 npx wrangler deploy --var APNS_KEY_ID:<key id> --var APNS_TEAM_ID:<team id>
 ```
 
+For the reports of the Windows app, once: in Google Analytics, a web data stream, and in it an API secret
+(**Measurement Protocol API secrets**). Then
+
+```sh
+npx wrangler secret put GA_API_SECRET
+npx wrangler deploy --var GA_MEASUREMENT_ID:G-... --var APNS_KEY_ID:<key id> --var APNS_TEAM_ID:<team id>
+```
+
+and the variable `WINDOWS_REPORTS` of the repository is set to `true`. Not done yet: `/v1/report` is not deployed.
+
 Then the relay's address goes into `PushRelay.release` in
-`Sources/AgentTermProtocol/Push.swift`, and the next release carries it.
+`Sources/AgentTermProtocol/Push.swift` and `kRelay` in `windows/core/Channel.h`, and the next release carries it.
 
 Deployed on 2026-11-19 at `https://agentterm-push.agentterm.workers.dev`
 (the account's workers.dev subdomain is `agentterm`), with Workers Logs off.
