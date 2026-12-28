@@ -5,7 +5,7 @@ I, Manh Pham, independently develop the iPhone app and the hosts for macOS and W
 Claude Code, Codex, Antigravity and GitHub Copilot CLI are command-line programs of their respective owners that the user installs separately on the computer. AgentTerm starts them in a terminal; it does not include them, their accounts or their content, and is not affiliated with them. References to macOS and Windows describe which computers the host runs on.
 
 HOW TO TEST
-1. On a Mac with macOS 14 or later, on the same network as the iPhone, install AgentTerm 1.0.0 from https://github.com/Bitfaring/AgentTerm/releases/tag/v1.0.0 (under Assets, AgentTerm-1.0.0.dmg; open it and drag the app to Applications), and open it. Please use this version: an older one does not work with this iPhone app.
+1. On a Mac with macOS 14 or later, on the same network as the iPhone, install AgentTerm 1.0.1 from https://github.com/Bitfaring/AgentTerm/releases/tag/v1.0.1 (under Assets, AgentTerm-1.0.1.dmg; open it and drag the app to Applications), and open it. Please use this version: an older one does not work with this iPhone app.
 2. In the Mac app, click "Pair Device". It shows a QR code.
 3. On the iPhone, open AgentTerm and scan the code. The camera is used only for this. iOS asks to allow the local network: allow it, since the app reaches the Mac over it. Without a camera, "Enter a pairing link" accepts the link shown under the code.
 4. The iPhone lists the Mac's folders. Tap "Shell" under a folder to start a terminal session; no coding agent or account is needed to test.
