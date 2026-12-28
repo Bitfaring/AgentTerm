@@ -15,6 +15,12 @@ import sys
 # 27.3): it and its content hold each other. SwiftTerm makes one for each
 # terminal, which the app takes away at once (#376).
 HELD_BY_IOS = {"TerminalAccessory"}
+# SwiftTerm keeps how the last paragraphs it drew are laid out, for all
+# terminals together, and their lines' identities with them. It empties this
+# once there are 256 (TerminalBidi.swift, `cacheState`): how many there are at a
+# look says how full it is, not what a closed terminal left (#376). A paragraph is
+# a line, or the several a long one wrapped to, so twice as many are let pass.
+KEPT_UP_TO = {"BufferLine.RenderIdentity": 512}
 
 
 def own_objects(path):
@@ -47,10 +53,12 @@ def main():
     print("leaks:", said(leaks_path, r"(\d+ leaks for [^\n]*)"))
     for name in sorted(HELD_BY_IOS & after.keys()):
         print(f"held by iOS itself: {name}, {before.get(name, 0)} to {after[name]}")
+    for name in sorted(KEPT_UP_TO.keys() & after.keys()):
+        print(f"kept up to {KEPT_UP_TO[name]}: {name}, {before.get(name, 0)} to {after[name]}")
     wrong = [
         f"{name}: {before.get(name, 0)} to {count} in {rounds} rounds"
         for name, count in sorted(after.items())
-        if name not in HELD_BY_IOS and count - before.get(name, 0) >= rounds
+        if name not in HELD_BY_IOS and count > KEPT_UP_TO.get(name, 0) and count - before.get(name, 0) >= rounds
     ]
     with open(leaks_path, errors="replace") as text:
         report = text.read()
