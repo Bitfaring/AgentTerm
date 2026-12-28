@@ -140,8 +140,9 @@ void Window::ButtonIn(Rect& row, const ButtonWords& words, Look look, std::funct
 
 void Window::IconButton(const Rect& at, const wchar_t* icon, float size, const std::string& tip, std::function<void()> act, Color color) {
     const bool isClose = icon == icons::kClose;
-    if (IsOver(at)) canvas_->Round(at, Px(isClose ? 4.0f : 5.0f), Color::White(IsPressed(at) ? 0.2f : isClose ? 0.14f : 0.08f));
-    Sign(icon, at, size, IsOver(at) && color == theme::kDim ? theme::kText : color);
+    const bool isOver = act && IsOver(at);
+    if (isOver) canvas_->Round(at, Px(isClose ? 4.0f : 5.0f), Color::White(IsPressed(at) ? 0.2f : isClose ? 0.14f : 0.08f));
+    Sign(icon, at, size, isOver && color == theme::kDim ? theme::kText : color);
     AddHit({.area = at, .act = std::move(act), .tip = tip, .role = Role::Button, .name = tip});
 }
 

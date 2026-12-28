@@ -16,6 +16,7 @@
 #include "Files.h"
 #include "Log.h"
 #include "Pairing.h"
+#include "SpokenAnswer.h"
 #include "Text.h"
 
 namespace agentterm {
@@ -176,10 +177,20 @@ std::string Window::AnswerInFront() {
     return front && front->state && front->state->kind == AgentState::Kind::Done ? front->state->said.value_or("") : std::string();
 }
 
+std::string Window::WhyNoAnswer() {
+    const SessionInfo* front = Host().Selected();
+    std::string agent = front ? front->AgentId() : std::string();
+    if (const auto& known = Host().Agents(); known)
+        for (const AgentInfo& one : *known)
+            if (one.id == agent) agent = one.name;
+    return WhyNothingToRead(agent, front ? front->state : std::nullopt, front ? front->link : std::nullopt);
+}
+
 void Window::ToggleReading() {
     if (reader_ && reader_->IsReading()) return reader_->Stop(), Changed();
     const std::string answer = AnswerInFront();
-    if (answer.empty()) return;
+    // By its key: the button cannot be pressed then.
+    if (answer.empty()) return Fail(WhyNoAnswer());
     if (!reader_) reader_ = std::make_unique<AnswerReader>(window_, kReadMessage);
     readOf_ = Host().Selected()->LayoutId();
     if (const std::string problem = reader_->Read(answer); !problem.empty()) Fail(problem);

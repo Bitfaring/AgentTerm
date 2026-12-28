@@ -79,4 +79,12 @@ std::vector<std::string> SpokenParagraphs(const std::string& answer) {
     return spoken;
 }
 
+std::string WhyNothingToRead(const std::string& agent, const std::optional<AgentState>& state, const std::optional<AgentLink>& link) {
+    if (agent.empty()) return "There is no answer to read: no agent is at work in this tab.";
+    if (!state && !(link && link->hooks == true))
+        return "AgentTerm has not heard from " + agent + " in this tab, so it does not know its answer. If " + agent + " has answered already, its hooks are missing: install them in Settings > Agent Hooks, then start it again.";
+    if (state && state->kind == AgentState::Kind::Done) return agent + " is done, but did not tell AgentTerm what it said, so there is nothing to read.";
+    return agent + " is not done yet. Its answer can be read once it is.";
+}
+
 }

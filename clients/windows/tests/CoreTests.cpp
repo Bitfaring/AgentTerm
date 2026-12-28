@@ -345,3 +345,17 @@ TEST(TheTabOnShowStaysWhenTheirOrderChanges) {
     split.Keep(before);
     CHECK_EQUAL(split.Tab(SplitPart::Main, after), std::string("a"));
 }
+
+TEST(TheSpeakerSaysWhyThereIsNothingToRead) {
+    const auto says = [](const std::string& agent, const std::optional<AgentState>& state, std::optional<bool> hooks, const char* words) {
+        return WhyNothingToRead(agent, state, hooks ? std::optional(AgentLink{hooks}) : std::nullopt).find(words) != std::string::npos;
+    };
+    CHECK(says("", std::nullopt, std::nullopt, "no agent is at work"));
+    CHECK(says("Codex", std::nullopt, std::nullopt, "Settings > Agent Hooks"));
+    CHECK(says("Codex", std::nullopt, false, "Settings > Agent Hooks"));
+    CHECK(says("Claude Code", std::nullopt, true, "not done yet"));
+    AgentState working;
+    working.kind = AgentState::Kind::Working;
+    CHECK(says("Claude Code", working, true, "not done yet"));
+    CHECK(says("Copilot CLI", AgentState::Done(std::nullopt), true, "did not tell"));
+}

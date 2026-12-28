@@ -411,7 +411,7 @@ void Window::DrawSplitToggles(Rect at) {
     StopReadingOfAnother();
     if (reader_ && reader_->IsReading()) button(icons::kStop, "Stop Reading (Ctrl+Shift+R)", [this] { ToggleReading(); }, theme::kAccent);
     else if (!AnswerInFront().empty()) button(icons::kSpeaker, "Read Answer Aloud (Ctrl+Shift+R)", [this] { ToggleReading(); }, theme::kDim);
-    else button(icons::kSpeaker, "The agent's last answer is known once it is done", [] {}, theme::kFaint);
+    else button(icons::kSpeaker, "Read Answer Aloud (Ctrl+Shift+R)\n" + WhyNoAnswer(), nullptr, theme::kFaint);
     button(icons::kMicrophone, "Dictate into the terminal, with Windows' voice typing (Windows+H)", [this] { Dictate(); }, theme::kDim);
 }
 

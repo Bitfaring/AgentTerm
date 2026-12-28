@@ -156,6 +156,8 @@ private:
     void Dictate();
     /// What the agent in front said at the end of its turn, or nothing.
     std::string AnswerInFront();
+    /// Why there is none, and what to do.
+    std::string WhyNoAnswer();
     void ToggleReading();
     void StateInFront(const std::optional<AgentState>& before, const std::optional<AgentState>& now);
     /// Another session is in front than the one whose answer is read.
@@ -299,6 +301,7 @@ private:
     void Button(const Rect& at, const ButtonWords& words, Look look, std::function<void()> act, bool isEnabled = true, Size size = Size::Usual);
     /// Cut off the right of a row, in the middle of its height.
     void ButtonIn(Rect& row, const ButtonWords& words, Look look, std::function<void()> act, bool isEnabled = true, Size size = Size::Usual);
+    /// One without an act cannot be pressed, and its tip says why.
     void IconButton(const Rect& at, const wchar_t* icon, float size, const std::string& tip, std::function<void()> act, Color color = theme::kDim);
     void Sign(const wchar_t* sign, const Rect& at, float size, Color color, Color ground = theme::kPanel);
     void Switch(const Rect& at, bool isOn, std::function<void(bool)> act, const std::string& tip = {}, const std::string& name = {});

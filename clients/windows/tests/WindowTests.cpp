@@ -150,7 +150,7 @@ public:
     struct Part {
         std::string name, value;
         CONTROLTYPEID kind = 0;
-        bool isOn = false;
+        bool isOn = false, isEnabled = false;
         /// In the window's own pixels.
         RECT area{};
         POINT Middle() const { return {(area.left + area.right) / 2, (area.top + area.bottom) / 2}; }
@@ -175,6 +175,8 @@ public:
             if (FAILED(all->GetElement(index, &one)) || FAILED(one->get_CurrentName(&name)) || FAILED(one->get_CurrentBoundingRectangle(&part.area))) continue;
             part.name = ToUtf8(std::wstring(name, SysStringLen(name)));
             SysFreeString(name);
+            BOOL isEnabled = FALSE;
+            if (SUCCEEDED(one->get_CurrentIsEnabled(&isEnabled))) part.isEnabled = isEnabled;
             MapWindowPoints(nullptr, window_, reinterpret_cast<POINT*>(&part.area), 2);
             ComPtr<IUIAutomationSelectionItemPattern> choice;
             BOOL isOn = FALSE;
@@ -375,6 +377,11 @@ void RestartTheHost() {
     CHECK(app.Find(UIA_ButtonControlTypeId, "Claude Code is not installed").has_value());
     CHECK(app.Press("Shell"));
     CHECK(app.HasTabs(1, 0));
+    // The speaker over a shell cannot be pressed; its key says that there is nothing to read.
+    const auto speaker = app.Find(UIA_ButtonControlTypeId, "Read Answer Aloud");
+    CHECK(speaker && !speaker->isEnabled && speaker->name.find("no agent is at work") != std::string::npos);
+    app.Key('R', {VK_CONTROL, VK_SHIFT});
+    CHECK(app.Press("OK"));
 
     const DWORD before = app.Host();
     CHECK(before != 0);
