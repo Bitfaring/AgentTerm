@@ -192,6 +192,36 @@ test('a session shows what its agent does, and every device is told once', async
   phone.close();
 });
 
+test('an agent is done once what it left in the background is', async () => {
+  const info = await start('claude');
+  const server = { id: 'b1', type: 'shell', status: 'running' };
+  const subagents = ['a1', 'a2'].map((id) => ({ id, type: 'subagent', status: 'running' }));
+  const steps = [
+    ['UserPromptSubmit', { prompt: 'go' }],
+    ['Stop', { last_assistant_message: 'started', background_tasks: [server, ...subagents] }],
+    ['PermissionRequest', { agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'npm test' } }],
+    ['PostToolUse', { agent_id: 'a2', tool_name: 'Bash' }],
+    ['PostToolUse', { agent_id: 'a1', tool_name: 'Bash' }],
+    ['UserPromptSubmit', { prompt: '<task-notification>' }],
+    ['Stop', { last_assistant_message: 'noted', background_tasks: [server] }],
+    ['UserPromptSubmit', { prompt: '<task-notification>' }],
+    ['Stop', { last_assistant_message: 'All of it.', background_tasks: [] }],
+  ];
+  for (const [event, input] of steps) {
+    tell(info.id, event, input);
+    // A hook's event takes the place of the one before: longer than the host takes to read it.
+    await sleep(400);
+  }
+  const seen = [];
+  while (!seen.at(-1)?.done) seen.push((await stateOf(window, info.id, (one) => one.state)).state);
+  assert.deepEqual(seen.map((state) => Object.keys(state)[0]).filter((name, at, all) => name !== all[at - 1]), ['working', 'waitingForPermission', 'working', 'done']);
+  assert.equal(seen.at(-1).done.said, 'All of it.');
+  const { _0: notice } = await window.next('notice', ({ _0 }) => _0.session === info.id && _0.kind.agent?._0.done);
+  assert.equal(notice.kind.agent._0.done.said, 'All of it.');
+  window.send('kill', { session: info.id });
+  await window.next('exited', ({ session }) => session === info.id);
+});
+
 test('an agent typed in a shell is found, and one without hooks is said to have none', async () => {
   window.send('create', { _0: { size: kSize, command: 'cmd.exe', cwd: host.home } });
   const { _0: shell } = await window.next('attached');

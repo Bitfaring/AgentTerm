@@ -80,10 +80,11 @@ void Server::ReadEvents() {
         }
         // Its hooks are heard; in a shell, the agent typed in it.
         if (HooksHeard(*session, agent)) isChanged = true;
+        const Json input = record->value("input", Json::object());
         // Antigravity's own list says so only later.
-        if (const Json input = record->value("input", Json::object()); agent == "agy" && session->info.AgentId() == agent && input.is_object() && input.value("conversationId", Json()).is_string())
+        if (agent == "agy" && session->info.AgentId() == agent && input.is_object() && input.value("conversationId", Json()).is_string())
             session->info.conversationId = input["conversationId"].get<std::string>();
-        hooks::Change change = hooks::ChangeOf(agent, event, record->value("input", Json::object()), at);
+        hooks::Change change = agent == "claude" ? session->claudeTurn.ChangeOf(event, input, session->info.state, at) : hooks::ChangeOf(agent, event, input, at);
         if (!change.isNew) continue;
         SessionInfo& info = session->info;
         // Still working is working since it began.

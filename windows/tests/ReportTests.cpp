@@ -102,6 +102,8 @@ TEST(ABuildWithoutAServiceReportsNothing) {
     CHECK(reports.Client().empty());
 }
 
+// AddressSanitizer takes a crash for itself, and tells of it instead.
+#ifndef __SANITIZE_ADDRESS__
 TEST(WhereItCrashedIsNoted) {
     const std::regex places("[0-9a-f]{1,8}(\\.[0-9a-f]{1,8})*");
     for (const auto& [how, code] : {std::pair(L"memory", "c0000005"), std::pair(L"terminate", "40000015"), std::pair(L"throw", "e06d7363")}) {
@@ -114,3 +116,4 @@ TEST(WhereItCrashedIsNoted) {
         CHECK(note->where.find('.') != std::string::npos);
     }
 }
+#endif

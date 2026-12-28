@@ -5,6 +5,7 @@
 
 #include "AgentAnswer.h"
 #include "AgentHooks.h"
+#include "ClaudeTurn.h"
 #include "AgentRecords.h"
 #include "AgentSetup.h"
 #include "Channel.h"
@@ -246,4 +247,52 @@ TEST(APushIsShortEnough) {
     for (int index = 0; index < 290; ++index) command += "😀", words += "😀";
     const Json asked = push_notice::Of({.id = 1, .session = 1, .name = words, .folder = words, .state = AgentState::Permission(permission::Question(command))});
     CHECK(Dump(asked).size() <= 2200 && asked["state"]["waitingForPermission"]["_0"]["choices"].empty());
+}
+
+namespace {
+
+using Told = std::pair<std::string, std::string>;
+
+/// A letter for each state a session goes through, from what Claude Code tells its hooks: Working,
+/// Permission, Done.
+std::string StatesOf(const std::vector<Told>& events) {
+    hooks::ClaudeTurn turn;
+    std::optional<AgentState> state;
+    std::string all;
+    for (const auto& [event, json] : events) {
+        if (hooks::Change change = turn.ChangeOf(event, *ParseJson(json), state, 1); change.isNew) state = change.state;
+        all += !state ? '-' : state->kind == AgentState::Kind::Working ? 'W' : state->kind == AgentState::Kind::Done ? 'D' : 'P';
+    }
+    return all;
+}
+
+Told Stop(const std::string& tasks) { return {"Stop", R"({"last_assistant_message":"ok","background_tasks":[)" + tasks + "]}"}; }
+std::string By(const std::string& agent) { return agent.empty() ? "" : R"("agent_id":")" + agent + R"(",)"; }
+Told Ask(const std::string& agent) { return {"PermissionRequest", "{" + By(agent) + R"("tool_name":"Bash","tool_input":{"command":"make test"}})"}; }
+Told Used(const std::string& agent) { return {"PostToolUse", "{" + By(agent) + R"("tool_name":"Bash"})"}; }
+Told Over(const std::string& agent) { return {"PostToolUse", R"({"tool_name":"Agent","tool_response":{"status":"completed","agentId":")" + agent + R"("}})"}; }
+
+const Told kPrompt{"UserPromptSubmit", R"({"prompt":"next"})"}, kWoken{"UserPromptSubmit", R"({"prompt":"<task-notification>\n<task-id>a1</task-id>"})"};
+const std::string kServer = R"({"id":"b1","type":"shell","status":"running","command":"npm run dev"})", kSubagent = R"({"id":"a1","type":"subagent","status":"running"})";
+
+}
+
+TEST(WhatIsLeftRunningKeepsNoLaterTurnFromBeingDone) {
+    CHECK_EQUAL(StatesOf({kPrompt, Stop(kServer), kPrompt, Stop(kServer)}), "WWWD");
+    // Its own prompt is not the user's.
+    CHECK_EQUAL(StatesOf({kPrompt, Stop(kServer + "," + kSubagent), kWoken, Stop(kServer)}), "WWWW");
+    CHECK_EQUAL(StatesOf({kPrompt, Stop(kSubagent), kPrompt, Stop(kSubagent), kWoken, Stop("")}), "WWWWWD");
+    // A release that does not say what runs, and one that says it otherwise.
+    CHECK_EQUAL(StatesOf({kPrompt, {"Stop", R"({"last_assistant_message":"ok"})"}}), "WD");
+    CHECK_EQUAL(StatesOf({kPrompt, {"Stop", R"({"background_tasks":["b1",{"id":3}]})"}, {"Stop", "[]"}}), "WDD");
+}
+
+TEST(AWaitIsOverByTheOneThatWaits) {
+    CHECK_EQUAL(StatesOf({Ask("a1"), Used("a2"), Used(""), Used("a1")}), "PPPW");
+    CHECK_EQUAL(StatesOf({Ask(""), Used("a2"), Used("")}), "PPW");
+    // Refused, it ended without a tool.
+    CHECK_EQUAL(StatesOf({Ask("a1"), Over("a2"), Over("a1")}), "PPW");
+    // The turn ended while it waits.
+    CHECK_EQUAL(StatesOf({Ask("a1"), Stop(kSubagent), Used("a1")}), "PPW");
+    CHECK_EQUAL(StatesOf({Ask("a1"), kPrompt}), "PW");
 }

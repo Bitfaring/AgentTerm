@@ -5,6 +5,7 @@
 #include <string>
 
 #include "AgentHooks.h"
+#include "ClaudeTurn.h"
 #include "Crypto.h"
 #include "Loop.h"
 #include "Protocol.h"
@@ -47,6 +48,8 @@ struct Session {
 
     /// What its agent's hooks last said.
     std::string lastEvent;
+    /// What Claude Code has under way in it, in the background too.
+    hooks::ClaudeTurn claudeTurn;
     /// When a first message was sent to its agent, by which its hooks are to be heard.
     hooks::FirstPrompt firstPrompt;
     std::optional<double> firstPromptAt;

@@ -840,6 +840,7 @@ read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
 | WIN-51 | The app crashes: memory used wrongly, an exception nobody catches, `terminate` | It is opened again | `app.log` says the code and the places, `crash-place.ps1` names them; it is reported once, when allowed | auto (`ReportTests.cpp`), hand |
 | WIN-52 | The installer of `package.ps1 -Trial` | It is installed; the app is opened and a session started; it is installed over; the session is looked at | It asks for no administrator; the window closes, the session goes on; the old programs are `*.old` until the next time; a pairing link opens the app | hand |
 | WIN-53 | Installed, the hooks of an agent installed, start at login on, devices allowed in the firewall | It is uninstalled | It asks first. The programs, the hooks, the link, the start at login and the firewall's rule are gone, the agent's other settings as they were; the app's data folder stays | hand |
+| WIN-54 (#373) | A stand-in Claude Code in the Windows host | As AGENT-20 to AGENT-22 of the Mac's host: a turn ends with a command and a subagent in the background, one waits for permission while another works | Working, waiting for permission, working, done: done once, after the last of them; a command that ran before the prompt is not waited for | auto (`HookTests.cpp`, `agents.test.mjs`) |
 | WIN-33 | The build with AddressSanitizer | Every W test | None stops at memory used wrongly | W (`build.ps1 -Sanitize`) |
 
 ### The tests themselves
