@@ -77,7 +77,10 @@ Root: HKCU; Subkey: "Software\Classes\{#Scheme}\DefaultIcon"; ValueType: string;
 Root: HKCU; Subkey: "Software\Classes\{#Scheme}\shell\open\command"; ValueType: string; ValueData: """{app}\AgentTerm.exe"" ""%1"""
 
 [Run]
-Filename: "{app}\AgentTerm.exe"; Description: "Open {#AppName}"; Flags: nowait postinstall skipifsilent
+; By Explorer, and not by Setup: what Setup starts inherits its RedirectionGuard, and so would the
+; host and all its sessions. Windows then lets them through no junction an administrator did not
+; make, and Codex, for one, is installed behind such a one.
+Filename: "{win}\explorer.exe"; Parameters: """{app}\AgentTerm.exe"""; Description: "Open {#AppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 Type: files; Name: "{app}\*.old"
