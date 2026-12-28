@@ -175,6 +175,7 @@ scripts/test-mac.sh "TabsTests/test(Closing|TheBar)"       # a pattern, as --fil
 BEHIND=1 scripts/test-mac.sh                              # while someone works at this Mac: the app opens on its
                                                           # own display and never takes the keyboard; the tests that
                                                           # need it in front are skipped, to be run another time
+BEHIND=1 scripts/test-both.sh "iPhone Air"                 # the same, for the two apps together
 ```
 
 When a Mac test fails, its message ends with everything that was on screen
