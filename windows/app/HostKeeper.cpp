@@ -1,7 +1,5 @@
 #include "HostKeeper.h"
 
-#include <algorithm>
-
 #include "Files.h"
 #include "HostSignal.h"
 #include "Log.h"
@@ -11,24 +9,19 @@ namespace agentterm {
 
 namespace {
 
-constexpr auto kDeathsWithin = std::chrono::minutes(1);
-constexpr size_t kDeathsThatBreak = 3;
 constexpr auto kStartPatience = std::chrono::seconds(15);
-constexpr DWORD kPortInUse = 2;
 
-bool IsRunning() { return bool(OwnedHandle(OpenEventW(SYNCHRONIZE, FALSE, StopEventName(LocalPort()).c_str()))); }
+std::string KeepsDyingWords() {
+    return "The part of AgentTerm that keeps the sessions stopped unexpectedly again and again, so it is not started again by itself. Its log is " + FromPath(StateDirectory() / "host.log") + ".";
+}
+
+bool IsRunning() { return IsHostRunning(LocalPort()); }
 
 }
 
 std::string HostKeeper::EnsureRunning() {
     if (IsRunning()) return {};
-    {
-        const std::lock_guard lock(mutex_);
-        std::erase_if(deaths_, [](auto at) { return std::chrono::steady_clock::now() - at > kDeathsWithin; });
-        if (deaths_.size() >= kDeathsThatBreak)
-            return "The part of AgentTerm that keeps the sessions stopped unexpectedly " + std::to_string(deaths_.size()) + " times within a minute, so it is not started again by itself. Its log is " +
-                FromPath(StateDirectory() / "host.log") + ".";
-    }
+    if (keepsDying_) return KeepsDyingWords();
     const std::wstring program = (ProgramDirectory() / "agenttermd.exe").wstring();
     std::wstring command = CommandLine(program, {});
     STARTUPINFOW how{};
@@ -47,20 +40,16 @@ std::string HostKeeper::EnsureRunning() {
         if (WaitForSingleObject(process.Get(), 20) == WAIT_OBJECT_0) break;
     DWORD status = 0;
     if (WaitForSingleObject(process.Get(), 50) == WAIT_OBJECT_0 && GetExitCodeProcess(process.Get(), &status)) {
-        if (status == kPortInUse) return "Another program uses port " + std::to_string(LocalPort()) + ", which AgentTerm needs. Close that program, then try again.";
+        // Another start of it was quicker.
+        if (IsRunning()) return {};
+        if (status == host_exit::kKeepsDying) {
+            keepsDying_ = true;
+            return KeepsDyingWords();
+        }
+        if (status == host_exit::kPortInUse) return "Another program uses port " + std::to_string(LocalPort()) + ", which AgentTerm needs. Close that program, then try again.";
         return "The part of AgentTerm that keeps the sessions stopped as it was started. Its log is " + FromPath(StateDirectory() / "host.log") + ".";
     }
     return {};
-}
-
-void HostKeeper::Died() {
-    const std::lock_guard lock(mutex_);
-    deaths_.push_back(std::chrono::steady_clock::now());
-}
-
-void HostKeeper::Forgive() {
-    const std::lock_guard lock(mutex_);
-    deaths_.clear();
 }
 
 void HostKeeper::Stop() {

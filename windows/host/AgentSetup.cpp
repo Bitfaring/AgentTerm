@@ -21,7 +21,7 @@ namespace {
 using Settings = nlohmann::ordered_json;
 
 constexpr const char* kSharedServer = "daemon_auto_start";
-constexpr auto kPatience = std::chrono::seconds(30);
+constexpr auto kPatience = std::chrono::seconds(120);
 /// Seconds a hook may take before its agent goes on without it.
 constexpr int kHookTimeout = 10;
 

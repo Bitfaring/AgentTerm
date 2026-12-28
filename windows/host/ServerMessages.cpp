@@ -16,7 +16,7 @@ namespace {
 /// What the drives are in, for an app that goes up from one.
 constexpr std::string_view kThisPc = "This PC";
 /// Away from the keyboard this long, nobody is taken to be at the PC.
-constexpr DWORD kIdleBeforeAway = 120'000;
+constexpr DWORD kIdleBeforeAway = 5 * 60'000;
 
 std::optional<DirectoryListing> Listing(std::string path, const std::string& home) {
     DirectoryListing listing;
@@ -113,6 +113,8 @@ void Server::Handle(Client& client, const Message& message) {
     } else if (name == "agents") {
         TellAgents(client, body["refresh"]);
     } else if (name == "agentSetupStatus") {
+        // What was last known at once: the agents take a while to answer.
+        if (setupReport_) Send(client, Message::Of("agentSetup", *setupReport_));
         TellAgentSetup(client.id);
     } else if (name == "runAgentSetup") {
         RunAgentSetup(Optional<std::string>(body, "agent"), body["remove"]);

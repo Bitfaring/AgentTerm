@@ -85,3 +85,50 @@ test('a client that does not read does not fill the host, and catches up', async
   await window.shows(info.id, 'all-of-it', 40_000);
   await sleep(100);
 });
+
+test('a host that was killed with no window open is started again, but not for ever', async () => {
+  const own = await Host.start({ environment: { AGENTTERM_KEEP_RUNNING: '1' } });
+  const marker = path.join(own.state, `host-${own.port}.json`);
+  const next = async (before) => {
+    for (let tries = 0; tries < 200; ++tries) {
+      try {
+        const { pid } = JSON.parse(fs.readFileSync(marker, 'utf8'));
+        if (pid !== before) return pid;
+      } catch {}
+      await sleep(50);
+    }
+    throw new Error(`no host after ${before}: ${own.log()}`);
+  };
+  let pid = own.process.pid;
+  const stop = () => spawnSync('powershell', ['-NoProfile', '-Command', `[Threading.EventWaitHandle]::OpenExisting('Local\\AgentTermHostStop-${own.port}').Set()`]);
+  try {
+    process.kill(pid);
+    pid = await next(pid);
+    let window = await own.window();
+    let failures = (await window.next('failures'))._0;
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0].restarted, true);
+    await window.close();
+    process.kill(pid);
+    pid = await next(pid);
+    process.kill(pid);
+    for (let tries = 0; tries < 200 && !/one after another/.test(own.log()); ++tries) await sleep(50);
+    assert.match(own.log(), /not started, as the hosts before this one died one after another/);
+    assert.equal(fs.existsSync(marker), false);
+    // The user starts it.
+    await own.run();
+    window = await own.window();
+    failures = (await window.next('failures'))._0;
+    assert.deepEqual(failures.map((one) => one.broken), [false, false, true]);
+    await window.close();
+    // One that is asked to stop stays so.
+    pid = own.process.pid;
+    stop();
+    assert.equal(await own.ended, 0);
+    await sleep(2600);
+    assert.equal(fs.existsSync(marker), false);
+  } finally {
+    stop();
+    await own.stop();
+  }
+});

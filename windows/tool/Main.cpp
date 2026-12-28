@@ -13,6 +13,7 @@
 #include "Files.h"
 #include "StatusLine.h"
 #include "Text.h"
+#include "UserPrograms.h"
 
 // What the agents run, and the user in a terminal. Apart from the host, which has no console: a
 // program an agent waits for has to be one of the console's.
@@ -20,6 +21,8 @@
 using namespace agentterm;
 
 namespace {
+
+constexpr int kNotUnderstood = 2;
 
 std::string Input() {
     _setmode(_fileno(stdin), _O_BINARY);
@@ -29,50 +32,83 @@ std::string Input() {
     return all;
 }
 
+/// The file this session's variable names; nothing when the agent that started this works for another
+/// session than its environment says.
+std::optional<std::filesystem::path> SessionFile(const char* variable) {
+    const auto file = Variable(variable);
+    if (!file || IsStartedBySharedServer()) return std::nullopt;
+    return ToPath(*file);
+}
+
 int SetUp(const std::vector<std::string>& words) {
-    std::vector<std::string> agents;
-    bool isRemoving = false;
+    std::optional<std::string> agent;
+    bool isRemoving = false, isStatusOnly = false;
     for (const std::string& word : words) {
         if (word == "--remove") isRemoving = true;
-        else if (word == "all") agents = {"claude", "codex", "copilot", "agy"};
-        else if (word == "claude" || word == "codex" || word == "copilot" || word == "agy") agents.push_back(word);
-        else return -1;
+        else if (word == "status") isStatusOnly = true;
+        else if (word == "all") agent.reset();
+        else if (word == "claude" || word == "codex" || word == "copilot" || word == "agy") agent = word;
+        else {
+            fprintf(stderr, "setup: %s is no agent; name claude, codex, copilot or agy, all, or status, and --remove to take them out\n", word.c_str());
+            return kNotUnderstood;
+        }
     }
-    if (agents.empty()) return -1;
     AgentSetup setup;
-    int status = 0;
-    for (const std::string& agent : agents) {
-        if (isRemoving) setup.Remove(agent, AgentSetup::Part::Own);
-        else setup.Install(agent, AgentSetup::Part::Own);
-        const auto problem = setup.Problem(agent);
-        const std::string said = agent + ": " + (problem ? *problem : isRemoving ? "AgentTerm's hooks are taken out." : "AgentTerm's hooks are added.");
-        fprintf(problem ? stderr : stdout, "%s\n", said.c_str());
-        if (problem) status = 1;
+    AgentSetupReport report = setup.Report();
+    const auto isMeant = [&](const AgentSetupState& state) { return !agent || state.agent == *agent; };
+    if (!isStatusOnly) {
+        for (const AgentSetupState& state : report.agents) {
+            if (!isMeant(state) || !state.isInstalled) continue;
+            printf("%s %s\n", isRemoving ? "Removing from" : "Setting up", (state.name + "…").c_str());
+            fflush(stdout);
+            if (isRemoving) setup.Remove(state.agent, AgentSetup::Part::Own);
+            else setup.Install(state.agent, AgentSetup::Part::Own);
+        }
+        report = setup.Report();
     }
-    return status;
+    bool hasFailed = false;
+    for (const AgentSetupState& state : report.agents) {
+        if (!isMeant(state)) continue;
+        if (!state.isInstalled) {
+            printf("%s: not installed\n", state.name.c_str());
+            continue;
+        }
+        const auto mark = [](std::optional<bool> value) { return !value ? "not known" : *value ? "yes" : "no"; };
+        std::string line = state.name + ": hooks " + mark(state.hooks);
+        if (state.statusLine) line += std::string(", status line ") + mark(state.statusLine);
+        if (state.sharedServerOff) line += *state.sharedServerOff ? ", shared server off" : ", shared server on";
+        printf("%s\n", line.c_str());
+        if (state.problem) {
+            printf("  %s\n", state.problem->c_str());
+            hasFailed = true;
+        } else if (!isRemoving && state.sharedServerOff == false && !state.steps.empty()) {
+            // Codex's own command for it, which this leaves to the user.
+            printf("  %s\n    %s\n", state.steps.front().title.c_str(), state.steps.front().command.c_str());
+        }
+        if (state.note && !isRemoving && !isStatusOnly) printf("  %s\n", state.note->c_str());
+    }
+    return hasFailed ? 1 : 0;
 }
 
 int Run(const std::vector<std::string>& words) {
     if (words.size() >= 3 && words[0] == "hook") {
         // Read to its end also where it is of no use: the agent is still writing it.
         const std::string input = Input();
-        if (const auto file = Variable(channel::kEventsVariable)) hooks::Save(input, words[1], words[2], ToPath(*file));
+        if (const auto file = SessionFile(channel::kEventsVariable)) hooks::Save(input, words[1], words[2], *file);
         if (const std::string reply = hooks::Reply(words[1], words[2]); !reply.empty()) puts(reply.c_str());
         // Whatever happened: an agent takes a failure for a hook's objection.
         return 0;
     }
     if (words.size() == 1 && words[0] == "statusline") {
         const std::string input = Input();
-        const auto file = Variable(channel::kUsageVariable);
-        const std::string said = status_line::Relay(input, file ? std::optional(ToPath(*file)) : std::nullopt);
+        const std::string said = status_line::Relay(input, SessionFile(channel::kUsageVariable));
         _setmode(_fileno(stdout), _O_BINARY);
         fwrite(said.data(), 1, said.size(), stdout);
         return 0;
     }
-    if (words.size() >= 2 && words[0] == "setup")
-        if (const int status = SetUp({words.begin() + 1, words.end()}); status >= 0) return status;
-    fprintf(stderr, "agenttermd-cli setup <claude|codex|copilot|agy|all> [--remove]\n  Adds %s's hooks to an agent's own configuration, or takes them out.\n", std::string(channel::kAppName).c_str());
-    return 64;
+    if (!words.empty() && words[0] == "setup") return SetUp({words.begin() + 1, words.end()});
+    fprintf(stderr, "agenttermd-cli setup [claude|codex|copilot|agy|all] [--remove]\n  Adds %s's hooks to the agents' own configuration, or takes them out.\nagenttermd-cli setup status\n  Says what each has.\n", std::string(channel::kAppName).c_str());
+    return kNotUnderstood;
 }
 
 }

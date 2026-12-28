@@ -1,8 +1,6 @@
 #pragma once
-#include <chrono>
-#include <mutex>
+#include <atomic>
 #include <string>
-#include <vector>
 
 namespace agentterm {
 
@@ -13,16 +11,14 @@ public:
     /// Starts the host unless it runs. Empty once it answers, or why it does not. One that stopped
     /// by itself again and again is not started any more until `Forgive`.
     std::string EnsureRunning();
-    /// The connection to it was lost without its having been asked to stop.
-    void Died();
-    void Forgive();
+    /// The user asks for it again.
+    void Forgive() { keepsDying_ = false; }
 
     /// Asks it to stop, as before another release of it is started. Its sessions end.
     void Stop();
 
 private:
-    std::mutex mutex_;
-    std::vector<std::chrono::steady_clock::time_point> deaths_;
+    std::atomic<bool> keepsDying_ = false;
 };
 
 }

@@ -60,8 +60,10 @@ std::optional<std::string> SummaryOf(const std::string& title, const std::string
 /// Why a program ended, when Windows ended it for what it did.
 std::optional<std::string> Crash(int32_t status) {
     const uint32_t code = uint32_t(status);
-    // Control C, and a program its closing terminal kept from starting, are no crashes.
-    if (code < 0xC0000000 || code == 0xC000013A || code == 0xC0000142) return std::nullopt;
+    // Windows' own errors, and a breakpoint. A program that ends itself with -1 is no crash.
+    const bool isError = (code >= 0xC0000000 && code < 0xD0000000) || code == 0x80000003;
+    // Nor are Control C, and a program its closing terminal kept from starting.
+    if (!isError || code == 0xC000013A || code == 0xC0000142) return std::nullopt;
     char text[64];
     snprintf(text, sizeof text, "It crashed (0x%08X).", code);
     return text;

@@ -52,6 +52,13 @@ struct Descendants {
     bool hasProgram = false;
     std::optional<std::string> agent;
 };
+/// Whether the agent that started this program serves many sessions, as Codex's shared server does
+/// (`codex app-server`): it has the environment of the session that started it, which is then not
+/// the one it works for.
+bool IsStartedBySharedServer();
+/// The same of a command line.
+bool IsSharedServer(const std::wstring& commandLine);
+
 /// Looked up once for all sessions, by the number of each one's program.
 std::map<DWORD, Descendants> LookAtDescendants(const std::vector<DWORD>& programs);
 

@@ -230,7 +230,7 @@ void HostLink::Lost(std::string reason, bool isRefused) {
     greeting_.reset();
     sender_.reset();
     receiver_.reset();
-    if (std::exchange(isIn_, false) && target_.keeper) target_.keeper->Died();
+    isIn_ = false;
     if (reason.empty()) reason = "The connection was closed.";
     Tell(isRefused ? State::Refused : State::Away, reason);
     if (isRefused || isLeaving_) return;

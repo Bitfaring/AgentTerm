@@ -21,6 +21,7 @@
 #include "RemoteListeners.h"
 #include "Session.h"
 #include "StartAtLogin.h"
+#include "Watcher.h"
 #include "TabLayout.h"
 #include "WebSocket.h"
 
@@ -40,6 +41,8 @@ public:
 
     /// Empty once it listens on this PC's own address, or why it does not.
     std::string Start();
+    /// `Start` gave no problem, but the hosts before this one died again and again.
+    bool KeepsDying() const { return isBroken_; }
     /// Ends the sessions with it.
     void Stop();
     uint16_t Port() const { return port_; }
@@ -85,7 +88,10 @@ private:
     };
 
     // Server.cpp
-    void NoteStart();
+    /// Whether this host is to run: not when the ones before it keep dying.
+    bool NoteStart();
+    /// Whether it is started again when it dies: as long as it is started at login.
+    void KeepRunning(bool isOn);
     void LookRegularly();
     void Report(const PartFailure& failure);
     void TakeBack(const std::string& id);
@@ -228,6 +234,8 @@ private:
     /// Of the loop `work_`.
     std::unique_ptr<AgentRecords> records_;
     bool isReadingRecords_ = false;
+    bool isBroken_ = false;
+    Watcher watcher_;
 
     /// Last, so that the threads are over before what they use goes.
     Loop loop_{"host"};

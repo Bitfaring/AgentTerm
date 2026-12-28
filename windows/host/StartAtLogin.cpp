@@ -32,15 +32,24 @@ bool StartAtLogin::IsOn() const {
     return RegGetValueW(HKEY_CURRENT_USER, kApproved, ValueName().c_str(), RRF_RT_REG_BINARY, nullptr, approved, &size) != ERROR_SUCCESS || (approved[0] & 1) == 0;
 }
 
-bool StartAtLogin::Set(bool isOn) const {
+void StartAtLogin::Refresh() const {
+    wchar_t command[1024];
+    DWORD size = sizeof command;
+    const std::wstring name = ValueName(), own = Command();
+    if (RegGetValueW(HKEY_CURRENT_USER, kRun, name.c_str(), RRF_RT_REG_SZ, nullptr, command, &size) != ERROR_SUCCESS || own == command) return;
+    // The user's switch in Windows' own list stays as it is.
+    RegSetKeyValueW(HKEY_CURRENT_USER, kRun, name.c_str(), REG_SZ, own.c_str(), DWORD((own.size() + 1) * sizeof(wchar_t)));
+}
+
+unsigned long StartAtLogin::Set(bool isOn) const {
     const std::wstring name = ValueName();
     if (!isOn) {
         const LSTATUS result = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRun, name.c_str());
-        return result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND;
+        return result == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : result;
     }
     RegDeleteKeyValueW(HKEY_CURRENT_USER, kApproved, name.c_str());
     const std::wstring command = Command();
-    return RegSetKeyValueW(HKEY_CURRENT_USER, kRun, name.c_str(), REG_SZ, command.c_str(), DWORD((command.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+    return RegSetKeyValueW(HKEY_CURRENT_USER, kRun, name.c_str(), REG_SZ, command.c_str(), DWORD((command.size() + 1) * sizeof(wchar_t)));
 }
 
 }

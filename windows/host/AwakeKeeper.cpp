@@ -55,7 +55,7 @@ void AwakeKeeper::Update() {
     }
     const auto sessions = events_.sessions();
     const bool isRunning = options_.onlyWhileWorking
-        ? std::any_of(sessions.begin(), sessions.end(), [](const SessionInfo& info) { return (info.agent || info.typedAgent) && info.IsBusy(); })
+        ? std::any_of(sessions.begin(), sessions.end(), [](const SessionInfo& info) { return info.state && info.state->kind == AgentState::Kind::Working; })
         : !sessions.empty();
     const bool isWanted = isOn_ && isRunning && (!options_.onlyOnPower || IsOnPower());
     if (Hold(isWanted, options_.display) || !isWanted) {

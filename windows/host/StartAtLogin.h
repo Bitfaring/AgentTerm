@@ -11,8 +11,10 @@ public:
     static std::optional<StartAtLogin> OfThisBuild();
     /// Also false when the user turned it off in Settings > Apps > Startup, or the program moved.
     bool IsOn() const;
-    /// False when it could not be changed.
-    bool Set(bool isOn) const;
+    /// Windows' error, or 0.
+    unsigned long Set(bool isOn) const;
+    /// Turned on by an app that was moved since: the program of the one that runs takes its place.
+    void Refresh() const;
 };
 
 }

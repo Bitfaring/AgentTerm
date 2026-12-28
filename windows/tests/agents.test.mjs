@@ -110,10 +110,14 @@ test('hooks go into the agents\' own configuration, and out of it again', async 
 
   // The same by hand, in a terminal.
   const run = (...words) => spawnSync(kTool, words, { env: host.environment, encoding: 'utf8' });
-  assert.match(run('setup', 'all').stdout, /claude: AgentTerm's hooks are added\.\s+codex: AgentTerm's hooks are added\.\s+copilot: AgentTerm's hooks are added\.\s+agy: AgentTerm's hooks are added\./);
+  const all = run('setup');
+  assert.equal(all.status, 0, all.stderr);
+  for (const line of ['Claude Code: hooks yes, status line yes', 'Codex: hooks yes, shared server on', 'Copilot CLI: hooks yes', 'Antigravity: hooks yes']) assert.ok(all.stdout.includes(line), all.stdout);
+  assert.match(all.stdout, /codex features disable/);
+  assert.match(run('setup', 'status', 'codex').stdout, /^Codex: hooks yes, shared server on\s/);
   window.send('agentSetupStatus');
   await report('codex', (one) => one.hooks === true && one.sharedServerOff === false);
-  assert.equal(run('setup', 'nothing').status, 64);
+  assert.equal(run('setup', 'nothing').status, 2);
 });
 
 test('the status line saves the usage, and the user\'s own still shows', () => {
@@ -127,6 +131,19 @@ test('the status line saves the usage, and the user\'s own still shows', () => {
   assert.equal(spawnSync(kTool, ['statusline'], { input, encoding: 'utf8', env: host.environment }).stdout.trim(), 'mine');
   assert.ok(!fs.existsSync(file));
   assert.equal(spawnSync(kTool, ['hook', 'claude', 'Stop'], { input: '{}', env: host.environment }).status, 0);
+});
+
+test('a hook of an agent that serves many sessions is not taken for the one its environment names', () => {
+  const codex = path.join(host.folder, 'codex.exe');
+  fs.copyFileSync(process.env.ComSpec, codex);
+  const heard = (words) => {
+    const file = path.join(host.folder, `events-${words.length}.json`);
+    const ran = spawnSync(codex, ['/d', '/c', ...words, kTool, 'hook', 'codex', 'Stop'], { input: '{}', encoding: 'utf8', windowsVerbatimArguments: true, env: { ...host.environment, AGENTTERM_DEV_EVENTS: file } });
+    assert.equal(ran.status, 0, ran.stderr);
+    return fs.existsSync(file);
+  };
+  assert.equal(heard(['echo', 'exec', '&']), true);
+  assert.equal(heard(['echo', 'the', 'app-server', '&']), false);
 });
 
 test('a session shows what its agent does, and every device is told once', async () => {

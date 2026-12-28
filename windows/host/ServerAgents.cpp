@@ -176,7 +176,13 @@ void Server::LookAtRecords() {
                 }
                 if (one.conversation) info.conversationId = one.conversation;
                 // A look that found nothing keeps what was known.
-                if (one.usage) info.usage = one.usage;
+                if (one.usage) {
+                    const SessionUsage known = info.usage.value_or(SessionUsage{});
+                    info.usage = one.usage;
+                    if (!info.usage->contextTokens) info.usage->contextTokens = known.contextTokens;
+                    if (!info.usage->contextWindow) info.usage->contextWindow = known.contextWindow;
+                    if (!info.usage->effort) info.usage->effort = known.effort;
+                }
                 if (before != std::tuple(info.summary, info.conversationId, info.usage)) isChanged = true;
             }
             if (isChanged) BroadcastSessions();

@@ -65,15 +65,15 @@ std::optional<Ran> RunLine(const std::wstring& program, std::wstring line, std::
     DeleteProcThreadAttributeList(startup.lpAttributeList);
     if (!isStarted) return std::nullopt;
     const OwnedHandle process(started.hProcess), thread(started.hThread);
-    OwnedHandle all;
+    // With all it starts, which ends with it when it takes too long.
+    const OwnedHandle all(CreateJobObjectW(nullptr, nullptr));
     if (input) {
-        // Closed with this, it ends whatever is still in it.
-        all = OwnedHandle(CreateJobObjectW(nullptr, nullptr));
+        // And when it is done: closed with this, the job ends whatever is still in it.
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
         limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         SetInformationJobObject(all.Get(), JobObjectExtendedLimitInformation, &limit, sizeof limit);
-        AssignProcessToJobObject(all.Get(), process.Get());
     }
+    AssignProcessToJobObject(all.Get(), process.Get());
     ResumeThread(thread.Get());
     writing.Close();
     told.Close();
@@ -91,7 +91,7 @@ std::optional<Ran> RunLine(const std::wstring& program, std::wstring line, std::
         telling.Close();
     });
     const bool isDone = WaitForSingleObject(process.Get(), DWORD(patience.count())) == WAIT_OBJECT_0;
-    if (!isDone) TerminateProcess(process.Get(), 1);
+    if (!isDone && !TerminateJobObject(all.Get(), 1)) TerminateProcess(process.Get(), 1);
     // A child it left behind may hold the pipes: what it wrote itself is there by now.
     for (std::thread* one : {&writer, &reader}) {
         if (WaitForSingleObject(one->native_handle(), 500) != WAIT_OBJECT_0) CancelSynchronousIo(one->native_handle());

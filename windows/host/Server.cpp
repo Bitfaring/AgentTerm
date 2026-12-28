@@ -76,7 +76,10 @@ std::string Server::Start() {
     if (!loopback_) return problem;
     port_ = loopback_->Port();
     loop_.Sync([&] {
-        NoteStart();
+        if (!NoteStart()) {
+            isBroken_ = true;
+            return;
+        }
         std::vector<std::string> aside = LoadSettings();
         const auto kept = [&](const std::string& what, const std::filesystem::path& where) { aside.push_back(what + "\n" + FromPath(where)); };
         if (registry_.WasSetAside()) kept("paired devices", *registry_.WasSetAside());
@@ -89,6 +92,8 @@ std::string Server::Start() {
         loop_.Every(kLookEvery, [this] { LookRegularly(); });
         awake_.LookAgainWhenDue();
         remote_.Start(port_);
+        // A test has no start at login, and says so itself.
+        KeepRunning(login_ ? login_->IsOn() : Variable("AGENTTERM_KEEP_RUNNING").has_value());
     });
     return {};
 }
@@ -122,7 +127,7 @@ void Server::Stop() {
     loop_.Stop();
 }
 
-void Server::NoteStart() {
+bool Server::NoteStart() {
     failures_ = failure_log::Read();
     const auto file = HostMarker::File(port_);
     HostMarker marker;
@@ -135,14 +140,28 @@ void Server::NoteStart() {
         PartFailure failure = PartFailure::Make("host", std::nullopt, before.stopReason);
         failure.at = aliveAt;
         failure.ended = before.sessions;
-        failure.restarted = true;
+        failure.broken = marker.deaths.size() >= HostMarker::kDeathsThatBreak;
+        failure.restarted = !failure.broken;
         failures_.push_back(failure);
         if (failures_.size() > failure_log::kLimit) failures_.erase(failures_.begin());
         failure_log::Write(failures_);
         Log("the host before this one did not stop as asked");
+        if (failure.broken) {
+            // What is reported is kept, the deaths that were counted are not: the next start, which
+            // only the user makes, runs.
+            std::error_code ignored;
+            std::filesystem::remove(file, ignored);
+            return false;
+        }
     }
     marker.Write(file);
     marker_ = marker;
+    return true;
+}
+
+void Server::KeepRunning(bool isOn) {
+    if (isOn) watcher_.Start();
+    else watcher_.Stop();
 }
 
 void Server::LookRegularly() {
@@ -169,6 +188,7 @@ void Server::LookRegularly() {
         const bool isOn = login_->IsOn();
         if (loginSaid_ && loginSaid_ != isOn) Broadcast(Message::Of("startAtLogin", isOn));
         loginSaid_ = isOn;
+        KeepRunning(isOn);
     }
 }
 

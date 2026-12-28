@@ -145,6 +145,15 @@ SessionUsage CodexUsage(const std::string& text) {
         usage.effort = TextIn(payload, "effort");
         return usage.model.has_value();
     });
+    // Before the first reply it only says how large its window is.
+    if (!usage.contextWindow)
+        EachLine(text, "\"session_meta\"", true, [&](const Json& line) {
+            const auto window = WholeIn(PartIn(line, "payload"), "context_window");
+            if (!window || *window <= 0) return false;
+            usage.contextWindow = window;
+            if (!usage.contextTokens) usage.contextTokens = 0;
+            return true;
+        });
     return usage;
 }
 

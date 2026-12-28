@@ -6,6 +6,7 @@
 #include "Server.h"
 #include "Text.h"
 #include "UserPrograms.h"
+#include "WebSocket.h"
 
 namespace agentterm {
 
@@ -45,10 +46,11 @@ std::vector<std::string> Server::LoadSettings() {
     login_ = StartAtLogin::OfThisBuild();
     // On by default in the released app, until the user has chosen. A development build is moved
     // and built again all the time: there it is only offered.
-    if (login_ && channel::kIsRelease && !isLoginChosen_ && login_->Set(true)) {
+    if (login_ && channel::kIsRelease && !isLoginChosen_ && login_->Set(true) == ERROR_SUCCESS) {
         isLoginChosen_ = true;
         SaveSettings();
     }
+    if (login_ && channel::kIsRelease) login_->Refresh();
     return aside;
 }
 
@@ -72,9 +74,10 @@ void Server::SetStartAtLogin(Client& client, bool isOn) {
     if (!login_) return;
     isLoginChosen_ = true;
     SaveSettings();
-    if (!login_->Set(isOn)) SendError(client, isOn ? "Could not set the host to start at login." : "Could not stop the host from starting at login.");
+    if (const DWORD error = login_->Set(isOn)) SendError(client, std::string(isOn ? "Could not set the host to start at login: " : "Could not stop the host from starting at login: ") + ErrorWords(error));
     // To everyone, and as it is now: also when it could not be changed.
     loginSaid_ = login_->IsOn();
+    KeepRunning(*loginSaid_);
     Broadcast(Message::Of("startAtLogin", *loginSaid_));
 }
 

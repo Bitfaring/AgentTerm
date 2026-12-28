@@ -1,5 +1,6 @@
 #include "UserPrograms.h"
 
+#include <shellapi.h>
 #include <tlhelp32.h>
 #include <userenv.h>
 
@@ -213,20 +214,73 @@ std::wstring CommandLineFor(const std::string& command, const Environment& envir
     return CommandLine(ToPath(DefaultShell()).wstring(), {L"-NoLogo", L"-Command", trimmed});
 }
 
+namespace {
+
+struct Running {
+    DWORD parent;
+    std::wstring file;
+};
+
+std::map<DWORD, Running> AllPrograms() {
+    std::map<DWORD, Running> all;
+    const OwnedHandle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+    if (!snapshot) return all;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof entry;
+    for (BOOL more = Process32FirstW(snapshot.Get(), &entry); more; more = Process32NextW(snapshot.Get(), &entry)) all[entry.th32ProcessID] = {entry.th32ParentProcessID, entry.szExeFile};
+    return all;
+}
+
+/// How a program was started. Windows has it since 8.1, in no header.
+std::wstring CommandLineOf(DWORD program) {
+    constexpr ULONG kCommandLine = 60;
+    struct Text {
+        USHORT length, room;
+        wchar_t* characters;
+    };
+    using Query = LONG(WINAPI*)(HANDLE, ULONG, void*, ULONG, ULONG*);
+    static const auto query = reinterpret_cast<Query>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess")));
+    const OwnedHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, program));
+    if (!query || !process) return {};
+    ULONG size = 0;
+    query(process.Get(), kCommandLine, nullptr, 0, &size);
+    std::vector<uint64_t> room(size / sizeof(uint64_t) + 1);
+    if (size < sizeof(Text) || query(process.Get(), kCommandLine, room.data(), size, &size) < 0) return {};
+    const Text* text = reinterpret_cast<const Text*>(room.data());
+    return {text->characters, text->length / sizeof(wchar_t)};
+}
+
+}
+
+bool IsSharedServer(const std::wstring& commandLine) {
+    int count = 0;
+    wchar_t** words = CommandLineToArgvW(commandLine.c_str(), &count);
+    if (!words) return false;
+    const bool isOne = std::any_of(words + 1, words + std::max(count, 1), [](const wchar_t* word) { return std::wstring_view(word) == L"app-server"; });
+    LocalFree(words);
+    return isOne;
+}
+
+bool IsStartedBySharedServer() {
+    const auto all = AllPrograms();
+    DWORD one = GetCurrentProcessId();
+    // Past the shell that only ran its command line, and what npm puts between.
+    for (int step = 0; step < 6; ++step) {
+        const auto self = all.find(one);
+        if (self == all.end()) return false;
+        one = self->second.parent;
+        const auto parent = all.find(one);
+        if (parent == all.end()) return false;
+        if (AgentOfProgram(parent->second.file)) return IsSharedServer(CommandLineOf(one));
+    }
+    return false;
+}
+
 std::map<DWORD, Descendants> LookAtDescendants(const std::vector<DWORD>& programs) {
     std::map<DWORD, Descendants> found;
     for (const DWORD program : programs) found[program];
     if (programs.empty()) return found;
-    const OwnedHandle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
-    if (!snapshot) return found;
-    struct Running {
-        DWORD parent;
-        std::wstring file;
-    };
-    std::map<DWORD, Running> all;
-    PROCESSENTRY32W entry{};
-    entry.dwSize = sizeof entry;
-    for (BOOL more = Process32FirstW(snapshot.Get(), &entry); more; more = Process32NextW(snapshot.Get(), &entry)) all[entry.th32ProcessID] = {entry.th32ParentProcessID, entry.szExeFile};
+    const auto all = AllPrograms();
     for (const auto& [id, running] : all) {
         // Up to the program of a session. A number may have been given to another program since,
         // which would make a ring: so many steps at most.
