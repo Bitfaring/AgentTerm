@@ -6,3 +6,7 @@
 fd219c0920ab9f459ff1269463f1649c50b04c41:windows/app/WindowMenus.cpp:generic-api-key:99
 fd219c0920ab9f459ff1269463f1649c50b04c41:windows/app/WindowMenus.cpp:generic-api-key:103
 fd219c0920ab9f459ff1269463f1649c50b04c41:windows/app/WindowMenus.cpp:generic-api-key:104
+
+# The sample key of the WebSocket standard (RFC 6455) in a test of the Rust
+# core, on the feat/rust-core branch: the scan reads every branch.
+ccbc6bce49e339091a25693939575e119036e1d1:core/websocket/src/lib.rs:generic-api-key:286
