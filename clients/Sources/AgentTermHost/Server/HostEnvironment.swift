@@ -212,7 +212,10 @@ enum Subprocess {
             posix_spawnattr_init(&attributes)
             defer { posix_spawnattr_destroy(&attributes) }
             posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSID))
-            let argv: [UnsafeMutablePointer<CChar>?] = ["/bin/sh", "-c", Self.script, "sh", String(group)].map { strdup($0) } + [nil]
+            // Its type is written out: the older Swift that CodeQL builds with
+            // takes the list for one of C strings when it is mapped in place.
+            let arguments: [String] = ["/bin/sh", "-c", Self.script, "sh", String(group)]
+            let argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]
             defer { argv.forEach { free($0) } }
             // None of the user's environment: it needs none.
             let envp: [UnsafeMutablePointer<CChar>?] = [nil]
