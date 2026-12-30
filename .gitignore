@@ -32,3 +32,8 @@ clients/windows/build/
 /ios/
 /windows/
 /assets/
+
+# The Rust core and the Android app from before the Swift rewrite: a machine
+# that built them still has the output (gigabytes), and `git add -A` takes it.
+/target/
+/client/
