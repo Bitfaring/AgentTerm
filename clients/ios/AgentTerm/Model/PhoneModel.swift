@@ -107,6 +107,8 @@ final class PhoneModel: ObservableObject {
     let starts = LastStarts()
     /// The prompts saved, and those sent last.
     let prompts = Prompts()
+    /// The keys over the keyboard.
+    let keyBar = KeyBarLayout()
 
     func pruneDrafts(of mac: String, keeping sessions: [SessionInfo]) {
         drafts.prune(mac: mac, keeping: sessions, paired: Set(links.map(\.id)))

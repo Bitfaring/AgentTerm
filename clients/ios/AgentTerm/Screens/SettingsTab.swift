@@ -8,6 +8,7 @@ import SwiftUI
 struct SettingsTab: View {
     @EnvironmentObject private var model: PhoneModel
     @ObservedObject private var prompts = PhoneModel.shared.prompts
+    @ObservedObject private var keyBar = PhoneModel.shared.keyBar
 
     var body: some View {
         NavigationStack {
@@ -15,6 +16,7 @@ struct SettingsTab: View {
                 Section("This \(ThisDevice.name)") {
                     row("Notifications", "bell", id: "notifications") { NotificationSettingsScreen() }
                     row(ShellWords.terminal, "textformat.size", id: "terminal") { TerminalSettingsScreen(looks: model.looks) }
+                    row(KeyBarWords.title, "keyboard", id: "key-bar", value: KeyBarWords.count(keyBar.keys.count)) { KeyBarSettingsScreen(layout: keyBar) }
                     row(PromptWords.settings, "bookmark", id: "prompts", value: "\(prompts.saved.count)") { PromptsScreen(prompts: prompts, kind: .saved) }
                     if Dictation.isThere { row(DictationWords.settings, "mic", id: "dictation") { DictationSettingsScreen() } }
                     row(SpokenWords.settings, "speaker.wave.2", id: "read-aloud") { ReadAloudSettingsScreen() }

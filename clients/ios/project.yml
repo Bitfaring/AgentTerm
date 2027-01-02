@@ -326,6 +326,7 @@ targets:
       - AgentTerm/Model/Drafts.swift
       - AgentTerm/Model/PrivateFiles.swift
       - AgentTerm/Model/Prompts.swift
+      - AgentTerm/Model/KeyBarLayout.swift
     dependencies:
       - package: AgentTerm
         product: AgentTermTerminal

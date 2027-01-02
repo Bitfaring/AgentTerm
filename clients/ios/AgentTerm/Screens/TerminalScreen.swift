@@ -246,34 +246,12 @@ private struct ForeignSizeBanner: View {
 /// Keys a phone keyboard does not have.
 private struct KeyBar: View {
     let controller: TerminalController
+    @ObservedObject private var layout = PhoneModel.shared.keyBar
     @StateObject private var keyboard = KeyboardWatcher()
-
-    private struct Key: Identifiable {
-        let label: String
-        let name: String
-        let action: (TerminalController) -> Void
-        var id: String { name }
-    }
-
-    private static let keys: [Key] = [
-        Key(label: "esc", name: "Escape") { $0.type([0x1b]) },
-        Key(label: "tab", name: "Tab") { $0.type([0x09]) },
-        Key(label: "⇧tab", name: "Shift Tab") { $0.type([0x1b, 0x5b, 0x5a]) },
-        Key(label: "^C", name: "Control C") { $0.type([0x03]) },
-        Key(label: "↑", name: "Up") { $0.view.sendKeyUp() },
-        Key(label: "↓", name: "Down") { $0.view.sendKeyDown() },
-        Key(label: "←", name: "Left") { $0.view.sendKeyLeft() },
-        Key(label: "→", name: "Right") { $0.view.sendKeyRight() },
-        Key(label: "⏎", name: "Return") { $0.type([0x0d]) },
-        Key(label: "^D", name: "Control D") { $0.type([0x04]) },
-        Key(label: "^L", name: "Control L") { $0.type([0x0c]) },
-        Key(label: "^R", name: "Control R") { $0.type([0x12]) },
-        Key(label: "^Z", name: "Control Z") { $0.type([0x1a]) },
-    ]
 
     var body: some View {
         HStack(spacing: 0) {
-            keys
+            if !layout.keys.isEmpty { keys } else if keyboard.isUp { Spacer() }
             if keyboard.isUp {
                 // Stays in place at the end of the bar while the keys
                 // scroll: the keyboard covers half of the terminal, and
@@ -285,19 +263,25 @@ private struct KeyBar: View {
         .overlay(alignment: .top) { Palette.hairline.frame(height: 1) }
     }
 
+    private func press(_ key: BarKey) {
+        switch key.press {
+        case .bytes(let bytes): controller.type(bytes)
+        case .up: controller.view.sendKeyUp()
+        case .down: controller.view.sendKeyDown()
+        case .left: controller.view.sendKeyLeft()
+        case .right: controller.view.sendKeyRight()
+        }
+    }
+
     private var keys: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(Self.keys) { key in
+                ForEach(layout.keys) { key in
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        key.action(controller)
+                        press(key)
                     } label: {
-                        Text(key.label)
-                            .font(.system(size: 15, weight: .medium, design: .monospaced))
-                            .frame(minWidth: 40, minHeight: 36)
-                            .padding(.horizontal, 4)
-                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.raised))
+                        KeyCap(key: key)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(key.name)
@@ -373,7 +357,6 @@ private struct ComposeBar: View {
             } else if let held {
                 // Why the last Send did not send, with no question asked:
                 // the Mac is not connected (#280).
-                PromptMenu(isSmall: isOnItsSide, add: put)
                 Text(held)
                     .font(.footnote)
                     .foregroundStyle(.orange)
@@ -390,6 +373,7 @@ private struct ComposeBar: View {
                     .accessibilityIdentifier("dictation-says")
             }
             HStack(alignment: .bottom, spacing: 8) {
+                PromptMenu(isSmall: isOnItsSide, add: put)
                 Group {
                     if side == .answer {
                         TextField(ComposeWords.answerField, text: $answer, axis: .vertical)
@@ -490,12 +474,6 @@ private struct ComposeBar: View {
                         ForEach(Array(question.choices.enumerated()), id: \.offset) { index, choice in
                             Button(choice) { sendAnswer(choice) }
                                 .font(.footnote)
-    /// A prompt picked from the lists, after what is written on the side
-    /// shown. Sent by Send only.
-    private func put(_ prompt: String) {
-        if side == .answer { answer = Prompts.field(answer, adding: prompt) } else { text = Prompts.field(text, adding: prompt) }
-    }
-
                                 .lineLimit(1)
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
@@ -510,6 +488,12 @@ private struct ComposeBar: View {
                 Text(held).font(.footnote).foregroundStyle(.orange).accessibilityIdentifier("compose-held")
             }
         }
+    }
+
+    /// A prompt picked from the lists, after what is written on the side
+    /// shown. Sent by Send only.
+    private func put(_ prompt: String) {
+        if side == .answer { answer = Prompts.field(answer, adding: prompt) } else { text = Prompts.field(text, adding: prompt) }
     }
 
     private var dictationWords: String? {
@@ -576,8 +560,6 @@ private struct ComposeBar: View {
         case .held(let why):
             // The agent asks something: the prompt is kept, and why it was
             // not sent is said.
-        // An agent's alone: what a shell is sent may be a password it asked for.
-        if let info = link.session(controller.session), info.agent ?? info.typedAgent != nil { model.prompts.sent(message) }
             held = why
             return
         case .answer: return
@@ -594,6 +576,8 @@ private struct ComposeBar: View {
             controller.type([0x0d])
             return
         }
+        // An agent's alone: what a shell is sent may be a password it asked for.
+        if let info = link.session(controller.session), info.agent ?? info.typedAgent != nil { model.prompts.sent(message) }
         // A long or multi-line message goes as a paste to a program that
         // takes one (`SentText`). An answer to a question goes the
         // answer's way, as the host types it.
