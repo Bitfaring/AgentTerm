@@ -23,10 +23,14 @@ enum IdleWaits {
     /// A wait for the app's animations took its whole minute: iOS counts one
     /// that is over as still running, with nothing drawn and no work done,
     /// until the app ends. Now and then the first keyboard after a launch
-    /// does that (iOS 27.3, 2027-01-03). From then on the steps
-    /// wait for the app alone, rather than a minute each.
+    /// does that (iOS 27.3, 2027-01-03). From then on the steps wait for the
+    /// app alone and then for as long as iOS's own animations take, rather
+    /// than a minute each.
     private static var animationsNeverEnd = false
     private static let wholeWait: TimeInterval = 45
+    /// A sheet or the keyboard that comes up is where it stays within this,
+    /// also with two simulators at work (0.6 was too short).
+    private static let animation: TimeInterval = 1.5
     private static var installed = false
     /// The waits that were found to replace, by their names.
     private(set) static var found: [String] = []
@@ -57,6 +61,8 @@ enum IdleWaits {
         guard !skipping else { return }
         let asks = animations && !animationsNeverEnd, began = Date()
         wait(asks)
+        // Touched while it moves, a button is missed.
+        if animations, !asks { Thread.sleep(forTimeInterval: animation) }
         guard asks, Date().timeIntervalSince(began) > wholeWait else { return }
         animationsNeverEnd = true
         NSLog("MEASURE idle: the animations were never over; not waited for from here on")

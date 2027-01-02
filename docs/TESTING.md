@@ -96,8 +96,8 @@ never ended; the app did no work (0% of a core) and no layer of its own was
 animated, so nothing of it reaches the user. Launched again and again, it
 came at the 4th launch on the iPhone Air's simulator with iOS 27.3 and at the
 12th on the iPhone 17's. `IdleWaits` notices a wait that took its whole minute, says so in the
-log (`MEASURE idle`), and has the later steps wait for the app, not for its
-animations.
+log (`MEASURE idle`), and has the later steps wait for the app and then 1.5 seconds, not for
+its animations.
 
 **A menu held the iPhone's test up for a minute at each step** (#65). A
 row of the sessions' list can be dragged and has a menu, and for as long as
@@ -588,6 +588,7 @@ A second host stands in for the other Mac, with a project of its own.
 | HOME-5 | A stand-in Claude Code that asks to run a command, twice | Allow, then Deny, pressed in the list | It is under Needs you, above the computers, with the whole command; allowed, it says it is done; the agent got Return and then Escape, as in its terminal. `ALLOW=only scripts/test/test-ios.sh` | P |
 | HOME-6 | A computer that does not answer | It is tried again and again | At once, then every 3 seconds while a session of it is on screen; else after 3, 6, 12, 24 and then 30 seconds. `RetryPaceTests` | U |
 | HOME-7 | A computer's name touched, in the list or in Settings | Look at its screen | How it is reached, how many sessions, which agents, and forgetting it; no switch of its own settings | P |
+| HOME-8 | Three computers, no web page opened since the app started | One is forgotten | It asks first; that computer is gone, the others stay, and the app goes on. Before the fix WebKit ended the app, as nothing of it had run yet (`PRO=only scripts/test/test-ios.sh`) | P |
 | IOS-1 | A shell with a command in its history | Press Up, then Return, in the key bar | The command runs again | P |
 | IOS-2 | A shell open | Write `echo Xin chào tiếng Việt: ờ ữ ẩ đ` in the message field, press Send | The terminal shows the text as written | P, H |
 | IOS-3 | Text in the message field, the keyboard up | Press the hide keyboard button, at its edge too | The keyboard goes; the text stays. Before the fix only the sign in its middle took the finger | P, L |

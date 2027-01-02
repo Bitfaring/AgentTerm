@@ -139,7 +139,7 @@ private final class WebPage: NSObject, ObservableObject {
         let configuration = WKWebViewConfiguration()
         // Each computer's apart: "localhost:3000" is another site on each.
         // Kept, so that the user stays signed in to what they build.
-        if let store = UUID(uuidString: link.id) { configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: store) }
+        if let store = WebPagesKept.store(link.id) { configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: store) }
         configuration.allowsInlineMediaPlayback = true
         view = WKWebView(frame: .zero, configuration: configuration)
         super.init()
@@ -306,6 +306,23 @@ extension WebPage: WKNavigationDelegate, WKUIDelegate {
             if cancels { alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in answered.resume(returning: nil) }) }
             alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak alert] _ in answered.resume(returning: alert?.textFields?.first?.text ?? "") })
             top.present(alert, animated: true)
+        }
+    }
+}
+
+/// What the pages of a computer keep on this iPhone: who is signed in, and
+/// what their servers store in a browser.
+@MainActor
+enum WebPagesKept {
+    fileprivate static func store(_ mac: String) -> UUID? { UUID(uuidString: mac) }
+
+    static func forget(_ mac: String) {
+        guard let store = store(mac) else { return }
+        // `remove` ends the app when nothing of WebKit ran before it
+        // (iOS 27.3): a store of any kind starts it.
+        _ = WKWebsiteDataStore.nonPersistent()
+        WKWebsiteDataStore.remove(forIdentifier: store) { problem in
+            if let problem { NSLog("AgentTerm: what a computer's web pages kept was not deleted: %@", problem.localizedDescription) }
         }
     }
 }

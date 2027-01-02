@@ -1262,6 +1262,29 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Third Mac"].waitForExistence(timeout: 15), "the third computer did not pair with Pro")
         XCTAssertTrue(app.buttons["Second Mac"].exists && app.buttons["First Mac"].exists, "the others are gone")
         changePlan(app, header: header, buy: buy)
+        forgetTheThird(app)
+    }
+
+    /// HOME-8: no web page was opened since the app started, so nothing of
+    /// WebKit ran before what its pages kept is deleted: the app ended there.
+    private func forgetTheThird(_ app: XCUIApplication) {
+        app.tab("Settings").tap()
+        let row = app.buttons.matching(identifier: "settings-computer").matching(NSPredicate(format: "label BEGINSWITH 'Third Mac'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "Settings does not list the third computer")
+        row.tap()
+        let forget = app.buttons["forget-computer"]
+        XCTAssertTrue(forget.waitForExistence(timeout: 10), "the computer did not open")
+        app.scrollDown(to: forget)
+        forget.tap()
+        let confirm = app.buttons["Forget"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "nothing asks before a computer is forgotten")
+        confirm.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 10), "the computer is still listed")
+        XCTAssertFalse(app.wait(for: .notRunning, timeout: 5), "the app ended as a computer was forgotten")
+        app.tab("Sessions").tap()
+        XCTAssertTrue(app.buttons["Second Mac"].waitForExistence(timeout: 10) && app.buttons["First Mac"].exists, "the others are gone")
+        XCTAssertFalse(app.buttons["Third Mac"].exists, "the computer is still over the sessions")
+        capture("pro-third-forgotten")
     }
 
     /// PRO-5: bought as yearly, changed to monthly, then to Lifetime.
