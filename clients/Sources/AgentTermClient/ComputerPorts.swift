@@ -49,6 +49,10 @@ public final class ComputerPorts: @unchecked Sendable {
         queue.async { self.listen(on: port, for: port, orAnother: !onlyTheSame, then: then) }
     }
 
+    public func open(_ port: Int, onlyTheSame: Bool = false) async -> Int? {
+        await withCheckedContinuation { told in open(port, onlyTheSame: onlyTheSame) { told.resume(returning: $0) } }
+    }
+
     private func listen(on local: Int, for port: Int, orAnother: Bool, then: @escaping @Sendable (Int?) -> Void) {
         guard !isClosed, let number = NWEndpoint.Port(rawValue: UInt16(clamping: local)) else { return then(nil) }
         let options = NWProtocolTCP.Options()
@@ -62,7 +66,10 @@ public final class ComputerPorts: @unchecked Sendable {
             switch state {
             case .ready:
                 listener.stateUpdateHandler = nil
-                if self.isClosed { return listener.cancel() }
+                if self.isClosed {
+                    listener.cancel()
+                    return then(nil)
+                }
                 self.listeners[port] = listener
                 then(listener.port.map { Int($0.rawValue) })
             case .waiting, .failed:
@@ -162,4 +169,16 @@ public final class ComputerPorts: @unchecked Sendable {
             for end in self.ends.values { self.drop(end) }
         }
     }
+}
+
+/// Hands what comes of a computer's web servers to the page that is open, on
+/// the thread it comes on.
+public final class PortsInUse: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ports: ComputerPorts?
+
+    public init() {}
+
+    public func use(_ ports: ComputerPorts?) { lock.withLock { self.ports = ports } }
+    public func heard(_ event: AgentTermConnection.TunnelEvent) { lock.withLock { ports }?.heard(event) }
 }

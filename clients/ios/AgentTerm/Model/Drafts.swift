@@ -18,6 +18,13 @@ final class Drafts {
     /// The choices ticked of a question that takes several, in the same way.
     private var ticked: [String: (state: AgentState, choices: Set<Int>)] = [:]
 
+    /// The pictures put in a message, until it is sent. In memory: they are
+    /// in the user's photos already.
+    private var pictures: [String: [PictureToSend]] = [:]
+
+    func pictures(_ key: String) -> [PictureToSend] { pictures[key] ?? [] }
+    func setPictures(_ put: [PictureToSend], for key: String) { pictures[key] = put.isEmpty ? nil : put }
+
     /// Session numbers start over when the Mac's host is restarted, so the
     /// time the session began is part of what names it.
     static func key(mac: String, session: SessionInfo) -> String {
@@ -47,6 +54,7 @@ final class Drafts {
         }
         answers = answers.filter { isKept($0.key) }
         ticked = ticked.filter { isKept($0.key) }
+        pictures = pictures.filter { isKept($0.key) }
         let before = messages.count
         messages = messages.filter { isKept($0.key) }
         if messages.count != before { save() }

@@ -23,6 +23,9 @@ With AGENTTERM_DEMO_SIZES, each writes down every size its terminal is given
 (`~/.demo-agent/<agent>-sizes`, IOS-37).
 With AGENTTERM_DEMO_WORK, `claude` works, beside two subagents, and goes on
 to the next thing with each line it is sent (`work_on`, WORK-7).
+With AGENTTERM_DEMO_FILES=<port>, `claude` shows the paths of files and the
+address of a web server on that port, each on several rows for a finger to
+find, and writes down what it is sent (`show_files`, IOS-39 to IOS-41).
 With AGENTTERM_DEMO_STATES, each tells its hooks what the store's pictures
 show it doing: Claude Code and Antigravity done, Copilot at work, Codex
 waiting to be allowed a command.
@@ -234,6 +237,31 @@ def work_on():
     threading.Thread(target=read, daemon=True).start()
 
 
+# Each is as high as a finger needs.
+FILE_ROWS = 4
+
+
+def files_shown():
+    return ["docs/plan.md", "docs/shots/chart.png", "docs/missing.md", "http://localhost:" + os.environ["AGENTTERM_DEMO_FILES"] + "/"]
+
+
+def show_files():
+    """Takes pastes as Claude Code does, and keeps every byte it is sent in
+    `~/.demo-agent/claude-input`."""
+    if not os.environ.get("AGENTTERM_DEMO_FILES"):
+        return
+    folder = os.path.expanduser("~/.demo-agent")
+    os.makedirs(folder, exist_ok=True)
+    sys.stdout.write(ESC + "?2004h")
+
+    def read():
+        while received := os.read(sys.stdin.fileno(), 4096):
+            with open(os.path.join(folder, NAME + "-input"), "a") as written:
+                written.write(json.dumps(received.decode(errors="replace")) + "\n")
+
+    threading.Thread(target=read, daemon=True).start()
+
+
 COMMAND = "swift test --filter ParserTests"
 # Set while it asks to run that (AGENTTERM_DEMO_ALLOW_AFTER).
 asking_to_run = threading.Event()
@@ -290,6 +318,8 @@ def ask_to_run_later():
 
 
 def claude(cols):
+    if os.environ.get("AGENTTERM_DEMO_FILES"):
+        return [shown for shown in files_shown() for _ in range(FILE_ROWS)] + ["❯ "]
     out = []
     width = max(cols - 4, 20)
     asked = textwrap.wrap(ASK, width)
@@ -372,12 +402,13 @@ def main():
         report_usage()
         tell_done_later()
     # Key by key where it is answered with Escape, which ends no line.
-    by_key = " -icanon" if os.environ.get("AGENTTERM_DEMO_ALLOW_AFTER") else ""
+    by_key = " -icanon" if os.environ.get("AGENTTERM_DEMO_ALLOW_AFTER") or os.environ.get("AGENTTERM_DEMO_FILES") else ""
     os.system("stty -echo" + by_key + " 2>/dev/null")
     if NAME == "claude":
         ask_later()
         ask_to_run_later()
         work_on()
+        show_files()
     # Drawn again whenever the terminal has another size, or the question
     # comes or goes. Looked at now and then rather than on the signal: a
     # signal in the middle of drawing would leave the screen half drawn.

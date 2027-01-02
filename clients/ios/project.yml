@@ -35,6 +35,8 @@ targets:
       - package: AgentTerm
         product: AgentTermTerminal
       - package: AgentTerm
+        product: AgentTermReader
+      - package: AgentTerm
         product: AgentTermTelemetry
       - package: AgentTerm
         product: AgentTermFirebase
@@ -95,10 +97,13 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSCameraUsageDescription: AgentTerm uses the camera to scan the pairing code shown on your Mac.
+        NSCameraUsageDescription: AgentTerm uses the camera to scan the pairing code shown on your computer, and to take a picture you send to an agent.
         NSFaceIDUsageDescription: AgentTerm asks for Face ID before it opens, when you turn on App Lock.
         NSMicrophoneUsageDescription: AgentTerm listens while you dictate a message to an agent. What you say is turned into text on this device and is not sent anywhere as sound.
         NSLocalNetworkUsageDescription: AgentTerm connects to the AgentTerm host running on your Mac.
+        # http://localhost: a computer's web server, over the connection to it.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
         # Handoff of the session on screen (SessionHandoff.activityType).

@@ -46,7 +46,8 @@ PORT=$((7798 + SHIFT))
 SECOND_PORT=$((7799 + SHIFT))
 WATCH_PORT=$((7797 + SHIFT))
 THIRD_PORT=$((7796 + SHIFT))
-ports_must_be_free "$PORT" "$SECOND_PORT" "$WATCH_PORT" "$THIRD_PORT"
+WEB_PORT=$((7795 + SHIFT))
+ports_must_be_free "$PORT" "$SECOND_PORT" "$WATCH_PORT" "$THIRD_PORT" "$WEB_PORT"
 STATE="$(mktemp -d)"
 SECOND_STATE="$(mktemp -d)"
 THIRD_STATE="$(mktemp -d)"
@@ -106,6 +107,18 @@ DEMO_SIZES=""
 if [ "${PROMPTS:-}" = only ]; then DEMO_SIZES=1; fi
 # STATES=only has it work, a step for each line it is sent (WORK-7).
 if [ "${STATES:-}" = only ]; then export AGENTTERM_DEMO_WORK=1; fi
+# FILES=only has it show files of its folder and a web server's address, and
+# keep what it is sent (IOS-39 to IOS-41).
+WEB_SERVER=""
+if [ "${FILES:-}" = only ]; then
+    command -v node >/dev/null || { echo "test-ios.sh: FILES=only needs node (brew install node)" >&2; exit 1; }
+    export AGENTTERM_DEMO_FILES="$WEB_PORT"
+    mkdir -p "$PROJECT/docs/shots"
+    cp scripts/test/demo-files/plan.md scripts/test/demo-files/other.md "$PROJECT/docs/"
+    cp docs/screenshots/mac.png "$PROJECT/docs/shots/chart.png"
+    node scripts/test/demo-web.mjs "$WEB_PORT" &
+    WEB_SERVER=$!
+fi
 # ALLOW=only has it ask to run a command, twice (HOME-5).
 ALLOW_AFTER=""
 if [ "${ALLOW:-}" = only ]; then ALLOW_AFTER=10; fi
@@ -135,7 +148,7 @@ cleanup() {
     release_simulator
     # It answers the watch on a port the next run needs.
     if [ "${WATCH:-}" = only ]; then xcrun simctl terminate "$DEVICE" com.manhpham.agentterm.dev 2>/dev/null || true; fi
-    stop_then_remove "$DAEMON $SECOND_DAEMON $THIRD_DAEMON $GONE_WATCH $TAKEOVER_PID $OFFLINE_WATCH $LEAK_LOOKS"
+    stop_then_remove "$DAEMON $SECOND_DAEMON $THIRD_DAEMON $WEB_SERVER $GONE_WATCH $TAKEOVER_PID $OFFLINE_WATCH $LEAK_LOOKS"
     # Whatever else is on the hosts' ports or runs from their folders (#221).
     stop_what_is_left "$PORT $SECOND_PORT $THIRD_PORT" "$STATE" "$SECOND_STATE" "$THIRD_STATE"
     stop_then_remove "" "$STATE" "$SECOND_STATE" "$THIRD_STATE"
@@ -232,6 +245,10 @@ if [ "${PROMPTS:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_PROMPTS=1 T
 # STATES=only reads what a working agent is at, in the list and over its
 # terminal (WORK-7), and nothing else.
 if [ "${STATES:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_STATES=1; fi
+# FILES=only reads files whose paths are touched in a terminal, opens a page
+# of a web server of the computer's, and sends pictures (IOS-39 to IOS-41),
+# and nothing else. What the agent received is checked after.
+if [ "${FILES:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_FILES="$WEB_PORT"; fi
 # LOCK=only locks the app with the simulator's Face ID and answers a stand-in
 # Claude Code from a notification meanwhile (IOS-36), and nothing else.
 if [ "${LOCK:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_LOCK=1; fi
@@ -338,6 +355,10 @@ if "${XCODEBUILD[@]}" test-without-building > "$LOG" 2>&1; then
     if [ "${ARRANGE:-}" = only ]; then echo "iOS UI test passed (the order of the sessions only)."; rm -f "$LOG"; exit 0; fi
     if [ "${STATES:-}" = only ]; then echo "iOS UI test passed (what an agent is at only)."; rm -f "$LOG"; exit 0; fi
     if [ "${PROMPTS:-}" = only ]; then echo "iOS UI test passed (prompts and the key bar only)."; rm -f "$LOG"; exit 0; fi
+    if [ "${FILES:-}" = only ]; then
+        python3 scripts/test/check-pictures.py "$FAKE_HOME/.demo-agent/claude-input" "What is in this picture?"
+        echo "iOS UI test passed (files, a web page and pictures only)."; rm -f "$LOG"; exit 0
+    fi
     if [ "${LOCK:-}" = only ]; then
         INPUT="$FAKE_HOME/.demo-agent/claude-input"
         grep -qF 'INPUT "\u001b[B\n"' "$INPUT" || { echo "test-ios.sh: the agent did not get the answer given while the app was locked; it received:" >&2; cat "$INPUT" >&2; exit 1; }

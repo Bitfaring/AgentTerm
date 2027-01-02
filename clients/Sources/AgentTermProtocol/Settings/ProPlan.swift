@@ -96,10 +96,13 @@ public enum ProPlan {
         Feature(symbol: "applewatch", title: "Apple Watch", detail: "See which agent waits, and answer it from your wrist."),
         Feature(symbol: "square.grid.2x2", title: "Widgets", detail: "Your agents and what their accounts have left, on the Home and Lock Screen."),
         Feature(symbol: "waveform", title: "Siri and Shortcuts", detail: "Ask which agents are waiting, send them a message, or open one from Control Center."),
+        Feature(
+            symbol: "globe", title: "Your computer's web pages",
+            detail: "Touch http://localhost:3000 in a terminal and see the page your agent builds, live, over the same encrypted connection. Your first \(freeWebPages) pages are free."),
         Feature(symbol: "macbook.and.iphone", title: "More than two computers", detail: "Pair every computer you work on and see all their agents in one list."),
     ]
 
-    public static let stillFree = "Everything else stays free: two computers, their terminals, and notifications with Allow and Deny."
+    public static let stillFree = "Everything else stays free: two computers, their terminals, pictures for your agents, reading Markdown files, and notifications with Allow and Deny."
     public static let renewal =
         "Monthly and yearly renew by themselves at the price shown until cancelled, at least a day before the period ends, in your Apple Account's subscriptions. Lifetime is paid once."
     public static let manage = "Manage Subscription"
@@ -117,6 +120,10 @@ public enum ProPlan {
 
     /// How many computers can be paired without Pro.
     public static let freeComputers = 2
+
+    /// How many pages of a computer's web servers open without Pro.
+    public static let freeWebPages = 5
+    public static func webPagesLeft(_ left: Int) -> String { left == 0 ? "That was your last free page." : "\(left) free page\(left == 1 ? "" : "s") left." }
 
     /// Whether one more computer can be paired. One paired before stays, Pro
     /// or not, and can be paired again.

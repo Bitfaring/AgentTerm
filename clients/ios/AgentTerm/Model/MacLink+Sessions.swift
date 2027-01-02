@@ -57,6 +57,12 @@ extension MacLink {
         if let key = draftKey(for: id) { model.drafts.setMessage(text, for: key) }
     }
 
+    func pictures(for id: SessionID) -> [PictureToSend] { draftKey(for: id).map(model.drafts.pictures) ?? [] }
+
+    func setPictures(_ pictures: [PictureToSend], for id: SessionID) {
+        if let key = draftKey(for: id) { model.drafts.setPictures(pictures, for: key) }
+    }
+
     func answerDraft(for id: SessionID, to state: AgentState) -> String { draftKey(for: id).map { model.drafts.answer($0, to: state) } ?? "" }
 
     func setAnswerDraft(_ text: String, for id: SessionID, to state: AgentState) {
@@ -79,6 +85,8 @@ extension MacLink {
         controller.onInput = { [weak self] data in self?.type(data, to: id) }
         controller.onResize = { [weak self] size in self?.connection?.send(.resize(session: id, size: size)) }
         controller.onClaim = { [weak self] size in self?.connection?.send(.takeControl(session: id, size: size)) }
+        controller.onFile = { [weak self] path in self?.openFile = FileToRead(path: path, session: id) }
+        controller.onLink = { [weak self] url in self?.touched(url) }
         // A few hundred lines above the screen to start with; more as it is
         // scrolled up (HIST-6).
         controller.historyAsked = Self.historyToStartWith
@@ -91,6 +99,15 @@ extension MacLink {
             if !loading { self?.historyLoaded = controller?.historyAsked }
         }
         return controller
+    }
+
+    /// A page of the computer's own opens here, through the connection to it;
+    /// any other where the iPhone opens pages.
+    func touched(_ url: URL) {
+        guard let address = LocalWebAddress(url.absoluteString) else { return UIApplication.shared.open(url) }
+        if let problem = files.problem { return model.say(problem, of: self) }
+        guard WebTries.mayOpen else { return ProStore.shared.offer(from: .webPage) }
+        openPage = PageToOpen(address: address)
     }
 
     /// How many lines above the screen a session is opened with.

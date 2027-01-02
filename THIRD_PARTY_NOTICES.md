@@ -10,6 +10,7 @@ ones `Package.resolved` pins, and `Package.swift` for libghostty-vt.
 |---|---|---|
 | [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) | The terminal of the iPhone app | MIT |
 | [libghostty-vt](https://github.com/ghostty-org/ghostty) | The terminal emulator of the host and the Mac app, a part of Ghostty | MIT |
+| [swift-cmark](https://github.com/swiftlang/swift-cmark) | Markdown as HTML in the iPhone app (cmark-gfm) | BSD 2-Clause |
 | [swift-argument-parser](https://github.com/apple/swift-argument-parser) | A dependency of SwiftTerm's tools | Apache 2.0 |
 | [swift-png](https://github.com/tayloraswift/swift-png) and [h](https://github.com/rarestype/h) | Dependencies of SwiftTerm | Apache 2.0 |
 

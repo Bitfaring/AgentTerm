@@ -8,6 +8,7 @@ let package = Package(
         .library(name: "AgentTermProtocol", targets: ["AgentTermProtocol"]),
         .library(name: "AgentTermClient", targets: ["AgentTermClient"]),
         .library(name: "AgentTermTerminal", targets: ["AgentTermTerminal"]),
+        .library(name: "AgentTermReader", targets: ["AgentTermReader"]),
         .library(name: "AgentTermTelemetry", targets: ["AgentTermTelemetry"]),
         .library(name: "AgentTermFirebase", targets: ["AgentTermFirebase"]),
         .library(name: "AgentTermHost", targets: ["AgentTermHost"]),
@@ -16,6 +17,8 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", from: "1.2.0"),
+        // GitHub's Markdown as HTML, for the iPhone's reader of files.
+        .package(url: "https://github.com/swiftlang/swift-cmark", from: "0.4.0"),
         // Usage statistics and crash reports, in released builds only, and
         // only what the user allows. See clients/Sources/AgentTermTelemetry.
         .package(url: "https://github.com/firebase/firebase-ios-sdk.git", from: "13.1.0"),
@@ -35,6 +38,12 @@ let package = Package(
                 .target(name: "GhosttyVt", condition: .when(platforms: [.macOS])),
             ],
             path: "clients/Sources/AgentTermTerminal"
+        ),
+        // The page the iPhone reads a computer's Markdown or picture in.
+        .target(
+            name: "AgentTermReader",
+            dependencies: [.product(name: "cmark-gfm", package: "swift-cmark"), .product(name: "cmark-gfm-extensions", package: "swift-cmark")],
+            path: "clients/Sources/AgentTermReader"
         ),
         // What the apps may report about their use, and the user's choices
         // about it. No service is linked here; the apps plug one in.
@@ -82,6 +91,7 @@ let package = Package(
             linkerSettings: [.unsafeFlags(["-Xlinker", "-ObjC"])]
         ),
         .testTarget(name: "AgentTermProtocolTests", dependencies: ["AgentTermProtocol"], path: "clients/Tests/AgentTermProtocolTests"),
+        .testTarget(name: "AgentTermReaderTests", dependencies: ["AgentTermReader"], path: "clients/Tests/AgentTermReaderTests"),
         .testTarget(name: "AgentTermTelemetryTests", dependencies: ["AgentTermTelemetry"], path: "clients/Tests/AgentTermTelemetryTests"),
         .testTarget(
             name: "AgentTermHostTests",

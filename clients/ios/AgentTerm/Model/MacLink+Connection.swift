@@ -43,6 +43,7 @@ extension MacLink {
                 controller.feed(data)
             }
         }
+        connection.onTunnel = { [ports] in ports.heard($0) }
         connection.connect()
     }
 
@@ -53,6 +54,7 @@ extension MacLink {
         replaying = nil
         if status == .connected { sawItNow() } else { isLost = true }
         status = .offline(reason)
+        files.lost()
         errands.lost(name) { connect() }
         if connection == nil { scheduleRetry() }
     }
@@ -115,6 +117,7 @@ extension MacLink {
     /// For good: the computer is forgotten, or paired anew.
     func letGo() {
         isGone = true
+        files.lost()
         connection?.close()
         connection = nil
         controller = nil

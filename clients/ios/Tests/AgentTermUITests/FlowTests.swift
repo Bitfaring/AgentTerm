@@ -491,7 +491,7 @@ final class FlowTests: XCTestCase {
         app.launchEnvironment["AGENTTERM_ASK_NOTIFICATIONS"] = "1"
         // Everything but the test that buys Pro has it from the start.
         app.launchEnvironment["AGENTTERM_SILENT_SPEECH"] = "1"
-        app.launchEnvironment["AGENTTERM_PRO"] = environment["AGENTTERM_ONLY_PRO"] == nil ? "1" : "0"
+        app.launchEnvironment["AGENTTERM_PRO"] = environment["AGENTTERM_ONLY_PRO"] == nil && environment["AGENTTERM_ONLY_FILES"] == nil ? "1" : "0"
         app.launch()
         XCTAssertTrue(app.otherElements["notifications-ask"].firstMatch.waitForExistence(timeout: 10) || app.buttons["notifications-allow"].waitForExistence(timeout: 1))
         XCTAssertTrue(app.staticTexts["Know When an Agent Needs You"].exists)
@@ -627,6 +627,10 @@ final class FlowTests: XCTestCase {
         if environment["AGENTTERM_ONLY_STATES"] != nil {
             app.navigationBars.buttons.firstMatch.tap()
             return readWhatAnAgentIsAt(app, compose: compose)
+        }
+        if let port = environment["AGENTTERM_ONLY_FILES"] {
+            app.navigationBars.buttons.firstMatch.tap()
+            return filesAndPages(app, compose: compose, webPort: port)
         }
         if environment["AGENTTERM_ONLY_LOCK"] != nil {
             app.navigationBars.buttons.firstMatch.tap()

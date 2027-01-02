@@ -45,6 +45,15 @@ public enum SentPicture {
     public static let most = 10 * 1024 * 1024
     /// How many go with one message.
     public static let mostAtOnce = 5
+    /// The agents read the file before they take the Return.
+    public static let pause = 0.5
+
+    /// What is typed to an agent for a picture the computer keeps at `path`:
+    /// pasted by itself, as a file dropped on a terminal is, which all four
+    /// take for the picture (tried 2027-01-02), and a space before what follows.
+    public static func typed(_ path: String, bracketedPaste: Bool) -> String {
+        bracketedPaste ? SentText.pasteStart + path + SentText.pasteEnd + " " : path + " "
+    }
 
     /// The ending its first bytes ask for; nil for what is no picture that
     /// every agent reads.
@@ -58,6 +67,8 @@ public enum SentPicture {
 /// The words of both, the same from every host and in every app.
 public enum FileWords {
     public static func size(_ bytes: Int) -> String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
+    public static func olderComputer(_ name: String) -> String { "Update AgentTerm on \(name) to send it pictures, read its files and open its web pages." }
+    public static func notConnected(_ name: String) -> String { "\(name) is not connected." }
     public static let notFound = "There is no such file on the computer."
     public static let isFolder = "That is a folder."
     public static let notReadable = "The file could not be read."
@@ -111,5 +122,5 @@ public struct LocalWebAddress: Equatable, Hashable, Sendable {
 public enum WebWords {
     public static func nothingListens(_ port: Int, on computer: String) -> String { "Nothing answers on port \(port) of \(computer). Is the server running?" }
     public static let notAllowed = "That port is AgentTerm's own."
-    public static let tooMany = "Too many connections are open."
+    public static let noPort = "This device could not open a port for the page. Close other apps and try again."
 }
