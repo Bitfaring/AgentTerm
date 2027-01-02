@@ -1,6 +1,6 @@
 # AgentTerm for Windows
 
-A native Windows app and host in C++20. It speaks the same protocol as the Mac and iPhone apps (version 47), so
+A native Windows app and host in C++20. It speaks the same protocol as the Mac and iPhone apps (version 48), so
 an iPhone or a Mac pairs with a PC, and a PC pairs with a Mac or another PC.
 
 ## Build and run
@@ -56,6 +56,9 @@ in `~/.gemini/config/hooks.json`; nothing is added
 before that. They tell the host what each agent does: the marks in the window, its notices, and the notifications and
 the Live Activity of a paired iPhone. A notification is encrypted for that iPhone before it goes through AgentTerm's
 relay to Apple; only the released build sends them.
+
+Questions an agent asks in one call are told one after another, "Question 2 of 3", as its terminal shows them, and the
+answer to the last submits them all (docs/DESIGN.md, "Several questions in one call").
 
 Codex asks to review the hooks the next time it starts. It cannot run a program whose path has a space, so AgentTerm
 gives it the folder's short name, and says so when Windows keeps none.

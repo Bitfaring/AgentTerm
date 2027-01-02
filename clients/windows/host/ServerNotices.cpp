@@ -87,10 +87,12 @@ void Server::TellHandled(const std::vector<Notice>& handled) {
     }
 }
 
-void Server::Seen(const Client& client, SessionId id, const AgentState& state) {
+void Server::Seen(const Client& client, SessionId id, const AgentState& named) {
     Session* session = FindSession(id);
     // Only what the agent still says: what it said before is gone from every device already.
-    if (!session || session->info.state != state) return;
+    if (!session || !session->info.state || !session->info.state->IsNamedBy(named)) return;
+    // As the agent said it: an app from before 2.0 names less of it.
+    const AgentState state = *session->info.state;
     noticesSeen_[id] = state;
     // Shown on one device is shown: no longer unseen on any.
     if (state.kind == AgentState::Kind::Done && session->info.unseen == true) {

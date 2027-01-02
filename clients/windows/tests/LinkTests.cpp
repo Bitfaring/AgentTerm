@@ -123,7 +123,7 @@ TEST(AHostOfAnotherReleaseIsKnown) {
     CHECK(MatchOfRelease("0.10.0-beta.10", "0.10.0-beta.9") == HostMatch::HostNewer);
     CHECK(MatchOfRelease("dev", "0.10.0") == HostMatch::Same);
     CHECK(MatchOfRelease("", "0.10.0") == HostMatch::Same);
-    CHECK(MatchOfProtocol(46, 47) == HostMatch::HostOlder);
+    CHECK(MatchOfProtocol(47, 48) == HostMatch::HostOlder);
     wchar_t own[1024];
     GetModuleFileNameW(nullptr, own, DWORD(std::size(own)));
     CHECK(RevisionOf(own).has_value());

@@ -218,6 +218,7 @@ void Server::Record(SessionId id, const Bytes& output) {
     session->recent.Add(output);
     session->written += int64_t(output.size());
     LookAtProgramsWithin(kLookAfterOutput);
+    if (session->asked) LookAtQuestionsSoon(*session);
     const DataFrame frame{DataFrame::Kind::Output, id, output};
     for (const ClientId one : session->arbiter.Clients()) {
         Client* client = Find(one);

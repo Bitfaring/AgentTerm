@@ -889,8 +889,48 @@ as trying each showed. So an answer that is one of the choices is typed as
 Down, once for each choice before it, then Return; any other answer goes
 to the row after the choices ("Type something.", "Other", "Write-in..."):
 Down past the choices, the text, Return, with a Return before the text in
-Antigravity. The steps are typed 0.15 s apart, as a person types them. Only
-the first of several questions asked together is told and answered.
+Antigravity. The steps are typed 0.15 s apart, as a person types them.
+
+Which row is marked is read off the terminal first (`QuestionForm`, from the
+`ScreenMirror`'s text): someone may have moved in the form, and Copilot CLI
+marks the choice its agent proposes. Only for a question asked alone that
+takes one choice are the keys counted from the first when the form is not
+recognized.
+
+**Several questions in one call** (#382, tried with Claude Code 2.1.358,
+Antigravity CLI 1.6.7 and Copilot CLI 1.0.129 on 2027-01-02) are told one
+after another, `AgentQuestion.number` of `of`. The hooks tell them once, all
+together (`AgentHooks.questions`), and nothing when one is answered, so the
+host keeps them with the session (`AskedQuestions`) and reads which one the
+terminal shows, a quarter of a second after the session wrote something
+(`lookAtQuestionsSoon`): the devices follow whoever answers, in the terminal
+too, and back again. Claude Code ends with "Submit answers", which the host
+presses only when the last question was answered from a device. An answer is
+typed only while the terminal shows its question; the form is looked for
+again for a little over a second, as an agent tells its hooks before it
+draws, and then the device is told (`PermissionChoice.notShown`). The order
+of Copilot CLI's questions is that of its form's fields as written, which
+`agenttermd hook` keeps beside them (`JSONKeys`).
+
+What is not the user's own choice is not typed. A second answer to the same
+question, from another device or a second touch, is refused while the first is
+typed and a second after (`Session.taken`). "Submit answers" is pressed only
+when each question was answered from a device or has its tick in the line of
+headers: with one passed over in the terminal, the user ends it there. Words
+are not added to words that are in the form already.
+
+In a low terminal the agents show one choice at a time, and Copilot CLI
+nothing of the question (seven rows, tried the same day). So while a question
+is answered under the terminal, the iPhone keeps it 40 rows high, whatever
+room the keyboard leaves, and shows the rows around the cursor
+(`TerminalContainerView.show`, `leastRows`). Answered from a notification or
+the watch while the terminal is left low, such a question is refused with a
+word, and the session is opened instead.
+
+A question that takes several choices is answered with `picked`. Its rows are
+ticked with Return in Claude Code and with Space in the others; then "Next" or
+"Submit" in Claude Code, Return in the others. What is ticked already and
+not wanted is unticked. Such a question has no buttons where it is told.
 
 **Notices, from the host to every device** (#66, decided 2026-11-19). The
 host makes each notice once (`NoticeCenter`, in `AgentTermHost`), from the

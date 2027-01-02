@@ -32,6 +32,8 @@ std::string Suffix(std::string_view text, size_t characters);
 size_t Length(std::string_view text);
 /// The same for ASCII whatever their case, as Windows compares paths and variables.
 bool SameIgnoringCase(std::string_view a, std::string_view b);
+/// Without spaces and line ends, which a terminal's width decides.
+std::string WithoutSpaces(std::string_view text);
 std::string ReplaceAll(std::string text, std::string_view from, std::string_view to);
 
 /// "14:05", or "2:05 PM": as the user has Windows write it.

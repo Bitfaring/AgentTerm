@@ -20,6 +20,9 @@ namespace agentterm::hooks {
 /// The events this build asks of an agent; none of one it gives no hooks.
 const std::vector<std::string>& Events(const std::string& agent);
 
+/// Where a record, and what is read of it, holds the order of the questions of Copilot CLI's form.
+inline constexpr const char* kFormOrder = "order";
+
 /// Saves what a hook was told, for the host: the latest event only, since the state follows from it.
 bool Save(std::string_view input, const std::string& agent, const std::string& event, const std::filesystem::path& file);
 
@@ -31,6 +34,10 @@ struct Change {
 };
 /// The state an event puts a session in, from what each agent was seen to tell its hooks.
 Change ChangeOf(const std::string& agent, const std::string& event, const Json& input, double at);
+
+/// Every question an event asks, in order: one after another in the agent's terminal, which no hook
+/// tells. None when it asks none.
+std::vector<AgentQuestion> Questions(const std::string& agent, const std::string& event, const Json& input);
 
 /// What is said of a session whose agent's state cannot all be known, before it said anything and after.
 std::optional<std::string> Note(const std::optional<std::string>& agent, bool isBeforeAnyEvent);

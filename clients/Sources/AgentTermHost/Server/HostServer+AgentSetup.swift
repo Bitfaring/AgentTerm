@@ -43,6 +43,7 @@ extension HostServer {
                     session.info.typedAgent = nil
                     session.info.link = nil
                     session.info.state = nil
+                    session.asked = nil
                     session.info.unseen = nil
                     session.agentSince = nil
                     heardEarly.remove(session.info.id)

@@ -11,6 +11,8 @@ struct TerminalScreen: View {
     let session: SessionID
     @State private var confirmingEnd = false
     @State private var showingUsage = false
+    /// What the agent asks is being answered under the terminal.
+    @State private var isAnswering = false
     @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.dismiss) private var dismiss
 
@@ -19,6 +21,9 @@ struct TerminalScreen: View {
     /// key bar and the message field would take all of it between them, so
     /// there they share one row and the terminal has the rest.
     private var isOnItsSide: Bool { verticalSize == .compact }
+
+    /// What the agents' forms were answered in when they were tried (#382).
+    private static let rowsForAQuestion = 40
 
     private var controller: TerminalController? {
         link.controller?.session == session ? link.controller : nil
@@ -107,7 +112,7 @@ struct TerminalScreen: View {
                 ForeignSizeBanner(size: size)
             }
             if let controller {
-                TerminalPane(controller: controller, foreignSize: link.foreignSize)
+                TerminalPane(controller: controller, foreignSize: link.foreignSize, leastRows: isAnswering ? Self.rowsForAQuestion : 0)
                     .id(ObjectIdentifier(controller))
                     .accessibilityIdentifier("terminal")
                     .overlay {
@@ -159,7 +164,7 @@ struct TerminalScreen: View {
                         .accessibilityIdentifier("terminal-back")
                         KeyBar(controller: controller)
                             .containerRelativeFrame(.horizontal) { width, _ in width * 0.36 }
-                        ComposeBar(controller: controller, isOnItsSide: true)
+                        ComposeBar(controller: controller, isOnItsSide: true, isAnswering: $isAnswering)
                         sessionMenu
                             .frame(width: 40, height: 40)
                     }
@@ -192,7 +197,7 @@ struct TerminalScreen: View {
                         }
                     }
                     KeyBar(controller: controller)
-                    ComposeBar(controller: controller)
+                    ComposeBar(controller: controller, isAnswering: $isAnswering)
                 }
             } else {
                 LoadingView("Opening the session…")
@@ -206,13 +211,14 @@ private struct TerminalPane: UIViewRepresentable {
     let controller: TerminalController
     /// The grid another device imposed, while it drives the session.
     let foreignSize: TermSize?
+    let leastRows: Int
 
     func makeUIView(context: Context) -> TerminalContainerView {
         TerminalContainerView()
     }
 
     func updateUIView(_ container: TerminalContainerView, context: Context) {
-        container.show(controller, foreignSize: foreignSize)
+        container.show(controller, foreignSize: foreignSize, leastRows: leastRows)
     }
 }
 
@@ -324,9 +330,13 @@ private struct ComposeBar: View {
     let controller: TerminalController
     /// In the one row a phone on its side has for everything.
     var isOnItsSide = false
+    /// For the terminal, which keeps the whole question then.
+    @Binding var isAnswering: Bool
     @State private var text = ""
     @State private var answer = ""
     @State private var picked = ComposeSend.Side.prompt
+    /// The choices ticked of a question that takes several.
+    @State private var ticked: Set<Int> = []
     /// The state an answer was sent to from here, while the agent is in it.
     @State private var answered: AgentState?
     /// Why the last Send did not send, until the agent's state changes.
@@ -387,7 +397,7 @@ private struct ComposeBar: View {
             HStack(alignment: .bottom, spacing: 8) {
                 Group {
                     if side == .answer {
-                        TextField(ComposeWords.answerField, text: $answer, axis: .vertical)
+                        TextField(hasChoices ? ComposeWords.ownAnswerField : ComposeWords.answerField, text: $answer, axis: .vertical)
                             .accessibilityIdentifier("compose-answer")
                     } else {
                         TextField("Message", text: $text, axis: .vertical)
@@ -402,16 +412,30 @@ private struct ComposeBar: View {
                 if Dictation.isThere {
                     DictationButton(dictation: dictation, isSmall: isOnItsSide, toggle: toggleDictation)
                 }
-                Button {
-                    // What is still worked on would come into the field after it was sent.
-                    dictation.stop()
-                    if side == .answer { sendAnswer(answer) } else { send() }
-                } label: {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: isOnItsSide ? 30 : 34))
-                        .symbolRenderingMode(.hierarchical)
+                if side == .answer, let question = ComposeSend.question(of: state), question.takesSeveral {
+                    Button(ComposeWords.sendSeveral(question)) {
+                        dictation.stop()
+                        sendAnswer(answer, picked: ticked.sorted().map { question.choices[$0] })
+                    }
+                    .font(.headline)
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(.orange)
+                    .foregroundStyle(Palette.canvas)
+                    .disabled(answered == state || ticked.isEmpty && answer.allSatisfy(\.isWhitespace))
+                    .accessibilityIdentifier("compose-send-several")
+                } else {
+                    Button {
+                        // What is still worked on would come into the field after it was sent.
+                        dictation.stop()
+                        if side == .answer { sendAnswer(answer) } else { send() }
+                    } label: {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: isOnItsSide ? 30 : 34))
+                            .symbolRenderingMode(.hierarchical)
+                    }
+                    .accessibilityLabel("Send")
                 }
-                .accessibilityLabel("Send")
             }
         }
         .padding(.horizontal, isOnItsSide ? 6 : 10)
@@ -420,7 +444,7 @@ private struct ComposeBar: View {
         .background(Palette.panel)
         .onAppear {
             text = link.composeDraft(for: controller.session)
-            if let state, state.isWaiting { answer = link.answerDraft(for: controller.session, to: state) }
+            if let state { takeUp(state) }
         }
         .onDisappear { dictation.stop() }
         .onChange(of: dictation.phase) { _, now in model.reader.isHeld = now != .idle }
@@ -434,6 +458,12 @@ private struct ComposeBar: View {
             stopDictation(ifTyped: written, on: .answer)
             if let state, state.isWaiting { link.setAnswerDraft(written, for: controller.session, to: state) }
         }
+        .onChange(of: side == .answer, initial: true) { _, now in isAnswering = now }
+        .onChange(of: ticked) { _, now in
+            if let state, state.isWaiting { link.setTicked(now, for: controller.session, of: state) }
+        }
+        // Refused, and said: it can be answered again.
+        .onChange(of: model.message) { _, said in if said != nil { answered = nil } }
         .onChange(of: link.status) { _, now in
             // The Mac back: what was said of a Send it was away for goes.
             if now == .connected { held = nil }
@@ -445,16 +475,42 @@ private struct ComposeBar: View {
             held = nil
             if answered != now { answered = nil }
             if let now, now.isWaiting {
-                answer = link.answerDraft(for: controller.session, to: now)
+                takeUp(now)
             } else {
                 answer = ""
+                ticked = []
                 picked = .prompt
             }
         }
     }
 
+    private var hasChoices: Bool {
+        if case .waitingForAnswer(let question)? = state { return !question.choices.isEmpty }
+        return false
+    }
+
+    /// What was begun of an answer to this. A question with choices is shown
+    /// at once, unless a prompt is being written (#232).
+    private func takeUp(_ state: AgentState) {
+        guard state.isWaiting else { return }
+        answer = link.answerDraft(for: controller.session, to: state)
+        ticked = link.ticked(for: controller.session, of: state)
+        if case .waitingForAnswer(let question) = state, !question.choices.isEmpty, text.isEmpty, !focused { picked = .answer }
+    }
+
+    @ViewBuilder private func answerPlace(state: AgentState, question: AgentQuestion) -> some View {
+        if case .waitingForAnswer = state, !question.choices.isEmpty {
+            QuestionPlace(
+                question: question, ticked: $ticked, isSent: answered == state, isTyping: focused, isOnItsSide: isOnItsSide, pick: { sendAnswer($0) },
+                goBack: { show(.prompt) })
+            if let held { Text(held).font(.footnote).foregroundStyle(.orange).accessibilityIdentifier("compose-held") }
+        } else {
+            plainAnswerPlace(state: state, question: question)
+        }
+    }
+
     /// What the agent asks, its choices, and the way back to the prompt.
-    private func answerPlace(state: AgentState, question: AgentQuestion) -> some View {
+    private func plainAnswerPlace(state: AgentState, question: AgentQuestion) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(ComposeWords.asks(state))
@@ -541,16 +597,18 @@ private struct ComposeBar: View {
     /// An answer, typed or one of the choices, sent with the state it
     /// answers: the host types it only while the agent still asks that,
     /// and says so when it no longer does.
-    private func sendAnswer(_ written: String) {
+    private func sendAnswer(_ written: String, picked choices: [String]? = nil) {
         let reply = written.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !reply.isEmpty else { return }
+        guard !reply.isEmpty || choices?.isEmpty == false, answered == nil || answered != state else { return }
         switch ComposeSend.send(state: state, side: .answer, answered: answered) {
         case .answer(let to):
-            link.answer(session: controller.session, to: to, text: reply)
+            link.answer(session: controller.session, to: to, text: reply, picked: choices)
             answered = to
             answer = ""
             link.setAnswerDraft("", for: controller.session, to: to)
             held = nil
+            // The next of the questions asked together comes here.
+            if let question = ComposeSend.question(of: to), question.number != question.of { break }
             picked = .prompt
         case .held(let why):
             held = why

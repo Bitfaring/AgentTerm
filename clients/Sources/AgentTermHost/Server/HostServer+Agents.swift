@@ -5,33 +5,6 @@ import Foundation
 /// The agents in the sessions: which there are, what each does and is about,
 /// and answering one.
 extension HostServer {
-    /// An answer to an agent, or its next instruction, typed into its session.
-    func answer(_ id: SessionID, state: AgentState, with text: String, from client: Client) {
-        // Only while the agent still asks what the reply answers: one
-        // that comes later is not typed into what it asks next.
-        guard let session = sessions[id], session.info.state == state else {
-            send(.error(PushWords.movedOn), to: client)
-            return
-        }
-        if let choice = PermissionChoice.picked(text, in: state) { return answerPermission(choice, state: state, in: session, for: client) }
-        handleNotices(notices.handle(session: id, state: state, how: .answered, now: configuration.now()))
-        // As a person types it, a step at a time: text and Return for a
-        // prompt, the keys that pick a choice for a list of them (#55).
-        // Whether the program takes a paste is known where its screen
-        // is kept, after what it wrote before.
-        let mirror = session.mirror
-        let agent = session.info.agent
-        session.mirrorQueue.async { [weak self, weak session] in
-            let bracketedPaste = mirror.bracketedPasteMode
-            self?.queue.async {
-                guard let self else { return }
-                for (index, step) in AgentAnswer.steps(agent: agent, state: state, text: text, bracketedPaste: bracketedPaste).enumerated() {
-                    self.queue.asyncAfter(deadline: .now() + 0.15 * Double(index)) { [weak session] in session?.process.write(Data(step.utf8)) }
-                }
-            }
-        }
-    }
-
     /// The agents with a session, those typed by hand in a shell included.
     var agentsRunning: Set<String> { Set(sessions.values.compactMap { $0.info.agent ?? $0.info.typedAgent }) }
 
@@ -76,12 +49,14 @@ extension HostServer {
             // Its hooks are heard (#129); in a shell, the agent typed in it.
             if hooksHeard(from: session, agent: agent) { changed = true }
             let at = (record["at"] as? Double).map(Date.init(timeIntervalSince1970:)) ?? Date()
-            let input = record["input"] as? [String: Any] ?? [:]
+            var input = record["input"] as? [String: Any] ?? [:]
+            if let order = record[AgentHooks.formOrder] { input[AgentHooks.formOrder] = order }
             let change =
                 agent == "claude"
                 ? session.claudeTurn.change(event: event, input: input, from: session.info.state, now: at)
                 : AgentHooks.change(agent: agent, event: event, input: input, now: at)
             guard case .set(var state) = change else { continue }
+            state = session.asked(state, by: AgentHooks.questions(agent: agent, event: event, input: input))
             // Still working is working since it began.
             if case .working = state, case .working(let since)? = session.info.state { state = .working(since: since) }
             let note = AgentHooks.note(agent: session.info.agent, beforeAnyEvent: false)
@@ -183,31 +158,6 @@ extension HostServer {
                     }
                 }
                 if changed { self.broadcastSessions() }
-            }
-        }
-    }
-
-    /// Allow or Deny, given away from the session: typed only while the
-    /// agent's terminal shows that very question (`AgentAnswer.shows`).
-    private func answerPermission(_ choice: PermissionChoice, state: AgentState, in session: Session, for client: Client) {
-        guard let question = ComposeSend.question(of: state) else { return }
-        let mirror = session.mirror
-        let agent = session.info.agent ?? session.info.typedAgent
-        session.mirrorQueue.async { [weak self, weak session, weak client] in
-            let shown = AgentAnswer.shows(question, agent: agent, on: mirror.text)
-            self?.queue.async {
-                guard let self, let session else { return }
-                guard shown, session.info.state == state else {
-                    if let client { self.send(.error(shown ? PushWords.movedOn : PermissionChoice.notShown), to: client) }
-                    return
-                }
-                self.handleNotices(self.notices.handle(session: session.info.id, state: state, how: .answered, now: self.configuration.now()))
-                for step in AgentAnswer.steps(agent: agent, state: state, text: choice.rawValue) { session.process.write(Data(step.utf8)) }
-                // A refusal stops the turn, which not every agent says.
-                guard choice == .deny else { return }
-                session.info.state = nil
-                session.info.unseen = nil
-                self.broadcastSessions()
             }
         }
     }

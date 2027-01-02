@@ -310,6 +310,11 @@ test('Copilot CLI says what it does, and its session is named', async () => {
   tell(info.id, 'permissionRequest', { toolName: 'powershell', toolInput: { command: 'npm test' } });
   const { state } = await stateOf(window, info.id, (one) => one.state?.waitingForPermission);
   assert.deepEqual(state.waitingForPermission._0, { text: 'npm test', choices: [] });
+  // Its questions come in the order its form was written, not in that of their names.
+  const properties = { size: { title: 'Which size?', enum: ['S', 'L'] }, color: { title: 'Which color?', enum: ['Red'] } };
+  tell(info.id, 'preToolUse', { toolName: 'ask_user', toolArgs: { message: 'm', requestedSchema: { properties } } });
+  const { state: asking } = await stateOf(window, info.id, (one) => one.state?.waitingForAnswer);
+  assert.deepEqual(asking.waitingForAnswer._0, { text: 'Which size?', choices: ['S', 'L'], number: 1, of: 2 });
   tell(info.id, 'agentStop');
   await stateOf(window, info.id, (one) => one.state?.done);
   const folder = inHome('.copilot/session-state/c-1');

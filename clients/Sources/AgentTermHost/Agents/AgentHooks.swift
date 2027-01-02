@@ -34,10 +34,18 @@ public enum AgentHooks {
     /// since the state follows from it.
     public static func save(_ input: Data, agent: String, event: String, to file: String, now: Date = Date()) {
         let told = (try? JSONSerialization.jsonObject(with: input)) ?? [:]
-        let record: [String: Any] = ["agent": agent, "event": event, "at": now.timeIntervalSince1970, "input": told]
+        var record: [String: Any] = ["agent": agent, "event": event, "at": now.timeIntervalSince1970, "input": told]
+        // Written again below, an object's keys are in any order; the
+        // questions of Copilot CLI's form are asked in the order they came in.
+        if agent == "copilot", event == "preToolUse" {
+            record[formOrder] = JSONKeys.order(ofObjectAt: ["toolArgs", "requestedSchema", "properties"], in: input)
+        }
         guard let data = try? JSONSerialization.data(withJSONObject: record) else { return }
         try? data.write(to: URL(fileURLWithPath: file), options: .atomic)
     }
+
+    /// Where a record holds the order of a form's questions.
+    static let formOrder = "order"
 
     /// What a hook prints back to its agent. Antigravity asks every
     /// `PreToolUse` hook for a decision; "allow" leaves it to its own rules
@@ -75,7 +83,7 @@ public enum AgentHooks {
         switch event {
         case "UserPromptSubmit", "PostToolUse": return .set(.working(since: now))
         case "PreToolUse", "PermissionRequest":
-            if tool == "AskUserQuestion", let question = claudeQuestion(toolInput) { return .set(.waitingForAnswer(question)) }
+            if tool == "AskUserQuestion", let question = claudeQuestions(toolInput).first { return .set(.waitingForAnswer(question)) }
             if event == "PreToolUse" { return .set(.working(since: now)) }
             return .set(.waitingForPermission(permission(tool: tool, input: toolInput)))
         case "Notification":
@@ -84,12 +92,6 @@ public enum AgentHooks {
         case "Stop": return .set(.done(said: input["last_assistant_message"] as? String))
         default: return .keep
         }
-    }
-
-    private static func claudeQuestion(_ input: [String: Any]) -> AgentQuestion? {
-        guard let first = (input["questions"] as? [[String: Any]])?.first, let text = first["question"] as? String else { return nil }
-        let choices = (first["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
-        return AgentQuestion(text: text, choices: choices)
     }
 
     private static func codex(_ event: String, _ input: [String: Any], _ now: Date) -> Change {
@@ -110,11 +112,7 @@ public enum AgentHooks {
         switch event {
         case "userPromptSubmitted", "postToolUse", "postToolUseFailure": return .set(.working(since: now))
         case "preToolUse":
-            if tool == "ask_user", let args = input["toolArgs"] as? [String: Any] {
-                let properties = (args["requestedSchema"] as? [String: Any])?["properties"] as? [String: Any] ?? [:]
-                let choices = properties.values.compactMap { ($0 as? [String: Any])?["enum"] as? [String] }.first ?? []
-                return .set(.waitingForAnswer(AgentQuestion(text: args["message"] as? String ?? "", choices: choices)))
-            }
+            if tool == "ask_user" { return .set(.waitingForAnswer(copilotQuestions(input).first ?? AgentQuestion(text: ""))) }
             return .set(.working(since: now))
         case "permissionRequest":
             let toolInput = input["toolInput"] as? [String: Any] ?? [:]
@@ -131,19 +129,83 @@ public enum AgentHooks {
         switch event {
         case "PreInvocation", "PostToolUse": return .set(.working(since: now))
         case "PreToolUse":
-            let call = input["toolCall"] as? [String: Any] ?? [:]
-            if call["name"] as? String == "ask_question",
-                let first = ((call["args"] as? [String: Any])?["questions"] as? [[String: Any]])?.first,
-                let text = first["question"] as? String
-            {
-                return .set(.waitingForAnswer(AgentQuestion(text: text, choices: first["options"] as? [String] ?? [])))
-            }
+            if let question = antigravityQuestions(input).first { return .set(.waitingForAnswer(question)) }
             return .set(nil)
         case "Stop":
             // Background work of its own may still run.
             guard input["fullyIdle"] as? Bool != false else { return .keep }
             return .set(.done(said: nil))
         default: return .keep
+        }
+    }
+
+    // MARK: Questions
+
+    /// Every question an event asks, in order (#382): one after another in
+    /// the agent's terminal, which no hook tells. Empty when it asks none.
+    static func questions(agent: String, event: String, input: [String: Any]) -> [AgentQuestion] {
+        switch (agent, event) {
+        case ("claude", "PreToolUse"), ("claude", "PermissionRequest"):
+            guard input["tool_name"] as? String == "AskUserQuestion" else { return [] }
+            return claudeQuestions(input["tool_input"] as? [String: Any] ?? [:])
+        case ("copilot", "preToolUse"): return input["toolName"] as? String == "ask_user" ? copilotQuestions(input) : []
+        case ("agy", "PreToolUse"): return antigravityQuestions(input)
+        default: return []
+        }
+    }
+
+    private static func claudeQuestions(_ input: [String: Any]) -> [AgentQuestion] {
+        numbered(
+            (input["questions"] as? [[String: Any]] ?? []).compactMap { one in
+                guard let text = one["question"] as? String, !text.isEmpty else { return nil }
+                let options = (one["options"] as? [[String: Any]] ?? []).filter { $0["label"] is String }
+                let details = options.map { $0["description"] as? String ?? "" }
+                return AgentQuestion(
+                    text: text, choices: options.compactMap { $0["label"] as? String }, several: one["multiSelect"] as? Bool == true ? true : nil,
+                    details: details.allSatisfy(\.isEmpty) ? nil : details)
+            })
+    }
+
+    private static func antigravityQuestions(_ input: [String: Any]) -> [AgentQuestion] {
+        let call = input["toolCall"] as? [String: Any] ?? [:]
+        guard call["name"] as? String == "ask_question" else { return [] }
+        return numbered(
+            ((call["args"] as? [String: Any])?["questions"] as? [[String: Any]] ?? []).compactMap { one in
+                guard let text = one["question"] as? String, !text.isEmpty else { return nil }
+                return AgentQuestion(text: text, choices: one["options"] as? [String] ?? [], several: one["is_multi_select"] as? Bool == true ? true : nil)
+            })
+    }
+
+    /// Copilot CLI asks with a form: a message, and a field for each question.
+    private static func copilotQuestions(_ input: [String: Any]) -> [AgentQuestion] {
+        guard let asked = input["toolArgs"] as? [String: Any] else { return [] }
+        let message = asked["message"] as? String ?? ""
+        let fields = (asked["requestedSchema"] as? [String: Any])?["properties"] as? [String: [String: Any]] ?? [:]
+        let order = (input[formOrder] as? [String] ?? []).filter { fields[$0] != nil }
+        let names = order + fields.keys.filter { !order.contains($0) }.sorted()
+        let questions = names.compactMap { name -> AgentQuestion? in
+            guard let field = fields[name] else { return nil }
+            let isList = field["type"] as? String == "array"
+            let choices = isList ? labels(field["items"] as? [String: Any] ?? [:]) : field["type"] as? String == "boolean" ? ["Yes", "No"] : labels(field)
+            let title = field["title"] as? String ?? name
+            return AgentQuestion(text: names.count > 1 || message.isEmpty ? title : message, choices: choices, several: isList ? true : nil)
+        }
+        return questions.isEmpty ? [AgentQuestion(text: message)] : numbered(questions)
+    }
+
+    /// The choices of a form's field, as they are shown.
+    private static func labels(_ field: [String: Any]) -> [String] {
+        if let titled = (field["oneOf"] ?? field["anyOf"]) as? [[String: Any]] { return titled.compactMap { ($0["title"] ?? $0["const"]) as? String } }
+        return field["enum"] as? [String] ?? []
+    }
+
+    private static func numbered(_ questions: [AgentQuestion]) -> [AgentQuestion] {
+        guard questions.count > 1 else { return questions }
+        return questions.enumerated().map { index, question in
+            var question = question
+            question.number = index + 1
+            question.of = questions.count
+            return question
         }
     }
 

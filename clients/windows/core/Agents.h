@@ -16,6 +16,22 @@ struct AgentQuestion {
     std::string text;
     /// Empty when the agent does not say which it offers.
     std::vector<std::string> choices;
+    /// Which it is of those the agent asks together, from 1, and how many they are: they are asked one
+    /// after another, and the answer to the last submits them all. Nothing for one asked alone.
+    std::optional<int> number, of;
+    /// It takes several of its choices. Nothing when it takes one.
+    std::optional<bool> several;
+    /// What the agent says more of each choice, in their order, empty where it says nothing. Nothing
+    /// when it says nothing of any.
+    std::optional<std::vector<std::string>> details;
+
+    bool TakesSeveral() const { return several == true; }
+    /// "Question 2 of 3", "Takes several answers"; empty for one that is asked alone and takes one.
+    std::string Heading() const;
+    /// The question under its heading.
+    std::string Headed() const;
+    /// As an app from before 2.0 knows it: its text and its choices.
+    AgentQuestion Plain() const;
     bool operator==(const AgentQuestion&) const = default;
 };
 
@@ -35,6 +51,10 @@ struct AgentState {
     bool IsWaiting() const { return kind == Kind::Permission || kind == Kind::Asking; }
     /// "Working since 14:02", "Waiting for permission: …", for the tip of its mark.
     std::string Help() const;
+    /// As an app from before 2.0 knows it.
+    AgentState Plain() const;
+    /// Whether `other`, the state a device answers, is this one: as an earlier app says it, too.
+    bool IsNamedBy(const AgentState& other) const { return other == *this || (kind == Kind::Asking && other == Plain()); }
     bool operator==(const AgentState&) const = default;
 };
 void to_json(Json& json, const AgentState& value);
@@ -137,8 +157,9 @@ struct AgentNotice {
     bool IsDetailCut() const { return Full().size() > Detail().size(); }
     /// What it said or asks, without the choices, which a notification has as buttons.
     std::string Words() const;
-    /// A question's choices, or a permission's where the host offers them.
-    const std::vector<std::string>& Choices() const { return state.question.choices; }
+    /// A question's choices, or a permission's where the host offers them. None for a question that
+    /// takes several: a button would answer it with one.
+    std::vector<std::string> Choices() const { return state.question.TakesSeveral() ? std::vector<std::string>{} : state.question.choices; }
     /// Whether a few words answer it. A permission has its buttons, or its session.
     bool TakesReply() const { return state.kind == AgentState::Kind::Done || state.kind == AgentState::Kind::Asking; }
 };

@@ -4,7 +4,7 @@ What a program has to do to be an AgentTerm client or an AgentTerm host, in any 
 written so that a new one (Android, Linux, a browser) can be made from this file and the samples beside it, without
 reading the Swift or the C++.
 
-Protocol version: **47**
+Protocol version: **48**
 
 - [What is on the wire](#transport), then [the messages](#messages-from-a-client) and [their types](#types)
 - [What a client must do](#what-a-client-must-do), [what a host must do](#what-a-host-must-do)
@@ -252,7 +252,7 @@ device.
 | `listDirectory` | `path?` | All | The folders inside one, or inside home. → `directory`, or `error` |
 | `dismissFailure` | `id` | All | Seen. → `failures`, to all |
 | `setShellSettings` | `_0`: `ShellSettings` | All | How shells start. → `shellSettings`, or `error` |
-| `answer` | `session`, `to`: `AgentState`, `text` | All | Replies to an agent. Dropped with an `error` unless the agent is still exactly in the state `to` |
+| `answer` | `session`, `to`: `AgentState`, `text`, `picked?`: [text] | All | Replies to an agent. Dropped with an `error` unless the agent is still exactly in the state `to`. `picked` are the choices of a question that takes several, `text` then what the user adds, or empty |
 | `appInFront` | `_0`: Bool | All | The app on the host's computer is in front, or no longer. → `macInUse` |
 | `deviceInBackground` | `_0`: Bool | Device | The app is away: tell it through Apple. Sent at each change and after connecting |
 | `noticeSeen` | `session`, `state` | All | The user saw what the agent said. → `noticeSeen`, to the *others* |
@@ -320,7 +320,7 @@ Most are sentences for the user. These are codes, which a client puts into words
 | `CreateRequest` | `command?` (left out: a shell), `cwd?` (left out: home), `title?`, `size`, `typed?` (typed for the user, without Return), `requestID?` |
 | `AgentInfo` | `id`, `name`, `path?` (left out: not installed) |
 | `AgentState` | `working` {`since`} · `waitingForPermission` {`_0`: `AgentQuestion`} · `waitingForAnswer` {`_0`: `AgentQuestion`} · `done` {`said?`} |
-| `AgentQuestion` | `text`, `choices`: [text] |
+| `AgentQuestion` | `text`, `choices`: [text], `number?`, `of?`, `several?`, `details?`: [text], what the agent says of each choice |
 | `SessionUsage` | `model?`, `contextTokens?`, `contextWindow?`, `limits`: [{`windowMinutes`, `usedPercent`, `resetsAt?`}], `premiumRequests?`, `effort?`. Percentages and requests may have a fraction |
 | `AccountUsage` | `agent`, `plan?`, `showsRemaining`, `groups`: [{`title?`, `note?`, `limits`: [{`id`, `title`, `shortTitle`, `usedPercent`, `resetsAt?`, `detail?`}]}], `notes`: [{`label`, `value`}], `fetchedAt`, `problem?` |
 | `DeviceKind` | Text: `mac` · `iphone` · `ipad`, or what a new client calls itself, such as `android`, in lower case |
@@ -355,6 +355,12 @@ A client says `handleNotice` when the user opens or dismisses one, and `answer` 
 answered with `Allow` or `Deny`, and only when the question's `choices` are those two: otherwise the user is sent to
 the session.
 
+Questions an agent asks together come one after another, each a state of its own with its `number` and how many they
+are (`of`): the host types the answer to one, tells the next as the agent's terminal shows it, and submits them once the
+last is answered. A question that takes `several` choices is answered with `picked`; where it is told, its choices are
+no buttons, since one press would answer it with one of them. The fields are left out where there is nothing to
+say, and a host takes an answer whose `to` lacks all four from a client that does not know them.
+
 A client that keeps running in the background needs nothing more. One the system stops needs push.
 
 ## Push
@@ -367,7 +373,8 @@ Only Apple's is there today. The device makes a 32-byte key for each host and ha
   notification's identifier, `<mac>-<notice id>`, which is also its collapse id.
 - Inside: JSON with `id`, `session?`, `name`, `folder`, `state?` (shortened), `stateDigest?`, `title?`, `body?`.
 - `stateDigest` is the first 16 bytes, in hex, of SHA-256 over the *whole* state as compact JSON with its keys sorted,
-  `/` written as `\/`, and other characters as UTF-8. The device compares it with the digest of the state it is
+  `/` written as `\/`, and other characters as UTF-8. Of a question only `text` and `choices` are in it, so that
+  releases before 2.0 make the same. The device compares it with the digest of the state it is
   told, so both must make the very same bytes: `bytes.json` has samples.
 
 **Another push service** (Google's, a browser's) needs a new kind of registration in the protocol and a new request

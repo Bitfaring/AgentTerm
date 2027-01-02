@@ -119,7 +119,9 @@ public struct PushNotice: Codable, Equatable, Sendable {
             title = title.map(cut)
             body = body.map(cut)
             if let shortened = state {
-                func question(_ asked: AgentQuestion) -> AgentQuestion { AgentQuestion(text: cut(asked.text), choices: asked.choices.map(cut)) }
+                func question(_ asked: AgentQuestion) -> AgentQuestion {
+                    AgentQuestion(text: cut(asked.text), choices: asked.choices.map(cut), number: asked.number, of: asked.of, several: asked.several)
+                }
                 switch shortened {
                 case .done(let said): state = .done(said: said.map { String($0.suffix(Int(Double($0.count) * share))) })
                 // Not to be allowed from here once a part of it is cut off.
@@ -141,7 +143,9 @@ public struct PushNotice: Codable, Equatable, Sendable {
     /// As much of a state as a notification shows.
     public static func shortened(_ state: AgentState) -> AgentState {
         func cut(_ question: AgentQuestion) -> AgentQuestion {
-            AgentQuestion(text: String(question.text.prefix(500)), choices: question.choices.prefix(AgentNotice.mostButtons).map { String($0.prefix(80)) })
+            AgentQuestion(
+                text: String(question.text.prefix(500)), choices: question.choices.prefix(AgentNotice.mostButtons).map { String($0.prefix(80)) },
+                number: question.number, of: question.of, several: question.several)
         }
         switch state {
         case .done(let said): return .done(said: said.map { String($0.suffix(AgentNotice.detailLength)) })
@@ -151,12 +155,13 @@ public struct PushNotice: Codable, Equatable, Sendable {
         }
     }
 
-    /// Names a state, the same on every device.
+    /// Names a state, the same on every device: with an app from before 2.0
+    /// too, which a question's number and details do not reach.
     public static func digest(_ state: AgentState) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         encoder.dateEncodingStrategy = .secondsSince1970
-        let data = (try? encoder.encode(state)) ?? Data()
+        let data = (try? encoder.encode(state.plain)) ?? Data()
         return SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 

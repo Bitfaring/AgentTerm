@@ -148,7 +148,8 @@ extension HostServer {
     func seen(_ id: SessionID, state: AgentState, by client: Client) {
         // Only what the agent still says: what it said before is gone
         // from every device already.
-        guard let session = sessions[id], session.info.state == state else { return }
+        guard let session = sessions[id], let now = session.info.state, now.isNamed(by: state) else { return }
+        let state = now
         noticesSeen[id] = state
         // Shown on one device is shown: no longer unseen on any (#67).
         if case .done = state, session.info.unseen == true {

@@ -10,6 +10,7 @@
 #include "Loop.h"
 #include "Protocol.h"
 #include "Pty.h"
+#include "QuestionForm.h"
 #include "RecentOutput.h"
 #include "ScreenMirror.h"
 #include "SizeArbiter.h"
@@ -50,6 +51,16 @@ struct Session {
     std::string lastEvent;
     /// What Claude Code has under way in it, in the background too.
     hooks::ClaudeTurn claudeTurn;
+    /// The questions its agent asked together, while it asks them.
+    std::optional<AskedQuestions> asked;
+    /// A look at which of them its terminal shows is on its way.
+    bool isLookingAtQuestions = false;
+    /// The question an answer was typed to last, and until when another answer to it is refused.
+    struct Taken {
+        AgentState state;
+        double until = 0;
+    };
+    std::optional<Taken> taken;
     /// When a first message was sent to its agent, by which its hooks are to be heard.
     hooks::FirstPrompt firstPrompt;
     std::optional<double> firstPromptAt;

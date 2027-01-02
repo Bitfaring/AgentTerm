@@ -34,7 +34,7 @@ namespace agentterm {
 ///
 /// Server.cpp has its start and stop, ServerClients.cpp who gets in and what goes out,
 /// ServerMessages.cpp what a client asks, ServerSessions.cpp the terminals, ServerAgents.cpp the
-/// agents in them, ServerNotices.cpp what the user is told of, ServerSettings.cpp what is kept for
+/// agents in them, ServerQuestions.cpp what they are answered, ServerNotices.cpp what the user is told of, ServerSettings.cpp what is kept for
 /// every app.
 class Server {
 public:
@@ -177,12 +177,20 @@ private:
     void LookAtRecords();
     void Typed(Session& session, ByteView input);
     void StateIsNotKnown(Session& session);
-    void Answer(Client& client, SessionId id, const AgentState& state, const std::string& text);
     /// To the client that asked, or to every one.
     void TellAgentSetup(std::optional<ClientId> to);
     void RunAgentSetup(const std::optional<std::string>& agent, bool isRemoving);
 
     std::set<std::string> AgentsRunning() const;
+
+    // ServerQuestions.cpp
+    /// An agent tells its hooks before it draws its form: how often it is looked for.
+    static constexpr int kLooksForForm = 5;
+    /// An answer to an agent, or its next instruction, typed into its session.
+    void Answer(Client& client, SessionId id, const AgentState& named, const std::string& text, const std::vector<std::string>& picked, int looks = kLooksForForm);
+    /// Reads off the terminal which question it is at, once it has settled.
+    void LookAtQuestionsSoon(Session& session);
+    void QuestionShown(Session& session, const std::string& screen);
 
     // ServerNotices.cpp
     /// Who a client is told for: this PC's own app, or a device. One that does not say what it is is told none.
@@ -196,7 +204,7 @@ private:
     /// What alerted that this client was not shown.
     void TellUntold(Client& client);
     void TellHandled(const std::vector<Notice>& handled);
-    void Seen(const Client& client, SessionId id, const AgentState& state);
+    void Seen(const Client& client, SessionId id, const AgentState& named);
     void SendPush(const PushCenter::Push& push);
     void TellPushState(const std::string& device, const Json& state);
 

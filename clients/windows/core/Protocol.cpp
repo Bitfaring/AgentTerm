@@ -309,7 +309,7 @@ std::optional<Message> Message::Decode(std::string_view text) {
 
 namespace {
 
-enum class Kind { Text, Bool, Whole, Session, Size, Create, Layout, KeepAwake, Shell, Object, State, Way };
+enum class Kind { Text, Texts, Bool, Whole, Session, Size, Create, Layout, KeepAwake, Shell, Object, State, Way };
 
 struct Field {
     const char* name;
@@ -334,6 +334,7 @@ bool IsWhole(const Json& json) {
 bool Is(const Json& json, Kind kind) {
     switch (kind) {
     case Kind::Text: return json.is_string();
+    case Kind::Texts: return json.is_array() && Reads<std::vector<std::string>>(json);
     case Kind::Bool: return json.is_boolean();
     case Kind::Whole: return IsWhole(json);
     case Kind::Session: return IsWhole(json) && json.get<double>() >= 0 && json.get<double>() <= UINT32_MAX;
@@ -381,7 +382,7 @@ const std::map<std::string, std::vector<Field>, std::less<>>& ClientMessages() {
         {"listDirectory", {{"path", Kind::Text, true}}},
         {"dismissFailure", {{"id", Kind::Text}}},
         {"setShellSettings", {{"_0", Kind::Shell}}},
-        {"answer", {{"session", Kind::Session}, {"to", Kind::State}, {"text", Kind::Text}}},
+        {"answer", {{"session", Kind::Session}, {"to", Kind::State}, {"text", Kind::Text}, {"picked", Kind::Texts, true}}},
         {"appInFront", {{"_0", Kind::Bool}}},
         {"deviceInBackground", {{"_0", Kind::Bool}}},
         {"noticeSeen", {{"session", Kind::Session}, {"state", Kind::State}}},

@@ -12,6 +12,7 @@ import UIKit
 public final class TerminalContainerView: UIView {
     private var controller: TerminalController?
     private var foreignSize: TermSize?
+    private var leastRows = 0
 
     public override init(frame: CGRect) {
         super.init(frame: frame)
@@ -24,7 +25,12 @@ public final class TerminalContainerView: UIView {
         fatalError("not used")
     }
 
-    public func show(_ controller: TerminalController, foreignSize: TermSize?) {
+    /// - Parameter leastRows: As many rows as the terminal has whatever room
+    ///   is left for it, where the cursor is then in sight: while a question
+    ///   is answered under it. In the seven or so that a keyboard leaves, the
+    ///   agents show one choice at a time, or nothing of the question, and
+    ///   the host cannot tell what its answer would be typed into (#382).
+    public func show(_ controller: TerminalController, foreignSize: TermSize?, leastRows: Int = 0) {
         let terminal = controller.view
         if terminal.superview !== self {
             subviews.forEach { $0.removeFromSuperview() }
@@ -35,6 +41,7 @@ public final class TerminalContainerView: UIView {
             DispatchQueue.main.async { controller.claimSize() }
         }
         self.foreignSize = foreignSize
+        self.leastRows = leastRows
         setNeedsLayout()
     }
 
@@ -47,10 +54,9 @@ public final class TerminalContainerView: UIView {
         terminal.transform = .identity
 
         guard foreignSize != nil else {
-            guard controller.mayFill(bounds.size) else { return keepGrid(of: controller) }
-            terminal.bounds = CGRect(origin: terminal.bounds.origin, size: bounds.size)
-            terminal.center = CGPoint(x: bounds.midX, y: bounds.midY)
-            return
+            let room = CGSize(width: bounds.width, height: max(bounds.height, controller.height(ofRows: leastRows)))
+            guard controller.mayFill(room) else { return place(controller, size: PhoneTerminalView.size(ofGrid: controller.gridPixelSize)) }
+            return place(controller, size: room)
         }
 
         controller.containerResized(to: bounds.size)
@@ -64,10 +70,10 @@ public final class TerminalContainerView: UIView {
     }
 
     /// Until the session has the size that fits here, the terminal keeps the
-    /// session's: from the top, and moved up only as far as the cursor needs.
-    private func keepGrid(of controller: TerminalController) {
+    /// session's; and it can be higher than the room there is. It is seen from
+    /// the top, and moved up only as far as the cursor needs.
+    private func place(_ controller: TerminalController, size: CGSize) {
         let terminal = controller.view
-        let size = PhoneTerminalView.size(ofGrid: controller.gridPixelSize)
         terminal.bounds = CGRect(origin: terminal.bounds.origin, size: size)
         let above = max(0, min(size.height, terminal.cursorBottom ?? size.height) - bounds.height)
         terminal.center = CGPoint(x: size.width / 2, y: size.height / 2 - above)

@@ -122,6 +122,7 @@ extension HostServer {
         session.scrollback.append(data)
         session.written += data.count
         lookAtAgentLinksSoon()
+        if session.asked != nil { lookAtQuestionsSoon(in: session) }
         let frame = DataFrame(kind: .output, session: session.info.id, payload: data)
         for id in session.arbiter.clients {
             guard let client = clients[id] else { continue }

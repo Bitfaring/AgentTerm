@@ -117,7 +117,7 @@ final class MacLink: ObservableObject, Identifiable {
     /// says its agent still asks exactly what was told.
     var pendingPushAnswers: [(session: SessionID, digest: String, text: String)] = []
     /// Replies given while the connection was gone.
-    var pendingAnswers: [(session: SessionID, state: AgentState, text: String)] = []
+    var pendingAnswers: [(session: SessionID, state: AgentState, text: String, picked: [String]?)] = []
     /// Notices dismissed while the connection was gone. Their numbers are
     /// this computer's (#284).
     var pendingDismissals: [UInt64] = []

@@ -11,10 +11,10 @@ brought up to date when an agent's new version behaves otherwise.
 
 | Agent | Program | Version last tried |
 |---|---|---|
-| Claude Code | `claude` | 2.1.327 (2026-11-18) |
+| Claude Code | `claude` | 2.1.358 (2027-01-02) |
 | Codex | `codex` | 0.169.1 (2026-11-18) |
-| Antigravity | `agy` | 1.5.10 (2026-11-18) |
-| Copilot CLI | `copilot` | 1.0.113 (2026-11-18) |
+| Antigravity | `agy` | 1.6.7 (2027-01-02) |
+| Copilot CLI | `copilot` | 1.0.129 (2027-01-02) |
 
 ## How a session of an agent is started
 
@@ -271,6 +271,25 @@ So the end of a turn is told by every agent, an interruption only by Codex;
 for the others it has to be taken from the key that interrupted
 (`AgentHooks.mayStopATurn`). Copilot can begin a turn of its own after one
 ended.
+
+### Several questions in one call (#382, 2027-01-02)
+
+Claude Code 2.1.358 (`AskUserQuestion`), Antigravity CLI 1.6.7 (`ask_question`) and Copilot CLI 1.0.129 (`ask_user`, a
+form with a field for each), each with its cheapest model, in terminals 44 and 90 columns wide. The `PreToolUse` hook
+says all of them at once, and no hook says that one was answered.
+
+| | Claude Code | Antigravity | Copilot CLI |
+|---|---|---|---|
+| Over the choices | the questions' headers, the question | `Question 2/3:` and the question | the titles as tabs, the one shown in brackets |
+| Marked at first | the first | the first | what the agent proposes, else the first |
+| One choice | Return picks and goes on | the same | the same |
+| Several | Return ticks; Down to "Next" ("Submit" when asked alone), Return | Space ticks, Return goes on | the same as Antigravity |
+| Own words | typed on "Type something else", which ticks it | Return on "Write-in...", the words, Return | typed on "Other" |
+| After the last | "Submit answers", Return | nothing more | nothing more |
+
+Claude Code draws a line (`│`) along a question of several rows. Copilot CLI also asks yes or no (`boolean`) and for
+words alone (a `string` without `enum`). Antigravity asks for trust by the exact folder: that of a folder over it does
+not count.
 
 ### Limits and quota (#80, #73, #81)
 

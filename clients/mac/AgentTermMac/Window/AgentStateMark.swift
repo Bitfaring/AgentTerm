@@ -9,7 +9,7 @@ enum AgentStateMark {
         case .working(let since): return "Working since \(since.formatted(date: .omitted, time: .shortened))"
         case .waitingForPermission(let question): return "Waiting for permission: \(question.text)"
         case .waitingForAnswer(let question):
-            return "Waiting for an answer: \(question.text)" + (question.choices.isEmpty ? "" : "\n" + question.choices.joined(separator: " · "))
+            return "Waiting for an answer: \(question.headed)" + (question.choices.isEmpty ? "" : "\n" + question.choices.joined(separator: " · "))
         case .done(let said): return "Done" + (said.map { ": \($0)" } ?? "")
         }
     }

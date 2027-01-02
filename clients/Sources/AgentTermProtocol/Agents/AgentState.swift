@@ -60,9 +60,68 @@ public struct AgentQuestion: Codable, Equatable, Hashable, Sendable {
     /// The choices it offers, when the agent says which. Empty when it does
     /// not: then the session is opened to answer.
     public var choices: [String]
+    /// Which it is of those the agent asks together, from 1, and how many
+    /// they are: they are asked one after another, and the answer to the last
+    /// submits them all (#382). Nil for one asked alone.
+    public var number: Int?
+    public var of: Int?
+    /// It takes several of its choices. Nil when it takes one.
+    public var several: Bool?
+    /// What the agent says more of each choice, in their order, empty where
+    /// it says nothing. Nil when it says nothing of any.
+    public var details: [String]?
 
-    public init(text: String, choices: [String] = []) {
+    public init(text: String, choices: [String] = [], number: Int? = nil, of: Int? = nil, several: Bool? = nil, details: [String]? = nil) {
         self.text = text
         self.choices = choices
+        self.number = number
+        self.of = of
+        self.several = several
+        self.details = details
+    }
+
+    /// As an app from before 2.0 knows it: without its number, whether it
+    /// takes several and what is said of the choices.
+    var plain: AgentQuestion { AgentQuestion(text: text, choices: choices) }
+
+    public func detail(ofChoice index: Int) -> String? {
+        guard let details, details.indices.contains(index), !details[index].isEmpty else { return nil }
+        return details[index]
+    }
+
+    public var takesSeveral: Bool { several == true }
+
+    /// "Question 2 of 3", "Takes several answers"; nil for one that is asked
+    /// alone and takes one.
+    public var heading: String? {
+        let parts = [place, takesSeveral ? "Takes several answers" : nil].compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Which it is of those asked together: "Question 2 of 3".
+    public var place: String? {
+        guard let number, let of else { return nil }
+        return "Question \(number) of \(of)"
+    }
+
+    /// The question under its heading.
+    public var headed: String { [heading, text.isEmpty ? nil : text].compactMap(\.self).joined(separator: "\n") }
+
+    /// Whether `other`, sent back by a device, names this question, from an
+    /// earlier app too.
+    public func isNamed(by other: AgentQuestion) -> Bool { other == self || other == plain }
+}
+
+extension AgentState {
+    /// Whether `other`, the state a device answers, is this one.
+    public func isNamed(by other: AgentState) -> Bool {
+        if case .waitingForAnswer(let mine) = self, case .waitingForAnswer(let theirs) = other { return mine.isNamed(by: theirs) }
+        return self == other
+    }
+
+    /// As an app from before 2.0 knows it.
+    var plain: AgentState {
+        if case .waitingForAnswer(let question) = self { return .waitingForAnswer(question.plain) }
+        return self
     }
 }

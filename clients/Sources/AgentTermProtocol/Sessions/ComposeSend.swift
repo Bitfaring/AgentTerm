@@ -73,6 +73,13 @@ public enum ComposeWords {
     public static let promptButton = "Back to Your Prompt"
     /// The answer's own field.
     public static let answerField = "Your answer"
+    /// Under a question with choices, where the field is for words alone.
+    public static let ownAnswerField = "Or write your own"
+    /// Under a question that takes several of its choices.
+    public static let pickSeveral = "Pick one or more."
+    /// The button that answers such a question: on to the next, or, with the
+    /// last, all of them submitted.
+    public static func sendSeveral(_ question: AgentQuestion) -> String { question.number == question.of ? "Submit" : "Next" }
     /// Over what the agent asks.
     public static func asks(_ state: AgentState) -> String {
         if case .waitingForPermission = state { return "It asks for permission" }

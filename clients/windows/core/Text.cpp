@@ -180,6 +180,16 @@ bool SameIgnoringCase(std::string_view a, std::string_view b) {
     return CompareStringOrdinal(x.data(), int(x.size()), y.data(), int(y.size()), TRUE) == CSTR_EQUAL;
 }
 
+std::string WithoutSpaces(std::string_view text) {
+    std::string bare;
+    ForEachCharacter(text, [&](uint32_t character, std::string_view bytes) {
+        const bool isSpace = character == 0x20 || (character >= 0x09 && character <= 0x0D) || character == 0x85 || character == 0xA0 || character == 0x1680 || (character >= 0x2000 && character <= 0x200A) || character == 0x2028 ||
+            character == 0x2029 || character == 0x202F || character == 0x205F || character == 0x3000;
+        if (!isSpace) bare += bytes;
+    });
+    return bare;
+}
+
 std::string ReplaceAll(std::string text, std::string_view from, std::string_view to) {
     for (size_t at = 0; (at = text.find(from, at)) != std::string::npos; at += to.size())
         text.replace(at, from.size(), to);

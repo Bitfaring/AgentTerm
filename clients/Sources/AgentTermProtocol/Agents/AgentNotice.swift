@@ -38,7 +38,7 @@ public struct AgentNotice: Equatable, Sendable {
         case .done(let said): return said.flatMap { $0.isEmpty ? nil : String($0.suffix(Self.detailLength)) }
         case .waitingForPermission(let question): return question.text.isEmpty ? nil : question.text
         case .waitingForAnswer(let question):
-            return question.text + (question.choices.isEmpty ? "" : "\n" + question.choices.joined(separator: " · "))
+            return question.headed + (question.choices.isEmpty ? "" : "\n" + question.choices.joined(separator: " · "))
         case .working: return nil
         }
     }
@@ -64,7 +64,7 @@ public struct AgentNotice: Equatable, Sendable {
     /// (#55), which a long question does not push out of sight.
     public var words: String? {
         switch state {
-        case .waitingForAnswer(let question): return question.text.isEmpty ? nil : question.text
+        case .waitingForAnswer(let question): return question.headed.isEmpty ? nil : question.headed
         case .done, .waitingForPermission, .working: return detail
         }
     }
@@ -82,9 +82,10 @@ public struct AgentNotice: Equatable, Sendable {
     public static let mostButtons = 9
 
     /// A question's choices, the first `mostButtons` of them; a permission's
-    /// Allow and Deny, where the host offers them (`PermissionChoice`).
+    /// Allow and Deny, where the host offers them (`PermissionChoice`). None
+    /// for a question that takes several: a button would answer it with one.
     public var buttons: [Button] {
-        guard let question = ComposeSend.question(of: state) else { return [] }
+        guard let question = ComposeSend.question(of: state), !question.takesSeveral else { return [] }
         return question.choices.prefix(Self.mostButtons).enumerated().map { Button(id: "choice-\($0.offset)", title: $0.element) }
     }
 

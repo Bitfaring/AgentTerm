@@ -28,7 +28,7 @@ final class AgentStateTests: XCTestCase {
             .set(.working(since: at)))
         let ask =
             #"{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which colour do you prefer: red or blue?","header":"Colour","options":[{"label":"Red","description":"Choose red"},{"label":"Blue","description":"Choose blue"}],"multiSelect":false}]}}"#
-        let question = AgentState.waitingForAnswer(AgentQuestion(text: "Which colour do you prefer: red or blue?", choices: ["Red", "Blue"]))
+        let question = AgentState.waitingForAnswer(AgentQuestion(text: "Which colour do you prefer: red or blue?", choices: ["Red", "Blue"], details: ["Choose red", "Choose blue"]))
         XCTAssertEqual(change("claude", "PreToolUse", ask), .set(question))
         XCTAssertEqual(change("claude", "PermissionRequest", ask.replacingOccurrences(of: "PreToolUse", with: "PermissionRequest")), .set(question))
         XCTAssertEqual(
@@ -603,14 +603,14 @@ final class AgentStateHostTests: XCTestCase {
         waitUntil("waiting") { phone.sessions.first?.state == waiting }
 
         // A reply to what it asked before is dropped, with a word.
-        phone.connection.send(.answer(session: agent.id, to: .done(said: "earlier"), text: "go on"))
+        phone.connection.send(.answer(session: agent.id, to: .done(said: "earlier"), text: "go on", picked: nil))
         waitUntil("the reply to be refused") {
             phone.messages.contains { if case .error(let text, _) = $0 { return text.contains("moved on") } else { return false } }
         }
         XCTAssertEqual(phone.sessions.first?.state, waiting, "nothing was typed")
 
         // A reply to what it asks now is typed, then Return: the stand-in goes on.
-        phone.connection.send(.answer(session: agent.id, to: waiting, text: "yes"))
+        phone.connection.send(.answer(session: agent.id, to: waiting, text: "yes", picked: nil))
         waitUntil("the agent to go on") { phone.sessions.first?.state?.isWorking == true }
     }
 
@@ -748,7 +748,7 @@ final class AgentStateHostTests: XCTestCase {
             let id = try XCTUnwrap(session()).id
             phone.connection.send(.attach(session: id, size: TermSize(cols: 80, rows: 40)))
 
-            phone.connection.send(.answer(session: id, to: asked, text: choice))
+            phone.connection.send(.answer(session: id, to: asked, text: choice, picked: nil))
             waitUntil("refused, the question not being shown") {
                 phone.messages.contains { if case .error(PermissionChoice.notShown, _) = $0 { return true } else { return false } }
             }
@@ -756,7 +756,7 @@ final class AgentStateHostTests: XCTestCase {
 
             phone.connection.sendInput(Data("x".utf8), to: id)
             waitUntil("shown") { phone.text(id).contains("esc to cancel") }
-            phone.connection.send(.answer(session: id, to: asked, text: choice))
+            phone.connection.send(.answer(session: id, to: asked, text: choice, picked: nil))
             waitUntil("the key") { (try? Data(contentsOf: typed))?.isEmpty == false }
             XCTAssertEqual(try Data(contentsOf: typed).map { String(format: "%02x", $0) }.joined(), key, choice)
             if choice == "Deny" { waitUntil("no longer asking") { session()?.state == nil } }
@@ -808,7 +808,7 @@ final class AgentStateHostTests: XCTestCase {
         while Date() < deadline, !started.allSatisfy({ isOver($0.title, $0.folder, $0.choice) }) {
             for one in started where !isOver(one.title, one.folder, one.choice) {
                 guard let id = session(one.title)?.id else { continue }
-                phone.connection.send(.answer(session: id, to: asked, text: one.choice))
+                phone.connection.send(.answer(session: id, to: asked, text: one.choice, picked: nil))
             }
             RunLoop.main.run(until: Date().addingTimeInterval(2))
         }
@@ -861,7 +861,7 @@ final class AgentStateHostTests: XCTestCase {
         let done = AgentState.done(said: "Done.")
         waitUntil("done") { phone.sessions.first?.state == done }
         let agent = try XCTUnwrap(phone.sessions.first)
-        phone.connection.send(.answer(session: agent.id, to: done, text: long))
+        phone.connection.send(.answer(session: agent.id, to: done, text: long, picked: nil))
         waitUntil("the instruction to be typed") { (try? Data(contentsOf: typed))?.count == expected.utf8.count }
         XCTAssertEqual(String(decoding: try Data(contentsOf: typed), as: UTF8.self), expected)
     }
@@ -889,7 +889,7 @@ final class AgentStateHostTests: XCTestCase {
         let asked = AgentState.waitingForAnswer(AgentQuestion(text: "Which color?", choices: ["Red", "Green", "Blue"]))
         waitUntil("the question") { phone.sessions.first?.state == asked }
         let agent = try XCTUnwrap(phone.sessions.first)
-        phone.connection.send(.answer(session: agent.id, to: asked, text: "Green"))
+        phone.connection.send(.answer(session: agent.id, to: asked, text: "Green", picked: nil))
         waitUntil("the keys to be typed") { (try? Data(contentsOf: typed))?.count == 4 }
         XCTAssertEqual(try Data(contentsOf: typed), Data("\u{1b}[B\r".utf8), "Down, then Return: the second choice")
     }
@@ -926,7 +926,7 @@ final class AgentStateHostTests: XCTestCase {
         waitUntil("the tablet to be told") { seen(tablet) == [waiting] }
 
         // Once the agent says something else, that is no longer what was seen.
-        phone.connection.send(.answer(session: agent.id, to: waiting, text: "yes"))
+        phone.connection.send(.answer(session: agent.id, to: waiting, text: "yes", picked: nil))
         waitUntil("the agent to go on") { phone.sessions.first?.state?.isWorking == true }
         let later = Client(port: port, token: token, name: "later")
         waitUntil("the later device connected") { later.sessions.count == 1 }

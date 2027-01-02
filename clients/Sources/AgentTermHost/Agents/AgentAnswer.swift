@@ -13,9 +13,11 @@ import Foundation
 /// Antigravity CLI 1.5): Down moves the mark and Return chooses; the row
 /// after the last choice ("Type something.", "Other", "Write-in...") takes
 /// an answer of the user's own, typed there and sent with Return, after a
-/// Return of its own in Antigravity.
+/// Return of its own in Antigravity. Which row is marked is read off the
+/// terminal (`QuestionForm`).
 public enum AgentAnswer {
     static let down = "\u{1b}[B"
+    static let up = "\u{1b}[A"
 
     /// What to type, in steps a moment apart, as a person types it: an
     /// agent takes text that arrives with its Return as pasted.
@@ -25,23 +27,40 @@ public enum AgentAnswer {
     ///   - state: What the agent asks, which the answer is to.
     ///   - text: The answer: one of the question's choices, or the user's
     ///     own words.
+    ///   - picked: The choices, for a question that takes several; `text` is
+    ///     then what the user adds of their own, or empty.
+    ///   - screen: What the agent's terminal shows now.
     ///   - bracketedPaste: Whether the program asked the terminal for
     ///     bracketed paste (mode 2004).
-    public static func steps(agent: String?, state: AgentState, text: String, bracketedPaste: Bool = false) -> [String] {
+    /// - Returns: Nil when it is not to be typed: the question is one of
+    ///   several, or takes several choices, and the terminal does not show it.
+    public static func steps(
+        agent: String?, state: AgentState, text: String, picked: [String] = [], screen: String = "", bracketedPaste: Bool = false
+    ) -> [String]? {
         // The first row, marked already, is "Yes" for this once; Escape says
         // no. Tried on 2026-12-26 with Claude Code 2.1.358 and Codex 0.180.0.
         if let choice = PermissionChoice.picked(text, in: state) { return [choice == .allow ? "\r" : "\u{1b}"] }
-        guard case .waitingForAnswer(let question) = state, !question.choices.isEmpty, let agent, ["claude", "copilot", "agy"].contains(agent) else {
-            // A finished task's next instruction goes where the agent takes
-            // a prompt, which takes a long one only as a paste (`SentText`).
-            // A question's own words are typed as they were tried.
-            if case .done = state { return [SentText.text(text, bracketedPaste: bracketedPaste), "\r"] }
-            return [text, "\r"]
-        }
+        // A finished task's next instruction goes where the agent takes a
+        // prompt, which takes a long one only as a paste (`SentText`). A
+        // question's own words are typed as they were tried.
+        if case .done = state { return [SentText.text(text, bracketedPaste: bracketedPaste), "\r"] }
+        guard case .waitingForAnswer(let question) = state, let agent, ["claude", "copilot", "agy"].contains(agent) else { return [text, "\r"] }
+        let mustBeSeen = question.of != nil || question.takesSeveral
         let wanted = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let index =
-            question.choices.firstIndex(of: wanted)
-            ?? question.choices.firstIndex { $0.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(wanted) == .orderedSame }
+        guard !question.choices.isEmpty else {
+            return mustBeSeen && !QuestionForm.shows(question, agent: agent, on: screen) ? nil : [text, "\r"]
+        }
+        // Return alone would take the marked choice, whichever it is.
+        guard !wanted.isEmpty || question.takesSeveral && !picked.isEmpty else { return nil }
+        let index = place(of: wanted, in: question.choices)
+        if let form = QuestionForm.read(question, agent: agent, on: screen) {
+            // Typed after what is there, they would be one: the user ends it
+            // in the terminal.
+            if form.hasOwnWords, question.takesSeveral || index == nil { return nil }
+            let all = Set(picked.compactMap { place(of: $0, in: question.choices) } + [index].compactMap(\.self))
+            return form.steps(picked: all, own: index == nil && !wanted.isEmpty ? text : nil, several: question.takesSeveral, agent: agent)
+        }
+        guard !mustBeSeen else { return nil }
         if let index {
             // The first choice is marked already.
             return (index == 0 ? [] : [String(repeating: down, count: index)]) + ["\r"]
@@ -49,6 +68,11 @@ public enum AgentAnswer {
         // None of the choices: the row after them takes the user's own.
         let toOwn = String(repeating: down, count: question.choices.count)
         return [toOwn] + (agent == "agy" ? ["\r"] : []) + [text, "\r"]
+    }
+
+    private static func place(of wanted: String, in choices: [String]) -> Int? {
+        choices.firstIndex(of: wanted)
+            ?? choices.firstIndex { $0.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(wanted) == .orderedSame }
     }
 
     /// Whether the agent's terminal shows, now, its question for leave to

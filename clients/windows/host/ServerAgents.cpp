@@ -1,6 +1,5 @@
 #include <algorithm>
 
-#include "AgentAnswer.h"
 #include "AgentHooks.h"
 #include "Files.h"
 #include "Log.h"
@@ -13,7 +12,7 @@ namespace agentterm {
 
 namespace {
 
-constexpr auto kBetweenSteps = std::chrono::milliseconds(150), kReadAgain = std::chrono::milliseconds(20);
+constexpr auto kReadAgain = std::chrono::milliseconds(20);
 
 std::string FileName(SessionId id) { return "session-" + std::to_string(id) + ".json"; }
 
@@ -80,12 +79,14 @@ void Server::ReadEvents() {
         }
         // Its hooks are heard; in a shell, the agent typed in it.
         if (HooksHeard(*session, agent)) isChanged = true;
-        const Json input = record->value("input", Json::object());
+        Json input = record->value("input", Json::object());
+        if (const auto order = record->find(hooks::kFormOrder); order != record->end() && input.is_object()) input[hooks::kFormOrder] = *order;
         // Antigravity's own list says so only later.
         if (agent == "agy" && session->info.AgentId() == agent && input.is_object() && input.value("conversationId", Json()).is_string())
             session->info.conversationId = input["conversationId"].get<std::string>();
         hooks::Change change = agent == "claude" ? session->claudeTurn.ChangeOf(event, input, session->info.state, at) : hooks::ChangeOf(agent, event, input, at);
         if (!change.isNew) continue;
+        change.state = AskedQuestions::Keep(session->asked, std::move(change.state), hooks::Questions(agent, event, input));
         SessionInfo& info = session->info;
         // Still working is working since it began.
         if (change.state && change.state->kind == AgentState::Kind::Working && info.state && info.state->kind == AgentState::Kind::Working) change.state->since = info.state->since;
@@ -122,6 +123,7 @@ void Server::TypedAgentFound(Session& session, const std::string& agent) {
 
 void Server::TypedAgentEnded(Session& session) {
     // A shell again, with nothing of the agent's.
+    session.asked.reset();
     SessionInfo& info = session.info;
     info.typedAgent.reset();
     info.link.reset();
@@ -214,39 +216,6 @@ std::set<std::string> Server::AgentsRunning() const {
     for (const auto& [id, session] : sessions_)
         if (const std::string agent = session->info.AgentId(); !agent.empty()) agents.insert(agent);
     return agents;
-}
-
-// ---- Answering
-
-void Server::Answer(Client& client, SessionId id, const AgentState& state, const std::string& text) {
-    constexpr const char* kMovedOn = "The agent has moved on since: the reply was not sent.";
-    Session* session = FindSession(id);
-    // Only while the agent still asks what the reply answers: one that comes later is not typed into
-    // what it asks next.
-    if (!session || session->info.state != state) return SendError(client, kMovedOn);
-    const std::string named = session->info.AgentId();
-    const auto agent = named.empty() ? std::nullopt : std::optional(named);
-    const auto choice = permission::Picked(text, state);
-    // What its screen shows, and whether its program takes a paste, is known where the screen is kept.
-    session->WithMirror([this, client = client.id, id, state, text, agent, choice](ScreenMirror& mirror) {
-        const bool isShown = !choice || answer::IsShown(state.question, agent, mirror.Text());
-        const auto steps = answer::Steps(agent, state, text, mirror.TakesPaste());
-        loop_.Post([this, client, id, state, isShown, steps, choice] {
-            Session* session = FindSession(id);
-            Client* asker = Find(client);
-            if (!session || session->info.state != state || !isShown) {
-                if (asker) SendError(*asker, isShown ? kMovedOn : permission::kNotShown);
-                return;
-            }
-            TellHandled(notices_.Handle(id, state, "answered", Now()));
-            for (size_t index = 0; index < steps.size(); ++index)
-                loop_.After(kBetweenSteps * index, [this, id, step = steps[index]] {
-                    if (Session* session = FindSession(id)) session->pty->Write(AsBytes(step));
-                });
-            // A refusal stops the turn, which not every agent says.
-            if (choice == permission::kDeny) StateIsNotKnown(*session);
-        });
-    });
 }
 
 // ---- Setting them up

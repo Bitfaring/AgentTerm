@@ -151,7 +151,7 @@ void Server::Handle(Client& client, const Message& message) {
     } else if (name == "kill") {
         if (Session* found = session()) End(*found);
     } else if (name == "answer") {
-        Answer(client, body["session"], body["to"].get<AgentState>(), body["text"]);
+        Answer(client, body["session"], body["to"].get<AgentState>(), body["text"], Optional<std::vector<std::string>>(body, "picked").value_or(std::vector<std::string>{}));
     } else if (name == "appInFront") {
         client.isInFront = body["_0"];
         UpdateInUse();

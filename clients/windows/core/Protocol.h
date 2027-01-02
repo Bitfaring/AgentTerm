@@ -13,7 +13,7 @@
 
 namespace agentterm {
 
-inline constexpr int kProtocolVersion = 47;
+inline constexpr int kProtocolVersion = 48;
 
 /// Seconds since 1970, as every date in a message.
 double Now();

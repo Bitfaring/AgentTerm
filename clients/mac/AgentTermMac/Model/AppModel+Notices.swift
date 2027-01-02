@@ -30,7 +30,7 @@ extension AppModel {
     func answerNotice(session: SessionID, state: AgentState, text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        connection?.send(.answer(session: session, to: state, text: text))
+        connection?.send(.answer(session: session, to: state, text: text, picked: nil))
     }
 
     /// Dismissed from a macOS notification: handled on every device.

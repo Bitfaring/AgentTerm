@@ -59,8 +59,8 @@ extension HostServer {
             setShellSettings(settings, for: client)
         case .noticeSeen(let id, let state):
             seen(id, state: state, by: client)
-        case .answer(let id, let state, let text):
-            answer(id, state: state, with: text, from: client)
+        case .answer(let id, let state, let text, let picked):
+            answer(id, state: state, with: text, picked: picked ?? [], from: client)
         case .appInFront(let front):
             client.inFront = front
             updateMacInUse()

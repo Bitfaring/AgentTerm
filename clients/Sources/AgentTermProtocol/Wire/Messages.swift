@@ -1,7 +1,7 @@
 import Foundation
 
 /// Version of the wire protocol. Bumped on incompatible changes.
-public let agenttermProtocolVersion = 47
+public let agenttermProtocolVersion = 48
 
 /// How the version a host speaks compares with this build's. The two apps
 /// of one release speak the same; anything else is not supported together.
@@ -270,7 +270,9 @@ public enum ClientMessage: Codable, Equatable, Sendable {
     /// A reply to an agent where it was told of (#22): typed into the
     /// session, then Return, only while its agent is still in `to`, the
     /// state the reply answers. One that comes after it moved on is dropped.
-    case answer(session: SessionID, to: AgentState, text: String)
+    /// `picked` are the choices of a question that takes several, `text` then
+    /// what the user adds in their own words, or empty.
+    case answer(session: SessionID, to: AgentState, text: String, picked: [String]?)
     /// The Mac app is in front, or is no longer: then the Mac is in use.
     case appInFront(Bool)
     /// A device's app went to the background (true) or came back to the

@@ -203,6 +203,9 @@ TEST(MessagesAreChecked) {
     CHECK(!accepts(R"({"create":{"_0":{"size":{"cols":80,"rows":24},"cwd":7}}})"));
     CHECK(accepts(R"({"setRemoteWay":{"_0":"local","on":false}})"));
     CHECK(!accepts(R"({"setRemoteWay":{"_0":"moon","on":false}})"));
+    const std::string answer = R"({"answer":{"session":3,"to":{"waitingForAnswer":{"_0":{"text":"Which?","choices":["A","B"],"several":true}}},"text":"")";
+    CHECK(accepts(answer + "}}") && accepts(answer + R"(,"picked":["A","B"]}})") && accepts(answer + R"(,"picked":null}})"));
+    CHECK(!accepts(answer + R"(,"picked":"A"}})") && !accepts(answer + R"(,"picked":["A",1]}})"));
     CHECK(accepts(R"({"list":{}})"));
     CHECK(!accepts(R"({"unheardOf":{}})"));
     CHECK(!accepts(R"({"list":{},"used":{}})"));

@@ -120,6 +120,12 @@ public final class TerminalController: NSObject {
     }
 
     #if os(iOS)
+    /// How high this many rows are; none before there is a grid.
+    func height(ofRows rows: Int) -> CGFloat {
+        guard let grid, grid.rows > 0 else { return 0 }
+        return gridPixelSize.height / CGFloat(grid.rows) * CGFloat(rows)
+    }
+
     /// Whether the terminal may fill this room. Not while another grid fits
     /// it than the session has: the emulator picks its grid from its view, and
     /// a row it takes off before the session does is lost, while the program

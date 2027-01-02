@@ -29,7 +29,13 @@ std::optional<std::string> Picked(const std::string& text, const AgentState& sta
 namespace answer {
 
 /// What to type, in steps a moment apart: an agent takes text that arrives with its Return as pasted.
-std::vector<std::string> Steps(const std::optional<std::string>& agent, const AgentState& state, const std::string& text, bool takesPaste);
+/// `picked`: the choices, for a question that takes several; `text` is then what the user adds of their
+/// own, or empty. `screen`: what the agent's terminal shows now, which the keys go from.
+///
+/// Nothing when it is not to be typed: the question is one of several, or takes several choices, and
+/// the terminal does not show it.
+std::optional<std::vector<std::string>> Steps(const std::optional<std::string>& agent, const AgentState& state, const std::string& text, bool takesPaste, const std::vector<std::string>& picked = {},
+    const std::string& screen = {});
 
 /// Whether the agent's terminal shows, now, its question for leave to run this command, with "Yes"
 /// marked. Without this, Allow could allow another command, or send what is being written.

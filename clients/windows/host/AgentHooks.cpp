@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -48,16 +49,112 @@ AgentQuestion Permission(const std::string& tool, const Json& input, const std::
     return {reason.empty() ? Described(tool, input) : reason, {}};
 }
 
-std::optional<AgentQuestion> ClaudeQuestion(const Json& input) {
-    const Json& questions = PartIn(input, "questions");
-    if (!questions.is_array() || questions.empty()) return std::nullopt;
-    const Json& first = questions.front();
-    AgentQuestion question{TextIn(first, "question"), {}};
-    if (question.text.empty()) return std::nullopt;
-    if (const Json& options = PartIn(first, "options"); options.is_array())
-        for (const Json& option : options)
-            if (std::string label = TextIn(option, "label"); !label.empty()) question.choices.push_back(std::move(label));
-    return question;
+/// The values of a list; none of what is no list.
+const Json& ListIn(const Json& json, const char* key) {
+    static const Json kNone = Json::array();
+    const Json& list = PartIn(json, key);
+    return list.is_array() ? list : kNone;
+}
+
+std::vector<std::string> TextsIn(const Json& json, const char* key) {
+    std::vector<std::string> texts;
+    for (const Json& one : ListIn(json, key))
+        if (one.is_string()) texts.push_back(one.get<std::string>());
+    return texts;
+}
+
+/// Each with its place, when they are several.
+std::vector<AgentQuestion> Numbered(std::vector<AgentQuestion> questions) {
+    if (questions.size() > 1)
+        for (size_t index = 0; index < questions.size(); ++index) questions[index].number = int(index) + 1, questions[index].of = int(questions.size());
+    return questions;
+}
+
+std::vector<AgentQuestion> ClaudeQuestions(const Json& input) {
+    std::vector<AgentQuestion> questions;
+    for (const Json& one : ListIn(input, "questions")) {
+        AgentQuestion question{TextIn(one, "question"), {}};
+        if (question.text.empty()) continue;
+        std::vector<std::string> details;
+        for (const Json& option : ListIn(one, "options")) {
+            if (!PartIn(option, "label").is_string()) continue;
+            question.choices.push_back(TextIn(option, "label"));
+            details.push_back(TextIn(option, "description"));
+        }
+        if (PartIn(one, "multiSelect") == true) question.several = true;
+        if (std::any_of(details.begin(), details.end(), [](const std::string& detail) { return !detail.empty(); })) question.details = std::move(details);
+        questions.push_back(std::move(question));
+    }
+    return Numbered(std::move(questions));
+}
+
+std::vector<AgentQuestion> AntigravityQuestions(const Json& input) {
+    const Json& call = PartIn(input, "toolCall");
+    if (TextIn(call, "name") != "ask_question") return {};
+    std::vector<AgentQuestion> questions;
+    for (const Json& one : ListIn(PartIn(call, "args"), "questions")) {
+        AgentQuestion question{TextIn(one, "question"), TextsIn(one, "options")};
+        if (question.text.empty()) continue;
+        if (PartIn(one, "is_multi_select") == true) question.several = true;
+        questions.push_back(std::move(question));
+    }
+    return Numbered(std::move(questions));
+}
+
+/// The choices of a field of Copilot CLI's form, as they are shown.
+std::vector<std::string> LabelsOf(const Json& field) {
+    for (const char* key : {"oneOf", "anyOf"}) {
+        if (!PartIn(field, key).is_array()) continue;
+        std::vector<std::string> labels;
+        for (const Json& one : ListIn(field, key))
+            if (const Json& label = PartIn(one, one.contains("title") ? "title" : "const"); label.is_string()) labels.push_back(label.get<std::string>());
+        return labels;
+    }
+    return TextsIn(field, "enum");
+}
+
+/// Copilot CLI asks with a form: a message, and a field for each question.
+std::vector<AgentQuestion> CopilotQuestions(const Json& input) {
+    const Json& asked = PartIn(input, "toolArgs");
+    const Json& fields = PartIn(PartIn(asked, "requestedSchema"), "properties");
+    const std::string message = TextIn(asked, "message");
+    // In the order the form was written, then any it does not name.
+    std::vector<std::string> names;
+    const auto add = [&](const std::string& name) {
+        if (PartIn(fields, name.c_str()).is_object() && fields.contains(name) && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+    };
+    for (const std::string& name : TextsIn(input, kFormOrder)) add(name);
+    if (fields.is_object())
+        for (const auto& [name, field] : fields.items()) add(name);
+    std::vector<AgentQuestion> questions;
+    for (const std::string& name : names) {
+        const Json& field = fields[name];
+        const std::string type = TextIn(field, "type");
+        AgentQuestion question{message, {}};
+        if (names.size() > 1 || message.empty()) question.text = PartIn(field, "title").is_string() ? TextIn(field, "title") : name;
+        if (type == "array") question.choices = LabelsOf(PartIn(field, "items")), question.several = true;
+        else if (type == "boolean") question.choices = {"Yes", "No"};
+        else question.choices = LabelsOf(field);
+        questions.push_back(std::move(question));
+    }
+    if (questions.empty()) questions.push_back({message, {}});
+    return Numbered(std::move(questions));
+}
+
+/// The names of the questions of Copilot CLI's form in the order they were written, which `Json` does
+/// not keep.
+std::vector<std::string> FormOrder(std::string_view input) {
+    using Ordered = nlohmann::ordered_json;
+    const Ordered told = Ordered::parse(input, nullptr, false);
+    const Ordered* part = &told;
+    for (const char* key : {"toolArgs", "requestedSchema", "properties"}) {
+        if (!part->is_object() || !part->contains(key)) return {};
+        part = &(*part)[key];
+    }
+    std::vector<std::string> names;
+    if (part->is_object())
+        for (const auto& [name, field] : part->items()) names.push_back(name);
+    return names;
 }
 
 Change Claude(const std::string& event, const Json& input, double at) {
@@ -66,7 +163,7 @@ Change Claude(const std::string& event, const Json& input, double at) {
     if (event == "UserPromptSubmit" || event == "PostToolUse") return To(AgentState::Working(at));
     if (event == "PreToolUse" || event == "PermissionRequest") {
         if (tool == "AskUserQuestion")
-            if (auto question = ClaudeQuestion(toolInput)) return To(AgentState::Asking(std::move(*question)));
+            if (const auto questions = ClaudeQuestions(toolInput); !questions.empty()) return To(AgentState::Asking(questions.front()));
         if (event == "PreToolUse") return To(AgentState::Working(at));
         return To(AgentState::Permission(Permission(tool, toolInput)));
     }
@@ -90,16 +187,7 @@ Change Codex(const std::string& event, const Json& input, double at) {
 /// Copilot CLI does not say what it said at the end, nor all it would do when it asks leave.
 Change Copilot(const std::string& event, const Json& input, double at) {
     const std::string tool = TextIn(input, "toolName");
-    if (event == "preToolUse" && tool == "ask_user") {
-        const Json& asked = PartIn(input, "toolArgs");
-        AgentQuestion question{TextIn(asked, "message"), {}};
-        if (const Json& properties = PartIn(PartIn(asked, "requestedSchema"), "properties"); properties.is_object())
-            for (const Json& property : properties)
-                if (const Json& choices = PartIn(property, "enum"); question.choices.empty() && choices.is_array())
-                    for (const Json& choice : choices)
-                        if (choice.is_string()) question.choices.push_back(choice.get<std::string>());
-        return To(AgentState::Asking(std::move(question)));
-    }
+    if (event == "preToolUse" && tool == "ask_user") return To(AgentState::Asking(CopilotQuestions(input).front()));
     if (event == "userPromptSubmitted" || event == "preToolUse" || event == "postToolUse" || event == "postToolUseFailure") return To(AgentState::Working(at));
     if (event == "permissionRequest") return To(AgentState::Permission({Described(tool, PartIn(input, "toolInput")), {}}));
     if (event == "agentStop") return To(AgentState::Done(std::nullopt));
@@ -111,15 +199,9 @@ Change Copilot(const std::string& event, const Json& input, double at) {
 Change Antigravity(const std::string& event, const Json& input, double at) {
     if (event == "PreInvocation" || event == "PostToolUse") return To(AgentState::Working(at));
     if (event == "PreToolUse") {
-        const Json& call = PartIn(input, "toolCall");
-        const Json& questions = PartIn(PartIn(call, "args"), "questions");
-        if (TextIn(call, "name") != "ask_question" || !questions.is_array() || questions.empty()) return To(std::nullopt);
-        AgentQuestion question{TextIn(questions.front(), "question"), {}};
-        if (question.text.empty()) return To(std::nullopt);
-        if (const Json& options = PartIn(questions.front(), "options"); options.is_array())
-            for (const Json& option : options)
-                if (option.is_string()) question.choices.push_back(option.get<std::string>());
-        return To(AgentState::Asking(std::move(question)));
+        const auto questions = AntigravityQuestions(input);
+        if (questions.empty()) return To(std::nullopt);
+        return To(AgentState::Asking(questions.front()));
     }
     // Background work of its own may still run.
     if (event == "Stop" && PartIn(input, "fullyIdle") != false) return To(AgentState::Done(std::nullopt));
@@ -141,7 +223,9 @@ const std::vector<std::string>& Events(const std::string& agent) {
 }
 
 bool Save(std::string_view input, const std::string& agent, const std::string& event, const std::filesystem::path& file) {
-    const std::string record = Dump({{"agent", agent}, {"event", event}, {"at", Now()}, {"input", ParseJson(input).value_or(Json::object())}});
+    Json told = {{"agent", agent}, {"event", event}, {"at", Now()}, {"input", ParseJson(input).value_or(Json::object())}};
+    if (agent == "copilot" && event == "preToolUse") told[kFormOrder] = FormOrder(input);
+    const std::string record = Dump(told);
     // An agent runs several hooks at once: each writes a file of its own, and puts it in place.
     const std::filesystem::path fresh = file.native() + L"." + std::to_wstring(GetCurrentProcessId());
     {
@@ -164,6 +248,13 @@ Change ChangeOf(const std::string& agent, const std::string& event, const Json& 
     if (agent == "codex") return Codex(event, input, at);
     if (agent == "copilot") return Copilot(event, input, at);
     if (agent == "agy") return Antigravity(event, input, at);
+    return {};
+}
+
+std::vector<AgentQuestion> Questions(const std::string& agent, const std::string& event, const Json& input) {
+    if (agent == "claude" && (event == "PreToolUse" || event == "PermissionRequest") && TextIn(input, "tool_name") == "AskUserQuestion") return ClaudeQuestions(PartIn(input, "tool_input"));
+    if (agent == "copilot" && event == "preToolUse" && TextIn(input, "toolName") == "ask_user") return CopilotQuestions(input);
+    if (agent == "agy" && event == "PreToolUse") return AntigravityQuestions(input);
     return {};
 }
 

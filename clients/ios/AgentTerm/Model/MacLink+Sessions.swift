@@ -63,6 +63,12 @@ extension MacLink {
         if let key = draftKey(for: id) { model.drafts.setAnswer(text, for: key, to: state) }
     }
 
+    func ticked(for id: SessionID, of state: AgentState) -> Set<Int> { draftKey(for: id).map { model.drafts.ticked($0, of: state) } ?? [] }
+
+    func setTicked(_ choices: Set<Int>, for id: SessionID, of state: AgentState) {
+        if let key = draftKey(for: id) { model.drafts.setTicked(choices, for: key, of: state) }
+    }
+
     func agentID(for session: SessionInfo) -> String {
         session.agent ?? session.typedAgent ?? "shell"
     }

@@ -15,6 +15,8 @@ final class Drafts {
     /// agent asks something else or nothing. In memory, as the question
     /// lasts only while the agent waits.
     private var answers: [String: (state: AgentState, text: String)] = [:]
+    /// The choices ticked of a question that takes several, in the same way.
+    private var ticked: [String: (state: AgentState, choices: Set<Int>)] = [:]
 
     /// Session numbers start over when the Mac's host is restarted, so the
     /// time the session began is part of what names it.
@@ -44,6 +46,7 @@ final class Drafts {
             return owner != mac || kept.contains(key)
         }
         answers = answers.filter { isKept($0.key) }
+        ticked = ticked.filter { isKept($0.key) }
         let before = messages.count
         messages = messages.filter { isKept($0.key) }
         if messages.count != before { save() }
@@ -55,5 +58,11 @@ final class Drafts {
 
     func setAnswer(_ text: String, for key: String, to state: AgentState) {
         answers[key] = text.isEmpty ? nil : (state: state, text: text)
+    }
+
+    func ticked(_ key: String, of state: AgentState) -> Set<Int> { ticked[key].flatMap { $0.state == state ? $0.choices : nil } ?? [] }
+
+    func setTicked(_ choices: Set<Int>, for key: String, of state: AgentState) {
+        ticked[key] = choices.isEmpty ? nil : (state: state, choices: choices)
     }
 }

@@ -99,6 +99,29 @@
           }
         }
       }
+    },
+    {
+      "digest" : "c14d86884b692dc453659ef49f943c33",
+      "state" : {
+        "waitingForAnswer" : {
+          "_0" : {
+            "choices" : [
+              "Ham",
+              "Corn",
+              "Olive"
+            ],
+            "details" : [
+              "Smoked",
+              "",
+              "Black ones"
+            ],
+            "number" : 2,
+            "of" : 3,
+            "several" : true,
+            "text" : "Which toppings?"
+          }
+        }
+      }
     }
   ]
 }

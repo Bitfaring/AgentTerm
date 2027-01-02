@@ -263,6 +263,36 @@
       }
     },
     {
+      "answer" : {
+        "picked" : [
+          "Ham",
+          "Olive"
+        ],
+        "session" : 3,
+        "text" : "Basil",
+        "to" : {
+          "waitingForAnswer" : {
+            "_0" : {
+              "choices" : [
+                "Ham",
+                "Corn",
+                "Olive"
+              ],
+              "details" : [
+                "Smoked",
+                "",
+                "Black ones"
+              ],
+              "number" : 2,
+              "of" : 3,
+              "several" : true,
+              "text" : "Which toppings?"
+            }
+          }
+        }
+      }
+    },
+    {
       "appInFront" : {
         "_0" : true
       }
@@ -325,7 +355,7 @@
         "host" : "Studio",
         "release" : "0.16.0",
         "revision" : "abc123",
-        "version" : 47
+        "version" : 48
       }
     },
     {
@@ -840,5 +870,5 @@
       }
     }
   ],
-  "protocol" : 47
+  "protocol" : 48
 }

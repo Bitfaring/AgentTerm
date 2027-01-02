@@ -82,6 +82,13 @@ printf '{"pid":%s,"startedAt":%s,"sessions":[{"name":"build","cwd":"%s"},{"name"
 AGENTS="$STATE/agents"
 mkdir -p "$AGENTS"
 for agent in claude codex agy copilot; do cp scripts/test/demo-agent.py "$AGENTS/$agent"; chmod +x "$AGENTS/$agent"; done
+# QUESTIONS=only has Claude Code's ask three questions in one call and take the
+# keys of its form (QUESTION-7, #382).
+FORM_ANSWERS="$STATE/form-answers.json"
+if [ "${QUESTIONS:-}" = only ]; then
+    cp scripts/test/demo-form.py "$AGENTS/claude"
+    export AGENTTERM_DEMO_FORM_AFTER=4 AGENTTERM_DEMO_FORM_ANSWERS="$FORM_ANSWERS"
+fi
 
 # Two hosts with their own state, standing in for two Macs.
 # NOTNOW=only has the stand-in Claude Code say, a few seconds after it starts,
@@ -203,6 +210,9 @@ if [ -n "${TOUCHES:-}" ]; then export TEST_RUNNER_AGENTTERM_TOUCH_LOG="$TOUCHES"
 # question it asks meanwhile from the place to answer, then sends the prompt
 # (IOS-12), and nothing else. What the stand-in received is checked after.
 if [ "${ASK:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_ASK=1; fi
+# QUESTIONS=only answers three questions asked in one call from the place to
+# answer (QUESTION-7), and nothing else. What the form took is checked after.
+if [ "${QUESTIONS:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_QUESTIONS=1; fi
 # ALLOW=only has a stand-in Claude Code ask to run a command twice, allowed
 # and then refused from the list of sessions (HOME-5), and nothing else.
 if [ "${ALLOW:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_ALLOW=1; fi
@@ -314,6 +324,11 @@ if "${XCODEBUILD[@]}" test-without-building > "$LOG" 2>&1; then
         ANSWERS="$FAKE_HOME/.demo-agent/claude-allowed"
         [ "$(cat "$ANSWERS" 2>/dev/null | tr '\n' ' ')" = "ALLOWED DENIED " ] || { echo "test-ios.sh: the agent was not told what the list was; it received:" >&2; cat "$ANSWERS" >&2; exit 1; }
         echo "iOS UI test passed (Allow and Deny in the list only)."; rm -f "$LOG"; exit 0
+    fi
+    if [ "${QUESTIONS:-}" = only ]; then
+        [ "$(cat "$FORM_ANSWERS" 2>/dev/null)" = '[["Blue"], ["Ham", "Olive", "Basil"], ["Large"]]' ] \
+            || { echo "test-ios.sh: the questions were not answered as they were on the iPhone; the form has:" >&2; cat "$FORM_ANSWERS" >&2; exit 1; }
+        echo "iOS UI test passed (several questions only)."; rm -f "$LOG"; exit 0
     fi
     if [ "${SIRI:-}" = only ]; then
         INPUT="$FAKE_HOME/.demo-agent/claude-input"

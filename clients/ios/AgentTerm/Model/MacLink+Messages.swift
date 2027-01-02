@@ -96,7 +96,7 @@ extension MacLink {
     }
 
     private func sendPendingAnswers() {
-        for answer in pendingAnswers { connection?.send(.answer(session: answer.session, to: answer.state, text: answer.text)) }
+        for answer in pendingAnswers { connection?.send(.answer(session: answer.session, to: answer.state, text: answer.text, picked: answer.picked)) }
         pendingAnswers.removeAll()
     }
 

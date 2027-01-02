@@ -36,6 +36,13 @@ extension HostServer {
         var lastEvent: Data?
         /// What Claude Code has under way in it, in the background too.
         var claudeTurn = ClaudeTurn()
+        /// The questions its agent asked together, while it asks them (#382).
+        var asked: AskedQuestions?
+        /// A look at which of them its terminal shows is on its way.
+        var isLookingAtQuestions = false
+        /// The question an answer was typed to last, and until when another
+        /// answer to it is refused.
+        var taken: (state: AgentState, until: Date)?
         /// Since when its agent runs: the session's start, or when one typed
         /// in it was found (#129). Its hooks have until a grace after
         /// it to be heard from.

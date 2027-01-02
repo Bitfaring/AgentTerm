@@ -224,6 +224,7 @@ private struct WaitingCard: View {
         return [.deny, .allow]
     }
 
+    private var heading: String? { ComposeSend.question(of: session.state)?.heading }
     private var words: String? { ComposeSend.question(of: session.state ?? .done(said: nil))?.text }
 
     var body: some View {
@@ -289,6 +290,7 @@ private struct WaitingCard: View {
                         .padding(.vertical, 10)
                         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.45)))
                 } else {
+                    if let heading { Text(heading).font(.caption.weight(.semibold)).foregroundStyle(.orange) }
                     Text(words).font(.subheadline).lineLimit(4).fixedSize(horizontal: false, vertical: true)
                 }
             }

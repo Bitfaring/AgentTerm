@@ -32,7 +32,7 @@ test('a client is told what the host has, in the order the apps expect', async (
   await client.next('devices', () => true);
   const welcome = client.heard[0];
   assert.equal(welcome.name, 'welcome');
-  assert.equal(welcome.body.version, 47);
+  assert.equal(welcome.body.version, 48);
   assert.ok(welcome.body.host.length > 0 && welcome.body.release.length > 0);
   assert.deepEqual(client.heard.slice(0, 9).map((message) => message.name), ['welcome', 'sessions', 'failures', 'folders', 'tabLayout', 'keepAwake', 'keepAwakeOptions', 'macInUse', 'shellSettings']);
   await client.close();

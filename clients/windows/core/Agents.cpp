@@ -41,6 +41,31 @@ std::string Percent(double percent) { return std::to_string(int64_t(std::llround
 
 // ---- What it is doing
 
+std::string AgentQuestion::Heading() const {
+    std::vector<std::string> parts;
+    if (number && of) parts.push_back("Question " + std::to_string(*number) + " of " + std::to_string(*of));
+    if (TakesSeveral()) parts.push_back("Takes several answers");
+    return Joined(parts, " · ");
+}
+
+std::string AgentQuestion::Headed() const {
+    const std::string heading = Heading();
+    return heading + (heading.empty() || text.empty() ? "" : "\n") + text;
+}
+
+AgentQuestion AgentQuestion::Plain() const {
+    AgentQuestion plain;
+    plain.text = text;
+    plain.choices = choices;
+    return plain;
+}
+
+AgentState AgentState::Plain() const {
+    AgentState plain = *this;
+    if (kind == Kind::Asking) plain.question = question.Plain();
+    return plain;
+}
+
 std::string AgentState::Help() const {
     switch (kind) {
     case Kind::Working: return "Working since " + ClockTime(since);
@@ -51,10 +76,20 @@ std::string AgentState::Help() const {
     return {};
 }
 
-static void to_json(Json& json, const AgentQuestion& value) { json = {{"text", value.text}, {"choices", value.choices}}; }
+static void to_json(Json& json, const AgentQuestion& value) {
+    json = {{"text", value.text}, {"choices", value.choices}};
+    SetOptional(json, "number", value.number);
+    SetOptional(json, "of", value.of);
+    SetOptional(json, "several", value.several);
+    SetOptional(json, "details", value.details);
+}
 static void from_json(const Json& json, AgentQuestion& value) {
     json.at("text").get_to(value.text);
     json.at("choices").get_to(value.choices);
+    value.number = Optional<int>(json, "number");
+    value.of = Optional<int>(json, "of");
+    value.several = Optional<bool>(json, "several");
+    value.details = Optional<std::vector<std::string>>(json, "details");
 }
 
 void to_json(Json& json, const AgentState& value) {
@@ -221,7 +256,7 @@ std::string AgentNotice::Full() const {
     switch (state.kind) {
     case AgentState::Kind::Done: return state.said.value_or("");
     case AgentState::Kind::Permission: return state.question.text;
-    case AgentState::Kind::Asking: return state.question.text + (state.question.choices.empty() ? "" : "\n" + Joined(state.question.choices, " · "));
+    case AgentState::Kind::Asking: return state.question.Headed() + (state.question.choices.empty() ? "" : "\n" + Joined(state.question.choices, " · "));
     case AgentState::Kind::Working: return {};
     }
     return {};
@@ -233,7 +268,7 @@ std::string AgentNotice::Detail() const {
     return state.kind == AgentState::Kind::Done ? Suffix(Full(), kLength) : Full();
 }
 
-std::string AgentNotice::Words() const { return state.kind == AgentState::Kind::Asking ? state.question.text : Detail(); }
+std::string AgentNotice::Words() const { return state.kind == AgentState::Kind::Asking ? state.question.Headed() : Detail(); }
 
 void FloatingNotices::Show(const AgentNotice& notice, double now) {
     const std::optional<double> goes = notice.state.IsWaiting() ? std::nullopt : std::optional(now + stays_);

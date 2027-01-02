@@ -1,7 +1,9 @@
 #include "AgentAnswer.h"
 
 #include <algorithm>
+#include <set>
 
+#include "QuestionForm.h"
 #include "SentText.h"
 #include "Text.h"
 
@@ -28,20 +30,9 @@ bool IsReadWhole(const std::string& text) {
     return isPlain;
 }
 
-/// Without spaces and line ends, which a terminal's width decides.
-std::string Bare(std::string_view text) {
-    std::string bare;
-    ForEachCharacter(text, [&](uint32_t character, std::string_view bytes) {
-        const bool isSpace = character == 0x20 || (character >= 0x09 && character <= 0x0D) || character == 0x85 || character == 0xA0 || character == 0x1680 || (character >= 0x2000 && character <= 0x200A) || character == 0x2028 ||
-            character == 0x2029 || character == 0x202F || character == 0x205F || character == 0x3000;
-        if (!isSpace) bare += bytes;
-    });
-    return bare;
-}
-
 std::vector<std::string> BareRows(std::string_view text) {
     std::vector<std::string> rows;
-    for (const std::string& row : Split(text, '\n')) rows.push_back(Bare(row));
+    for (const std::string& row : Split(text, '\n')) rows.push_back(WithoutSpaces(row));
     return rows;
 }
 
@@ -79,26 +70,46 @@ std::optional<std::string> Picked(const std::string& text, const AgentState& sta
 
 namespace answer {
 
-std::vector<std::string> Steps(const std::optional<std::string>& agent, const AgentState& state, const std::string& text, bool takesPaste) {
-    constexpr const char* kDown = "\x1b[B";
-    // The first row, marked already, is "Yes" for this once; Escape says no.
-    if (const auto choice = permission::Picked(text, state)) return {*choice == permission::kAllow ? "\r" : "\x1b"};
-    const std::vector<std::string>& choices = state.question.choices;
-    if (state.kind != AgentState::Kind::Asking || choices.empty() || !agent || *agent == "codex") {
-        if (state.kind == AgentState::Kind::Done) return {SentText(text, takesPaste), "\r"};
-        return {text, "\r"};
-    }
-    const std::string wanted = Trim(text);
+/// Which of the choices these words are.
+static std::optional<int> PlaceOf(const std::string& words, const std::vector<std::string>& choices) {
+    const std::string wanted = Trim(words);
     auto found = std::find(choices.begin(), choices.end(), wanted);
     if (found == choices.end()) found = std::find_if(choices.begin(), choices.end(), [&](const std::string& choice) { return SameIgnoringCase(Trim(choice), wanted); });
-    std::string downs;
-    for (auto one = choices.begin(); one != found; ++one) downs += kDown;
-    // The first choice is marked already.
-    if (found == choices.begin()) return {"\r"};
-    if (found != choices.end()) return {downs, "\r"};
-    // None of the choices: the row after them takes the user's own.
-    if (*agent == "agy") return {downs, "\r", text, "\r"};
-    return {downs, text, "\r"};
+    return found == choices.end() ? std::nullopt : std::optional(int(found - choices.begin()));
+}
+
+std::optional<std::vector<std::string>> Steps(const std::optional<std::string>& agent, const AgentState& state, const std::string& text, bool takesPaste, const std::vector<std::string>& picked, const std::string& screen) {
+    using Keys = std::vector<std::string>;
+    // The first row, marked already, is "Yes" for this once; Escape says no.
+    if (const auto choice = permission::Picked(text, state)) return Keys{*choice == permission::kAllow ? "\r" : "\x1b"};
+    // A finished task's next instruction goes where the agent takes a prompt, which takes a long one
+    // only as a paste. A question's own words are typed as they were tried.
+    if (state.kind == AgentState::Kind::Done) return Keys{SentText(text, takesPaste), "\r"};
+    if (state.kind != AgentState::Kind::Asking || (agent != "claude" && agent != "copilot" && agent != "agy")) return Keys{text, "\r"};
+    const AgentQuestion& question = state.question;
+    const bool mustBeSeen = question.of || question.TakesSeveral();
+    if (question.choices.empty()) {
+        if (mustBeSeen && !QuestionForm::IsShown(question, agent, screen)) return std::nullopt;
+        return Keys{text, "\r"};
+    }
+    const bool hasWords = !Trim(text).empty();
+    // Return alone would take the marked choice, whichever it is.
+    if (!hasWords && (!question.TakesSeveral() || picked.empty())) return std::nullopt;
+    const auto place = PlaceOf(text, question.choices);
+    if (const auto form = QuestionForm::Read(question, agent, screen)) {
+        // Typed after what is there, they would be one: the user ends it in the terminal.
+        if (form->hasOwnWords && (question.TakesSeveral() || !place)) return std::nullopt;
+        std::set<int> all;
+        for (const std::string& one : picked)
+            if (const auto found = PlaceOf(one, question.choices)) all.insert(*found);
+        if (place) all.insert(*place);
+        return form->Steps(all, place || !hasWords ? std::nullopt : std::optional(text), question.TakesSeveral(), *agent);
+    }
+    if (mustBeSeen) return std::nullopt;
+    // The form is not recognized: the first choice is taken to be marked. None of the choices: the row
+    // after them takes the user's own.
+    const QuestionForm untouched{.choices = int(question.choices.size())};
+    return untouched.Steps(place ? std::set<int>{*place} : std::set<int>{}, place ? std::nullopt : std::optional(text), false, *agent);
 }
 
 bool IsShown(const AgentQuestion& question, const std::optional<std::string>& agent, const std::string& screen) {
@@ -114,7 +125,7 @@ bool IsShown(const AgentQuestion& question, const std::optional<std::string>& ag
     // the screen.
     const auto last = std::find_if(below.rbegin(), below.rend(), [](const std::string& row) { return !row.empty(); });
     if (yes == below.end() || last == below.rend() || last->find("esctocancel") == std::string::npos) return false;
-    const std::string command = Bare(permission::CommandOf(question));
+    const std::string command = WithoutSpaces(permission::CommandOf(question));
     if (command.empty()) return false;
     const auto joined = [](auto from, auto to) {
         std::string text;

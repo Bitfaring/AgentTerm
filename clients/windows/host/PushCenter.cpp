@@ -58,6 +58,8 @@ Json Of(const Notice& notice) {
         state.question.text = Prefix(state.question.text, 500);
         if (state.question.choices.size() > kMostChoices) state.question.choices.resize(kMostChoices);
         for (std::string& choice : state.question.choices) choice = Prefix(choice, 80);
+        // A notification does not show what is said of the choices.
+        state.question.details.reset();
         push["state"] = state;
         push["stateDigest"] = Digest(*notice.state);
     }
@@ -70,8 +72,9 @@ Json Of(const Notice& notice) {
 }
 
 std::string Digest(const AgentState& state) {
-    // Its keys in order, as nlohmann has them too; and, unlike it, a slash is escaped.
-    const std::string text = ReplaceAll(Dump(Json(state)), "/", "\\/");
+    // Its keys in order, as nlohmann has them too; and, unlike it, a slash is escaped. An app from
+    // before 2.0 makes the same of what it knows.
+    const std::string text = ReplaceAll(Dump(Json(state.Plain())), "/", "\\/");
     const Key32 hash = Sha256(AsBytes(text));
     return ToHex(ByteView(hash.data(), 16));
 }

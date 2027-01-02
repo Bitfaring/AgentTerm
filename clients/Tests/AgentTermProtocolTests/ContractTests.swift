@@ -137,6 +137,7 @@ final class ContractTests: XCTestCase {
     }()
     private static let shell = SessionInfo(id: 4, title: "zsh", cwd: "/Users/me", size: size, createdAt: at)
 
+    private static let severalQuestion = AgentQuestion(text: "Which toppings?", choices: ["Ham", "Corn", "Olive"], number: 2, of: 3, several: true, details: ["Smoked", "", "Black ones"])
     private static let failure = PartFailure(
         id: "f-1", part: .session, name: "Fix the build", at: at, ended: [EndedSession(name: "Fix the build", cwd: "/Users/me/app", agent: "claude")],
         restarted: false, reason: "It was killed.")
@@ -163,7 +164,8 @@ final class ContractTests: XCTestCase {
         .agentSetupStatus, .runAgentSetup(agent: "claude", remove: false), .runAgentSetup(agent: nil, remove: true),
         .listDirectory(path: "/Users/me"), .listDirectory(path: nil), .dismissFailure(id: "f-1"),
         .setShellSettings(ShellSettings(program: "/bin/zsh", startup: "ls")),
-        .answer(session: 3, to: .waitingForAnswer(question), text: "Red"),
+        .answer(session: 3, to: .waitingForAnswer(question), text: "Red", picked: nil),
+        .answer(session: 3, to: .waitingForAnswer(severalQuestion), text: "Basil", picked: ["Ham", "Olive"]),
         .appInFront(true), .deviceInBackground(true), .noticeSeen(session: 3, state: .done(said: "Done.")), .used,
         .pushRegister(PushRegistration(token: "abcd", key: Data(repeating: 7, count: 32), mac: "mac-1")), .pushUnregister,
         .handleNotice(id: 12, how: .dismissed), .liveActivity(token: "abcd", startToken: "ef01"), .liveActivity(token: nil, startToken: nil),
@@ -307,7 +309,10 @@ final class ContractTests: XCTestCase {
             "agentterm://pair?host=studio.local&port=7717&code=abc&name=My%20Mac&way=local&also=tailscale:100.101.102.103",
             "agentterm://pair?host=100.101.102.103&port=7717&code=abc&name=Studio",
         ]
-        let states: [AgentState] = [.done(said: "Đã sửa a/b \"x\"\n"), .done(said: nil), .waitingForPermission(PermissionChoice.question(command: "rm -rf build/")), .waitingForAnswer(Self.question)]
+        let states: [AgentState] = [
+            .done(said: "Đã sửa a/b \"x\"\n"), .done(said: nil), .waitingForPermission(PermissionChoice.question(command: "rm -rf build/")), .waitingForAnswer(Self.question),
+            .waitingForAnswer(Self.severalQuestion),
+        ]
         try check(
             "bytes.json",
             is: [

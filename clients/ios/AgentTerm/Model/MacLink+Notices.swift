@@ -51,15 +51,17 @@ extension MacLink {
 
     /// A reply to an agent where it was told of: typed into its session by
     /// the host only while the agent still asks what it answers.
-    func answer(session: SessionID, to state: AgentState, text: String) {
+    /// `picked` are the choices of a question that takes several, `text` what
+    /// is added to them.
+    func answer(session: SessionID, to state: AgentState, text: String, picked: [String]? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty || picked?.isEmpty == false else { return }
         // Not on a connection iOS may have held while the app was away:
         // after the list is said again, which proves it alive (#276).
         if status == .connected, sessionsFresh, let connection {
-            connection.send(.answer(session: session, to: state, text: text))
+            connection.send(.answer(session: session, to: state, text: text, picked: picked))
         } else {
-            pendingAnswers.append((session, state, text))
+            pendingAnswers.append((session, state, text, picked))
             askForSessions()
         }
     }
@@ -76,7 +78,7 @@ extension MacLink {
     func sendPushAnswers() {
         for answer in pendingPushAnswers {
             if let state = session(answer.session)?.state, PushNotice.digest(state) == answer.digest {
-                connection?.send(.answer(session: answer.session, to: state, text: answer.text))
+                connection?.send(.answer(session: answer.session, to: state, text: answer.text, picked: nil))
             } else {
                 model.say(PushWords.movedOn, of: self)
             }
@@ -129,7 +131,7 @@ extension MacLink {
             guard let info = try await sessionsNow().first(where: { $0.id == session }), agent == nil || info.displayName == agent else { throw AgentErrand.Failure.ended }
             guard let state = info.state, let card = AgentCard(info), let now = card.digest, digest == nil || digest == now else { throw AgentErrand.Failure.movedOn }
             let text = try card.answer(text).get()
-            try await errands.answerTaken(by: session, in: now) { connection?.send(.answer(session: session, to: state, text: text)) }
+            try await errands.answerTaken(by: session, in: now) { connection?.send(.answer(session: session, to: state, text: text, picked: nil)) }
         }
     }
 }

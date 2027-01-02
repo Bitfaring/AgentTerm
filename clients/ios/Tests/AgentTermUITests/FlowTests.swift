@@ -608,6 +608,10 @@ final class FlowTests: XCTestCase {
             answerWhileWritingAPrompt(app, compose: compose)
             return
         }
+        if environment["AGENTTERM_ONLY_QUESTIONS"] != nil {
+            app.navigationBars.buttons.firstMatch.tap()
+            return answerSeveralQuestions(app)
+        }
         if environment["AGENTTERM_ONLY_ALLOW"] != nil {
             app.navigationBars.buttons.firstMatch.tap()
             return allowFromTheList(app, compose: compose)
@@ -1288,6 +1292,46 @@ final class FlowTests: XCTestCase {
         }
         wait(for: [done], timeout: 120)
         capture("siri-opened")
+    }
+
+    /// QUESTION-7 (#382): three questions of one call, each answered where
+    /// the last one was. What the agent was given is checked by
+    /// scripts/test/test-ios.sh.
+    private func answerSeveralQuestions(_ app: XCUIApplication) {
+        app.startSession("Start Claude Code")
+        let heading = app.staticTexts["question-heading"], question = app.staticTexts["compose-question"]
+        func asks(_ number: String, _ words: String) {
+            let told = NSPredicate(format: "label BEGINSWITH %@", number)
+            wait(for: [expectation(for: told, evaluatedWith: heading)], timeout: 20)
+            XCTAssertEqual(question.label, words)
+        }
+        asks("Question 1 of 3", "Which color?")
+        XCTAssertFalse(app.buttons["compose-send-several"].exists, "one choice is sent when it is touched")
+        capture("question-1")
+        app.buttons["compose-choice-2"].tap()
+
+        asks("Question 2 of 3", "Which toppings do you want on the pizza that is ordered for the whole team?")
+        let next = app.buttons["compose-send-several"]
+        XCTAssertEqual(next.label, "Next")
+        XCTAssertFalse(next.isEnabled, "nothing is ticked")
+        for index in [0, 1, 2, 1] { app.buttons["compose-choice-\(index)"].tap() }
+        XCTAssertTrue(app.buttons["compose-choice-0"].isSelected, "what is ticked does not say so")
+        XCTAssertFalse(app.buttons["compose-choice-1"].isSelected, "touched again, it is not unticked")
+        capture("question-2")
+        let own = app.descendants(matching: .any)["compose-answer"].firstMatch
+        own.tap()
+        own.typeText("Basil")
+        // Long enough for the session to have another size, had it got one.
+        _ = heading.waitForNonExistence(timeout: 2)
+        capture("question-2-typing")
+        next.tap()
+
+        asks("Question 3 of 3", "Which size?")
+        capture("question-3")
+        app.buttons["compose-choice-1"].tap()
+        XCTAssertTrue(heading.waitForNonExistence(timeout: 15), "all are answered, and the place to answer stayed")
+        XCTAssertTrue(app.descendants(matching: .any)["compose"].firstMatch.waitForExistence(timeout: 5), "the prompt did not come back")
+        capture("question-done")
     }
 
     private func answerWhileWritingAPrompt(_ app: XCUIApplication, compose: XCUIElement) {
