@@ -1764,6 +1764,31 @@ does nothing on an iPhone, nor on an iPad narrowed to the compact width.
   While the keyboard is up, a button at the end of the key bar puts it
   away (`KeyboardWatcher`); the other screens with something to write in
   have that button in a bar above the keyboard.
+- The usage band goes while the keyboard is up, in the same drawing as the
+  keyboard shrinks the terminal, which is so resized once and not twice
+  (an agent draws all anew for each). `SessionTitle` says what is left then
+  (`AccountUsage.leastLeft`).
+- `Prompts` keeps the saved prompts and the recent ones in `PrivateFiles`.
+  `PromptsScreen` is both lists, over a terminal with something to do with
+  what is picked and in Settings without. Only the compose field adds to
+  the recent ones, and only for a session with an agent.
+- `KeyBarLayout` keeps the names of the keys ("Control C"), in the
+  preferences; a name is enough to know what the key sends (`BarKey.named`),
+  and one a version does not know is left out. The bar it comes with is kept
+  as nothing, so that a later version can change it for who never did.
+- `AppLock` says whether the app is locked; what it asks with is given to it
+  (`AppLock.Means`), so that its tests need no Face ID. `LockWindow` shows
+  it in a window of its own over all others: a view of the app's own screen
+  would be under its sheets and alerts. What is under it is out of
+  VoiceOver's reach, and the keyboard is put away. An answer of Face ID from
+  before the app was left counts for nothing. What a notification's action
+  sends goes through `AppLock.whenOpen`.
+  The switch is in the Keychain, in the group the notification service
+  extension reads the push keys from (`AppLockSwitch`): the extension makes
+  the buttons of a question's choices, which need `.foreground` to open the
+  app. When it cannot be read yet, before the iPhone is first unlocked, it
+  counts as on. Turning it on or off makes the categories that iOS keeps
+  again.
 - `Dictation` listens for the compose field, with Speech's `SpeechAnalyzer`
   and `DictationTranscriber`: both work on the device alone, and the second
   knows Vietnamese, which `SpeechTranscriber` does not (asked of macOS 27.3

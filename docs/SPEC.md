@@ -1021,8 +1021,8 @@ app does of another computer.
 - The button beside the + is AgentTerm Pro's.
 
 **Settings**, the other tab, has the parts of this iPhone, each a screen of
-its own: Notifications, Terminal, Dictation, Read Aloud, Privacy. Then the
-paired computers, and pairing another: each opens to how it is reached, how
+its own: Notifications, Terminal, Key Bar, Saved Prompts, Dictation, Read
+Aloud, App Lock, Privacy. Then the paired computers, and pairing another: each opens to how it is reached, how
 many sessions and which agents it has, looking for its agents again, and
 forgetting it, which leaves the others paired. A computer's own settings are
 changed in AgentTerm there.
@@ -1033,10 +1033,31 @@ computer last used: the one whose session was last opened, or that was
 paired last.
 
 - Full terminal for a session, sized to the screen.
+- Over the terminal its name, and under it the computer and what the agent
+  does. While the keyboard is up the usage band goes, so that the terminal
+  has its room, and that line also says what is left of the limit nearest
+  its end ("Week 62% left").
 - A key bar above the keyboard for keys a phone keyboard lacks: Esc, Tab,
-  Shift+Tab, Ctrl, arrows, and Enter.
+  Shift+Tab, Ctrl, arrows, and Enter. Settings > Key Bar puts them in
+  another order, takes some out, and adds others: those offered, or any
+  letter with Control or Option. Reset brings back the 13 it comes with. The
+  bar is this iPhone's own, the same for every computer.
 - A compose field for writing a prompt with the normal iOS keyboard,
   autocorrect and input methods, sent to the terminal in one go.
+- The **+** beside the field has the **saved prompts** and the **recent
+  prompts** (2.0). One that is picked goes in the field, after what is
+  written there, and nothing is sent until Send; it does the same in the
+  field of an answer.
+  - A saved prompt has a text, and a name if it was given one: without, it
+    is called by its first line. They are added, changed, put in order and
+    deleted there and in Settings > Saved Prompts.
+  - Recent prompts are the last 50 that were sent from the field to an
+    agent, the newest first, each once. They are deleted one by one or all
+    together, and saved by holding one. What is sent to a shell is never
+    among them, as it may be a password a program asked for, nor is an
+    answer.
+  - Both are for every computer and stay on this iPhone, protected as the
+    drafts are: in no backup, no report and no log.
 - Dictation, on iOS 26 or later (the owner's decision, 2026-12-28): the
   microphone beside the field writes what is said into it, after what is
   there, as it is heard. Nothing is sent by itself: it is read, put right if
@@ -1067,6 +1088,34 @@ paired last.
 - Font and text size can be changed, which changes how many columns fit.
 - When the connection drops, the app reconnects on its own and returns to the
   session that was open.
+
+#### App Lock
+
+Settings > App Lock has the app ask for Face ID (Touch ID, where that is
+what the device has) each time it is opened, and the passcode when that does
+not do. It is off until it is turned on, free, and turning it on or off asks
+as well. It is for the iPhone that is unlocked and in another's hand.
+
+- The app is locked once it has left the screen, at once. Nothing of it is
+  seen until it is unlocked, sheets and alerts included, nor in the app
+  switcher.
+- It asks by itself once each time it is opened; refused, it waits for
+  Unlock.
+- Without a passcode on the iPhone it cannot be turned on, and says why. A
+  passcode taken away later leaves the app locked, and it says to set one.
+- It stays connected behind the lock, and what the agents do is told as
+  before.
+
+What can be done without opening the app, while it is on:
+
+| | With App Lock on |
+|---|---|
+| Notifications, widgets, the Live Activity | Shown as before. iOS's own Show Previews says what a notification shows on a locked iPhone |
+| Allow, Deny, a choice or a reply in a notification | Opens the app, which asks, and then sends it. One given where the app does not come up waits, and a notification says that it was not sent yet |
+| Send to an agent, by Siri or Shortcuts | Not sent, and says to open the app and unlock it. Which agents wait is still told |
+| A widget, a link, Open an agent, Handoff to this iPhone | Opens the app at it, behind the lock |
+| Handoff from this iPhone | Not offered while the app is locked |
+| The Apple Watch | As before: it locks itself when it is taken off |
 
 ## Vietnamese input requirements
 
