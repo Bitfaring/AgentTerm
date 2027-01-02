@@ -19,12 +19,17 @@ answered; what it is sent is written down (`ask_later`, #232).
 With AGENTTERM_DEMO_ALLOW_AFTER=<seconds>, `claude` asks to run a command
 that many seconds after it starts, and once more after it was answered;
 what it was told is written down too (`ask_to_run_later`, HOME-5).
+With AGENTTERM_DEMO_SIZES, each writes down every size its terminal is given
+(`~/.demo-agent/<agent>-sizes`, IOS-37).
+With AGENTTERM_DEMO_WORK, `claude` works, beside two subagents, and goes on
+to the next thing with each line it is sent (`work_on`, WORK-7).
 With AGENTTERM_DEMO_STATES, each tells its hooks what the store's pictures
 show it doing: Claude Code and Antigravity done, Copilot at work, Codex
 waiting to be allowed a command.
 """
 import json
 import os
+import signal
 import subprocess
 import sys
 import textwrap
@@ -199,6 +204,36 @@ def ask_later():
     timer.start()
 
 
+def work_on():
+    """A turn of Claude Code's, told to its hooks a step at a time: a command
+    beside two subagents; its conversation compacted; its limit reached."""
+    if not os.environ.get("AGENTTERM_DEMO_WORK") or not TOOL:
+        return
+
+    def tell(event, **given):
+        run_tool(["hook", "claude", event], {"hook_event_name": event, **given})
+
+    def steps():
+        tell("UserPromptSubmit", prompt=ASK)
+        for agent in ("a1", "a2"):
+            tell("SubagentStart", agent_id=agent, agent_type="Explore")
+        tell("PreToolUse", tool_name="Bash", tool_input={"command": "swift test"})
+        yield
+        for agent in ("a1", "a2"):
+            tell("SubagentStop", agent_id=agent, agent_type="Explore")
+        tell("PreCompact", trigger="auto")
+        yield
+        tell("StopFailure", error="rate_limit", last_assistant_message="You have reached your limit.")
+        yield
+
+    def read():
+        for _ in steps():
+            while not {b"\r", b"\n"} & {bytes([one]) for one in os.read(sys.stdin.fileno(), 4096)}:
+                pass
+
+    threading.Thread(target=read, daemon=True).start()
+
+
 COMMAND = "swift test --filter ParserTests"
 # Set while it asks to run that (AGENTTERM_DEMO_ALLOW_AFTER).
 asking_to_run = threading.Event()
@@ -301,6 +336,21 @@ def other(cols):
     return [BOLD + names.get(NAME, NAME) + RESET, DIM + os.path.basename(os.getcwd()) + RESET, "", "❯ "]
 
 
+def note_sizes():
+    """A line for each time its terminal is resized, for the iPhone's test of
+    how often the keyboard does that."""
+    if not os.environ.get("AGENTTERM_DEMO_SIZES"):
+        return
+    folder = os.path.expanduser("~/.demo-agent")
+    os.makedirs(folder, exist_ok=True)
+
+    def note(*_):
+        with open(os.path.join(folder, NAME + "-sizes"), "a") as written:
+            written.write(f"{size().columns}x{size().lines}\n")
+
+    signal.signal(signal.SIGWINCH, note)
+
+
 def draw(cols, rows):
     lines = claude(cols) if NAME == "claude" else other(cols)
     # The end of it is what shows, as in a terminal that scrolled.
@@ -315,6 +365,7 @@ def main():
     if sys.argv[1:2] and sys.argv[1] in ("mcp", "plugin", "features", "app-server"):
         print(f"{NAME}: this stand-in has no {sys.argv[1]} command")
         sys.exit(1)
+    note_sizes()
     set_up()
     tell_state()
     if NAME == "claude":
@@ -326,6 +377,7 @@ def main():
     if NAME == "claude":
         ask_later()
         ask_to_run_later()
+        work_on()
     # Drawn again whenever the terminal has another size, or the question
     # comes or goes. Looked at now and then rather than on the signal: a
     # signal in the middle of drawing would leave the screen half drawn.

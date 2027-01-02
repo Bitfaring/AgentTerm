@@ -17,10 +17,21 @@ enum NoticeContent {
         case stopped
     }
 
+    /// What runs something on the computer: the phone is unlocked first, and
+    /// with App Lock on the app is opened, which asks before it is sent.
+    private static var acting: UNNotificationActionOptions { AppLockSwitch.isOn() ? [.authenticationRequired, .foreground] : [.authenticationRequired] }
+
+    /// The same buttons, as App Lock has them now.
+    static func remade(_ category: UNNotificationCategory) -> UNNotificationCategory {
+        let actions = category.actions.map { action in
+            action is UNTextInputNotificationAction ? reply : UNNotificationAction(identifier: action.identifier, title: action.title, options: acting)
+        }
+        return UNNotificationCategory(identifier: category.identifier, actions: actions, intentIdentifiers: category.intentIdentifiers, options: category.options)
+    }
+
     static var reply: UNNotificationAction {
-        // A reply runs something on the Mac: the phone is unlocked first.
         UNTextInputNotificationAction(
-            identifier: "reply", title: "Reply", options: [.authenticationRequired], textInputButtonTitle: "Send", textInputPlaceholder: "Your answer")
+            identifier: "reply", title: "Reply", options: acting, textInputButtonTitle: "Send", textInputPlaceholder: "Your answer")
     }
 
     /// Dismissed from Notification Center is told too (`customDismissAction`):
@@ -38,9 +49,8 @@ enum NoticeContent {
     static func choiceCategory(of notice: AgentNotice, request: String) -> UNNotificationCategory? {
         let buttons = notice.buttons
         guard !buttons.isEmpty else { return nil }
-        // A choice runs something on the Mac, as a reply does: the phone
-        // is unlocked first.
-        let actions = buttons.map { UNNotificationAction(identifier: $0.id, title: $0.title, options: [.authenticationRequired]) }
+        let options = acting
+        let actions = buttons.map { UNNotificationAction(identifier: $0.id, title: $0.title, options: options) }
         return UNNotificationCategory(
             identifier: "agent-choices-\(request)", actions: (notice.takesAReply ? [reply] : []) + actions, intentIdentifiers: [], options: [.hiddenPreviewsShowTitle, .customDismissAction])
     }

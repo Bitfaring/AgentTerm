@@ -13,6 +13,7 @@ struct TerminalScreen: View {
     @State private var showingUsage = false
     /// What the agent asks is being answered under the terminal.
     @State private var isAnswering = false
+    @StateObject private var keyboard = KeyboardWatcher()
     @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.dismiss) private var dismiss
 
@@ -90,6 +91,7 @@ struct TerminalScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(isOnItsSide ? .hidden : .visible, for: .navigationBar)
         .toolbar {
+            ToolbarItem(placement: .principal) { SessionTitle(link: link, session: session, saysWhatIsLeft: keyboard.isUp) }
             ToolbarItem(placement: .topBarTrailing) { readAnswer }
             ToolbarItem(placement: .topBarTrailing) {
                 sessionMenu
@@ -172,7 +174,9 @@ struct TerminalScreen: View {
                     .overlay(alignment: .top) { Palette.hairline.frame(height: 1) }
                 } else {
                     // An agent typed by hand in a shell has one too, while it runs (#129).
-                    if let info = link.session(session), let agent = info.agent ?? info.typedAgent {
+                    // With the keyboard up the terminal has its room, and the
+                    // title says what is left.
+                    if !keyboard.isUp, let info = link.session(session), let agent = info.agent ?? info.typedAgent {
                         HStack(spacing: 0) {
                             UsageBar(agent: agent, name: info.agent == nil ? link.agentName(agent) : info.title, usage: info.usage, account: link.accountUsage[agent], compact: true) {
                                 showingUsage = true
@@ -248,34 +252,12 @@ private struct ForeignSizeBanner: View {
 /// Keys a phone keyboard does not have.
 private struct KeyBar: View {
     let controller: TerminalController
+    @ObservedObject private var layout = PhoneModel.shared.keyBar
     @StateObject private var keyboard = KeyboardWatcher()
-
-    private struct Key: Identifiable {
-        let label: String
-        let name: String
-        let action: (TerminalController) -> Void
-        var id: String { name }
-    }
-
-    private static let keys: [Key] = [
-        Key(label: "esc", name: "Escape") { $0.type([0x1b]) },
-        Key(label: "tab", name: "Tab") { $0.type([0x09]) },
-        Key(label: "⇧tab", name: "Shift Tab") { $0.type([0x1b, 0x5b, 0x5a]) },
-        Key(label: "^C", name: "Control C") { $0.type([0x03]) },
-        Key(label: "↑", name: "Up") { $0.view.sendKeyUp() },
-        Key(label: "↓", name: "Down") { $0.view.sendKeyDown() },
-        Key(label: "←", name: "Left") { $0.view.sendKeyLeft() },
-        Key(label: "→", name: "Right") { $0.view.sendKeyRight() },
-        Key(label: "⏎", name: "Return") { $0.type([0x0d]) },
-        Key(label: "^D", name: "Control D") { $0.type([0x04]) },
-        Key(label: "^L", name: "Control L") { $0.type([0x0c]) },
-        Key(label: "^R", name: "Control R") { $0.type([0x12]) },
-        Key(label: "^Z", name: "Control Z") { $0.type([0x1a]) },
-    ]
 
     var body: some View {
         HStack(spacing: 0) {
-            keys
+            if !layout.keys.isEmpty { keys } else if keyboard.isUp { Spacer() }
             if keyboard.isUp {
                 // Stays in place at the end of the bar while the keys
                 // scroll: the keyboard covers half of the terminal, and
@@ -287,19 +269,25 @@ private struct KeyBar: View {
         .overlay(alignment: .top) { Palette.hairline.frame(height: 1) }
     }
 
+    private func press(_ key: BarKey) {
+        switch key.press {
+        case .bytes(let bytes): controller.type(bytes)
+        case .up: controller.view.sendKeyUp()
+        case .down: controller.view.sendKeyDown()
+        case .left: controller.view.sendKeyLeft()
+        case .right: controller.view.sendKeyRight()
+        }
+    }
+
     private var keys: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(Self.keys) { key in
+                ForEach(layout.keys) { key in
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        key.action(controller)
+                        press(key)
                     } label: {
-                        Text(key.label)
-                            .font(.system(size: 15, weight: .medium, design: .monospaced))
-                            .frame(minWidth: 40, minHeight: 36)
-                            .padding(.horizontal, 4)
-                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.raised))
+                        KeyCap(key: key)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(key.name)
@@ -395,6 +383,7 @@ private struct ComposeBar: View {
                     .accessibilityIdentifier("dictation-says")
             }
             HStack(alignment: .bottom, spacing: 8) {
+                PromptMenu(isSmall: isOnItsSide, add: put)
                 Group {
                     if side == .answer {
                         TextField(hasChoices ? ComposeWords.ownAnswerField : ComposeWords.answerField, text: $answer, axis: .vertical)
@@ -557,6 +546,12 @@ private struct ComposeBar: View {
         }
     }
 
+    /// A prompt picked from the lists, after what is written on the side
+    /// shown. Sent by Send only.
+    private func put(_ prompt: String) {
+        if side == .answer { answer = Prompts.field(answer, adding: prompt) } else { text = Prompts.field(text, adding: prompt) }
+    }
+
     private var dictationWords: String? {
         switch dictation.phase {
         case .idle: return dictation.problem
@@ -639,6 +634,8 @@ private struct ComposeBar: View {
             controller.type([0x0d])
             return
         }
+        // An agent's alone: what a shell is sent may be a password it asked for.
+        if let info = link.session(controller.session), info.agent ?? info.typedAgent != nil { model.prompts.sent(message) }
         // A long or multi-line message goes as a paste to a program that
         // takes one (`SentText`). An answer to a question goes the
         // answer's way, as the host types it.

@@ -66,6 +66,7 @@ struct SendToAgentIntent: AppIntent {
     static var parameterSummary: some ParameterSummary { Summary("Send \(\.$message) to \(\.$agent)") }
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard !PhoneModel.shared.lock.isLocked else { throw AgentErrand.Failure.refused(LockWords.siri) }
         try await PhoneModel.shared.send(message, to: SessionID(truncatingIfNeeded: agent.id), named: agent.name)
         return .result(dialog: "Sent to \(agent.name).")
     }

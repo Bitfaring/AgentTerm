@@ -172,6 +172,16 @@ public struct AccountUsage: Codable, Equatable, Identifiable, Sendable {
 
     public var limits: [AccountLimit] { groups.flatMap(\.limits) }
 
+    /// What is left where the least is, in a few words: "Week 62% left". Of
+    /// the limits the usage band shows: the account's main ones, else those
+    /// the session recorded. Nil when none is known.
+    public static func leastLeft(_ account: AccountUsage?, recorded: SessionUsage?) -> String? {
+        let main = (account?.groups.first?.limits ?? []).map { (label: $0.shortTitle, used: $0.usedPercent) }
+        let known = main.isEmpty ? (recorded?.limits ?? []).map { (label: $0.label, used: $0.usedPercent) } : main
+        guard let least = known.max(by: { $0.used < $1.used }) else { return nil }
+        return "\(least.label) \(Int(saturating: max(0, 100 - least.used).rounded()))% left"
+    }
+
     /// "55% used" or "45% left", the way the agent says it.
     public func percentText(_ limit: AccountLimit) -> String {
         showsRemaining ? "\(Int(saturating: limit.leftPercent.rounded()))% left" : "\(Int(saturating: limit.usedPercent.rounded()))% used"

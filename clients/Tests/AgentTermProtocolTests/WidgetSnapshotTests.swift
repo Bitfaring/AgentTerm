@@ -116,4 +116,16 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(read.rows(most: 5), [])
         XCTAssertEqual(read.agents.summary, "1 working")
     }
+
+    /// USAGE-15: what the iPhone's title says is left while the keyboard is up.
+    func testWhatIsLeftWhereTheLeastIs() {
+        func account(_ limits: [(String, Double)]) -> AccountUsage {
+            AccountUsage(agent: "claude", groups: [AccountUsageGroup(limits: limits.map { AccountLimit(id: $0.0, title: $0.0, shortTitle: $0.0, usedPercent: $0.1) })])
+        }
+        let recorded = SessionUsage(limits: [UsageLimit(windowMinutes: 300, usedPercent: 12, resetsAt: nil), UsageLimit(windowMinutes: 10080, usedPercent: 38.4, resetsAt: nil)])
+        XCTAssertEqual(AccountUsage.leastLeft(account([("5h", 91), ("Week", 40)]), recorded: recorded), "5h 9% left")
+        XCTAssertEqual(AccountUsage.leastLeft(account([]), recorded: recorded), "Week 62% left")
+        XCTAssertEqual(AccountUsage.leastLeft(account([("5h", 104)]), recorded: nil), "5h 0% left")
+        XCTAssertNil(AccountUsage.leastLeft(nil, recorded: SessionUsage(model: "Haiku")))
+    }
 }

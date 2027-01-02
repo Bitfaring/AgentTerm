@@ -180,12 +180,36 @@ final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate {
                             ?? (info[NoticeContent.choicesKey] as? [String: String])?[action] ?? button
                     }
                     if let text {
-                        model.answer(session: session, onMac: mac, to: state, digest: digest, text: text)
+                        // Locked, it is sent once the user has opened the app.
+                        model.lock.whenOpen { model.answer(session: session, onMac: mac, to: state, digest: digest, text: text) }
+                        self?.sayIfHeld()
                     } else if action == UNNotificationDefaultActionIdentifier {
                         model.open(session: session, onMac: mac)
                     }
                 }
             }
+        }
+    }
+
+    /// App Lock was turned on or off: the buttons of what is shown already
+    /// open the app first, or no longer do.
+    func lockChanged() {
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationCategories { known in center.setNotificationCategories(Set(known.map(NoticeContent.remade))) }
+    }
+
+    /// An answer that waits for the app to be unlocked, given where the app
+    /// did not come up to ask for it: a notification of before the lock was on.
+    @MainActor private func sayIfHeld() {
+        guard let model, model.lock.holdsSomething else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard model.lock.holdsSomething, UIApplication.shared.applicationState == .background else { return }
+            let content = UNMutableNotificationContent()
+            content.title = LockWords.heldTitle
+            content.body = LockWords.held
+            content.sound = .default
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "answer-held", content: content, trigger: nil))
         }
     }
 

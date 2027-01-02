@@ -81,6 +81,32 @@ final class SessionTests: MacUITestCase {
         shot("waiting")
     }
 
+    /// WORK-7, on the Mac: what a working agent is at, and why its turn
+    /// ended early, next to its session.
+    func testWhatAnAgentIsAtShowsWithItsSession() throws {
+        let phone = try device()
+        let folder = root.appendingPathComponent("stand-in")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let script = folder.appendingPathComponent("claude")
+        let hook = "| '\(hostExecutable.path)' hook claude"
+        try """
+        #!/bin/sh
+        printf '{}' \(hook) UserPromptSubmit
+        printf '{"agent_id":"a1","agent_type":"Explore"}' \(hook) SubagentStart
+        printf '{"tool_name":"Bash","tool_input":{"command":"make test"}}' \(hook) PreToolUse
+        read line
+        printf '{"error":"authentication_failed","last_assistant_message":"Please run /login"}' \(hook) StopFailure
+        exec sleep 600
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        phone.send(.create(CreateRequest(command: script.path, cwd: project.path, title: "review")))
+        app.wait(for: .containing("review, session, running a command · 1 subagent"), timeout: 15)
+        shot("at-work")
+        phone.connection.sendInput(Data("\r".utf8), to: try XCTUnwrap(phone.sessions.first?.id))
+        app.wait(for: .containing("review, session, stopped: sign-in needed"), timeout: 15)
+        shot("stopped")
+    }
+
     /// NOTE-4: an agent of a session that is not in front that comes to
     /// wait is told in a banner, which opens it.
     func testAnAgentThatWaitsInAnotherSessionIsToldInABanner() throws {

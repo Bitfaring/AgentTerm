@@ -76,7 +76,12 @@ public struct AgentStop: RawRepresentable, Codable, Hashable, Sendable {
 extension SessionInfo {
     /// What its agent is doing, in words: what it is at while it works, else
     /// its state's name. Nil when that is not known.
-    public var doing: String? {
+    public var doing: String? { doing(briefly: false) }
+
+    /// Briefly, its subagents are left out, for a line that says more.
+    public func doing(briefly: Bool) -> String? {
+        var activity = activity
+        if briefly { activity?.subagents = nil }
         if let activity, activity.isCompacting, state?.isWaiting != true { return activity.words }
         guard let state else { return nil }
         return state.isWorking ? activity?.words ?? state.name : state.name

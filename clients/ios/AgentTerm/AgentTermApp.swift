@@ -49,6 +49,7 @@ struct AgentTermApp: App {
     @StateObject private var model = PhoneModel.shared
     @StateObject private var switches = PhoneModel.shared.switches
     @StateObject private var pro = ProStore.shared
+    @StateObject private var lock = PhoneModel.shared.lock
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var privacy: TelemetryPreferences
 
@@ -70,6 +71,9 @@ struct AgentTermApp: App {
             Group {
                 if model.links.isEmpty { PairView() } else { RootTabs() }
             }
+            // Before there is a window to put the lock's own over this one.
+            .overlay { if lock.hides { Palette.canvas.ignoresSafeArea() } }
+            .onAppear { LockWindow.shared.start() }
             .environmentObject(model)
             .preferredColorScheme(.dark)
             .tint(Palette.tint)
@@ -89,7 +93,7 @@ struct AgentTermApp: App {
             // The widgets and the watch have it, or not, from now on.
             .onChange(of: pro.isPro) { _, _ in model.proChanged() }
             // The session on screen goes on in the Mac's app, and the Mac's here.
-            .userActivity(SessionHandoff.activityType, element: model.handoff) { handoff, activity in
+            .userActivity(SessionHandoff.activityType, element: lock.isLocked ? nil : model.handoff) { handoff, activity in
                 activity.title = AppChannel.current.appName
                 activity.userInfo = handoff.userInfo
             }
