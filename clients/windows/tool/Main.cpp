@@ -12,9 +12,11 @@
 #include "Channel.h"
 #include "Files.h"
 #include "Firewall.h"
+#include "HookEvents.h"
 #include "HostSignal.h"
 #include "PairingLink.h"
 #include "Programs.h"
+#include "Protocol.h"
 #include "StartAtLogin.h"
 #include "StatusLine.h"
 #include "Text.h"
@@ -119,7 +121,7 @@ int Run(const std::vector<std::string>& words) {
     if (words.size() >= 3 && words[0] == "hook") {
         // Read to its end also where it is of no use: the agent is still writing it.
         const std::string input = Input();
-        if (const auto file = SessionFile(channel::kEventsVariable)) hooks::Save(input, words[1], words[2], *file);
+        if (const auto file = SessionFile(channel::kEventsVariable)) hooks::Save(input, words[1], words[2], *file, Now());
         if (const std::string reply = hooks::Reply(words[1], words[2]); !reply.empty()) puts(reply.c_str());
         // Whatever happened: an agent takes a failure for a hook's objection.
         return 0;

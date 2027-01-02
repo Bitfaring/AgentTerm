@@ -1,14 +1,10 @@
 #include "AgentHooks.h"
 
-#include <windows.h>
-
 #include <algorithm>
 #include <cstdio>
-#include <fstream>
 #include <map>
 
 #include "AgentAnswer.h"
-#include "Protocol.h"
 
 namespace agentterm::hooks {
 
@@ -157,6 +153,16 @@ std::vector<std::string> FormOrder(std::string_view input) {
     return names;
 }
 
+/// By itself, in the middle of a turn. Asked to, an agent is done still.
+Change Compacting(const Json& input, double at) { return TextIn(input, "trigger") == "auto" ? To(AgentState::Working(at)) : Change{}; }
+
+/// Why Claude Code's turn failed, by the errors its documentation lists.
+std::string ClaudeStop(const std::string& error) {
+    if (error == "rate_limit" || error == "billing_error") return agent_stop::kLimit;
+    if (error == "authentication_failed" || error == "oauth_org_not_allowed" || error == "account_on_hold" || error == "cloud_credential_error") return agent_stop::kSignIn;
+    return agent_stop::kError;
+}
+
 Change Claude(const std::string& event, const Json& input, double at) {
     const std::string tool = TextIn(input, "tool_name");
     const Json& toolInput = PartIn(input, "tool_input");
@@ -167,8 +173,13 @@ Change Claude(const std::string& event, const Json& input, double at) {
         if (event == "PreToolUse") return To(AgentState::Working(at));
         return To(AgentState::Permission(Permission(tool, toolInput)));
     }
+    // What `PostToolUse` is for a tool that failed; or the user stopped it, which `Interrupt` says.
+    if (event == "PostToolUseFailure") return PartIn(input, "is_interrupt") == true ? Change{} : To(AgentState::Working(at));
     if (event == "Notification" && TextIn(input, "notification_type") == "elicitation_dialog") return To(AgentState::Asking({TextIn(input, "message"), {}}));
     if (event == "Stop") return To(AgentState::Done(SaidIn(input)));
+    if (event == "StopFailure") return To(AgentState::Done(SaidIn(input), ClaudeStop(TextIn(input, "error"))));
+    if (event == "Interrupt") return To(AgentState::Done(std::nullopt, agent_stop::kInterrupted));
+    if (event == "PreCompact") return Compacting(input, at);
     return {};
 }
 
@@ -179,8 +190,8 @@ Change Codex(const std::string& event, const Json& input, double at) {
         return To(AgentState::Permission(Permission(TextIn(input, "tool_name"), toolInput, TextIn(toolInput, "description"))));
     }
     if (event == "Stop") return To(AgentState::Done(SaidIn(input)));
-    // The user stopped the turn: what comes next is not known.
-    if (event == "Interrupt") return To(std::nullopt);
+    if (event == "Interrupt") return To(AgentState::Done(std::nullopt, agent_stop::kInterrupted));
+    if (event == "PreCompact") return Compacting(input, at);
     return {};
 }
 
@@ -190,7 +201,9 @@ Change Copilot(const std::string& event, const Json& input, double at) {
     if (event == "preToolUse" && tool == "ask_user") return To(AgentState::Asking(CopilotQuestions(input).front()));
     if (event == "userPromptSubmitted" || event == "preToolUse" || event == "postToolUse" || event == "postToolUseFailure") return To(AgentState::Working(at));
     if (event == "permissionRequest") return To(AgentState::Permission({Described(tool, PartIn(input, "toolInput")), {}}));
-    if (event == "agentStop") return To(AgentState::Done(std::nullopt));
+    // A subagent of its own says so too, while the turn goes on.
+    if (event == "agentStop") return input.is_object() && input.contains("agentId") ? Change{} : To(AgentState::Done(std::nullopt));
+    if (event == "preCompact") return Compacting(input, at);
     return {};
 }
 
@@ -212,9 +225,9 @@ Change Antigravity(const std::string& event, const Json& input, double at) {
 
 const std::vector<std::string>& Events(const std::string& agent) {
     static const std::map<std::string, std::vector<std::string>> kEvents = {
-        {"claude", {"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Notification", "Stop"}},
-        {"codex", {"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "Interrupt"}},
-        {"copilot", {"sessionStart", "userPromptSubmitted", "preToolUse", "permissionRequest", "postToolUse", "postToolUseFailure", "agentStop"}},
+        {"claude", {"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "Notification", "Stop", "StopFailure", "Interrupt", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact"}},
+        {"codex", {"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "Interrupt", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact"}},
+        {"copilot", {"sessionStart", "userPromptSubmitted", "preToolUse", "permissionRequest", "postToolUse", "postToolUseFailure", "agentStop", "subagentStart", "subagentStop", "preCompact"}},
         {"agy", {"SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop"}},
     };
     static const std::vector<std::string> kNone;
@@ -222,25 +235,10 @@ const std::vector<std::string>& Events(const std::string& agent) {
     return found == kEvents.end() ? kNone : found->second;
 }
 
-bool Save(std::string_view input, const std::string& agent, const std::string& event, const std::filesystem::path& file) {
-    Json told = {{"agent", agent}, {"event", event}, {"at", Now()}, {"input", ParseJson(input).value_or(Json::object())}};
+std::string Record(std::string_view input, const std::string& agent, const std::string& event, double at) {
+    Json told = {{"agent", agent}, {"event", event}, {"at", at}, {"input", ParseJson(input).value_or(Json::object())}};
     if (agent == "copilot" && event == "preToolUse") told[kFormOrder] = FormOrder(input);
-    const std::string record = Dump(told);
-    // An agent runs several hooks at once: each writes a file of its own, and puts it in place.
-    const std::filesystem::path fresh = file.native() + L"." + std::to_wstring(GetCurrentProcessId());
-    {
-        std::ofstream out(fresh, std::ios::binary | std::ios::trunc);
-        out.write(record.data(), std::streamsize(record.size()));
-        out.close();
-        if (!out) return false;
-    }
-    // While the host reads the one before, it cannot be replaced.
-    for (int attempt = 0; attempt < 100; ++attempt) {
-        if (MoveFileExW(fresh.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
-        Sleep(5);
-    }
-    DeleteFileW(fresh.c_str());
-    return false;
+    return Dump(told);
 }
 
 Change ChangeOf(const std::string& agent, const std::string& event, const Json& input, double at) {

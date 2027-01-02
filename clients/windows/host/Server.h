@@ -13,8 +13,10 @@
 #include "AgentSetup.h"
 #include "AwakeKeeper.h"
 #include "DeviceRegistry.h"
+#include "Files.h"
 #include "FolderWatch.h"
 #include "Frame.h"
+#include "HookEvents.h"
 #include "HostMarker.h"
 #include "Loop.h"
 #include "NoticeCenter.h"
@@ -160,12 +162,16 @@ private:
 
     // ServerAgents.cpp
     std::filesystem::path UsageFile(SessionId id) const;
-    std::filesystem::path EventsFile(SessionId id) const;
     void ForgetFiles(SessionId id);
     void WatchEvents();
     void ReadEvents();
     /// A moment later, once for all that is told of meanwhile.
     void ReadEventsSoon();
+    /// What one event makes of a session: whether that is to be told at once.
+    bool Take(Session& session, const Json& record);
+    /// Tells what an agent is at: with its state when that is told, else once for all that follows in
+    /// the next moment, as tools can come many a second.
+    void TellWork(Session& session, bool isTold);
     /// Whether the session changed by it.
     bool HooksHeard(Session& session, const std::string& agent);
     void TypedAgentFound(Session& session, const std::string& agent);
@@ -177,6 +183,8 @@ private:
     void LookAtRecords();
     void Typed(Session& session, ByteView input);
     void StateIsNotKnown(Session& session);
+    /// The turn may have been stopped, or its agent ended.
+    void ForgetState(Session& session);
     /// To the client that asked, or to every one.
     void TellAgentSetup(std::optional<ClientId> to);
     void RunAgentSetup(const std::optional<std::string>& agent, bool isRemoving);
@@ -261,6 +269,9 @@ private:
     std::vector<std::optional<ClientId>> setupAsked_;
     int listings_ = 0;
     bool isReadingSoon_ = false;
+    /// Apart from the usage: the status line writes that several times a second, and the watch of the
+    /// hooks' folder is not to wake for it.
+    hooks::HookEvents hookEvents_{StateDirectory() / "usage" / "events"};
     /// What was last said of the shells, and when they were looked for.
     mutable std::pair<double, std::optional<Message>> shellSaid_;
     /// Set as it stops: what an agent was asked is not waited for any more.

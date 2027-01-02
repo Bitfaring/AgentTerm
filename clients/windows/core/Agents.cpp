@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <map>
 
 #include "Text.h"
 
@@ -60,10 +61,36 @@ AgentQuestion AgentQuestion::Plain() const {
     return plain;
 }
 
+std::string agent_stop::Name(const std::string& stop) {
+    if (stop == kLimit) return "stopped: limit reached";
+    if (stop == kSignIn) return "stopped: sign-in needed";
+    if (stop == kInterrupted) return "interrupted";
+    return "stopped by an error";
+}
+
+std::string AgentActivity::Words() const {
+    static const std::map<std::string, std::string> kWords = {{kCommand, "running a command"}, {kEditing, "editing files"}, {kReading, "reading files"}, {kSearching, "searching"}, {kWeb, "using the web"}, {kCompacting, "compacting"}};
+    std::vector<std::string> parts;
+    if (const auto known = kind ? kWords.find(*kind) : kWords.end(); known != kWords.end()) parts.push_back(known->second);
+    if (subagents && *subagents > 0) parts.push_back(*subagents == 1 ? "1 subagent" : std::to_string(*subagents) + " subagents");
+    return Joined(parts, " · ");
+}
+
 AgentState AgentState::Plain() const {
     AgentState plain = *this;
     if (kind == Kind::Asking) plain.question = question.Plain();
+    plain.stopped.reset();
     return plain;
+}
+
+AgentMark AgentState::Mark() const {
+    switch (kind) {
+    case Kind::Working: return AgentMark::Working;
+    case Kind::Permission: return AgentMark::Permission;
+    case Kind::Asking: return AgentMark::Asking;
+    case Kind::Done: break;
+    }
+    return !stopped ? AgentMark::Done : IsInterrupted() ? AgentMark::Interrupted : AgentMark::Stopped;
 }
 
 std::string AgentState::Help() const {
@@ -71,7 +98,7 @@ std::string AgentState::Help() const {
     case Kind::Working: return "Working since " + ClockTime(since);
     case Kind::Permission: return "Waiting for permission: " + question.text;
     case Kind::Asking: return "Waiting for an answer: " + question.text + (question.choices.empty() ? "" : "\n" + Joined(question.choices, " · "));
-    case Kind::Done: return "Done" + (said ? ": " + *said : "");
+    case Kind::Done: return Capitalized(stopped ? agent_stop::Name(*stopped) : "done") + (said ? ": " + *said : "");
     }
     return {};
 }
@@ -101,6 +128,7 @@ void to_json(Json& json, const AgentState& value) {
     case AgentState::Kind::Done:
         json["done"] = Json::object();
         SetOptional(json["done"], "said", value.said);
+        SetOptional(json["done"], "stopped", value.stopped);
         break;
     }
 }
@@ -109,7 +137,18 @@ void from_json(const Json& json, AgentState& value) {
     if (const auto working = json.find("working"); working != json.end()) value = AgentState::Working(working->at("since"));
     else if (const auto permission = json.find("waitingForPermission"); permission != json.end()) value = AgentState::Permission(permission->at("_0").get<AgentQuestion>());
     else if (const auto asking = json.find("waitingForAnswer"); asking != json.end()) value = AgentState::Asking(asking->at("_0").get<AgentQuestion>());
-    else value = AgentState::Done(Optional<std::string>(json.at("done"), "said"));
+    else value = AgentState::Done(Optional<std::string>(json.at("done"), "said"), Optional<std::string>(json.at("done"), "stopped"));
+}
+
+void to_json(Json& json, const AgentActivity& value) {
+    json = Json::object();
+    SetOptional(json, "kind", value.kind);
+    SetOptional(json, "subagents", value.subagents);
+}
+
+void from_json(const Json& json, AgentActivity& value) {
+    value.kind = Optional<std::string>(json, "kind");
+    value.subagents = Optional<int>(json, "subagents");
 }
 
 // ---- What it has used
@@ -244,7 +283,7 @@ std::optional<AgentNotice> AgentNotice::Of(const Json& notice) {
 
 std::string AgentNotice::Why() const {
     switch (state.kind) {
-    case AgentState::Kind::Done: return "is done";
+    case AgentState::Kind::Done: return state.stopped ? agent_stop::Name(*state.stopped) : "is done";
     case AgentState::Kind::Permission: return "needs permission";
     case AgentState::Kind::Asking: return "asks a question";
     case AgentState::Kind::Working: return "is working";

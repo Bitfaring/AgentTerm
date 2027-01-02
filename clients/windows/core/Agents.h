@@ -35,6 +35,47 @@ struct AgentQuestion {
     bool operator==(const AgentQuestion&) const = default;
 };
 
+/// Why a turn ended before the agent was done with it. Open: one this build does not know is an error.
+namespace agent_stop {
+/// The plan's limit, or the credit, is used up.
+inline constexpr const char* kLimit = "limit";
+inline constexpr const char* kSignIn = "signIn";
+/// The agent's service, or what was asked of it, failed.
+inline constexpr const char* kError = "error";
+/// The user stopped it: nothing to tell them of.
+inline constexpr const char* kInterrupted = "interrupted";
+/// As a state's name: "stopped: sign-in needed".
+std::string Name(const std::string& stop);
+}
+
+/// The mark of what an agent does, the same in every app.
+enum class AgentMark : uint8_t { Working, Permission, Asking, Done, Stopped, Interrupted };
+
+/// What an agent that works is at, and who works beside it, as its hooks tell: beside `AgentState`, which
+/// says all that a device acts on. Never a command or the name of a file: it is shown where others can
+/// look. As clients/Sources/AgentTermProtocol/Agents/AgentActivity.swift.
+struct AgentActivity {
+    /// Open: one this build does not know says nothing here.
+    static constexpr const char* kCommand = "command";
+    static constexpr const char* kEditing = "editing";
+    static constexpr const char* kReading = "reading";
+    static constexpr const char* kSearching = "searching";
+    static constexpr const char* kWeb = "web";
+    /// It makes its conversation shorter, by itself or asked to.
+    static constexpr const char* kCompacting = "compacting";
+
+    std::optional<std::string> kind;
+    /// How many subagents work for it; nothing for none.
+    std::optional<int> subagents;
+
+    bool IsCompacting() const { return kind == kCompacting; }
+    /// "running a command · 2 subagents"; empty when it says nothing.
+    std::string Words() const;
+    bool operator==(const AgentActivity&) const = default;
+};
+void to_json(Json& json, const AgentActivity& value);
+void from_json(const Json& json, AgentActivity& value);
+
 /// What the agent in a session is doing, as it says it itself through its hooks.
 struct AgentState {
     enum class Kind : uint8_t { Working, Permission, Asking, Done };
@@ -42,19 +83,25 @@ struct AgentState {
     double since = 0;
     AgentQuestion question;
     std::optional<std::string> said;
+    /// Why its turn ended early, when it did (`agent_stop`), which an app from before 2.0 takes for done.
+    std::optional<std::string> stopped;
 
     static AgentState Working(double since) { return {.kind = Kind::Working, .since = since}; }
     static AgentState Permission(AgentQuestion question) { return {.kind = Kind::Permission, .question = std::move(question)}; }
     static AgentState Asking(AgentQuestion question) { return {.kind = Kind::Asking, .question = std::move(question)}; }
-    static AgentState Done(std::optional<std::string> said) { return {.kind = Kind::Done, .said = std::move(said)}; }
+    static AgentState Done(std::optional<std::string> said, std::optional<std::string> stopped = std::nullopt) { return {.kind = Kind::Done, .said = std::move(said), .stopped = std::move(stopped)}; }
 
     bool IsWaiting() const { return kind == Kind::Permission || kind == Kind::Asking; }
+    bool IsInterrupted() const { return stopped == agent_stop::kInterrupted; }
+    AgentMark Mark() const;
+    /// What it said at the end of its turn, when it is done with it and told it; else empty.
+    std::string Answer() const { return kind == Kind::Done && !stopped ? said.value_or("") : std::string(); }
     /// "Working since 14:02", "Waiting for permission: …", for the tip of its mark.
     std::string Help() const;
     /// As an app from before 2.0 knows it.
     AgentState Plain() const;
     /// Whether `other`, the state a device answers, is this one: as an earlier app says it, too.
-    bool IsNamedBy(const AgentState& other) const { return other == *this || (kind == Kind::Asking && other == Plain()); }
+    bool IsNamedBy(const AgentState& other) const { return other == *this || other == Plain(); }
     bool operator==(const AgentState&) const = default;
 };
 void to_json(Json& json, const AgentState& value);
@@ -148,7 +195,7 @@ struct AgentNotice {
 
     /// Nothing for a notice that is of no agent.
     static std::optional<AgentNotice> Of(const Json& notice);
-    /// "is done", "needs permission".
+    /// "is done", "needs permission", "stopped: limit reached".
     std::string Why() const;
     /// All of what it said or asks.
     std::string Full() const;
@@ -160,8 +207,9 @@ struct AgentNotice {
     /// A question's choices, or a permission's where the host offers them. None for a question that
     /// takes several: a button would answer it with one.
     std::vector<std::string> Choices() const { return state.question.TakesSeveral() ? std::vector<std::string>{} : state.question.choices; }
-    /// Whether a few words answer it. A permission has its buttons, or its session.
-    bool TakesReply() const { return state.kind == AgentState::Kind::Done || state.kind == AgentState::Kind::Asking; }
+    /// Whether a few words answer it. A permission has its buttons, or its session; signed out, an agent
+    /// takes no instruction.
+    bool TakesReply() const { return (state.kind == AgentState::Kind::Done && state.stopped != agent_stop::kSignIn) || state.kind == AgentState::Kind::Asking; }
 };
 
 /// The notices on show over the terminals: the newest on top, ten at most. As

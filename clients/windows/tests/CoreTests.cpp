@@ -361,4 +361,5 @@ TEST(TheSpeakerSaysWhyThereIsNothingToRead) {
     working.kind = AgentState::Kind::Working;
     CHECK(says("Claude Code", working, true, "not done yet"));
     CHECK(says("Copilot CLI", AgentState::Done(std::nullopt), true, "did not tell"));
+    CHECK(says("Claude Code", AgentState::Done("API Error", agent_stop::kLimit), true, "did not finish (stopped: limit reached)"));
 }

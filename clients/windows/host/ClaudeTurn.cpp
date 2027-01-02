@@ -47,6 +47,11 @@ Change ClaudeTurn::ChangeOf(const std::string& event, const Json& input, const s
         waits_.clear();
         return change;
     }
+    // Ended, and nothing of it asks any more.
+    if (change.state->stopped) {
+        waits_.clear();
+        return change;
+    }
     if (change.state->IsWaiting()) {
         std::erase_if(waits_, [&](const Wait& wait) { return wait.agent == agent; });
         waits_.push_back({agent, *change.state});

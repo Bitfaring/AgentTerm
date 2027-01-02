@@ -57,6 +57,10 @@ before that. They tell the host what each agent does: the marks in the window, i
 the Live Activity of a paired iPhone. A notification is encrypted for that iPhone before it goes through AgentTerm's
 relay to Apple; only the released build sends them.
 
+While an agent works, the tip of its mark says what it is at, "Running a command · 2 subagents", and one whose turn
+ended early says why: a limit, a sign-in, an error, or that it was interrupted (docs/DESIGN.md, "What the agent is
+doing"). Hooks set up by a release before 2.0 do not tell this: **Install** again adds the events that are missing.
+
 Questions an agent asks in one call are told one after another, "Question 2 of 3", as its terminal shows them, and the
 answer to the last submits them all (docs/DESIGN.md, "Several questions in one call").
 

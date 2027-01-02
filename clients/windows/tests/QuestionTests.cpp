@@ -1,8 +1,5 @@
-#include <filesystem>
-
 #include "AgentAnswer.h"
 #include "AgentHooks.h"
-#include "Files.h"
 #include "PushCenter.h"
 #include "QuestionForm.h"
 #include "Test.h"
@@ -106,10 +103,7 @@ TEST(EveryQuestionOfACallIsTold) {
 TEST(CopilotsFormIsToldInItsOrder) {
     const std::string form =
         R"({"toolArgs":{"message":"Please answer:","requestedSchema":{"properties":{"color":{"type":"string","title":"Which color?","enum":["Red","Green","Blue"]},"toppings":{"type":"array","title":"Which toppings?","items":{"type":"string","enum":["Ham","Corn","Olive"]}},"size":{"type":"string","title":"Which size?","enum":["Small","Large"]}}}},"toolName":"ask_user"})";
-    const auto file = std::filesystem::temp_directory_path() / "agentterm-question-order.json";
-    CHECK(hooks::Save(form, "copilot", "preToolUse", file));
-    const auto record = ParseJson(ReadText(file).value_or(""));
-    std::filesystem::remove(file);
+    const auto record = ParseJson(hooks::Record(form, "copilot", "preToolUse", 1));
     CHECK((record && (*record)["order"] == Json({"color", "toppings", "size"})));
     if (!record) return;
     Json input = (*record)["input"];

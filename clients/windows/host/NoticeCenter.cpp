@@ -69,6 +69,8 @@ NoticeCenter::Update NoticeCenter::Look(const std::vector<SessionInfo>& sessions
         }
         if (const auto told = states_.find(session.id); told != states_.end() && told->second == *session.state) continue;
         states_[session.id] = *session.state;
+        // The user's own doing.
+        if (session.state->IsInterrupted()) continue;
         Notice notice{.id = next_++, .at = now, .session = session.id, .name = session.DisplayName(), .folder = session.cwd, .state = session.state};
         log_.push_back(notice);
         update.made.push_back(std::move(notice));

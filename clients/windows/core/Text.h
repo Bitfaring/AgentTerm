@@ -34,6 +34,8 @@ size_t Length(std::string_view text);
 bool SameIgnoringCase(std::string_view a, std::string_view b);
 /// Without spaces and line ends, which a terminal's width decides.
 std::string WithoutSpaces(std::string_view text);
+/// With a capital at its beginning, for words in ASCII.
+std::string Capitalized(std::string text);
 std::string ReplaceAll(std::string text, std::string_view from, std::string_view to);
 
 /// "14:05", or "2:05 PM": as the user has Windows write it.

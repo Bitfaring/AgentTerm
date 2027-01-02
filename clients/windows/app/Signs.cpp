@@ -54,6 +54,8 @@ void Exclamation(const Pen& pen, float top, float bottom) {
     pen.Dot({0.5f, bottom}, 0.075f);
 }
 
+void Octagon(const Pen& pen) { pen.Shape({{0.3f, 0}, {0.7f, 0}, {1, 0.3f}, {1, 0.7f}, {0.7f, 1}, {0.3f, 1}, {0, 0.7f}, {0, 0.3f}}); }
+
 void Bubble(const Pen& pen) {
     pen.Filled({0, 0.04f, 1, 0.76f}, 0.22f);
     pen.Shape({{0.2f, 0.7f}, {0.5f, 0.7f}, {0.22f, 1}});
@@ -142,7 +144,7 @@ void DrawOwnSign(Canvas& to, const wchar_t* sign, const Rect& area, float size, 
         Exclamation(pen, 0.26f, 0.72f);
         break;
     case 15:  // Something is wrong
-        pen.Shape({{0.3f, 0}, {0.7f, 0}, {1, 0.3f}, {1, 0.7f}, {0.7f, 1}, {0.3f, 1}, {0, 0.7f}, {0, 0.3f}});
+        Octagon(pen);
         Exclamation(under, 0.24f, 0.74f);
         break;
     case 16:  // Missing
@@ -181,6 +183,15 @@ void DrawOwnSign(Canvas& to, const wchar_t* sign, const Rect& area, float size, 
         for (const auto& [x, top] : {Point{0.3f, 0.2f}, Point{0.45f, 0.08f}, Point{0.6f, 0.13f}, Point{0.75f, 0.28f}}) pen.Path({{x, top}, {x, 0.6f}}, 0.12f);
         pen.Path({{0.1f, 0.5f}, {0.32f, 0.76f}}, 0.12f);
         pen.Filled({0.24f, 0.5f, 0.57f, 0.46f}, 0.2f);
+        break;
+    case 24:  // Its turn ended early: a cross in a stop sign
+        Octagon(pen);
+        under.Path({{0.34f, 0.34f}, {0.66f, 0.66f}}, 0.1f);
+        under.Path({{0.66f, 0.34f}, {0.34f, 0.66f}}, 0.1f);
+        break;
+    case 25:  // The user stopped it: a square in a ring
+        pen.Ring(0.09f);
+        pen.Filled({0.32f, 0.32f, 0.36f, 0.36f}, 0.05f);
         break;
     default: break;
     }

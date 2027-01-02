@@ -5,6 +5,7 @@
 #include <string>
 
 #include "AgentHooks.h"
+#include "AgentWork.h"
 #include "ClaudeTurn.h"
 #include "Crypto.h"
 #include "Loop.h"
@@ -47,8 +48,10 @@ struct Session {
     /// To be run first, with Return, and then to be typed, without.
     std::optional<std::string> startup, typed;
 
-    /// What its agent's hooks last said.
-    std::string lastEvent;
+    /// What its agent is at while it works.
+    hooks::AgentWork agentWork;
+    /// A change of that alone is told in a moment, with what follows it.
+    bool isTellingWork = false;
     /// What Claude Code has under way in it, in the background too.
     hooks::ClaudeTurn claudeTurn;
     /// The questions its agent asked together, while it asks them.

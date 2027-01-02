@@ -12,8 +12,6 @@ namespace agentterm {
 
 namespace {
 
-constexpr auto kReadAgain = std::chrono::milliseconds(20);
-
 std::string FileName(SessionId id) { return "session-" + std::to_string(id) + ".json"; }
 
 /// How long after its first message an agent whose hooks said nothing is said to have none.
@@ -27,15 +25,12 @@ double LinkGrace() {
 // ---- What the hooks say
 
 std::filesystem::path Server::UsageFile(SessionId id) const { return StateDirectory() / "usage" / FileName(id); }
-/// Apart from the usage: the status line writes that several times a second, and the watch of the
-/// hooks' folder is not to wake for it.
-std::filesystem::path Server::EventsFile(SessionId id) const { return StateDirectory() / "usage" / "events" / FileName(id); }
 
 void Server::ForgetFiles(SessionId id) {
     std::error_code ignored;
-    for (const auto& file : {UsageFile(id), status_line::FailureFile(UsageFile(id)), EventsFile(id)}) {
+    for (const auto& file : {UsageFile(id), status_line::FailureFile(UsageFile(id)), hookEvents_.FileOf(id)}) {
         std::filesystem::remove(file, ignored);
-        // And what a hook that was ended in the middle of it left: its name with the hook's number.
+        // And each event, whose name begins so, with what a hook that was ended in the middle of it left.
         const std::wstring part = file.filename().wstring() + L".";
         std::vector<std::filesystem::path> left;
         for (const auto& entry : std::filesystem::directory_iterator(file.parent_path(), ignored))
@@ -45,7 +40,7 @@ void Server::ForgetFiles(SessionId id) {
 }
 
 void Server::WatchEvents() {
-    eventsWatch_ = std::make_unique<FolderWatch>(EventsFile(0).parent_path(), [this] { loop_.Post([this] { ReadEventsSoon(); }); });
+    eventsWatch_ = std::make_unique<FolderWatch>(hookEvents_.Folder(), [this] { loop_.Post([this] { ReadEventsSoon(); }); });
 }
 
 void Server::ReadEventsSoon() {
@@ -59,48 +54,73 @@ void Server::ReadEventsSoon() {
 }
 
 void Server::ReadEvents() {
-    bool isChanged = false, isMissed = false;
-    for (auto& [id, session] : sessions_) {
-        auto text = ReadText(EventsFile(id));
-        // Being put in its place at this moment: nothing would tell of it again.
-        if (const DWORD error = text ? ERROR_SUCCESS : GetLastError(); error != ERROR_SUCCESS && error != ERROR_FILE_NOT_FOUND) isMissed = true;
-        if (!text || text == session->lastEvent) continue;
-        const auto record = ParseJson(*text);
-        session->lastEvent = std::move(*text);
-        if (!record || !record->is_object()) continue;
-        std::string agent, event;
-        double at = 0;
-        try {
-            record->at("agent").get_to(agent);
-            record->at("event").get_to(event);
-            record->at("at").get_to(at);
-        } catch (const std::exception&) {
-            continue;
-        }
-        // Its hooks are heard; in a shell, the agent typed in it.
-        if (HooksHeard(*session, agent)) isChanged = true;
-        Json input = record->value("input", Json::object());
-        if (const auto order = record->find(hooks::kFormOrder); order != record->end() && input.is_object()) input[hooks::kFormOrder] = *order;
-        // Antigravity's own list says so only later.
-        if (agent == "agy" && session->info.AgentId() == agent && input.is_object() && input.value("conversationId", Json()).is_string())
-            session->info.conversationId = input["conversationId"].get<std::string>();
-        hooks::Change change = agent == "claude" ? session->claudeTurn.ChangeOf(event, input, session->info.state, at) : hooks::ChangeOf(agent, event, input, at);
-        if (!change.isNew) continue;
-        change.state = AskedQuestions::Keep(session->asked, std::move(change.state), hooks::Questions(agent, event, input));
-        SessionInfo& info = session->info;
+    bool isChanged = false;
+    const auto taken = hookEvents_.TakeAll();
+    for (const auto& [id, text] : taken.events) {
+        Session* session = FindSession(id);
+        const auto record = session ? ParseJson(text) : std::nullopt;
+        if (record && record->is_object() && Take(*session, *record)) isChanged = true;
+    }
+    if (taken.isMissed) ReadEventsSoon();
+    if (isChanged) BroadcastSessions();
+}
+
+bool Server::Take(Session& session, const Json& record) {
+    std::string agent, event;
+    double at = 0;
+    try {
+        record.at("agent").get_to(agent);
+        record.at("event").get_to(event);
+        record.at("at").get_to(at);
+    } catch (const std::exception&) {
+        return false;
+    }
+    SessionInfo& info = session.info;
+    // Its hooks are heard; in a shell, the agent typed in it.
+    const bool isHeard = HooksHeard(session, agent);
+    Json input = record.value("input", Json::object());
+    if (const auto order = record.find(hooks::kFormOrder); order != record.end() && input.is_object()) input[hooks::kFormOrder] = *order;
+    // Antigravity's own list says so only later.
+    if (agent == "agy" && info.AgentId() == agent && input.is_object() && input.value("conversationId", Json()).is_string()) info.conversationId = input["conversationId"].get<std::string>();
+    hooks::Change change = agent == "claude" ? session.claudeTurn.ChangeOf(event, input, info.state, at) : hooks::ChangeOf(agent, event, input, at);
+    session.agentWork.Take(agent, event, input);
+    bool isChanged = false;
+    if (change.isNew) {
+        change.state = AskedQuestions::Keep(session.asked, std::move(change.state), hooks::Questions(agent, event, input));
         // Still working is working since it began.
         if (change.state && change.state->kind == AgentState::Kind::Working && info.state && info.state->kind == AgentState::Kind::Working) change.state->since = info.state->since;
         const auto note = hooks::Note(info.agent, false);
-        if (change.state == info.state && note == info.stateNote) continue;
-        // Done anew: unseen until a device shows it. Any other state takes that back.
-        if (!change.state || change.state->kind != AgentState::Kind::Done) info.unseen.reset();
+        isChanged = change.state != info.state || note != info.stateNote;
+        // Done anew: unseen until a device shows it. Any other state takes that back, and who stopped a
+        // turn knows.
+        if (isChanged && (!change.state || change.state->kind != AgentState::Kind::Done || change.state->IsInterrupted())) info.unseen.reset();
         else if (change.state != info.state) info.unseen = true;
         info.state = std::move(change.state);
         info.stateNote = note;
-        isChanged = true;
     }
-    if (isMissed) loop_.After(kReadAgain, [this] { ReadEvents(); });
-    if (isChanged) BroadcastSessions();
+    TellWork(session, isChanged);
+    return isChanged || isHeard;
+}
+
+void Server::TellWork(Session& session, bool isTold) {
+    constexpr auto kBetweenActivities = std::chrono::milliseconds(400);
+    SessionInfo& info = session.info;
+    if (isTold) {
+        info.activity = session.agentWork.ActivityIn(info.state);
+        return;
+    }
+    if (session.isTellingWork || session.agentWork.ActivityIn(info.state) == info.activity) return;
+    session.isTellingWork = true;
+    loop_.After(kBetweenActivities, [this, id = info.id] {
+        Session* session = FindSession(id);
+        // It may have ended meanwhile.
+        if (!session) return;
+        session->isTellingWork = false;
+        auto activity = session->agentWork.ActivityIn(session->info.state);
+        if (activity == session->info.activity) return;
+        session->info.activity = std::move(activity);
+        BroadcastSessions();
+    });
 }
 
 bool Server::HooksHeard(Session& session, const std::string& agent) {
@@ -124,11 +144,10 @@ void Server::TypedAgentFound(Session& session, const std::string& agent) {
 void Server::TypedAgentEnded(Session& session) {
     // A shell again, with nothing of the agent's.
     session.asked.reset();
+    ForgetState(session);
     SessionInfo& info = session.info;
     info.typedAgent.reset();
     info.link.reset();
-    info.state.reset();
-    info.unseen.reset();
     info.summary.reset();
     info.usage.reset();
     info.conversationId.reset();
@@ -149,13 +168,26 @@ void Server::Typed(Session& session, ByteView input) {
     SessionInfo& info = session.info;
     if (info.link && !info.link->hooks && !session.firstPromptAt && session.firstPrompt.Submits(input)) session.firstPromptAt = Now();
     // It may have stopped the turn, and not every agent says so.
-    if (info.state && info.state->kind == AgentState::Kind::Working && hooks::MayStopATurn(input)) StateIsNotKnown(session);
+    if (!hooks::MayStopATurn(input)) return;
+    if (info.state && info.state->kind == AgentState::Kind::Working) return StateIsNotKnown(session);
+    // Compacting that was asked for, after a turn, is stopped the same way, and no hook says that it was.
+    if (const auto at = session.agentWork.ActivityIn(info.state); at && at->IsCompacting()) {
+        session.agentWork = {};
+        info.activity.reset();
+        BroadcastSessions();
+    }
 }
 
 void Server::StateIsNotKnown(Session& session) {
+    ForgetState(session);
+    BroadcastSessions();
+}
+
+void Server::ForgetState(Session& session) {
     session.info.state.reset();
     session.info.unseen.reset();
-    BroadcastSessions();
+    session.info.activity.reset();
+    session.agentWork = {};
 }
 
 void Server::LookAtStatusLines() {

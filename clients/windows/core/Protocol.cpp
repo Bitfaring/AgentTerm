@@ -26,6 +26,18 @@ bool SessionInfo::IsBusy() const {
     return running == true;
 }
 
+std::optional<AgentMark> SessionInfo::Mark() const {
+    if (activity && activity->IsCompacting() && !(state && state->IsWaiting())) return AgentMark::Working;
+    return state ? std::optional(state->Mark()) : std::nullopt;
+}
+
+std::string SessionInfo::Help() const {
+    const std::string at = activity && Mark() == AgentMark::Working ? activity->Words() : std::string();
+    if (at.empty()) return state ? state->Help() : std::string();
+    const bool isWorking = state && state->kind == AgentState::Kind::Working;
+    return Capitalized(at) + (isWorking ? "\n" + state->Help() : "");
+}
+
 std::string SessionInfo::LayoutId() const {
     return "s:" + std::to_string(id) + ":" + std::to_string(int64_t(createdAt));
 }
@@ -150,6 +162,7 @@ void to_json(Json& json, const SessionInfo& value) {
     SetOptional(json, "conversationID", value.conversationId);
     SetOptional(json, "usage", value.usage);
     SetOptional(json, "state", value.state);
+    SetOptional(json, "activity", value.activity);
     SetOptional(json, "stateNote", value.stateNote);
     SetOptional(json, "unseen", value.unseen);
     SetOptional(json, "typedAgent", value.typedAgent);
@@ -168,6 +181,7 @@ void from_json(const Json& json, SessionInfo& value) {
     value.conversationId = Optional<std::string>(json, "conversationID");
     value.usage = Optional<SessionUsage>(json, "usage");
     value.state = Optional<AgentState>(json, "state");
+    value.activity = Optional<AgentActivity>(json, "activity");
     value.stateNote = Optional<std::string>(json, "stateNote");
     value.unseen = Optional<bool>(json, "unseen");
     value.typedAgent = Optional<std::string>(json, "typedAgent");

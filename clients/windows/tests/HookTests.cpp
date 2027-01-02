@@ -43,7 +43,7 @@ TEST(HooksSayWhatAnAgentDoes) {
     CHECK(!hooks::ChangeOf("claude", "Notification", Json::parse(R"({"notification_type":"idle_prompt"})"), 5).isNew);
     CHECK(StateAfter("claude", "Stop", R"({"last_assistant_message":"All pass."})") == AgentState::Done("All pass."));
     CHECK(StateAfter("codex", "PermissionRequest", R"({"tool_name":"Bash","tool_input":{"command":"git push","description":"Send it"}})") == AgentState::Permission({"Send it\n$ git push", {"Allow", "Deny"}}));
-    CHECK(!StateAfter("codex", "Interrupt", "{}"));
+    CHECK(StateAfter("codex", "Interrupt", "{}") == AgentState::Done(std::nullopt, agent_stop::kInterrupted));
     CHECK(StateAfter("copilot", "permissionRequest", R"({"toolName":"powershell","toolInput":{"command":"npm test"}})") == AgentState::Permission({"npm test", {}}));
     CHECK(StateAfter("copilot", "preToolUse", R"({"toolName":"powershell"})") == AgentState::Working(5));
     CHECK(StateAfter("copilot", "preToolUse", R"({"toolName":"ask_user","toolArgs":{"message":"Which?","requestedSchema":{"properties":{"a":{"enum":["A","B"]}}}}})") == AgentState::Asking({"Which?", {"A", "B"}}));
@@ -159,7 +159,7 @@ TEST(CodexsConfigurationKeepsWhatIsTheUsers) {
 TEST(CopilotsHooksAreAFileOfTheirOwn) {
     const Json file = Json::parse(AgentSetup::CopilotHooks("C:/It's here/agenttermd-cli.exe"));
     CHECK_EQUAL(file["version"].get<int>(), 1);
-    CHECK_EQUAL(file["hooks"].size(), 7u);
+    CHECK_EQUAL(file["hooks"].size(), 10u);
     CHECK_EQUAL(file["hooks"]["agentStop"][0]["powershell"].get<std::string>(), "& 'C:/It''s here/agenttermd-cli.exe' hook copilot agentStop");
 }
 

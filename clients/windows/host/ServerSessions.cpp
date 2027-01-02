@@ -104,7 +104,7 @@ void Server::Create(Client& client, const CreateRequest& request) {
     Environment environment = SessionEnvironment();
     // Where its agent's hooks and status line write, and of the one of this number before nothing.
     ForgetFiles(nextSession_);
-    environment[ToWide(channel::kEventsVariable)] = EventsFile(nextSession_).wstring();
+    environment[ToWide(channel::kEventsVariable)] = hookEvents_.FileOf(nextSession_).wstring();
     environment[ToWide(channel::kUsageVariable)] = UsageFile(nextSession_).wstring();
 
     SessionInfo info;
