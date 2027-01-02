@@ -12,7 +12,7 @@
 namespace agentterm {
 
 constexpr int kMostFilesAtOnce = 4;
-constexpr size_t kMostFilesUnsent = 2 * MostOf(ReadableKind::Picture);
+const size_t kMostFilesUnsent = 2 * MostOf(ReadableKind::Picture);
 
 void Server::SavePicture(Client& client, const Json& id, SessionId session, const std::string& data) {
     const auto picture = FromBase64(data);
@@ -28,9 +28,9 @@ void Server::ReadFile(Client& client, const Json& id, SessionId session, const s
     const Session* found = FindSession(session);
     if (!found) return Send(client, {"fileRead", {{"id", id}, {"file", FileRead{path, std::nullopt, std::nullopt, "no such session"}}}});
     // Each is megabytes that wait here while a slow network takes them.
-    if (client.files_being_read >= kMostFilesAtOnce || client.unsent >= kMostFilesUnsent)
+    if (client.filesBeingRead >= kMostFilesAtOnce || client.unsent >= kMostFilesUnsent)
         return Send(client, {"fileRead", {{"id", id}, {"file", FileRead{path, std::nullopt, std::nullopt, file_words::kTooManyAtOnce}}}});
-    ++client.files_being_read;
+    ++client.filesBeingRead;
     asked_.Post([this, client = client.id, id, path, program = found->pty->ProcessId(), cwd = found->info.cwd] {
         std::vector<std::string> folders = {cwd};
         if (const auto front = FolderInFront(program)) folders.insert(folders.begin(), *front);
