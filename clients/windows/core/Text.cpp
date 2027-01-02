@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <ctime>
 
@@ -57,6 +58,7 @@ static std::string Base64(ByteView bytes, const char* last, bool pads) {
     std::string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     alphabet += last;
     std::string out;
+    out.reserve(bytes.size() / 3 * 4 + 4);
     for (size_t i = 0; i < bytes.size(); i += 3) {
         const size_t count = std::min<size_t>(3, bytes.size() - i);
         uint32_t group = 0;
@@ -76,16 +78,24 @@ std::string ToBase64(ByteView bytes) {
 }
 
 std::optional<Bytes> FromBase64(std::string_view text) {
-    constexpr std::string_view kLetters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    // By a table: a picture has millions of letters.
+    static const auto kValues = [] {
+        std::array<uint8_t, 256> values;
+        values.fill(0xFF);
+        uint8_t value = 0;
+        for (const char letter : std::string_view("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")) values[uint8_t(letter)] = value++;
+        return values;
+    }();
     if (text.size() % 4 != 0) return std::nullopt;
     while (text.ends_with('=')) text.remove_suffix(1);
     Bytes out;
+    out.reserve(text.size() / 4 * 3 + 3);
     uint32_t bits = 0;
     int count = 0;
     for (const char character : text) {
-        const size_t value = kLetters.find(character);
-        if (value == std::string_view::npos) return std::nullopt;
-        bits = bits << 6 | uint32_t(value);
+        const uint8_t value = kValues[uint8_t(character)];
+        if (value == 0xFF) return std::nullopt;
+        bits = bits << 6 | value;
         count += 6;
         if (count < 8) continue;
         count -= 8;
@@ -188,6 +198,11 @@ std::string WithoutSpaces(std::string_view text) {
         if (!isSpace) bare += bytes;
     });
     return bare;
+}
+
+std::string Capitalized(std::string text) {
+    if (!text.empty() && text[0] >= 'a' && text[0] <= 'z') text[0] = char(text[0] - 'a' + 'A');
+    return text;
 }
 
 std::string ReplaceAll(std::string text, std::string_view from, std::string_view to) {

@@ -1,5 +1,4 @@
 #pragma once
-#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -13,8 +12,9 @@
 ///
 /// An agent is given nothing on its command line: the hooks are in its own configuration, where the
 /// user had them put (`AgentSetup`), and run in every session of that agent. Each runs
-/// `agenttermd-cli hook <agent> <event>`, which saves what it is told in the file the session's
-/// environment names (`channel::kEventsVariable`), and does nothing outside this build's sessions.
+/// `agenttermd-cli hook <agent> <event>`, which saves what it is told beside the file the session's
+/// environment names (`channel::kEventsVariable`, `HookEvents`), and does nothing outside this build's
+/// sessions.
 namespace agentterm::hooks {
 
 /// The events this build asks of an agent; none of one it gives no hooks.
@@ -23,8 +23,8 @@ const std::vector<std::string>& Events(const std::string& agent);
 /// Where a record, and what is read of it, holds the order of the questions of Copilot CLI's form.
 inline constexpr const char* kFormOrder = "order";
 
-/// Saves what a hook was told, for the host: the latest event only, since the state follows from it.
-bool Save(std::string_view input, const std::string& agent, const std::string& event, const std::filesystem::path& file);
+/// What a hook was told, as the host reads it.
+std::string Record(std::string_view input, const std::string& agent, const std::string& event, double at);
 
 struct Change {
     /// False when the event says nothing new.

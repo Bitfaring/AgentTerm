@@ -664,18 +664,18 @@ A second host stands in for the other Mac, with a project of its own.
 
 | Case | Given | When | Then | Where |
 |---|---|---|---|---|
-| FILE-1 | A session | A device sends a picture larger than a frame | It is whole in a file only the user reads, whose path has no space; it goes with its session | H |
-| FILE-2 | The same | What is no picture is sent, one too large, one for a session that ended | Nothing is kept, and it says why | H |
-| FILE-3 | Files in the session's folder, in the one its program went to, and at home | Asked for by a path as a terminal shows it | The file is found: from the program's folder, else the session's, from `~`, or whole | H |
-| FILE-4 | A missing file, a folder, another kind, one too large | Asked for | It says why, and nothing of it is sent | H |
+| FILE-1 | A session | A device sends a picture larger than a frame | It is whole in a file only the user reads, whose path has no space; it goes with its session | H, W |
+| FILE-2 | The same | What is no picture is sent, one too large, one for a session that ended | Nothing is kept, and it says why | H, W |
+| FILE-3 | Files in the session's folder, in the one its program went to, and at home | Asked for by a path as a terminal shows it | The file is found: from the program's folder, else the session's, from `~`, or whole | H, W |
+| FILE-4 | A missing file, a folder, another kind, one too large | Asked for | It says why, and nothing of it is sent | H, W |
 | FILE-5 | Rows of a terminal with paths: alone, in brackets, with a line number, broken over rows | A column is touched | The whole path; nothing where there is none. `TouchedTextTests` | U |
 | FILE-6 | Markdown with tables, tasks, code, raw HTML, scripts, pictures beside it and on the web; two megabytes of tags that never end | The page is made | As GitHub shows it; nothing that runs, and nothing asked of the web; the last within seconds. `ReaderPageTests`, `MarkdownHTMLTests` | U |
-| FILE-7 | A device that asks for thirty large pictures at once | They are asked for | A few are read, the others refused with the reason, and one asked for after is read | H |
-| WEB-1 | A web server on the computer | A page, one far larger than the window, several at once, and a large upload | All come whole | H |
-| WEB-2 | A device that does not say what it took | A large page | No more than the window is sent, and then it goes on where it was | H |
-| WEB-3 | A server on `::1` only, as Vite's | A page | It is reached | H |
-| WEB-4 | Nothing at a port; the host's own port; more connections than allowed | Asked for | Each is refused with its reason; no connection outlives the device's | H |
-| WEB-5 | Programs of the sessions, and others of the computer, that listen | A page is opened | Only the ports of the sessions' programs are told | H |
+| FILE-7 | A device that asks for thirty large pictures at once | They are asked for | A few are read, the others refused with the reason, and one asked for after is read | H, W |
+| WEB-1 | A web server on the computer | A page, one far larger than the window, several at once, and a large upload | All come whole | H, W |
+| WEB-2 | A device that does not say what it took | A large page | No more than the window is sent, and then it goes on where it was | H, W |
+| WEB-3 | A server on `::1` only, as Vite's | A page | It is reached | H, W |
+| WEB-4 | Nothing at a port; the host's own port; more connections than allowed | Asked for | Each is refused with its reason; no connection outlives the device's | H, W |
+| WEB-5 | Programs of the sessions, and others of the computer, that listen | A page is opened | Only the ports of the sessions' programs are told | H, W |
 | WEB-6 | Addresses in a terminal | Read | The computer's own are known, `0.0.0.0` and `::` among them; no other machine's | U |
 | WEB-8 | A page that was open | The app closes its ports and opens them again | The page is at the port it had | H |
 | WEB-9 | A port that is taken on the device | The page, or a port it uses, is opened there | The page is at another; the port it uses is not opened at another, where nothing would look for it | H |
@@ -719,11 +719,11 @@ A second host stands in for the other Mac, with a project of its own.
 | QUESTION-6 (#382) | The same stand-in | A question is answered in its terminal; the device answers it too; back and on in the terminal; the last is answered there | The device follows; its late answer is refused with a word and typed nowhere; what is ended in the terminal is submitted there | H |
 | QUESTION-8 (#382) | The same stand-in; the same typed by hand in a shell | Two answers to one question at once; a question passed over with Tab, the last answered from the device; words written in the form before | One answer is typed, the other refused; nothing is submitted with one unanswered; the form is still recognized, and words are not added to words; the one in the shell is answered as well | H |
 | QUESTION-7 (#382) | The iPhone app, the same stand-in | The three are answered in the session | "Question 2 of 3" over each; the one that takes several has boxes to tick and Next; the place to answer stays open from one to the next; the agent is given the answers | P |
-| WORK-1 | The tools Claude Code, Codex and Copilot CLI name to their hooks, as recorded | Each is taken | The kind of work it is, by each one's own names; a command and the web are over at the tool's end, a failed one's too. `AgentWorkTests` | H |
-| WORK-2 | Two subagents that start, use tools and end; a helper of Claude Code's with no type; Copilot CLI's subagent, which says `agentStop` itself | Each event is taken | Their number; the agent's own work is not theirs; the turn goes on until the agent itself ends it | H |
-| WORK-3 | Compacting by itself, and asked for after a turn | It begins and ends | "compacting" meanwhile, then as before; the session stays done and seen | H |
-| WORK-4 | Turns that failed (limit, sign-in, server, an unknown reason) and one the user stopped | The notices are made | Each says why, but the user's own, which is not told; an earlier app reads it as done | H |
-| WORK-5 | A stand-in whose eight hooks run at once through the real `agenttermd hook` | A device watches | All eight are counted; the limit is told once; no event's file is left | H |
+| WORK-1 | The tools Claude Code, Codex and Copilot CLI name to their hooks, as recorded | Each is taken | The kind of work it is, by each one's own names; a command and the web are over at the tool's end, a failed one's too. `AgentWorkTests` | H, W |
+| WORK-2 | Two subagents that start, use tools and end; a helper of Claude Code's with no type; Copilot CLI's subagent, which says `agentStop` itself | Each event is taken | Their number; the agent's own work is not theirs; the turn goes on until the agent itself ends it | H, W |
+| WORK-3 | Compacting by itself, and asked for after a turn | It begins and ends | "compacting" meanwhile, then as before; the session stays done and seen | H, W |
+| WORK-4 | Turns that failed (limit, sign-in, server, an unknown reason) and one the user stopped | The notices are made | Each says why, but the user's own, which is not told; an earlier app reads it as done | H, W |
+| WORK-5 | A stand-in whose eight hooks run at once through the real `agenttermd hook` | A device watches | All eight are counted; the limit is told once; no event's file is left | H, W |
 | WORK-6 | Claude Code, Codex and Copilot CLI themselves, by hand (`AGENTTERM_TRIAL_WORK`) | A command, a file read and edited, a subagent, an interrupt | What is shown follows | H |
 | WORK-7 | A stand-in Claude Code that runs a command beside two subagents, compacts, then reaches its limit | The iPhone's list and terminal (`STATES=only scripts/test/test-ios.sh`) and the Mac's list are read | Each says so in the same words; with the keyboard up, the title says it with what is left | M, P |
 | PUSH-1 | A notice of an agent or a failure; its device's key; another key; another identifier; the longest notice | It is sealed, then opened | It opens with its key and identifier only, and cannot be read sealed; a shortened state is named whole by its digest; the longest fits in 3000 characters | H |
@@ -969,6 +969,15 @@ read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
 | WIN-59 | The app started by what has a RedirectionGuard: an installer, or a session of a host that has it | The app starts its host | The host has none, so Codex, which is installed behind a junction, is found and starts. Before the fix it inherited the app's | W (`WhatStaysIsNotGuardedAsAnInstallerIs`) |
 | WIN-60 | A question on screen, as before a session is ended | A click beside it | Nothing. Before the fix the app stopped with "bad function call" | W (`TheHostIsStartedAgainFromTheNotificationArea`) |
 | WIN-61 | The window moved and sized, the app quit | It is opened again | It is where it was, and as large. Before the fix it came at a place of Windows' own | W (`TheHostIsStartedAgainFromTheNotificationArea`); maximized, by hand |
+| WIN-62 | An event of an agent's hook that another program holds open, with a later one of the same session and one of another | The host reads the folder; the file is let go | The other session's is read at once, the two in their order once the first can be read, each once, also while it cannot be deleted | W (`AnEventThatCannotBeReadYetIsNotLost`) |
+| WIN-63 | An agent done with its turn and asked to compact; one that just used a tool | Escape is typed; the session is ended within the 0.4 seconds | It is done as before, not compacting; nothing is told of the one that ended, and the host goes on | W (`work.test.mjs`) |
+| WIN-64 | Paths with either slash, from the root of a drive, as `file:///C:/…` has them, and on another computer (`\\server\share`) | A device asks for the file | It is found with each; nothing of another computer is opened, unless the session's folder is there | W (`APathFindsItsFile`, `APathOfATerminalIsLookedForInItsPlaces`) |
+| WIN-65 | A program that went to another folder than its shell; an agent npm starts through `cmd` | A file is asked for by a path relative to it | The folder is that of the program started last in the shells of the session | W (`files.test.mjs`, `TheProgramInFrontIsTheOneStartedLast`) |
+| WIN-66 | A user whose folder has a space in its name | A device sends a picture | Its path has none. Only the user and Windows itself may open the file, and what else is in the folder stays | W (`PicturesAreKeptWhileTheirSessionRuns`, `files.test.mjs`) |
+| WIN-67 | A host that died with a session | Another starts | The pictures of the one before are gone | W (`files.test.mjs`) |
+| WIN-68 | A server on `::1` only, and nothing on `127.0.0.1` | A connection is made | At once, without the two seconds Windows asks a port again that refused | W (`AServerOnTheOtherLoopbackIsReached`) |
+| WIN-69 | An agent done with its turn that compacts | The PC is kept awake only while agents work; its session is ended | It is kept awake, and ending is asked first | W (`AnAgentThatCompactsIsBusy`) |
+| WIN-70 | A host that tells this app what only other devices ask for: a picture kept, bytes of a web page | It comes | Nothing is said of it, and what comes after is read | W (`AnotherWayIsUsedWhenAStrangerAnswersOne`) |
 | WIN-33 | The build with AddressSanitizer | Every W test | None stops at memory used wrongly | W (`build.ps1 -Sanitize`) |
 
 ### The tests themselves

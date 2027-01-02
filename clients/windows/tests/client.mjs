@@ -85,6 +85,9 @@ class Greeting {
   }
 }
 
+/** A message larger than this goes in pieces, each a frame. */
+const kLargestFrame = 256 * 1024;
+
 export const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 /** One connection. Every message and frame that came is kept in `heard`, and `next` waits for one. */
@@ -94,6 +97,10 @@ export class Client {
     client.heard = [];
     client.output = new Map();
     client.waiting = [];
+    /** What came of each connection to a web server of the computer, by its number, as pieces. */
+    client.tunnels = new Map();
+    /** Whether what came of one is said to be taken, as a device does. */
+    client.takes = true;
     /** How much of each session's output is kept to be looked at. */
     client.keeps = 16 * 1024 * 1024;
     client.socket = new WebSocket(`ws://${host}:${port}/`);
@@ -154,7 +161,16 @@ export class Client {
         this.parts = undefined;
         this.text(whole.toString('utf8'));
       }
+    } else if (kind === 4) {
+      this.tunnels.set(session, [...(this.tunnels.get(session) ?? []), payload]);
+      if (this.takes) this.send('tunnelTook', { id: session, bytes: payload.length });
+      this.tell({ name: 'tunnel', body: { id: session, count: payload.length } });
     }
+  }
+
+  /** All that came of a connection to a web server. */
+  through(id) {
+    return Buffer.concat(this.tunnels.get(id) ?? []);
   }
 
   tell(message) {
@@ -216,7 +232,11 @@ export class Client {
     this.sendText(JSON.stringify({ [name]: body }));
   }
   sendText(text) {
-    if (this.channel) this.seal(Buffer.from(text), true);
+    const data = Buffer.from(text);
+    if (data.length > kLargestFrame) {
+      this.large = (this.large ?? 0) + 1;
+      for (let at = 0; at < data.length; at += kLargestFrame - 5) this.sendFrame(at + kLargestFrame - 5 < data.length ? 2 : 3, this.large, data.subarray(at, at + kLargestFrame - 5));
+    } else if (this.channel) this.seal(data, true);
     else this.socket.send(text);
   }
   sendFrame(kind, session, payload) {

@@ -57,11 +57,33 @@ before that. They tell the host what each agent does: the marks in the window, i
 the Live Activity of a paired iPhone. A notification is encrypted for that iPhone before it goes through AgentTerm's
 relay to Apple; only the released build sends them.
 
+While an agent works, the tip of its mark says what it is at, "Running a command · 2 subagents", and one whose turn
+ended early says why: a limit, a sign-in, an error, or that it was interrupted (docs/DESIGN.md, "What the agent is
+doing"). Hooks set up by a release before 2.0 do not tell this: **Install** again adds the events that are missing.
+
 Questions an agent asks in one call are told one after another, "Question 2 of 3", as its terminal shows them, and the
 answer to the last submits them all (docs/DESIGN.md, "Several questions in one call").
 
 Codex asks to review the hooks the next time it starts. It cannot run a program whose path has a space, so AgentTerm
 gives it the folder's short name, and says so when Windows keeps none.
+
+## What a device opens of the PC
+
+An iPhone sends pictures to an agent, reads Markdown files and pictures, and opens pages of the PC's own web servers
+(docs/DESIGN.md, docs/CONTRACT.md).
+
+- A picture is kept in `pictures` in the data folder while its session runs; only the Windows user can open it. Codex
+  takes a path for a picture only without a space, so where the folder's has one, as with a user called "An Nguyen",
+  the path is the one with Windows' short names, and where the drive keeps none, a folder of the user's own in
+  `C:\ProgramData`.
+- A path is looked for in the folder of the program in front, then the session's. Windows does not say which program
+  that is: it is the one started last in the session's shells. At PowerShell's own prompt it is the folder PowerShell
+  was started in, as it keeps the one it shows to itself.
+- A path on another computer (`\\server\share`) is not opened, as that signs in there, unless the session's folder is on
+  it.
+- The host connects to `127.0.0.1` and `::1` only, and never to its own port. The ports it names are those of programs
+  the sessions started; a server inside WSL or a container is none of them, though its page opens all the same when
+  Windows passes its port on.
 
 ## The window
 

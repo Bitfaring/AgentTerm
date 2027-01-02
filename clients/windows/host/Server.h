@@ -13,11 +13,14 @@
 #include "AgentSetup.h"
 #include "AwakeKeeper.h"
 #include "DeviceRegistry.h"
+#include "Files.h"
 #include "FolderWatch.h"
 #include "Frame.h"
+#include "HookEvents.h"
 #include "HostMarker.h"
 #include "Loop.h"
 #include "NoticeCenter.h"
+#include "Pictures.h"
 #include "Protocol.h"
 #include "PushCenter.h"
 #include "RemoteListeners.h"
@@ -26,6 +29,7 @@
 #include "Watcher.h"
 #include "TabLayout.h"
 #include "WebSocket.h"
+#include "WebTunnel.h"
 
 namespace agentterm {
 
@@ -34,8 +38,8 @@ namespace agentterm {
 ///
 /// Server.cpp has its start and stop, ServerClients.cpp who gets in and what goes out,
 /// ServerMessages.cpp what a client asks, ServerSessions.cpp the terminals, ServerAgents.cpp the
-/// agents in them, ServerQuestions.cpp what they are answered, ServerNotices.cpp what the user is told of, ServerSettings.cpp what is kept for
-/// every app.
+/// agents in them, ServerQuestions.cpp what they are answered, ServerNotices.cpp what the user is told of, ServerFiles.cpp the
+/// PC's files and web servers, ServerSettings.cpp what is kept for every app.
 class Server {
 public:
     Server();
@@ -81,6 +85,9 @@ private:
         std::optional<SessionId> refusedMessage;
         bool asksForRoutes = false;
         std::optional<std::vector<Route>> routesTold;
+        /// Its connections to web servers of this PC.
+        std::shared_ptr<WebTunnels> tunnels;
+        int filesBeingRead = 0;
 
         bool IsAuthenticated() const { return identity.has_value(); }
         /// This PC's own app.
@@ -160,12 +167,16 @@ private:
 
     // ServerAgents.cpp
     std::filesystem::path UsageFile(SessionId id) const;
-    std::filesystem::path EventsFile(SessionId id) const;
     void ForgetFiles(SessionId id);
     void WatchEvents();
     void ReadEvents();
     /// A moment later, once for all that is told of meanwhile.
     void ReadEventsSoon();
+    /// What one event makes of a session: whether that is to be told at once.
+    bool Take(Session& session, const Json& record);
+    /// Tells what an agent is at: with its state when that is told, else once for all that follows in
+    /// the next moment, as tools can come many a second.
+    void TellWork(Session& session, bool isTold);
     /// Whether the session changed by it.
     bool HooksHeard(Session& session, const std::string& agent);
     void TypedAgentFound(Session& session, const std::string& agent);
@@ -177,6 +188,8 @@ private:
     void LookAtRecords();
     void Typed(Session& session, ByteView input);
     void StateIsNotKnown(Session& session);
+    /// The turn may have been stopped, or its agent ended.
+    void ForgetState(Session& session);
     /// To the client that asked, or to every one.
     void TellAgentSetup(std::optional<ClientId> to);
     void RunAgentSetup(const std::optional<std::string>& agent, bool isRemoving);
@@ -208,6 +221,12 @@ private:
     void SendPush(const PushCenter::Push& push);
     void TellPushState(const std::string& device, const Json& state);
 
+    // ServerFiles.cpp
+    void SavePicture(Client& client, const Json& id, SessionId session, const std::string& data);
+    void ReadFile(Client& client, const Json& id, SessionId session, const std::string& path);
+    void OpenWeb(Client& client, const Json& id, double port);
+    std::shared_ptr<WebTunnels> TunnelsOf(ClientId id);
+
     // ServerSettings.cpp
     std::vector<std::string> LoadSettings();
     void SaveSettings();
@@ -234,6 +253,7 @@ private:
     std::optional<std::vector<AgentInfo>> agents_;
     std::vector<PartFailure> failures_;
     std::optional<HostMarker> marker_;
+    const Pictures pictures_{StateDirectory()};
     /// When the programs are looked at next.
     std::optional<Loop::Clock::time_point> lookDue_;
     bool isLookingAtPrograms_ = false;
@@ -261,6 +281,9 @@ private:
     std::vector<std::optional<ClientId>> setupAsked_;
     int listings_ = 0;
     bool isReadingSoon_ = false;
+    /// Apart from the usage: the status line writes that several times a second, and the watch of the
+    /// hooks' folder is not to wake for it.
+    hooks::HookEvents hookEvents_{StateDirectory() / "usage" / "events"};
     /// What was last said of the shells, and when they were looked for.
     mutable std::pair<double, std::optional<Message>> shellSaid_;
     /// Set as it stops: what an agent was asked is not waited for any more.
@@ -277,6 +300,9 @@ private:
     ActivityFeed activity_;
     AccountUsageKeeper accounts_;
     Loop work_{"work"};
+    /// What a device asked for that may take a while, one after the other: a folder may be on a computer
+    /// that does not answer.
+    Loop asked_{"asked"};
     /// The agents' services, which may be slow to answer.
     Loop services_{"services"};
     /// Apart from the rest: an agent takes seconds to answer, and the relay may.

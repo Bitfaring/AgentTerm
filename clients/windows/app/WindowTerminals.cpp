@@ -476,9 +476,8 @@ void Window::DrawNotices(const Rect& area) {
 
 void Window::DrawNotice(const FloatingNotices::Shown& shown, Rect& at) {
     const AgentNotice& notice = shown.notice;
-    const bool isDone = notice.state.kind == AgentState::Kind::Done, isMuted = canvas_->IsMuted();
-    const Color color = isDone ? theme::kGreen : theme::kOrange;
-    const wchar_t* sign = isDone ? icons::kDone : notice.state.kind == AgentState::Kind::Asking ? icons::kAsks : icons::kNeedsLeave;
+    const bool isMuted = canvas_->IsMuted();
+    const auto [sign, color] = icons::Of(notice.state.Mark());
     const TextStyle title = Style(12).Medium(), text = Style(11).Wrapped();
     const auto opened = openNotices_.find(notice.id);
     const bool isOpened = opened != openNotices_.end();

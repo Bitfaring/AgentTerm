@@ -93,6 +93,7 @@ std::string Seal(const Json& notice, const std::string& identifier, const Key32&
 AgentsStatus AgentsStatus::Of(const std::vector<SessionInfo>& sessions, const std::vector<PartFailure>& failures) {
     constexpr size_t kMostNames = 5;
     AgentsStatus status;
+    int endedEarly = 0;
     for (const SessionInfo& session : sessions) {
         if (!session.state) continue;
         switch (session.state->kind) {
@@ -101,6 +102,10 @@ AgentsStatus AgentsStatus::Of(const std::vector<SessionInfo>& sessions, const st
         case AgentState::Kind::Asking: ++status.asking; break;
         case AgentState::Kind::Done:
             if (session.unseen != true) break;
+            if (session.state->stopped) {
+                ++endedEarly;
+                break;
+            }
             ++status.done;
             if (status.doneNames.size() < kMostNames) status.doneNames.push_back(session.DisplayName());
             break;
@@ -109,7 +114,7 @@ AgentsStatus AgentsStatus::Of(const std::vector<SessionInfo>& sessions, const st
         if (!status.firstWaiting) status.firstWaiting = session.id;
         if (status.waiting.size() < kMostNames) status.waiting.push_back(session.DisplayName());
     }
-    status.failed = int(std::count_if(failures.begin(), failures.end(), [](const PartFailure& failure) { return failure.part == "host" || failure.part == "session"; }));
+    status.failed = endedEarly + int(std::count_if(failures.begin(), failures.end(), [](const PartFailure& failure) { return failure.part == "host" || failure.part == "session"; }));
     return status;
 }
 

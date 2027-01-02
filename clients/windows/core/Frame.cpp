@@ -14,7 +14,7 @@ Bytes DataFrame::Encoded() const {
 }
 
 std::optional<DataFrame> DataFrame::Decode(ByteView data) {
-    if (data.size() < kHeaderSize || data[0] > uint8_t(Kind::MessageEnd)) return std::nullopt;
+    if (data.size() < kHeaderSize || data[0] > uint8_t(Kind::Tunnel)) return std::nullopt;
     DataFrame frame;
     frame.kind = Kind(data[0]);
     for (size_t i = 1; i < kHeaderSize; ++i) frame.session = frame.session << 8 | data[i];

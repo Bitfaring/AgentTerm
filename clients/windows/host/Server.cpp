@@ -92,6 +92,8 @@ std::string Server::Start() {
         const auto keepRunning = [this] { KeepRunning(login_ ? login_->IsOn() : Variable("AGENTTERM_KEEP_RUNNING").has_value()); };
         login_ = StartAtLogin::OfThisBuild();
         keepRunning();
+        // Of a host that died with its sessions: this one has the port now.
+        pictures_.Remove();
         if (!NoteStart()) {
             isBroken_ = true;
             watcher_.Stop();
@@ -128,7 +130,10 @@ void Server::Stop() {
         }
         marker_.reset();
         remote_.Stop();
-        for (auto& [id, client] : clients_) client.connection->Close();
+        for (auto& [id, client] : clients_) {
+            client.connection->Close();
+            client.tunnels->CloseAll();
+        }
         clients_.clear();
     });
     loopback_.reset();
@@ -139,6 +144,7 @@ void Server::Stop() {
             session->pty->HangUp();
         }
         sessions_.clear();
+        pictures_.Remove();
         awake_.LetGo();
     });
     loop_.Stop();

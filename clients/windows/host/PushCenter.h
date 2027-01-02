@@ -35,6 +35,7 @@ std::string Seal(const Json& notice, const std::string& identifier, const Key32&
 /// done. Never what an agent said: it is on the lock screen. As `AgentsStatus` in
 /// clients/Sources/AgentTermProtocol/Agents/AgentNotice.swift.
 struct AgentsStatus {
+    /// `failed` has the agents that ended their turn early and were not seen since, too.
     int working = 0, permission = 0, asking = 0, done = 0, failed = 0;
     std::vector<std::string> waiting, doneNames;
     std::optional<SessionId> firstWaiting;

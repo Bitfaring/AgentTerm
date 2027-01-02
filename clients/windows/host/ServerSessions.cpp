@@ -104,7 +104,7 @@ void Server::Create(Client& client, const CreateRequest& request) {
     Environment environment = SessionEnvironment();
     // Where its agent's hooks and status line write, and of the one of this number before nothing.
     ForgetFiles(nextSession_);
-    environment[ToWide(channel::kEventsVariable)] = EventsFile(nextSession_).wstring();
+    environment[ToWide(channel::kEventsVariable)] = hookEvents_.FileOf(nextSession_).wstring();
     environment[ToWide(channel::kUsageVariable)] = UsageFile(nextSession_).wstring();
 
     SessionInfo info;
@@ -307,6 +307,7 @@ void Server::Exited(SessionId id, int32_t status) {
     if (node.empty()) return;
     Session& session = *node.mapped();
     ForgetFiles(id);
+    pictures_.Remove(id);
     if (const auto reason = Crash(status); reason && !session.isEndAsked) {
         PartFailure failure = PartFailure::Make("session", session.info.DisplayName(), *reason);
         failure.ended = {{session.info.DisplayName(), session.info.cwd, session.info.agent}};

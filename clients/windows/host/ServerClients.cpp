@@ -37,6 +37,7 @@ void Server::Accept(SOCKET socket, std::optional<RemoteWay> way) {
     client.way = way;
     client.connection = Connection::Accepted(socket);
     client.connection->LimitMessages(kLargestUnknown);
+    client.tunnels = TunnelsOf(id);
     const std::weak_ptr<Connection> weak = client.connection;
     // The connection's thread is not waited for, and may end after the host's.
     const Loop::Mailbox box = loop_.Box();
@@ -54,6 +55,7 @@ void Server::Accept(SOCKET socket, std::optional<RemoteWay> way) {
                     Client* client = Find(id);
                     if (!client) return;
                     client->unsent -= std::min(client->unsent, count);
+                    client->tunnels->ReadOn();
                     if (client->unsent < kCaughtUp && !client->behind.empty()) CatchUp(*client);
                 });
             },
@@ -131,6 +133,7 @@ void Server::Drop(ClientId id) {
     if (node.empty()) return;
     Client& client = node.mapped();
     client.connection->Close();
+    client.tunnels->CloseAll();
     for (const SessionId attached : client.attached)
         if (Session* session = FindSession(attached)) {
             const auto before = session->arbiter.Driver();

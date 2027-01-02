@@ -232,7 +232,9 @@ test('an agent typed in a shell is found, and one without hooks is said to have 
   const found = await stateOf(window, shell.id, (one) => one.typedAgent && one.state?.working);
   assert.deepEqual([found.typedAgent, found.link], ['codex', { hooks: true }]);
   tell(shell.id, 'Interrupt');
-  await stateOf(window, shell.id, (one) => one.typedAgent && one.state === undefined);
+  // Told by who stopped it: nothing to be seen.
+  const interrupted = await stateOf(window, shell.id, (one) => one.typedAgent && one.state?.done);
+  assert.deepEqual([interrupted.state.done, interrupted.unseen], [{ stopped: 'interrupted' }, undefined]);
 
   const codex = await start('codex');
   assert.match(codex.stateNote, /Trust all and continue/);

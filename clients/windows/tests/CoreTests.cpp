@@ -113,7 +113,9 @@ TEST(FramesAndPieces) {
     const auto decoded = DataFrame::Decode(frame.Encoded());
     CHECK(decoded && decoded->session == 0x01020304 && AsText(decoded->payload) == "ls");
     CHECK(!DataFrame::Decode(AsBytes("abc")).has_value());
-    CHECK(!DataFrame::Decode(AsBytes("\x09" "1234")).has_value());
+    CHECK(!DataFrame::Decode(AsBytes("\x05" "1234")).has_value());
+    const auto tunnel = DataFrame::Decode(DataFrame{DataFrame::Kind::Tunnel, 9, ToBytes("GET")}.Encoded());
+    CHECK(tunnel && tunnel->kind == DataFrame::Kind::Tunnel && tunnel->session == 9 && !message_parts::Joiner().Add(*tunnel));
 
     CHECK(message_parts::Frames(AsBytes("short"), 1).empty());
     const std::string text(message_parts::kLimit * 2 + 10, 'a');
@@ -207,6 +209,12 @@ TEST(MessagesAreChecked) {
     CHECK(accepts(answer + "}}") && accepts(answer + R"(,"picked":["A","B"]}})") && accepts(answer + R"(,"picked":null}})"));
     CHECK(!accepts(answer + R"(,"picked":"A"}})") && !accepts(answer + R"(,"picked":["A",1]}})"));
     CHECK(accepts(R"({"list":{}})"));
+    CHECK(accepts(R"({"savePicture":{"id":1,"session":3,"data":"/9j/"}})") && !accepts(R"({"savePicture":{"id":1,"session":3}})"));
+    CHECK(accepts(R"({"readFile":{"id":2,"session":3,"path":"a.md"}})") && !accepts(R"({"readFile":{"id":2,"session":3,"path":7}})"));
+    CHECK(accepts(R"({"openWeb":{"id":3,"port":99999}})") && !accepts(R"({"openWeb":{"id":3,"port":"3000"}})"));
+    CHECK(accepts(R"({"tunnelOpen":{"id":4294967295,"port":3000}})") && !accepts(R"({"tunnelOpen":{"id":4294967296,"port":3000}})") && !accepts(R"({"tunnelOpen":{"id":-1,"port":3000}})"));
+    CHECK(accepts(R"({"tunnelTook":{"id":9,"bytes":65536}})") && !accepts(R"({"tunnelTook":{"id":9}})"));
+    CHECK(accepts(R"({"tunnelClose":{"id":9}})"));
     CHECK(!accepts(R"({"unheardOf":{}})"));
     CHECK(!accepts(R"({"list":{},"used":{}})"));
     CHECK(!accepts("[]"));
@@ -361,4 +369,5 @@ TEST(TheSpeakerSaysWhyThereIsNothingToRead) {
     working.kind = AgentState::Kind::Working;
     CHECK(says("Claude Code", working, true, "not done yet"));
     CHECK(says("Copilot CLI", AgentState::Done(std::nullopt), true, "did not tell"));
+    CHECK(says("Claude Code", AgentState::Done("API Error", agent_stop::kLimit), true, "did not finish (stopped: limit reached)"));
 }

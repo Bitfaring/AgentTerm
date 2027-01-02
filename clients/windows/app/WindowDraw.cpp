@@ -21,21 +21,13 @@ constexpr Color kWhite = Color::Rgb(0xFFFFFF);
 /// Windows' own three buttons are as wide as this.
 constexpr float kWindowButton = 46;
 
-struct Mark {
-    const wchar_t* sign;
-    Color color;
-};
-Mark MarkOf(const AgentState& state) {
-    switch (state.kind) {
-    case AgentState::Kind::Working: return {icons::kWorking, theme::kBlue};
-    case AgentState::Kind::Permission: return {icons::kNeedsLeave, theme::kOrange};
-    case AgentState::Kind::Asking: return {icons::kAsks, theme::kOrange};
-    case AgentState::Kind::Done: break;
-    }
-    return {icons::kDone, theme::kGreen};
-}
+bool HasMark(const SessionInfo& session) { return session.Mark() || session.stateNote; }
 
-bool HasMark(const SessionInfo& session) { return session.state || session.stateNote; }
+/// A session's name for a screen reader, with what its agent does.
+std::string SpokenName(const SessionInfo& session, const std::string& name) {
+    const std::string does = session.Help();
+    return name + (does.empty() ? "" : ", " + does);
+}
 
 }
 
@@ -100,10 +92,10 @@ void Window::Draw() {
 }
 
 void Window::DrawStateMark(const SessionInfo& session, const Rect& at, float size, Color ground) {
-    if (session.state) {
-        const Mark mark = MarkOf(*session.state);
-        Sign(mark.sign, at, size, mark.color, ground);
-        AddHit({.area = at, .act = With(session, [this](const SessionInfo& one) { Host().Select(one); }), .tip = session.state->Help()});
+    if (const auto mark = session.Mark()) {
+        const icons::Look look = icons::Of(*mark);
+        Sign(look.icon, at, size, look.color, ground);
+        AddHit({.area = at, .act = With(session, [this](const SessionInfo& one) { Host().Select(one); }), .tip = session.Help()});
     } else if (session.stateNote) {
         Sign(icons::kNote, at, size, theme::kDim, ground);
         AddHit({.area = at, .act = With(session, [this](const SessionInfo& one) { Host().Select(one); }), .tip = *session.stateNote});
@@ -288,7 +280,7 @@ void Window::DrawSessionRow(const SessionInfo& session, Rect& at, bool isLoose) 
         .tip = session.summary ? session.title + ": " + *session.summary : session.title,
         .tab = id,
         .role = Role::Item,
-        .name = session.DisplayName() + ", session" + (session.state ? ", " + session.state->Help() : ""),
+        .name = SpokenName(session, session.DisplayName() + ", session"),
         .isOn = isChosen});
     Rect inside{row.x + Px(isLoose ? 8.0f : 24.0f), row.y, row.w - Px(isLoose ? 16.0f : 32.0f), row.h};
     const auto look = icons::Agent(session.AgentId());
@@ -371,7 +363,7 @@ void Window::DrawTab(const SessionInfo& session, const Rect& at, size_t place) {
         .tip = (session.summary ? session.title + ": " + *session.summary : session.title) + "\n" + ShortPath(session.cwd, host.IsLocal() ? HomeDirectory() : std::string()),
         .tab = id,
         .role = Role::Tab,
-        .name = session.DisplayName() + (session.state ? ", " + session.state->Help() : ""),
+        .name = SpokenName(session, session.DisplayName()),
         .isOn = isFront});
     Rect inside{at.x + Px(10), at.y, at.w - Px(16), at.h};
     const auto look = icons::Agent(session.AgentId());

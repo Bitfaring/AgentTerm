@@ -39,6 +39,8 @@ struct SessionInfo {
     std::optional<std::string> conversationId;
     std::optional<SessionUsage> usage;
     std::optional<AgentState> state;
+    /// What its agent is at while it works, as far as it says.
+    std::optional<AgentActivity> activity;
     /// Why the state is not known, in a sentence.
     std::optional<std::string> stateNote;
     std::optional<bool> unseen;
@@ -52,6 +54,12 @@ struct SessionInfo {
     std::string AgentId() const { return agent ? *agent : typedAgent.value_or(""); }
     std::string DisplayName() const { return summary ? *summary : title; }
     bool IsBusy() const;
+    /// An agent asked to compact is done with its turn still, and works. Nothing when what it does is not
+    /// known.
+    std::optional<AgentMark> Mark() const;
+    /// What it does, for the tip of its mark and for a screen reader: what it is at while it works, else
+    /// its state with what it asks or said. Empty when that is not known.
+    std::string Help() const;
     /// Its name in a `TabLayout`. A session's number starts over with every host, so the moment it
     /// was started is part of the name.
     std::string LayoutId() const;

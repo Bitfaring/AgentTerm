@@ -2,6 +2,7 @@
 #include <optional>
 #include <string>
 
+#include "Agents.h"
 #include "Theme.h"
 
 /// Signs. Most are of "Segoe Fluent Icons", which "Segoe MDL2 Assets" has at the same places. Those
@@ -62,6 +63,8 @@ inline constexpr const wchar_t* kOpen = L"\uE8A7";
 inline constexpr const wchar_t* kPuzzle = L"\uEA86";
 inline constexpr const wchar_t* kPrivacy = L"\uE72E";
 inline constexpr const wchar_t* kHand = L"\uF8E7";
+inline constexpr const wchar_t* kStopped = L"\uF8E8";
+inline constexpr const wchar_t* kInterrupted = L"\uF8E9";
 inline constexpr const wchar_t* kWifi = L"\uE701";
 inline constexpr const wchar_t* kGlobe = L"\uE774";
 inline constexpr const wchar_t* kRefresh = L"\uE72C";
@@ -69,12 +72,24 @@ inline constexpr const wchar_t* kBell = L"\uEA8F";
 inline constexpr const wchar_t* kCamera = L"\uE722";
 inline constexpr const wchar_t* kUnreachable = L"\uEB55";
 
-struct AgentLook {
+struct Look {
     const wchar_t* icon;
     Color color;
 };
+/// The mark of what an agent does, as on the Mac and the iPhone.
+inline Look Of(AgentMark mark) {
+    switch (mark) {
+    case AgentMark::Working: return {kWorking, theme::kBlue};
+    case AgentMark::Permission: return {kNeedsLeave, theme::kOrange};
+    case AgentMark::Asking: return {kAsks, theme::kOrange};
+    case AgentMark::Done: break;
+    case AgentMark::Stopped: return {kStopped, theme::kRed};
+    case AgentMark::Interrupted: return {kInterrupted, theme::kDim};
+    }
+    return {kDone, theme::kGreen};
+}
 /// How each agent is shown: one accent color and one sign, as on the Mac and the iPhone.
-inline AgentLook Agent(const std::string& agent) {
+inline Look Agent(const std::string& agent) {
     if (agent == "claude") return {kSparkle, theme::kClaude};
     if (agent == "codex") return {kCode, theme::kCodex};
     if (agent == "agy") return {kCompass, theme::kAntigravity};

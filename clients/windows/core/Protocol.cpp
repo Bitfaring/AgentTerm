@@ -22,8 +22,20 @@ TermSize TermSize::Clamped() const {
 
 bool SessionInfo::IsBusy() const {
     // An agent whose state is not known is taken to be at work.
-    if (agent || typedAgent) return !(state && state->kind == AgentState::Kind::Done);
+    if (agent || typedAgent) return !(state && state->kind == AgentState::Kind::Done) || (activity && activity->IsCompacting());
     return running == true;
+}
+
+std::optional<AgentMark> SessionInfo::Mark() const {
+    if (activity && activity->IsCompacting() && !(state && state->IsWaiting())) return AgentMark::Working;
+    return state ? std::optional(state->Mark()) : std::nullopt;
+}
+
+std::string SessionInfo::Help() const {
+    const std::string at = activity && Mark() == AgentMark::Working ? activity->Words() : std::string();
+    if (at.empty()) return state ? state->Help() : std::string();
+    const bool isWorking = state && state->kind == AgentState::Kind::Working;
+    return Capitalized(at) + (isWorking ? "\n" + state->Help() : "");
 }
 
 std::string SessionInfo::LayoutId() const {
@@ -150,6 +162,7 @@ void to_json(Json& json, const SessionInfo& value) {
     SetOptional(json, "conversationID", value.conversationId);
     SetOptional(json, "usage", value.usage);
     SetOptional(json, "state", value.state);
+    SetOptional(json, "activity", value.activity);
     SetOptional(json, "stateNote", value.stateNote);
     SetOptional(json, "unseen", value.unseen);
     SetOptional(json, "typedAgent", value.typedAgent);
@@ -168,6 +181,7 @@ void from_json(const Json& json, SessionInfo& value) {
     value.conversationId = Optional<std::string>(json, "conversationID");
     value.usage = Optional<SessionUsage>(json, "usage");
     value.state = Optional<AgentState>(json, "state");
+    value.activity = Optional<AgentActivity>(json, "activity");
     value.stateNote = Optional<std::string>(json, "stateNote");
     value.unseen = Optional<bool>(json, "unseen");
     value.typedAgent = Optional<std::string>(json, "typedAgent");
@@ -391,6 +405,13 @@ const std::map<std::string, std::vector<Field>, std::less<>>& ClientMessages() {
         {"pushUnregister", {}},
         {"handleNotice", {{"id", Kind::Whole}, {"how", Kind::Text}}},
         {"liveActivity", {{"token", Kind::Text, true}, {"startToken", Kind::Text, true}}},
+        {"savePicture", {{"id", Kind::Whole}, {"session", Kind::Session}, {"data", Kind::Text}}},
+        {"readFile", {{"id", Kind::Whole}, {"session", Kind::Session}, {"path", Kind::Text}}},
+        {"openWeb", {{"id", Kind::Whole}, {"port", Kind::Whole}}},
+        // A connection's number is the size of a session's.
+        {"tunnelOpen", {{"id", Kind::Session}, {"port", Kind::Whole}}},
+        {"tunnelTook", {{"id", Kind::Session}, {"bytes", Kind::Whole}}},
+        {"tunnelClose", {{"id", Kind::Session}}},
     };
     return kMessages;
 }
