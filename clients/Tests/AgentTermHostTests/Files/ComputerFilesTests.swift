@@ -123,4 +123,22 @@ final class ComputerFilesTests: XCTestCase {
             XCTAssertNil(file?.data, path)
         }
     }
+
+    /// FILE-7: a device that asks for many at once has a few, and is told.
+    func testManyFilesAtOnceAreNotAllRead() throws {
+        let session = try startShell()
+        let large = folder.root.appendingPathComponent("large.png")
+        try Data(count: 5 * 1024 * 1024).write(to: large)
+        client.messages = []
+        for id in 1...30 { client.connection.send(.readFile(id: id, session: session, path: large.path)) }
+        func answers() -> [FileRead] { client.messages.compactMap { if case .fileRead(_, let file) = $0 { return file } else { return nil } } }
+        ReviewCore.spin(30) { answers().count == 30 }
+        XCTAssertEqual(answers().count, 30)
+        XCTAssertTrue(answers().contains { $0.data != nil })
+        XCTAssertTrue(answers().contains { $0.problem == FileWords.tooManyAtOnce })
+        client.messages = []
+        client.connection.send(.readFile(id: 31, session: session, path: large.path))
+        ReviewCore.spin(20) { answers().count == 1 }
+        XCTAssertNotNil(answers().first?.data, "it does not go on after")
+    }
 }

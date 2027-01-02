@@ -104,6 +104,7 @@ struct TerminalScreen: View {
         }
         .sheet(item: $link.openFile) { FileScreen(link: link, file: $0) }
         .fullScreenCover(item: $link.openPage) { WebPageScreen(link: link, page: $0) }
+        .modifier(PicturePickers(pictures: link.pictures, session: session))
         .onReceive(model.reader.problems) { model.say($0) }
         .onAppear { link.open(session) }
         .onDisappear { link.leave(session) }
@@ -168,7 +169,7 @@ struct TerminalScreen: View {
                         .accessibilityIdentifier("terminal-back")
                         KeyBar(controller: controller)
                             .containerRelativeFrame(.horizontal) { width, _ in width * 0.36 }
-                        ComposeBar(controller: controller, isOnItsSide: true, isAnswering: $isAnswering)
+                        ComposeBar(pictures: link.pictures, controller: controller, isOnItsSide: true, isAnswering: $isAnswering)
                         sessionMenu
                             .frame(width: 40, height: 40)
                     }
@@ -203,7 +204,7 @@ struct TerminalScreen: View {
                         }
                     }
                     KeyBar(controller: controller)
-                    ComposeBar(controller: controller, isAnswering: $isAnswering)
+                    ComposeBar(pictures: link.pictures, controller: controller, isAnswering: $isAnswering)
                 }
             } else {
                 LoadingView("Opening the session…")
@@ -317,6 +318,8 @@ private struct ComposeBar: View {
     @EnvironmentObject private var model: PhoneModel
     /// The computer the session runs on.
     @EnvironmentObject private var link: MacLink
+    /// What goes to the agent with the message.
+    @ObservedObject var pictures: PictureMessages
     let controller: TerminalController
     /// In the one row a phone on its side has for everything.
     var isOnItsSide = false
@@ -331,9 +334,6 @@ private struct ComposeBar: View {
     @State private var answered: AgentState?
     /// Why the last Send did not send, until the agent's state changes.
     @State private var held: String?
-    /// What goes to the agent with the message, and whether it is on its way.
-    @State private var pictures: [PictureToSend] = []
-    @State private var isSendingPictures = false
     @FocusState private var focused: Bool
     @StateObject private var dictation = Dictation()
     /// What dictation wrote last: anything else in the field was typed.
@@ -342,6 +342,8 @@ private struct ComposeBar: View {
 
     private var state: AgentState? { link.session(controller.session)?.state }
     private var side: ComposeSend.Side { ComposeSend.side(picked, state: state) }
+    private var session: SessionID { controller.session }
+    private var isSendingPictures: Bool { pictures.areGoing(to: session) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -387,13 +389,21 @@ private struct ComposeBar: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("dictation-says")
             }
-            if side == .prompt, !pictures.isEmpty {
-                PictureStrip(pictures: pictures, areGoing: isSendingPictures, isSmall: isOnItsSide) { gone in pictures.removeAll { $0 == gone } }
+            if side == .prompt, let problem = pictures.problem(of: session) {
+                Text(problem)
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .lineLimit(isOnItsSide ? 1 : 3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("pictures-problem")
+            }
+            if side == .prompt, !pictures.of(session).isEmpty {
+                PictureStrip(pictures: pictures.of(session), areGoing: isSendingPictures, isSmall: isOnItsSide) { pictures.remove($0, from: session) }
             }
             HStack(alignment: .bottom, spacing: 8) {
                 PromptMenu(
-                    isSmall: isOnItsSide, picturesLeft: takesPictures ? SentPicture.mostAtOnce - pictures.count : nil,
-                    noPictures: link.status == .connected ? link.files.problem : nil, add: put, addPictures: put, say: { held = $0 }
+                    pictures: pictures, session: session, isSmall: isOnItsSide, takesPictures: takesPictures,
+                    noPictures: link.status == .connected ? link.files.problem : nil, add: put
                 )
                 .disabled(isSendingPictures)
                 Group {
@@ -403,6 +413,8 @@ private struct ComposeBar: View {
                     } else {
                         TextField("Message", text: $text, axis: .vertical)
                             .accessibilityIdentifier("compose")
+                            // What is on its way is not written on.
+                            .disabled(isSendingPictures)
                     }
                 }
                 .lineLimit(isOnItsSide ? 1...2 : 1...5)
@@ -412,6 +424,7 @@ private struct ComposeBar: View {
                 .background(RoundedRectangle(cornerRadius: 19, style: .continuous).fill(Palette.raised))
                 if Dictation.isThere {
                     DictationButton(dictation: dictation, isSmall: isOnItsSide, toggle: toggleDictation)
+                        .disabled(side == .prompt && isSendingPictures)
                 }
                 if side == .answer, let question = ComposeSend.question(of: state), question.takesSeveral {
                     Button(ComposeWords.sendSeveral(question)) {
@@ -436,7 +449,7 @@ private struct ComposeBar: View {
                             .symbolRenderingMode(.hierarchical)
                     }
                     .accessibilityLabel("Send")
-                    .disabled(isSendingPictures)
+                    .disabled(side == .prompt && isSendingPictures)
                 }
             }
         }
@@ -446,7 +459,6 @@ private struct ComposeBar: View {
         .background(Palette.panel)
         .onAppear {
             text = link.composeDraft(for: controller.session)
-            pictures = link.pictures(for: controller.session)
             if let state { takeUp(state) }
         }
         .onDisappear { dictation.stop() }
@@ -457,7 +469,8 @@ private struct ComposeBar: View {
             stopDictation(ifTyped: written, on: .prompt)
             link.setComposeDraft(written, for: controller.session)
         }
-        .onChange(of: pictures) { _, now in link.setPictures(now, for: controller.session) }
+        // Sent, the draft is empty; not sent, it is as it was.
+        .onChange(of: isSendingPictures) { _, now in if !now { text = link.composeDraft(for: session) } }
         .onChange(of: answer) { _, written in
             stopDictation(ifTyped: written, on: .answer)
             if let state, state.isWaiting { link.setAnswerDraft(written, for: controller.session, to: state) }
@@ -571,24 +584,6 @@ private struct ComposeBar: View {
     private var takesPictures: Bool { side == .prompt && agent != nil }
     private var agent: String? { link.session(controller.session).flatMap { $0.agent ?? $0.typedAgent } }
 
-    /// Pictures picked, taken or pasted: they wait over the field.
-    private func put(_ found: [Data]) {
-        held = nil
-        Task {
-            for data in found {
-                guard let picture = await PictureToSend.make(from: data) else {
-                    held = PictureWords.unreadable
-                    continue
-                }
-                guard pictures.count < SentPicture.mostAtOnce else {
-                    held = PictureWords.tooMany(SentPicture.mostAtOnce)
-                    break
-                }
-                pictures.append(picture)
-            }
-        }
-    }
-
     private var dictationWords: String? {
         switch dictation.phase {
         case .idle: return dictation.problem
@@ -665,7 +660,8 @@ private struct ComposeBar: View {
             held = ComposeWords.notConnected(link.name)
             return
         }
-        guard pictures.isEmpty else { return sendWithPictures() }
+        pictures.forgetProblem(of: session)
+        guard pictures.of(session).isEmpty else { return pictures.send(text, to: session) }
         let message = text
         text = ""
         guard !message.isEmpty else {
@@ -683,40 +679,9 @@ private struct ComposeBar: View {
 
     /// Sent separately: agents treat a burst that ends in Return as a
     /// paste and would not submit it.
-    private func submit(after seconds: TimeInterval = 0.08) {
+    private func submit() {
         let controller = controller
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { controller.type([0x0d]) }
-    }
-
-    /// The computer has the pictures first, each in a file there; then the
-    /// agent is given their paths and the message. All of it stays in the
-    /// field until then, and when it cannot be sent.
-    private func sendWithPictures() {
-        held = nil
-        isSendingPictures = true
-        let going = pictures, session = controller.session, link = link
-        Task {
-            defer { isSendingPictures = false }
-            do {
-                var paths: [String] = []
-                for picture in going { paths.append(try await link.files.send(picture.data, to: session)) }
-                // Left meanwhile: kept for when it is opened again.
-                guard link.controller === controller else { return }
-                // It began to ask meanwhile.
-                if case .held(let why) = ComposeSend.send(state: state, side: .prompt, answered: answered) { return held = why }
-                let message = text
-                for path in paths { controller.type(Array(SentPicture.typed(path, bracketedPaste: controller.bracketedPasteMode).utf8)) }
-                if !message.isEmpty {
-                    model.prompts.sent(message)
-                    controller.type(Array(SentText.text(message, bracketedPaste: controller.bracketedPasteMode).utf8))
-                }
-                text = ""
-                pictures = []
-                submit(after: SentPicture.pause)
-            } catch {
-                held = PictureWords.notSent(error.localizedDescription)
-            }
-        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { controller.type([0x0d]) }
     }
 }
 

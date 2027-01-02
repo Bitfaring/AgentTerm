@@ -47,7 +47,7 @@ extension MacLink {
         sessionLayout = layout
     }
 
-    private func draftKey(for id: SessionID) -> String? {
+    func draftKey(for id: SessionID) -> String? {
         session(id).map { Drafts.key(mac: self.id, session: $0) }
     }
 
@@ -55,12 +55,6 @@ extension MacLink {
 
     func setComposeDraft(_ text: String, for id: SessionID) {
         if let key = draftKey(for: id) { model.drafts.setMessage(text, for: key) }
-    }
-
-    func pictures(for id: SessionID) -> [PictureToSend] { draftKey(for: id).map(model.drafts.pictures) ?? [] }
-
-    func setPictures(_ pictures: [PictureToSend], for id: SessionID) {
-        if let key = draftKey(for: id) { model.drafts.setPictures(pictures, for: key) }
     }
 
     func answerDraft(for id: SessionID, to state: AgentState) -> String { draftKey(for: id).map { model.drafts.answer($0, to: state) } ?? "" }

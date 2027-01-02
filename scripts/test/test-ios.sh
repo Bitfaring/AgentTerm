@@ -357,6 +357,7 @@ if "${XCODEBUILD[@]}" test-without-building > "$LOG" 2>&1; then
     if [ "${PROMPTS:-}" = only ]; then echo "iOS UI test passed (prompts and the key bar only)."; rm -f "$LOG"; exit 0; fi
     if [ "${FILES:-}" = only ]; then
         python3 scripts/test/check-pictures.py "$FAKE_HOME/.demo-agent/claude-input" "What is in this picture?"
+        [ ! -e "$PROJECT/ran-by-the-shell" ] && [ ! -e "$FAKE_HOME/ran-by-the-shell" ] || { echo "test-ios.sh: a message for an agent that had ended was run by the shell" >&2; exit 1; }
         echo "iOS UI test passed (files, a web page and pictures only)."; rm -f "$LOG"; exit 0
     fi
     if [ "${LOCK:-}" = only ]; then

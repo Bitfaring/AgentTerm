@@ -10,6 +10,7 @@ import Foundation
 /// written as HTML, which come out as their text.
 enum MarkdownHTML {
     private static let widthKey = "agentterm-width="
+    private static let mostInALine = 10_000
 
     /// The width a picture's address carries, if `flatten` put one there.
     static func width(in address: String) -> Int? {
@@ -39,7 +40,9 @@ enum MarkdownHTML {
 
     /// Leaves `inline code` alone and converts the rest of a line.
     private static func convertOutsideCode(_ line: String) -> String {
-        guard line.contains("<") else { return line }
+        // Far longer than one that was written: with tags that never end it
+        // would take minutes. Its tags are left out, as of any HTML.
+        guard line.contains("<"), line.utf8.count <= mostInALine else { return line }
         // Odd pieces are between backticks.
         let pieces = line.components(separatedBy: "`")
         guard pieces.count > 1, pieces.count % 2 == 1 else { return convert(line) }
@@ -99,17 +102,14 @@ enum MarkdownHTML {
     /// Replaces every match of `pattern`, given its groups (0 is the whole match).
     private static func replace(_ text: String, _ pattern: String, with make: ([String]) -> String) -> String {
         guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return text }
-        let matches = expression.matches(in: text, range: NSRange(text.startIndex..., in: text))
-        guard !matches.isEmpty else { return text }
-        var result = text
-        for match in matches.reversed() {
-            guard let whole = Range(match.range, in: result) else { continue }
-            let groups = (0..<match.numberOfRanges).map { index in
-                Range(match.range(at: index), in: result).map { String(result[$0]) } ?? ""
-            }
-            result.replaceSubrange(whole, with: make(groups))
+        var result = "", end = text.startIndex
+        for match in expression.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let whole = Range(match.range, in: text) else { continue }
+            result += text[end..<whole.lowerBound]
+            result += make((0..<match.numberOfRanges).map { Range(match.range(at: $0), in: text).map { String(text[$0]) } ?? "" })
+            end = whole.upperBound
         }
-        return result
+        return result + text[end...]
     }
 
     /// Dropping tags leaves runs of empty lines behind; two are a paragraph

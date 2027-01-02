@@ -90,6 +90,15 @@ full log is.
 | What the iPhone app keeps of what was closed | `LEAK=only scripts/test/test-ios.sh "iPhone Air"` | 7 minutes |
 | Both apps on one host | `scripts/test/test-both.sh "iPhone Air"` | 5 minutes |
 
+**The iPhone's test could wait a minute at every step from the first
+keyboard on** (2027-01-03). XCUITest was told that an animation of the app's
+never ended; the app did no work (0% of a core) and no layer of its own was
+animated, so nothing of it reaches the user. Launched again and again, it
+came at the 4th launch on the iPhone Air's simulator with iOS 27.3 and at the
+12th on the iPhone 17's. `IdleWaits` notices a wait that took its whole minute, says so in the
+log (`MEASURE idle`), and has the later steps wait for the app, not for its
+animations.
+
 **A menu held the iPhone's test up for a minute at each step** (#65). A
 row of the sessions' list can be dragged and has a menu, and for as long as
 such a menu is open iOS keeps the app busy: XCUITest, which waits for the
@@ -612,8 +621,9 @@ A second host stands in for the other Mac, with a project of its own.
 | IOS-36 | The simulator's Face ID; a stand-in Claude Code that asks while the app is open | App Lock turned on; the app left and opened, looked at by a face that is not known, then by one that is; the app left, a choice pressed in the notification; App Lock turned off | It asks for Face ID to turn on. Locked each time it was left, and nothing behind the lock is found; another face does not open it. The choice opens the app, and reaches the agent once it is unlocked. Off, it does not ask. `AppLockTests`; `LOCK=only scripts/test/test-ios.sh` | U, P |
 | IOS-37 | A Claude Code session that writes down each size its terminal is given | The keyboard up, then down | Up, the usage band is gone and the line under the title says "Week 62% left"; down, the band is back. One new size each way. `PROMPTS=only` | P |
 | IOS-38 | A real iPhone with App Lock on | The app switcher looked at; a reply written from the lock screen; "Send to Agent" asked of Siri; the passcode used for Face ID | Nothing of the app in the switcher; the reply sent once the app is unlocked; Siri says to open the app and unlock it; the passcode opens it | hand |
-| IOS-39 | A stand-in agent that keeps what it is sent; the simulator's photos | Three picked from the +, one taken out, a message written, Send | Two are over the field, then gone. The agent received each path as a paste of its own, then the words, then Return; each file is a JPEG of 2048 pixels at most with nothing of the camera's in it (`check-pictures.py`). `FILES=only scripts/test/test-ios.sh` | P |
+| IOS-39 | A stand-in agent that keeps what it is sent; the simulator's photos | Three picked from the +, one taken out, the phone turned and back, a message written, Send | Two are over the field, then gone. The agent received each path as a paste of its own, then the words, then Return; each file is a JPEG of 2048 pixels at most with nothing of the camera's in it (`check-pictures.py`). `FILES=only scripts/test/test-ios.sh` | P |
 | IOS-39a | Claude Code, Codex, Antigravity and Copilot CLI themselves, by hand | Two and five pictures with a word in each, sent as the app sends them | Each answers with the words | H |
+| IOS-39b | A program named `claude` run by hand in a shell; a picture over the field | It ends, a message is written, Send | It says that no agent runs there; the message and the picture stay, and the shell is sent nothing. `FILES=only` | P |
 | IOS-40 | A stand-in agent that shows paths of its folder | A Markdown file, a picture and a file that is not there are touched; a link to another file followed | The file is shown with its table, tasks and the picture beside it; the link opens the other and Back returns; the missing one says so. `FILES=only` | P |
 | IOS-41 | The same, and a web server on the computer with a WebSocket; no Pro | Its address is touched; a link, Back and an alert of the page used; the app left and opened again; four more pages, then another | The page and its WebSocket come through the connection, asked at a port of the phone's own; it goes on after the app was away. Each says how many free pages are left, and the sixth offers Pro. `FILES=only` | P |
 | IOS-42 | Vite and Next.js themselves, by hand | Their page opened in the simulator; its source changed on the computer | The page changes by itself | P |
@@ -658,13 +668,15 @@ A second host stands in for the other Mac, with a project of its own.
 | FILE-3 | Files in the session's folder, in the one its program went to, and at home | Asked for by a path as a terminal shows it | The file is found: from the program's folder, else the session's, from `~`, or whole | H |
 | FILE-4 | A missing file, a folder, another kind, one too large | Asked for | It says why, and nothing of it is sent | H |
 | FILE-5 | Rows of a terminal with paths: alone, in brackets, with a line number, broken over rows | A column is touched | The whole path; nothing where there is none. `TouchedTextTests` | U |
-| FILE-6 | Markdown with tables, tasks, code, raw HTML, scripts, pictures beside it and on the web | The page is made | As GitHub shows it; nothing that runs, and nothing asked of the web. `ReaderPageTests`, `MarkdownHTMLTests` | U |
+| FILE-6 | Markdown with tables, tasks, code, raw HTML, scripts, pictures beside it and on the web; two megabytes of tags that never end | The page is made | As GitHub shows it; nothing that runs, and nothing asked of the web; the last within seconds. `ReaderPageTests`, `MarkdownHTMLTests` | U |
+| FILE-7 | A device that asks for thirty large pictures at once | They are asked for | A few are read, the others refused with the reason, and one asked for after is read | H |
 | WEB-1 | A web server on the computer | A page, one far larger than the window, several at once, and a large upload | All come whole | H |
 | WEB-2 | A device that does not say what it took | A large page | No more than the window is sent, and then it goes on where it was | H |
 | WEB-3 | A server on `::1` only, as Vite's | A page | It is reached | H |
 | WEB-4 | Nothing at a port; the host's own port; more connections than allowed | Asked for | Each is refused with its reason; no connection outlives the device's | H |
 | WEB-5 | Programs of the sessions, and others of the computer, that listen | A page is opened | Only the ports of the sessions' programs are told | H |
 | WEB-6 | Addresses in a terminal | Read | The computer's own are known, `0.0.0.0` and `::` among them; no other machine's | U |
+| WEB-8 | A page that was open | The app closes its ports and opens them again | The page is at the port it had | H |
 | WEB-7 | Rows of a terminal with addresses, also broken over rows | A column is touched | The whole address, without the punctuation after it. `TouchedTextTests` | U |
 
 ### When an agent is done or needs you

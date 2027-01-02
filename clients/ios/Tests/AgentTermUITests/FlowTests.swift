@@ -8,6 +8,11 @@ import XCTest
 final class FlowTests: XCTestCase {
     let environment = ProcessInfo.processInfo.environment
 
+    override func setUp() {
+        super.setUp()
+        IdleWaits.begin()
+    }
+
     /// Saves a screenshot next to the test results when a folder was given.
     func capture(_ name: String) {
         let screenshot = XCUIScreen.main.screenshot()

@@ -47,7 +47,12 @@ enum PictureWords {
     static let unreadable = "That picture could not be read."
     static let nothingToPaste = "There is no text or picture to paste."
     static func tooMany(_ most: Int) -> String { "Up to \(most) pictures go with one message." }
-    static func sending(_ count: Int) -> String { count == 1 ? "Sending the picture…" : "Sending \(count) pictures…" }
+    static let noAgent = "no agent runs in this session any more. Your message and pictures are kept."
+    static let itAsks = "the agent asks something. Your message and pictures are kept, to send once it has its answer."
+    static let left = "the session was left before the pictures were there. Send it again."
+    static let lostOnTheWay = "the connection was lost on the way. Look in the terminal before you send it again."
+    /// Written in the agent's own field, without the Return.
+    static let notSubmitted = "The agent has your message in its field, but something changed just then, so it was not submitted. Look at the terminal."
     static func notSent(_ why: String) -> String { "Not sent: \(why)" }
     static func number(_ index: Int) -> String { "Picture \(index + 1)" }
     static let remove = "Remove"

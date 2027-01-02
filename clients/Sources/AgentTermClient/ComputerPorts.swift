@@ -45,12 +45,15 @@ public final class ComputerPorts: @unchecked Sendable {
     /// Listens for a port of the computer's. Tells which one here has it: the
     /// same, or another when something on this device has that; nil when
     /// none could be had, or only the same would do.
-    public func open(_ port: Int, onlyTheSame: Bool = false, then: @escaping @Sendable (Int?) -> Void) {
-        queue.async { self.listen(on: port, for: port, orAnother: !onlyTheSame, then: then) }
+    ///
+    /// - Parameter before: The one that had it until now, which a page that
+    ///   is open goes on with.
+    public func open(_ port: Int, before: Int? = nil, onlyTheSame: Bool = false, then: @escaping @Sendable (Int?) -> Void) {
+        queue.async { self.listen(on: before ?? port, for: port, orAnother: !onlyTheSame, then: then) }
     }
 
-    public func open(_ port: Int, onlyTheSame: Bool = false) async -> Int? {
-        await withCheckedContinuation { told in open(port, onlyTheSame: onlyTheSame) { told.resume(returning: $0) } }
+    public func open(_ port: Int, before: Int? = nil, onlyTheSame: Bool = false) async -> Int? {
+        await withCheckedContinuation { told in open(port, before: before, onlyTheSame: onlyTheSame) { told.resume(returning: $0) } }
     }
 
     private func listen(on local: Int, for port: Int, orAnother: Bool, then: @escaping @Sendable (Int?) -> Void) {
@@ -179,6 +182,14 @@ public final class PortsInUse: @unchecked Sendable {
 
     public init() {}
 
-    public func use(_ ports: ComputerPorts?) { lock.withLock { self.ports = ports } }
+    /// What was in use until now is closed.
+    public func use(_ ports: ComputerPorts?) {
+        let before = lock.withLock {
+            defer { self.ports = ports }
+            return self.ports
+        }
+        if before !== ports { before?.close() }
+    }
+
     public func heard(_ event: AgentTermConnection.TunnelEvent) { lock.withLock { ports }?.heard(event) }
 }

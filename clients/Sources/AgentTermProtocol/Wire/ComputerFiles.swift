@@ -75,6 +75,7 @@ public enum FileWords {
     public static let notReadable = "The file could not be read."
     public static let otherKind = "Only Markdown files and pictures are shown here."
     public static func tooLarge(_ bytes: Int, most: Int) -> String { "The file is \(size(bytes)). Up to \(size(most)) is shown here." }
+    public static let tooManyAtOnce = "Too many files were asked for at once. Try again."
     public static let notAPicture = "The picture could not be read."
     public static func pictureTooLarge(_ bytes: Int) -> String { "The picture is \(size(bytes)). Up to \(size(SentPicture.most)) can be sent." }
     public static func notKept(_ reason: String) -> String { "The computer could not keep the picture: \(reason)" }
@@ -123,5 +124,6 @@ public struct LocalWebAddress: Equatable, Hashable, Sendable {
 public enum WebWords {
     public static func nothingListens(_ port: Int, on computer: String) -> String { "Nothing answers on port \(port) of \(computer). Is the server running?" }
     public static let notAllowed = "That port is AgentTerm's own."
+    public static let pageStopped = "The page used too much of this device and was stopped, twice."
     public static let noPort = "This device could not open a port for the page. Close other apps and try again."
 }

@@ -14,6 +14,7 @@ extension FlowTests {
         readFiles(app)
         openPages(app, webPort: webPort)
         sendPictures(app, compose: compose)
+        keepPicturesFromAShell(app, compose: compose)
     }
 
     private func touch(_ shown: Shown, in app: XCUIApplication) {
@@ -98,23 +99,64 @@ extension FlowTests {
         app.buttons["pro-close"].firstMatch.tap()
     }
 
-    /// IOS-39: three picked, one taken out, two sent with a message.
-    private func sendPictures(_ app: XCUIApplication, compose: XCUIElement) {
+    private func pick(_ count: Int, in app: XCUIApplication, pictures: Bool = false) {
         app.buttons["compose-add"].tap()
         let library = app.buttons["Photo Library"]
         XCTAssertTrue(library.waitForExistence(timeout: 5), "the + has no Photo Library")
-        capture("68-add-menu")
+        if pictures { capture("68-add-menu") }
         library.tap()
         let photos = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo'"))
-        XCTAssertTrue(photos.element(boundBy: 2).waitForExistence(timeout: 20), "the photos did not open")
-        for index in 0..<3 { photos.element(boundBy: index).tap() }
-        capture("69-photos")
+        XCTAssertTrue(photos.element(boundBy: count - 1).waitForExistence(timeout: 20), "the photos did not open")
+        for index in 0..<count { photos.element(boundBy: index).tap() }
+        if pictures { capture("69-photos") }
         app.buttons["Add"].firstMatch.tap()
+    }
+
+    /// IOS-39b: an agent typed in a shell ends with a picture waiting: what
+    /// was written does not go to the shell.
+    private func keepPicturesFromAShell(_ app: XCUIApplication, compose: XCUIElement) {
+        app.buttons["hide-keyboard"].tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        app.startSession("Start Shell")
+        XCTAssertTrue(compose.waitForExistence(timeout: 10))
+        app.buttons["compose-add"].tap()
+        XCTAssertTrue(app.buttons["Paste"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Photo Library"].exists, "a shell is offered pictures")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        compose.tap()
+        // Known by its name alone, until it ends.
+        compose.typeText("(exec -a claude sleep 600)")
+        app.buttons["Send"].tap()
+        XCTAssertTrue(app.staticTexts["session-title"].firstMatch.waitForExistence(timeout: 10))
+        sleep(4)
+        pick(1, in: app)
+        XCTAssertTrue(app.images["compose-picture-0"].waitForExistence(timeout: 20), "an agent typed in a shell takes no picture")
+        app.buttons["key-Control C"].tap()
+        sleep(4)
+        compose.tap()
+        compose.typeText("touch ran-by-the-shell")
+        app.buttons["Send"].tap()
+        XCTAssertTrue(app.staticTexts["pictures-problem"].waitForExistence(timeout: 20), "it is not said that no agent is there")
+        XCTAssertTrue(app.images["compose-picture-0"].exists)
+        XCTAssertEqual(compose.value as? String, "touch ran-by-the-shell")
+        capture("73-no-agent")
+    }
+
+    /// IOS-39: three picked, one taken out, two sent with a message.
+    private func sendPictures(_ app: XCUIApplication, compose: XCUIElement) {
+        pick(3, in: app, pictures: true)
         let third = app.images["compose-picture-2"]
         XCTAssertTrue(third.waitForExistence(timeout: 20), "the pictures are not over the field")
         capture("70-pictures")
         app.buttons["compose-picture-remove-2"].tap()
         XCTAssertTrue(third.waitForNonExistence(timeout: 5), "the picture is still there")
+        // Another field is on screen with the phone on its side.
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.buttons["terminal-back"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.images["compose-picture-1"].waitForExistence(timeout: 5), "the pictures went as the phone was turned")
+        capture("70b-on-its-side")
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(app.buttons["terminal-back"].waitForNonExistence(timeout: 10))
         compose.tap()
         compose.typeText("What is in this picture?")
         capture("71-with-words")

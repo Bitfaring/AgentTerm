@@ -51,9 +51,9 @@ final class WebTunnelTests: XCTestCase {
         }
     }
 
-    private func open(_ port: Int) throws -> Int {
+    private func open(_ port: Int, before: Int? = nil) throws -> Int {
         var here: Int??
-        ports.open(port) { local in DispatchQueue.main.async { here = .some(local) } }
+        ports.open(port, before: before) { local in DispatchQueue.main.async { here = .some(local) } }
         XCTAssertTrue(ReviewCore.spin { here != nil })
         return try XCTUnwrap(here ?? nil)
     }
@@ -161,6 +161,23 @@ final class WebTunnelTests: XCTestCase {
         XCTAssertTrue(ReviewCore.spin { open == WebTunnel.mostOpen && closed.count == 6 }, "\(open) open, \(closed.count) refused")
         client.connection.close()
         XCTAssertTrue(ReviewCore.spin { open == 0 }, "\(open) connections outlive the device's")
+    }
+
+    /// WEB-8: a page goes on at the port it had, once the app is back, though
+    /// connections of it were just closed there.
+    func testThePortIsTheSameAfterAWhileAway() throws {
+        let (listener, port) = try serve { Self.answer($0, with: Data("page".utf8)) }
+        defer { listener.cancel() }
+        let here = try open(port)
+        for _ in 0..<5 { XCTAssertEqual(get("http://127.0.0.1:\(here)/").data, Data("page".utf8)) }
+        for _ in 0..<3 {
+            let again = ComputerPorts(through: client.connection)
+            ports.close()
+            ports = again
+            client.connection.onTunnel = { again.heard($0) }
+            XCTAssertEqual(try open(port, before: here), here)
+            XCTAssertEqual(get("http://127.0.0.1:\(here)/").data, Data("page".utf8))
+        }
     }
 
     /// WEB-5: the ports other programs of the sessions listen on are told,

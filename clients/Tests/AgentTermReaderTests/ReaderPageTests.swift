@@ -14,11 +14,20 @@ final class ReaderPageTests: XCTestCase {
 
     /// Nothing of a file runs, and nothing is asked of the web.
     func testNothingRunsAndNothingIsAskedOfTheWeb() {
-        let text = "<script>alert(1)</script>\n\n[a](javascript:alert(1))\n\n<img src=\"https://t.example/p.png\" onerror=\"x()\">\n\n[![CI](https://ci.example/b.svg)](https://ci.example)\n\n![x](//t.example/q.png)\n\n<iframe src=\"https://t.example\"></iframe>"
+        let text =
+            "<script>alert(1)</script>\n\n[a](javascript:alert(1))\n\n<img src=\"https://t.example/p.png\" onerror=\"x()\">\n\n[![CI](https://ci.example/b.svg)](https://ci.example)\n\n![x](//t.example/q.png)\n\n<iframe src=\"https://t.example\"></iframe>"
         let page = ReaderPage.markdown(text)
         for part in ["<script", "javascript:", "onerror", "<iframe", "<img"] { XCTAssertFalse(page.contains(part), "\(part) is in the page") }
         XCTAssertTrue(page.contains("default-src 'none'; img-src agentterm-file:;"))
         XCTAssertTrue(page.contains(#"<a href="https://ci.example"><span class="web">CI</span></a>"#), ReaderPage.body(of: text))
+    }
+
+    /// Tags that never end, on a line as long as a file may be.
+    func testALineOfUnclosedTagsIsMadeAtOnce() {
+        let began = Date()
+        _ = ReaderPage.markdown(String(repeating: "<a><b><h1>", count: 200_000))
+        _ = ReaderPage.markdown(String(repeating: "<a><b><h1> x\n", count: 100_000))
+        XCTAssertLessThan(Date().timeIntervalSince(began), 20)
     }
 
     func testPicturesBesideTheFile() {

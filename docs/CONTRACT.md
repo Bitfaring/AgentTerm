@@ -263,7 +263,7 @@ device.
 | `handleNotice` | `id`, `how` | All | Opened, answered or dismissed here. → `noticeHandled`, to all |
 | `liveActivity` | `token?`, `startToken?` | Device | The tokens of the iPhone's Live Activity |
 | `savePicture` | `id`, `session`, `data` | All | A JPEG or PNG of at most 10 MB for the session's agent. → `pictureSaved` |
-| `readFile` | `id`, `session`, `path` | All | A Markdown file (at most 2 MB) or a picture (20 MB), the path as the terminal shows it: whole, from `~`, or relative to the folder of the program in front, then of the session. → `fileRead` |
+| `readFile` | `id`, `session`, `path` | All | A few at a time: more are refused. A Markdown file (at most 2 MB) or a picture (20 MB), the path as the terminal shows it: whole, from `~`, or relative to the folder of the program in front, then of the session. → `fileRead` |
 | `openWeb` | `id`, `port` | All | The user opens a web server of the computer's. → `web` |
 | `tunnelOpen` | `id`, `port` | All | A connection to that port of the computer, by a number the client picks; its bytes may follow at once. At most 64 are open |
 | `tunnelTook` | `id`, `bytes` | All | The client took so many more bytes of it. See [below](#web-servers-of-the-computer) |

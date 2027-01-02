@@ -1,33 +1,30 @@
 import AgentTermProtocol
-import PhotosUI
 import SwiftUI
 
 /// The + beside the message field: what can be put in it that is not typed.
 /// Nothing is sent by it.
 struct PromptMenu: View {
     @EnvironmentObject private var model: PhoneModel
+    @ObservedObject var pictures: PictureMessages
+    let session: SessionID
     /// Smaller, on a phone on its side.
     var isSmall = false
-    /// How many more pictures the message takes; nil where there are none to
-    /// send: in a shell, and in an answer.
-    let picturesLeft: Int?
+    /// Not in a shell, nor in an answer.
+    let takesPictures: Bool
     /// Why this computer takes no pictures; nil when it does.
     let noPictures: String?
     /// Gives the field what was picked.
     let add: (String) -> Void
-    let addPictures: ([Data]) -> Void
-    let say: (String) -> Void
     @State private var shows: PromptKind?
-    @State private var picksPhotos = false
-    @State private var takesPhoto = false
-    @State private var photos: [PhotosPickerItem] = []
+
+    private var picturesLeft: Int { SentPicture.mostAtOnce - pictures.of(session).count }
 
     var body: some View {
         Menu {
-            if let picturesLeft {
+            if takesPictures {
                 Group {
-                    pictureButton(PictureWords.library, "photo.on.rectangle") { picksPhotos = true }
-                    if CameraPicker.isThere { pictureButton(PictureWords.camera, "camera") { takesPhoto = true } }
+                    pictureButton(PictureWords.library, "photo.on.rectangle") { pictures.source = .library }
+                    if CameraPicker.isThere { pictureButton(PictureWords.camera, "camera") { pictures.source = .camera } }
                 }
                 .disabled(noPictures != nil || picturesLeft == 0)
             }
@@ -59,20 +56,6 @@ struct PromptMenu: View {
                 .preferredColorScheme(.dark)
                 .tint(Palette.tint)
         }
-        // Out of the app's own hands: it is given the pictures picked, and
-        // asks for no leave to see the others.
-        .photosPicker(isPresented: $picksPhotos, selection: $photos, maxSelectionCount: max(1, picturesLeft ?? 1), selectionBehavior: .ordered, matching: .images)
-        .onChange(of: photos) { _, picked in
-            guard !picked.isEmpty else { return }
-            photos = []
-            Task {
-                var found: [Data] = []
-                for item in picked { if let data = try? await item.loadTransferable(type: Data.self) { found.append(data) } }
-                if found.count < picked.count { say(PictureWords.unreadable) }
-                addPictures(found)
-            }
-        }
-        .fullScreenCover(isPresented: $takesPhoto) { CameraPicker { addPictures([$0]) }.ignoresSafeArea() }
     }
 
     /// With what stands in its way under it.
@@ -88,12 +71,12 @@ struct PromptMenu: View {
     /// when it comes from another app.
     private func paste() {
         let board = UIPasteboard.general
-        if board.hasImages, let picturesLeft {
-            if let noPictures { return say(noPictures) }
-            guard picturesLeft > 0 else { return say(PictureWords.tooMany(SentPicture.mostAtOnce)) }
+        if board.hasImages, takesPictures {
+            if let noPictures { return pictures.say(noPictures, of: session) }
+            guard picturesLeft > 0 else { return pictures.say(PictureWords.tooMany(SentPicture.mostAtOnce), of: session) }
             let found = (board.images ?? []).prefix(picturesLeft).compactMap { $0.pngData() }
-            return found.isEmpty ? say(PictureWords.unreadable) : addPictures(Array(found))
+            return found.isEmpty ? pictures.say(PictureWords.unreadable, of: session) : pictures.add(Array(found), to: session)
         }
-        if let text = board.string, !text.isEmpty { add(text) } else { say(PictureWords.nothingToPaste) }
+        if let text = board.string, !text.isEmpty { add(text) } else { pictures.say(PictureWords.nothingToPaste, of: session) }
     }
 }
