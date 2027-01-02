@@ -170,6 +170,14 @@ public final class PTYProcess {
         return ProcessNames.command(of: group)
     }
 
+    /// The folder the program in front of the terminal is in, as a path it
+    /// writes there is often relative to it.
+    public var foregroundFolder: String? {
+        guard !finished else { return nil }
+        let group = tcgetpgrp(master)
+        return group > 0 ? ProcessNames.folder(of: group) : nil
+    }
+
     /// Whether a program other than the one it started is in front of the
     /// terminal: a command run at the shell's prompt. False at the prompt,
     /// and once the program has ended.

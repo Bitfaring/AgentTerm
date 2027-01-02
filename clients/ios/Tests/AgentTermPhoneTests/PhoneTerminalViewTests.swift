@@ -107,6 +107,52 @@ final class PhoneTerminalViewTests: XCTestCase {
         XCTAssertEqual(controller.view.contentOffset.y, place, accuracy: 20)
     }
 
+    // MARK: FILE-5: what a finger is on
+
+    /// Every line that can be seen, wherever it is scrolled to, half a line too.
+    func testATouchIsOnTheLineUnderIt() throws {
+        let controller = terminal(lines: 1)
+        controller.feed(Data((2...400).map { "\r\nfile-\($0).md here" }.joined().utf8))
+        // Out of a window the emulator says how long it is only when it is laid out.
+        lay(controller, CGSize(width: size.width, height: size.height - 1))
+        let view = controller.view
+        let rows = try XCTUnwrap(controller.sizeThatFits).rows
+        let height = controller.gridPixelSize.height / CGFloat(rows)
+        for place in [view.contentSize.height - view.bounds.height, 0, height * 20, height * 50.5, height * 77.25] {
+            view.contentOffset.y = place
+            settle()
+            for row in [1, rows / 2, rows - 2] {
+                let index = Int(view.contentOffset.y / height) + row
+                let point = CGPoint(x: 20, y: (CGFloat(index) + 0.5) * height)
+                XCTAssertEqual(view.text(at: point), index == 0 ? nil : .file("file-\(index + 1).md"), "scrolled to \(place / height), row \(row)")
+            }
+        }
+        // Right of the words there is nothing.
+        XCTAssertNil(view.text(at: CGPoint(x: 300, y: height * 60.5)))
+    }
+
+    /// Lines the terminal no longer keeps do not move what is under a finger;
+    /// wide characters do not either, and a program's own link is what it says.
+    func testATouchAfterLinesWentAndOnLinks() throws {
+        let controller = TerminalController(session: 1, fontSize: 13)
+        controller.setLooks(cursor: .block, blinks: false, scrollback: 100)
+        lay(controller, size)
+        controller.feed(Data((1...1_000).map { "line \($0)\r\n" }.joined().utf8))
+        controller.feed(Data("図図図 plan.md\r\n\u{1b}]8;;http://localhost:3000/a\u{1b}\\here\u{1b}]8;;\u{1b}\\ it is\r\nhttp://localhost:5173/".utf8))
+        lay(controller, CGSize(width: size.width, height: size.height - 1))
+        let rows = try XCTUnwrap(controller.sizeThatFits)
+        let cell = CGSize(width: controller.gridPixelSize.width / CGFloat(rows.cols), height: controller.gridPixelSize.height / CGFloat(rows.rows))
+        func touched(fromBottom row: Int, column: Int) -> TouchedText? {
+            controller.view.text(at: CGPoint(x: (CGFloat(column) + 0.5) * cell.width, y: controller.view.contentSize.height - (CGFloat(row) + 0.5) * cell.height))
+        }
+        XCTAssertEqual(touched(fromBottom: 2, column: 9), .file("plan.md"))
+        XCTAssertNil(touched(fromBottom: 2, column: 1))
+        XCTAssertEqual(touched(fromBottom: 1, column: 2), .web(URL(string: "http://localhost:3000/a")!))
+        XCTAssertNil(touched(fromBottom: 1, column: 8))
+        XCTAssertEqual(touched(fromBottom: 0, column: 12), .web(URL(string: "http://localhost:5173/")!))
+        XCTAssertNil(touched(fromBottom: 5, column: 3))
+    }
+
     // MARK: SIZE-16: the terminal has the session's size, not one of its own
 
     /// A session with a full screen program that draws as Claude Code does:

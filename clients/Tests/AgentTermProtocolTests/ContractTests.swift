@@ -60,9 +60,16 @@ final class ContractTests: XCTestCase {
         case .pushUnregister: return "pushUnregister"
         case .handleNotice: return "handleNotice"
         case .liveActivity: return "liveActivity"
+        case .savePicture: return "savePicture"
+        case .readFile: return "readFile"
+        case .openWeb: return "openWeb"
+        case .tunnelOpen: return "tunnelOpen"
+        case .tunnelTook: return "tunnelTook"
+        case .tunnelClose: return "tunnelClose"
         }
     }
     private static let clientNames: Set<String> = [
+        "savePicture", "readFile", "openWeb", "tunnelOpen", "tunnelTook", "tunnelClose",
         "hello", "pair", "createPairingCode", "cancelPairingCode", "listDevices", "revokeDevice", "setRemoteWay", "checkRemoteWays", "routes", "list",
         "agents", "create", "attach", "detach", "resize", "takeControl", "kill", "addFolder", "removeFolder", "moveFolder", "accountUsage", "setTabLayout",
         "setStartAtLogin", "setKeepAwake", "setKeepAwakeOptions", "agentSetupStatus", "runAgentSetup", "listDirectory", "dismissFailure",
@@ -102,9 +109,15 @@ final class ContractTests: XCTestCase {
         case .notice: return "notice"
         case .noticeAlert: return "noticeAlert"
         case .noticeHandled: return "noticeHandled"
+        case .pictureSaved: return "pictureSaved"
+        case .fileRead: return "fileRead"
+        case .web: return "web"
+        case .tunnelTook: return "tunnelTook"
+        case .tunnelClosed: return "tunnelClosed"
         }
     }
     private static let serverNames: Set<String> = [
+        "pictureSaved", "fileRead", "web", "tunnelTook", "tunnelClosed",
         "welcome", "sessions", "agents", "folders", "attached", "replaying", "replayed", "resized", "exited", "error", "paired", "pairingCode",
         "remoteWays", "routes", "devices", "directory", "accountUsage", "tabLayout", "keepAwake", "keepAwakeOptions", "agentSetup", "startAtLogin",
         "failures", "shellSettings", "macInUse", "noticeSeen", "pushState", "notice", "noticeAlert", "noticeHandled",
@@ -170,6 +183,8 @@ final class ContractTests: XCTestCase {
         .appInFront(true), .deviceInBackground(true), .noticeSeen(session: 3, state: .done(said: "Done.")), .used,
         .pushRegister(PushRegistration(token: "abcd", key: Data(repeating: 7, count: 32), mac: "mac-1")), .pushUnregister,
         .handleNotice(id: 12, how: .dismissed), .liveActivity(token: "abcd", startToken: "ef01"), .liveActivity(token: nil, startToken: nil),
+        .savePicture(id: 1, session: 3, data: Data([0xFF, 0xD8, 0xFF])), .readFile(id: 2, session: 3, path: "docs/plan.md"), .openWeb(id: 3, port: 3000),
+        .tunnelOpen(id: 9, port: 3000), .tunnelTook(id: 9, bytes: 65536), .tunnelClose(id: 9),
     ]
 
     private static let fromHosts: [ServerMessage] = [
@@ -212,6 +227,10 @@ final class ContractTests: XCTestCase {
         .pushState(.on), .pushState(.off), .pushState(.unavailable(reason: "No relay.")),
         .notice(notice), .notice(Notice(id: 13, at: at, session: nil, name: "session", folder: "", kind: .failure(failure))),
         .noticeAlert(id: 12, notice: notice), .noticeHandled(id: 12, handled: Notice.Handled(at: at, how: .movedOn)),
+        .pictureSaved(id: 1, path: "/tmp/agentterm-pictures-7717/3-0A1B2C3D.jpg", problem: nil), .pictureSaved(id: 1, path: nil, problem: "A problem."),
+        .fileRead(id: 2, file: FileRead(path: "/Users/me/app/docs/plan.md", data: Data("# Plan".utf8), modifiedAt: at)),
+        .fileRead(id: 2, file: FileRead(path: "/Users/me/app/docs/plan.md", problem: "A problem.")),
+        .web(id: 3, ports: [8080], problem: nil), .web(id: 3, ports: [], problem: "A problem."), .tunnelTook(id: 9, bytes: 65536), .tunnelClosed(id: 9),
     ]
 
     func testTheMessagesAreAsTheContractHasThem() throws {

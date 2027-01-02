@@ -26,6 +26,7 @@ iPhone can do too, and the protocol is exercised every time the Mac app is used.
 | `agenttermd` | macOS | Command line entry point around `HostServer`. |
 | `AgentTermClient` | macOS, iOS | `AgentTermConnection`, a WebSocket client built on Network.framework. |
 | `AgentTermTerminal` | macOS, iOS | `TerminalController`: a terminal view bound to one session, plus its looks and reading answers aloud. The view is the app's own on the Mac (`MacTerminalView`) and SwiftTerm's on the iPhone (`PhoneTerminalView`), behind the same calls. |
+| `AgentTermReader` | iOS (its tests: macOS) | The page a Markdown file or a picture of the computer's is read in, made with cmark-gfm. |
 | `AgentTermMac` | macOS | AppKit app; Settings and the sheets are SwiftUI (#372). |
 | `clients/ios/AgentTerm` | iOS | SwiftUI app. Not part of the package. |
 | `clients/ios/AgentTermWatch`, `clients/ios/AgentTermWatchWidgets` | watchOS | The watch's app and its complications. Not part of the package; they use `AgentTermProtocol` alone. |
@@ -1233,7 +1234,8 @@ be bought. `ProView` is the offer, and once Pro is bought the plan and the
 others to change to. What is locked is locked in
 one place each: `PhoneModel.forErrands` for Siri and the watch,
 `WidgetFeed` for the widgets, which without Pro are given the computer's name
-and nothing else, and `pair` for another computer than the two that are free
+and nothing else, `WebTries` for the pages of web servers
+(`ProPlan.freeWebPages`), and `pair` for another computer than the two that are free
 (`ProPlan.freeComputers`).
 
 The products are `com.manhpham.agentterm.pro.yearly`, `.monthly` (one
@@ -1889,6 +1891,30 @@ does nothing on an iPhone, nor on an iPad narrowed to the compact width.
   launch): a gesture recognizer is told a touch is cancelled when a menu
   takes it over, the finger still down, and the SwiftUI app takes no
   `UIApplication` of its own.
+- What a finger touches in the terminal is found by `TouchedText` from the
+  rows on screen: an address or the path of a file that can be read, put
+  together again where the terminal or the agent broke it over lines. The
+  terminal's own recognizer for links is off.
+- `ComputerFiles` asks a computer for what concerns its files and web
+  servers, one question with one answer each, the connection lost being one.
+  A picture is sent there first (`savePicture`); the agent is then given the
+  path by a paste of its own (`SentPicture.typed`), the words after it, and
+  Return half a second later. The host keeps pictures in
+  a folder by session, removed when the session ends and when the host
+  starts.
+- `FileScreen` shows `ReaderPage`'s HTML in a web view without JavaScript,
+  whose Content Security Policy allows pictures of one scheme only,
+  `agentterm-file:`, which the app answers by asking the computer
+  (`readFile`). So a file cannot run anything or reach the web.
+- `WebPageScreen` is a web view on a port of the iPhone's own loopback, where
+  `ComputerPorts` listens and carries each connection to the computer as
+  frames (`HostServer+Web`). WebKit sends nothing for `localhost` through a
+  proxy (tried 2027-01-02), so it has to be a port. It is the same number as on
+  the computer where that is free, so that addresses written in the page hold,
+  and the ports other programs of the sessions listen on are opened with it,
+  for a page that asks a second server. While the page is open another app on
+  the iPhone could reach the port too; it is closed with the page, and while
+  the app is in the background, where iOS would take it away.
 - With the phone on its side (`verticalSizeClass == .compact`) the
   terminal screen has no navigation bar: back, the keys, the compose field
   and the session's menu share one row under the terminal. Stacked as they

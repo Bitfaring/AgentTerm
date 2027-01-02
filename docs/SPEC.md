@@ -294,8 +294,12 @@ was settled again on 2026-12-27, after the relay and other parts went):
 $4.99 a month, $29.99 a year, or $59.99 once.
 
 - **Pro**: the Apple Watch, the widgets, Siri and Shortcuts with the button
-  of Control Center, and more than two computers.
-- **Free**: two computers (the owner's decision for 2.0, 2027-01-02; one
+  of Control Center, more than two computers, and the pages of a computer's
+  web servers. Five of those open without Pro, and the app says how many are
+  left (the owner's decision for 2.0, 2027-01-02); one that could not be
+  opened is not counted.
+- **Free**: pictures to an agent, reading Markdown and pictures of the
+  computer, two computers (the owner's decision for 2.0, 2027-01-02; one
   until then), their terminals and folders, every way to connect, what
   the agents are doing, notifications with Allow and Deny, the Live
   Activity, Handoff, the filter of a Focus. The Mac's app is free, a second
@@ -1052,7 +1056,33 @@ paired last.
   bar is this iPhone's own, the same for every computer.
 - A compose field for writing a prompt with the normal iOS keyboard,
   autocorrect and input methods, sent to the terminal in one go.
-- The **+** beside the field has the **saved prompts** and the **recent
+- **Pictures** go to an agent with a message (2.0): from the photo library,
+  the camera or the pasteboard, five at most, by the **+** beside the field.
+  They wait over the field, each with a way to take it out, until Send. An
+  agent's session has this, a shell's does not.
+  - The iPhone makes each no larger than 2048 pixels and draws it anew, so
+    that nothing the camera wrote with it, the place above all, is sent. It
+    asks for no leave to see the photo library: iOS gives it those picked.
+  - The computer keeps it in a file of AgentTerm's own until the session
+    ends, and the agent is given the file's path, as of a file dropped on
+    its terminal.
+  - What cannot be sent stays in the field, and says why.
+- **Files** of the computer are read by touching their path in the terminal
+  (2.0): Markdown, as GitHub shows it with the pictures beside it, and
+  pictures. A link in it to another such file opens that one. Nothing is
+  changed there, and nothing is kept on the iPhone. Nothing in a file runs,
+  and a picture on the web is named, not loaded, as loading it would tell its
+  server. A file that is not there, is of another kind, or is larger than
+  2 MB (a picture: 20 MB) says so.
+- **Web pages** of the computer open by touching an address of its own, such
+  as `http://localhost:3000`, in the terminal (2.0): the page an agent builds,
+  with its reloading by itself, over the connection the iPhone has to the
+  computer. There is no public address, only that computer's own ports can be
+  reached and no other machine, and only while the page is open. Any other
+  address opens in the iPhone's browser. What a page keeps (signing in) is
+  kept apart for each computer, and goes when the computer is forgotten.
+- With a computer whose AgentTerm is older, all three say to update it.
+- The **+** beside the field also has the **saved prompts** and the **recent
   prompts** (2.0). One that is picked goes in the field, after what is
   written there, and nothing is sent until Send; it does the same in the
   field of an answer.
@@ -1144,7 +1174,8 @@ What can be done without opening the app, while it is on:
 
 - Running agents on the iPhone or on a server AgentTerm hosts.
 - A server of AgentTerm's own between the devices.
-- Git, a file browser or editor, a web browser, an agent's past
+- Git, a file browser or editor, a web browser beyond what is touched in a
+  terminal on the iPhone, an agent's past
   conversations, schedules, and tools of its own for the agents: all were
   there until 0.15 and were taken out in 0.16.0 (the owner's decision,
   2026-12-26), so that the app does one thing, controlling agents from

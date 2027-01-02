@@ -15,6 +15,9 @@ public struct DataFrame: Equatable, Sendable {
         case messagePart = 2
         /// The last piece: the message can be read.
         case messageEnd = 3
+        /// Either way: bytes of a connection to a web server of the
+        /// computer's; `session` is the connection's number (`tunnelOpen`).
+        case tunnel = 4
     }
 
     public var kind: Kind

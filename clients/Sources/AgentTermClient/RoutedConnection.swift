@@ -11,6 +11,11 @@ public final class RoutedConnection: @unchecked Sendable {
     public var onState: ((AgentTermConnection.State) -> Void)?
     public var onMessage: ((ServerMessage) -> Void)?
     public var onOutput: ((SessionID, Data) -> Void)?
+    /// As `AgentTermConnection.onTunnel`. Set before `connect`.
+    public var onTunnel: ((AgentTermConnection.TunnelEvent) -> Void)?
+    /// The connection itself, for what goes through it off the main queue (a
+    /// tunnel's bytes). Nil until a way was found.
+    public var direct: AgentTermConnection? { inUse }
     /// The way in use, once connected.
     public private(set) var route: MacRoute?
 
@@ -68,6 +73,7 @@ public final class RoutedConnection: @unchecked Sendable {
         connection.onState = { [weak self] in self?.changed($0, at: index) }
         connection.onMessage = { [weak self] in self?.heard($0, at: index) }
         connection.onOutput = { [weak self] in self?.onOutput?($0, $1) }
+        connection.onTunnel = onTunnel
         if attempts.count > 1 { connection.onReady = { [weak self] in self?.found(index) } }
         connection.connect()
         DispatchQueue.main.asyncAfter(deadline: .now() + headStart) { [weak self] in

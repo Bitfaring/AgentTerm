@@ -54,6 +54,10 @@ final class MacLink: ObservableObject, Identifiable {
     var reattachAfterConnect = false
     /// Who waits for what it says, without the app in front.
     let errands = Errands()
+    /// Its files and web servers.
+    private(set) lazy var files = ComputerFiles(self)
+    /// Takes what comes of its web servers, where it comes.
+    let ports = PortsInUse()
 
     // MARK: What it says of itself
 
@@ -101,6 +105,10 @@ final class MacLink: ObservableObject, Identifiable {
     @Published var foreignSize: TermSize?
     /// Who decides it, when the host says (#120).
     @Published var sizeDriver: SizeDriver?
+    /// What was touched in it, over the terminal: a file of the computer's,
+    /// and a page of a web server there.
+    @Published var openFile: FileToRead?
+    @Published var openPage: PageToOpen?
     /// The session whose earlier output is being sent, until all of it is here.
     @Published var replaying: SessionID?
     /// The session whose earlier lines are on their way.

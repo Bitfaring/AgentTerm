@@ -3,6 +3,7 @@ import AgentTermProtocol
 import AgentTermTerminal
 import Combine
 import SwiftUI
+import WebKit
 
 /// A screen that can be pushed onto the navigation stack.
 enum Route: Hashable {
@@ -203,6 +204,8 @@ final class PhoneModel: ObservableObject {
         widgets.forget(mac: link.id)
         PushKeys.delete(mac: link.id)
         LayoutsKept.forget(link.id)
+        // What its web pages kept here.
+        if let store = UUID(uuidString: link.id) { WKWebsiteDataStore.remove(forIdentifier: store) { _ in } }
         LastSeen.keep(nil, of: link.id)
         pruneDrafts(of: link.id, keeping: [])
         savePaired()

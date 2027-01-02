@@ -29,6 +29,17 @@ public enum ProcessNames {
         return name.hasPrefix("-") ? String(name.dropFirst()) : name
     }
 
+    /// The folder a process is in now.
+    public static func folder(of pid: pid_t) -> String? {
+        var info = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+        return withUnsafeBytes(of: &info.pvi_cdir.vip_path) { bytes in
+            let path = String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+            return path.isEmpty ? nil : path
+        }
+    }
+
     /// The process that started one.
     public static func parent(of pid: pid_t) -> pid_t? {
         var info = kinfo_proc()

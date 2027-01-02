@@ -105,11 +105,12 @@ public struct SessionInfo: Codable, Equatable, Identifiable, Sendable {
 
     /// Whether ending it stops work in progress, which is asked first: an
     /// agent, started or typed, that is not done with its turn (one whose
-    /// state is not known is taken to be at work), or a program running in
+    /// state is not known is taken to be at work) or compacts its
+    /// conversation, or a program running in
     /// a shell. A shell at its prompt and a done agent end at once.
     public var isBusy: Bool {
         if agent != nil || typedAgent != nil {
-            if case .done? = state { return false }
+            if case .done? = state { return activity?.kind == .compacting }
             return true
         }
         return running == true
@@ -303,6 +304,23 @@ public enum ClientMessage: Codable, Equatable, Sendable {
     /// Activity (#168), to keep it true while the app is asleep, and the one
     /// that starts one; nil for none, when it is switched off.
     case liveActivity(token: String?, startToken: String?)
+    /// A picture for the agent of this session, JPEG or PNG. The host keeps
+    /// it in a file until the session ends and answers `pictureSaved`; the
+    /// device types the path. `id` is the device's own number for it.
+    case savePicture(id: Int, session: SessionID, data: Data)
+    /// Asks for a file the user touched in this session's terminal, `path` as
+    /// it is written there: relative to the session's folder unless it is
+    /// whole. Answered with `fileRead`.
+    case readFile(id: Int, session: SessionID, path: String)
+    /// The user opens a web server of the computer's own, on this port.
+    /// Answered with `web`.
+    case openWeb(id: Int, port: Int)
+    /// Opens a connection to a port of the computer, by a number the device
+    /// picks. Its bytes follow in frames (`DataFrame.Kind.tunnel`).
+    case tunnelOpen(id: UInt32, port: Int)
+    /// So many more bytes of it were taken (`WebTunnel.window`).
+    case tunnelTook(id: UInt32, bytes: Int)
+    case tunnelClose(id: UInt32)
 }
 
 extension ClientMessage {
@@ -316,6 +334,7 @@ extension ClientMessage {
         case .deviceInBackground: return 36
         case .setRemoteWay, .checkRemoteWays: return 46
         case .routes: return 47
+        case .savePicture, .readFile, .openWeb, .tunnelOpen, .tunnelTook, .tunnelClose: return 48
         default: return 0
         }
     }
@@ -414,6 +433,17 @@ public enum ServerMessage: Codable, Equatable, Sendable {
     /// A notice was handled, on some device or by its agent moving on: it
     /// is taken away wherever it is shown.
     case noticeHandled(id: UInt64, handled: Notice.Handled)
+    /// Answer to `savePicture`: where it is, or why it is not.
+    case pictureSaved(id: Int, path: String?, problem: String?)
+    /// Answer to `readFile`.
+    case fileRead(id: Int, file: FileRead)
+    /// Answer to `openWeb`: `problem` when nothing answers there. `ports` are
+    /// the others that programs of this computer's sessions listen on, which
+    /// the page may ask for too.
+    case web(id: Int, ports: [Int], problem: String?)
+    case tunnelTook(id: UInt32, bytes: Int)
+    /// The server closed the connection, or there is none.
+    case tunnelClosed(id: UInt32)
 }
 
 public enum MessageCoding {

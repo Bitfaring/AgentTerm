@@ -86,7 +86,7 @@ final class AwakeKeeper {
         let powered = !options.onlyOnPower || configuration.isOnPower()
         // Any session holds the Mac awake, or only an agent at work.
         let sessions = sessions()
-        let running = options.onlyWhileWorking ? sessions.contains { $0.state?.isWorking == true } : !sessions.isEmpty
+        let running = options.onlyWhileWorking ? sessions.contains { $0.state?.isWorking == true || $0.activity?.kind == .compacting } : !sessions.isEmpty
         let wanted = isOn && running && powered
         let held =
             configuration.holdAwake.map { $0(wanted, options.display) }

@@ -37,6 +37,11 @@ public final class TerminalController: NSObject {
     public static let scrollbackLines = 20_000
 
     private var applyingRemoteSize = false
+    #if os(iOS)
+    /// An address, or the path of a file, was touched.
+    public var onLink: ((URL) -> Void)?
+    public var onFile: ((String) -> Void)?
+    #endif
     private var hasLaidOut = false
     /// The emulator's current grid. SwiftTerm does not expose it.
     private var grid: TermSize?
@@ -63,13 +68,16 @@ public final class TerminalController: NSObject {
         view.onTop = { [weak self] in
             DispatchQueue.main.async { self?.loadMoreHistory() }
         }
-        view.onLink = { url in
+        view.onLink = { [weak self] url in
             #if os(macOS)
             NSWorkspace.shared.open(url)
             #else
-            UIApplication.shared.open(url)
+            if let onLink = self?.onLink { onLink(url) } else { UIApplication.shared.open(url) }
             #endif
         }
+        #if os(iOS)
+        view.onFile = { [weak self] path in self?.onFile?(path) }
+        #endif
         view.onCopy = { text in
             #if os(macOS)
             NSPasteboard.general.clearContents()

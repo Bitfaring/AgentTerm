@@ -37,6 +37,8 @@ public enum TelemetryEvent: Equatable, Sendable {
         case header
         /// One computer more than is free. Named as when that was the second.
         case oneMoreComputer = "second_mac"
+        /// A page of a web server on a computer, once the free tries are used.
+        case webPage = "web_page"
         /// A widget, or the button of Control Center.
         case outside
     }

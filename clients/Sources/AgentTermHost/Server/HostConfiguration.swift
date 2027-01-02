@@ -44,6 +44,9 @@ extension HostServer {
         /// Where those reports are kept, one file per session, and what the
         /// agents' hooks tell of each session (`AgentHooks`).
         public var usageDirectory: URL?
+        /// Where the pictures devices send are kept while their session runs.
+        /// No space in it: Codex takes a path for a picture only then.
+        public var picturesDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("agentterm-pictures-\(UUID().uuidString)")
         /// How long since a key or the pointer was used on the Mac, in
         /// seconds; nil when that is not known. A test stands one in.
         public var idleSeconds: () -> TimeInterval? = { MacUse.idleSeconds() }

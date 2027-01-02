@@ -273,6 +273,9 @@ do {
         configuration.tailscaleAddress = { tailscaleStandIn }
     }
     configuration.remoteWaysFile = HostEnvironment.remoteWaysFile
+    // One folder for every run on this port: what a host that died left in
+    // it goes with the next one's start.
+    configuration.picturesDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("\(AppChannel.current.agentSetupName)-pictures-\(port)")
     configuration.release = release
     configuration.revision = revision
     // Notices through Apple for the devices that are away (#66): the

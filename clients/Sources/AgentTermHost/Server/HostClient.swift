@@ -18,6 +18,8 @@ extension HostServer {
         /// channel (`SecureChannel`).
         var receiver: SecureReceiver?
         var sender: SecureSender?
+        /// Its connections to web servers of this Mac, by its numbers.
+        var tunnels: [UInt32: WebTunnelEnd] = [:]
         /// What it called itself when it said hello: "Mac" for the Mac's own
         /// app, a device's name for a device.
         var name = ""

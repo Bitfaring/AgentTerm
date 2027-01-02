@@ -127,6 +127,8 @@ extension HostServer {
     private func drop(_ client: Client) {
         guard clients.removeValue(forKey: client.id) != nil else { return }
         client.connection.cancel()
+        for tunnel in client.tunnels.values { tunnel.close() }
+        client.tunnels = [:]
         if client.inFront { updateMacInUse() }
         for id in client.attached {
             guard let session = sessions[id] else { continue }
@@ -188,6 +190,7 @@ extension HostServer {
             completion: .contentProcessed { [weak self, weak client] _ in
                 guard let self, let client else { return }
                 client.unsent -= count
+                if client.unsent < WebTunnel.window { for tunnel in client.tunnels.values { tunnel.goOn() } }
                 if client.unsent < Self.caughtUpBelow, !client.behind.isEmpty { self.catchUp(client) }
             })
     }

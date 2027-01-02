@@ -57,6 +57,14 @@ struct AgentWork: Equatable {
         }
     }
 
+    /// Escape, which ends the compacting the user asked for; no hook says so.
+    /// - Returns: Whether it was compacting.
+    mutating func stopCompacting() -> Bool {
+        guard kind == .compacting else { return false }
+        kind = nil
+        return true
+    }
+
     private static func kind(of tool: String?) -> AgentActivity.Kind? {
         switch tool?.lowercased() {
         case "bash", "powershell": return .command
