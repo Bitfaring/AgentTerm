@@ -678,6 +678,7 @@ A second host stands in for the other Mac, with a project of its own.
 | WEB-5 | Programs of the sessions, and others of the computer, that listen | A page is opened | Only the ports of the sessions' programs are told | H |
 | WEB-6 | Addresses in a terminal | Read | The computer's own are known, `0.0.0.0` and `::` among them; no other machine's | U |
 | WEB-8 | A page that was open | The app closes its ports and opens them again | The page is at the port it had | H |
+| WEB-9 | A port that is taken on the device | The page, or a port it uses, is opened there | The page is at another; the port it uses is not opened at another, where nothing would look for it | H |
 | WEB-7 | Rows of a terminal with addresses, also broken over rows | A column is touched | The whole address, without the punctuation after it. `TouchedTextTests` | U |
 
 ### When an agent is done or needs you

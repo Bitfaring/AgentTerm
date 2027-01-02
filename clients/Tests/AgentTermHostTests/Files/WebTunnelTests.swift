@@ -180,6 +180,22 @@ final class WebTunnelTests: XCTestCase {
         }
     }
 
+    /// WEB-9: a port the page asks for by its number is that one or none; the
+    /// page itself may be at another. Here the server itself is at it.
+    func testAPortThatIsTaken() throws {
+        let (listener, port) = try serve { Self.answer($0, with: Data("page".utf8)) }
+        defer { listener.cancel() }
+        let told = expectation(description: "told")
+        ports.open(port, onlyTheSame: true) {
+            XCTAssertNil($0)
+            told.fulfill()
+        }
+        wait(for: [told], timeout: 10)
+        let here = try open(port)
+        XCTAssertNotEqual(here, port)
+        XCTAssertEqual(get("http://127.0.0.1:\(here)/").data, Data("page".utf8))
+    }
+
     /// WEB-5: the ports other programs of the sessions listen on are told,
     /// and no others of this computer's.
     func testTheOtherPortsOfTheSessionsAreTold() throws {
