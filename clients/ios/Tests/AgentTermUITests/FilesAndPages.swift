@@ -105,7 +105,7 @@ extension FlowTests {
         XCTAssertTrue(library.waitForExistence(timeout: 5), "the + has no Photo Library")
         if pictures { capture("68-add-menu") }
         library.tap()
-        let photos = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo'"))
+        let photos = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info' AND label BEGINSWITH 'Photo'"))
         XCTAssertTrue(photos.element(boundBy: count - 1).waitForExistence(timeout: 20), "the photos did not open")
         for index in 0..<count { photos.element(boundBy: index).tap() }
         if pictures { capture("69-photos") }
@@ -152,11 +152,13 @@ extension FlowTests {
         XCTAssertTrue(third.waitForNonExistence(timeout: 5), "the picture is still there")
         // Another field is on screen with the phone on its side.
         XCUIDevice.shared.orientation = .landscapeLeft
-        XCTAssertTrue(app.buttons["terminal-back"].waitForExistence(timeout: 10))
+        // An iPad keeps the bar over the terminal.
+        let losesItsBar = UIDevice.current.userInterfaceIdiom == .phone
+        if losesItsBar { XCTAssertTrue(app.buttons["terminal-back"].waitForExistence(timeout: 10)) }
         XCTAssertTrue(app.images["compose-picture-1"].waitForExistence(timeout: 5), "the pictures went as the phone was turned")
         capture("70b-on-its-side")
         XCUIDevice.shared.orientation = .portrait
-        XCTAssertTrue(app.buttons["terminal-back"].waitForNonExistence(timeout: 10))
+        if losesItsBar { XCTAssertTrue(app.buttons["terminal-back"].waitForNonExistence(timeout: 10)) }
         compose.tap()
         compose.typeText("What is in this picture?")
         capture("71-with-words")
