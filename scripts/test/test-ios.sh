@@ -92,10 +92,15 @@ if [ "${NOTNOW:-}" = only ]; then DONE_AFTER=8; fi
 # enough for the test to write a prompt first (IOS-12, #232).
 ASK_AFTER=""
 if [ "${ASK:-}" = only ] || [ "${SIRI:-}" = only ] || [ "${WATCH:-}" = only ] || [ "${WIDGET:-}" = only ]; then ASK_AFTER=15; fi
+# LOCK=only has it ask once the app is locked and out of sight (IOS-36).
+if [ "${LOCK:-}" = only ]; then ASK_AFTER=45; export AGENTTERM_ALERT_DELAY=1; fi
+# PROMPTS=only has it write down each size its terminal is given (IOS-37).
+DEMO_SIZES=""
+if [ "${PROMPTS:-}" = only ]; then DEMO_SIZES=1; fi
 # ALLOW=only has it ask to run a command, twice (HOME-5).
 ALLOW_AFTER=""
 if [ "${ALLOW:-}" = only ]; then ALLOW_AFTER=10; fi
-HOME="$FAKE_HOME" ZDOTDIR="$FAKE_HOME" CFFIXED_USER_HOME="$FAKE_HOME" AGENTTERM_STATE_DIR="$STATE" AGENTTERM_DEMO_ALLOW_AFTER="$ALLOW_AFTER" AGENTTERM_DEMO_DONE_AFTER="$DONE_AFTER" AGENTTERM_DEMO_ASK_AFTER="$ASK_AFTER" AGENTTERM_DEMO_TOOL="$AGENTTERMD" AGENTTERM_TAILSCALE_ADDRESS="$TAILSCALE_STANDIN" "$AGENTTERMD" --port "$PORT" --local-only --no-account-usage --home "$FAKE_HOME" --agents "$AGENTS" > "$STATE/daemon.log" 2>&1 &
+HOME="$FAKE_HOME" ZDOTDIR="$FAKE_HOME" CFFIXED_USER_HOME="$FAKE_HOME" AGENTTERM_STATE_DIR="$STATE" AGENTTERM_DEMO_SIZES="$DEMO_SIZES" AGENTTERM_DEMO_ALLOW_AFTER="$ALLOW_AFTER" AGENTTERM_DEMO_DONE_AFTER="$DONE_AFTER" AGENTTERM_DEMO_ASK_AFTER="$ASK_AFTER" AGENTTERM_DEMO_TOOL="$AGENTTERMD" AGENTTERM_TAILSCALE_ADDRESS="$TAILSCALE_STANDIN" "$AGENTTERMD" --port "$PORT" --local-only --no-account-usage --home "$FAKE_HOME" --agents "$AGENTS" > "$STATE/daemon.log" 2>&1 &
 DAEMON=$!
 # The second one says it is of an older release, to see the phone's warning.
 # Neither asks the agents' services, nor runs in the home of the person
@@ -209,6 +214,12 @@ if [ "${ALLOW:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_ALLOW=1; fi
 # ARRANGE=only puts sessions in another order, from a row's menu and by
 # dragging one onto another (HOME-3), and nothing else.
 if [ "${ARRANGE:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_ARRANGE=1; fi
+# PROMPTS=only saves prompts, puts them in the message field, and puts other
+# keys in the bar over the keyboard (IOS-33 to IOS-35, IOS-37), and nothing else.
+if [ "${PROMPTS:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_PROMPTS=1 TEST_RUNNER_AGENTTERM_SIZES="$FAKE_HOME/.demo-agent/claude-sizes"; fi
+# LOCK=only locks the app with the simulator's Face ID and answers a stand-in
+# Claude Code from a notification meanwhile (IOS-36), and nothing else.
+if [ "${LOCK:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_LOCK=1; fi
 # PRO=only has the test store sell AgentTerm Pro when a third computer is paired
 # (PRO-2), and nothing else.
 if [ "${PRO:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_PRO=1; fi
@@ -310,6 +321,12 @@ if "${XCODEBUILD[@]}" test-without-building > "$LOG" 2>&1; then
     if [ "${OFFLINE:-}" = only ]; then echo "iOS UI test passed (typing while the Mac is gone only)."; rm -f "$LOG"; exit 0; fi
     if [ "${PRO:-}" = only ]; then echo "iOS UI test passed (AgentTerm Pro only)."; rm -f "$LOG"; exit 0; fi
     if [ "${ARRANGE:-}" = only ]; then echo "iOS UI test passed (the order of the sessions only)."; rm -f "$LOG"; exit 0; fi
+    if [ "${PROMPTS:-}" = only ]; then echo "iOS UI test passed (prompts and the key bar only)."; rm -f "$LOG"; exit 0; fi
+    if [ "${LOCK:-}" = only ]; then
+        INPUT="$FAKE_HOME/.demo-agent/claude-input"
+        grep -qF 'INPUT "\u001b[B\n"' "$INPUT" || { echo "test-ios.sh: the agent did not get the answer given while the app was locked; it received:" >&2; cat "$INPUT" >&2; exit 1; }
+        echo "iOS UI test passed (App Lock only)."; rm -f "$LOG"; exit 0
+    fi
     if [ "${ALLOW:-}" = only ]; then
         ANSWERS="$FAKE_HOME/.demo-agent/claude-allowed"
         [ "$(cat "$ANSWERS" 2>/dev/null | tr '\n' ' ')" = "ALLOWED DENIED " ] || { echo "test-ios.sh: the agent was not told what the list was; it received:" >&2; cat "$ANSWERS" >&2; exit 1; }

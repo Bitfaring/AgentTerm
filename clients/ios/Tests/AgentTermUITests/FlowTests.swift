@@ -6,10 +6,10 @@ import XCTest
 /// it, go back. Run it with scripts/test/test-ios.sh, which starts the host and
 /// passes its pairing link in.
 final class FlowTests: XCTestCase {
-    private let environment = ProcessInfo.processInfo.environment
+    let environment = ProcessInfo.processInfo.environment
 
     /// Saves a screenshot next to the test results when a folder was given.
-    private func capture(_ name: String) {
+    func capture(_ name: String) {
         let screenshot = XCUIScreen.main.screenshot()
         let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = name
@@ -29,7 +29,7 @@ final class FlowTests: XCTestCase {
     /// for by itself; what picking it is for is the caller's to check.
     /// - Parameter open: Looked at while the menu is open, before the pick.
     /// - Parameter hold: How long the finger stays on the entry; a tap without it.
-    private func pick(
+    func pick(
         _ entry: String, fromMenuOf element: XCUIElement, in app: XCUIApplication, hold: TimeInterval? = nil, open: () -> Void = {}, file: StaticString = #filePath,
         line: UInt = #line
     ) {
@@ -615,6 +615,14 @@ final class FlowTests: XCTestCase {
         if environment["AGENTTERM_ONLY_ARRANGE"] != nil {
             app.navigationBars.buttons.firstMatch.tap()
             return arrangeThree(app, compose: compose)
+        }
+        if environment["AGENTTERM_ONLY_PROMPTS"] != nil {
+            app.navigationBars.buttons.firstMatch.tap()
+            return promptsAndKeys(app, compose: compose)
+        }
+        if environment["AGENTTERM_ONLY_LOCK"] != nil {
+            app.navigationBars.buttons.firstMatch.tap()
+            return lockTheApp(app, compose: compose)
         }
         if environment["AGENTTERM_ONLY_SIRI"] != nil {
             app.navigationBars.buttons.firstMatch.tap()

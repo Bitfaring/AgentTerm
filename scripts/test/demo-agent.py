@@ -19,12 +19,15 @@ answered; what it is sent is written down (`ask_later`, #232).
 With AGENTTERM_DEMO_ALLOW_AFTER=<seconds>, `claude` asks to run a command
 that many seconds after it starts, and once more after it was answered;
 what it was told is written down too (`ask_to_run_later`, HOME-5).
+With AGENTTERM_DEMO_SIZES, each writes down every size its terminal is given
+(`~/.demo-agent/<agent>-sizes`, IOS-37).
 With AGENTTERM_DEMO_STATES, each tells its hooks what the store's pictures
 show it doing: Claude Code and Antigravity done, Copilot at work, Codex
 waiting to be allowed a command.
 """
 import json
 import os
+import signal
 import subprocess
 import sys
 import textwrap
@@ -301,6 +304,21 @@ def other(cols):
     return [BOLD + names.get(NAME, NAME) + RESET, DIM + os.path.basename(os.getcwd()) + RESET, "", "❯ "]
 
 
+def note_sizes():
+    """A line for each time its terminal is resized, for the iPhone's test of
+    how often the keyboard does that."""
+    if not os.environ.get("AGENTTERM_DEMO_SIZES"):
+        return
+    folder = os.path.expanduser("~/.demo-agent")
+    os.makedirs(folder, exist_ok=True)
+
+    def note(*_):
+        with open(os.path.join(folder, NAME + "-sizes"), "a") as written:
+            written.write(f"{size().columns}x{size().lines}\n")
+
+    signal.signal(signal.SIGWINCH, note)
+
+
 def draw(cols, rows):
     lines = claude(cols) if NAME == "claude" else other(cols)
     # The end of it is what shows, as in a terminal that scrolled.
@@ -315,6 +333,7 @@ def main():
     if sys.argv[1:2] and sys.argv[1] in ("mcp", "plugin", "features", "app-server"):
         print(f"{NAME}: this stand-in has no {sys.argv[1]} command")
         sys.exit(1)
+    note_sizes()
     set_up()
     tell_state()
     if NAME == "claude":
