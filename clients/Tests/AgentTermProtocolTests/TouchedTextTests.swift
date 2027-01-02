@@ -66,9 +66,11 @@ final class TouchedTextTests: XCTestCase {
         XCTAssertEqual(touched(broken, width: 21, row: 0, on: "Users"), .file("/Users/me/project/docs/plan.md"))
         XCTAssertEqual(touched(broken, width: 21, row: 1, on: "docs"), .file("/Users/me/project/docs/plan.md"))
         XCTAssertEqual(touched(broken, width: 21, row: 2, on: "plan"), .file("/Users/me/project/docs/plan.md"))
-        let ofWindows = [#"● C:\Users\me\proj"#, #"  ect\docs\"#, "  plan.md"]
-        XCTAssertEqual(touched(ofWindows, width: 19, row: 2, on: "plan"), touched([#"C:\Users\me\project\docs\plan.md"#], on: "plan"))
-        XCTAssertEqual(touched([#"● C:\Users\me\docs\"#, "  plan.md"], width: 20, row: 1, on: "plan"), .file(#"C:\Users\me\docs\plan.md"#))
+        // A PC's, of an agent there.
+        let ofWindows = [#"● C:\Users\me\project\"#, #"  documentation\notes\"#, "  plan.md"]
+        for (row, part) in [(0, "Users"), (1, "notes"), (2, "plan")] {
+            XCTAssertEqual(touched(ofWindows, width: 23, row: row, on: part), .file(#"C:\Users\me\project\documentation\notes\plan.md"#), part)
+        }
         // A file under a word that is no path, or under another file, is one by itself.
         XCTAssertEqual(touched(["I wrote it all down", "plan.md"], width: 20, row: 1, on: "plan"), .file("plan.md"))
         XCTAssertEqual(touched(["made docs/a.md", "plan.md"], width: 15, row: 1, on: "plan"), .file("plan.md"))
