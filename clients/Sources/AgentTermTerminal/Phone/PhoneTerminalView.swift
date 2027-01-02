@@ -48,14 +48,32 @@ public final class PhoneTerminalView: TerminalView, TerminalViewDelegate {
         // while a finger moves the view, so where the view is is watched.
         offsetWatch = observe(\.contentOffset, options: [.new]) { [weak self] view, _ in
             MainActor.assumeIsolated {
-                guard view.contentOffset.y <= 1, view.isTracking || view.isDecelerating else { return }
-                self?.onTop?()
+                guard view.contentOffset.y <= 1, view.isDecelerating else { return }
+                self?.sayAtTop()
             }
         }
+        panGestureRecognizer.addTarget(self, action: #selector(dragged))
     }
 
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Not while a finger is on it: the view is the finger's then, and the
+    /// emulator cannot put the line that was in view back there once the
+    /// lines above it have come (#383).
+    private func sayAtTop() {
+        guard !isTracking else { return }
+        onTop?()
+    }
+
+    /// A finger lifted at the top without a push: nothing moves after it.
+    @objc private func dragged(_ drag: UIPanGestureRecognizer) {
+        guard drag.state == .ended || drag.state == .cancelled else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, contentOffset.y <= 1 else { return }
+            sayAtTop()
+        }
+    }
 
     /// No one shows it any more. Without this the screen's clock and the
     /// notification center keep what SwiftTerm gave them for each terminal
@@ -164,7 +182,7 @@ public final class PhoneTerminalView: TerminalView, TerminalViewDelegate {
     nonisolated public func scrolled(source: TerminalView, position: Double) {
         // At the top of what is loaded: the lines above it are asked for.
         guard position <= 0.001 else { return }
-        DispatchQueue.main.async { [weak self] in self?.onTop?() }
+        DispatchQueue.main.async { [weak self] in self?.sayAtTop() }
     }
 
     nonisolated public func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {

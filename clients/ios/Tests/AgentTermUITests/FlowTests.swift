@@ -1,4 +1,5 @@
 import StoreKitTest
+import Vision
 import XCTest
 
 /// Walks through the app against a real host: pair, start a session, type in
@@ -271,15 +272,36 @@ final class FlowTests: XCTestCase {
         func asked() -> Int { Int(loaded.value as? String ?? "") ?? 0 }
         var seen: [Int] = []
         for _ in 0..<120 where seen.count < 2 {
-            terminal.swipeDown(velocity: .fast)
+            if seen.isEmpty {
+                // The first page with the finger still moving as it comes.
+                let top = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+                top.press(forDuration: 0.05, thenDragTo: terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)), withVelocity: 120, thenHoldForDuration: 0)
+            } else {
+                terminal.swipeDown(velocity: .fast)
+            }
             sleep(1)
             let now = asked()
             if now > (seen.last ?? 500) {
                 seen.append(now)
                 capture("17-history-page-\(seen.count)")
+                // `seq` wrote each line's own number: with so many lines
+                // above the screen, the first in view was this one.
+                let wasInView = 3_000 - (now - 1_000) - 40
+                let first = firstNumberInSight(in: terminal)
+                XCTAssertEqual(Double(first), Double(wasInView), accuracy: 60, "the line in view did not stay there as page \(seen.count) came")
             }
         }
         XCTAssertEqual(seen, [1_500, 2_500], "scrolling up did not load earlier lines a page at a time")
+    }
+
+    /// Read off the picture: the terminal says its lines nowhere else. The
+    /// smallest, as they count up.
+    private func firstNumberInSight(in terminal: XCUIElement) -> Int {
+        guard let picture = terminal.screenshot().image.cgImage else { return 0 }
+        let request = VNRecognizeTextRequest()
+        request.usesLanguageCorrection = false
+        try? VNImageRequestHandler(cgImage: picture).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first.flatMap { Int($0.string) } }.filter { $0 > 1_000 }.min() ?? 0
     }
 
     private func landscape(_ app: XCUIApplication, compose: XCUIElement) {
