@@ -11,6 +11,9 @@
 
 namespace agentterm {
 
+constexpr int kMostFilesAtOnce = 4;
+constexpr size_t kMostFilesUnsent = 2 * MostOf(ReadableKind::Picture);
+
 void Server::SavePicture(Client& client, const Json& id, SessionId session, const std::string& data) {
     const auto picture = FromBase64(data);
     if (!picture) return SendError(client, "malformed message");
@@ -24,12 +27,19 @@ void Server::SavePicture(Client& client, const Json& id, SessionId session, cons
 void Server::ReadFile(Client& client, const Json& id, SessionId session, const std::string& path) {
     const Session* found = FindSession(session);
     if (!found) return Send(client, {"fileRead", {{"id", id}, {"file", FileRead{path, std::nullopt, std::nullopt, "no such session"}}}});
+    // Each is megabytes that wait here while a slow network takes them.
+    if (client.files_being_read >= kMostFilesAtOnce || client.unsent >= kMostFilesUnsent)
+        return Send(client, {"fileRead", {{"id", id}, {"file", FileRead{path, std::nullopt, std::nullopt, file_words::kTooManyAtOnce}}}});
+    ++client.files_being_read;
     asked_.Post([this, client = client.id, id, path, program = found->pty->ProcessId(), cwd = found->info.cwd] {
         std::vector<std::string> folders = {cwd};
         if (const auto front = FolderInFront(program)) folders.insert(folders.begin(), *front);
         Message message{"fileRead", {{"id", id}, {"file", ReadComputerFile(path, folders, home_)}}};
         loop_.Post([this, client, message = std::move(message)] {
-            if (Client* asker = Find(client)) Send(*asker, message);
+            Client* asker = Find(client);
+            if (!asker) return;
+            --asker->filesBeingRead;
+            Send(*asker, message);
         });
     });
 }

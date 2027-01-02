@@ -49,6 +49,8 @@ private struct FilePage: View {
     let file: FileToRead
     let follow: (URL) -> Void
     @State private var read: FileRead?
+    /// What is shown of it.
+    @State private var html = ""
     @State private var problem: String?
     @State private var isReading = false
 
@@ -57,7 +59,7 @@ private struct FilePage: View {
     var body: some View {
         Group {
             if let read, read.data != nil {
-                FileWebView(read: read, load: { try await link.files.read($0, of: file.session) }, follow: follow)
+                FileWebView(read: read, html: html, load: { try await link.files.read($0, of: file.session) }, follow: follow)
                     .ignoresSafeArea(edges: .bottom)
                     .overlay(alignment: .top) { if let problem { note(problem) } }
             } else if let problem {
@@ -104,6 +106,11 @@ private struct FilePage: View {
             .accessibilityIdentifier("file-problem")
     }
 
+    private nonisolated static func page(of read: FileRead) -> String {
+        guard ReadableFile(path: read.path) == .markdown else { return ReaderPage.picture(at: ComputerFileURL.url(of: read.path), named: read.path) }
+        return ReaderPage.markdown(String(decoding: read.data ?? Data(), as: UTF8.self))
+    }
+
     /// What is on screen stays there when it cannot be read again.
     private func load() async {
         isReading = true
@@ -111,7 +118,9 @@ private struct FilePage: View {
         do {
             let now = try await link.files.read(read?.path ?? file.path, of: file.session)
             problem = now.problem
-            if now.data != nil || read == nil { read = now }
+            // A large one takes a moment to be made ready.
+            let page = await Task.detached { Self.page(of: now) }.value
+            if now.data != nil || read == nil { (read, html) = (now, page) }
         } catch {
             problem = error.localizedDescription
         }
@@ -121,6 +130,7 @@ private struct FilePage: View {
 /// The page itself (`ReaderPage`), with JavaScript off.
 private struct FileWebView: UIViewRepresentable {
     let read: FileRead
+    let html: String
     let load: (String) async throws -> FileRead
     let follow: (URL) -> Void
 
@@ -148,12 +158,8 @@ private struct FileWebView: UIViewRepresentable {
         // Read again, it goes on where the user was.
         if coordinator.shown != nil { coordinator.place = view.scrollView.contentOffset }
         coordinator.shown = read
+        coordinator.forget()
         view.loadHTMLString(html, baseURL: ComputerFileURL.url(of: read.path))
-    }
-
-    private var html: String {
-        guard ReadableFile(path: read.path) == .markdown else { return ReaderPage.picture(at: ComputerFileURL.url(of: read.path), named: read.path) }
-        return ReaderPage.markdown(String(decoding: read.data ?? Data(), as: UTF8.self))
     }
 
     @MainActor
@@ -164,6 +170,30 @@ private struct FileWebView: UIViewRepresentable {
         var place: CGPoint?
         /// The pictures asked for and not given up by the page.
         private var asked: [ObjectIdentifier: Task<Void, Never>] = [:]
+        /// One after another, each once, and no more than a page needs: a
+        /// file may name the same large one a thousand times.
+        private var last: Task<Data?, Never>?
+        private var found: [String: Task<Data?, Never>] = [:]
+        private var size = 0
+        private static let mostOfAPage = 100 * 1024 * 1024
+
+        func forget() {
+            found = [:]
+            size = 0
+        }
+
+        private func picture(_ path: String) async -> Data? {
+            if let asked = found[path] { return await asked.value }
+            let before = last
+            let task = Task { [weak self] () -> Data? in
+                _ = await before?.value
+                guard let self, size < Self.mostOfAPage, let data = try? await load(path).data else { return nil }
+                size += data.count
+                return data
+            }
+            (last, found[path]) = (task, task)
+            return await task.value
+        }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             guard let url = action.request.url else { return .cancel }
@@ -188,7 +218,7 @@ private struct FileWebView: UIViewRepresentable {
                     return self?.end(task, id) { $0.didFailWithError(URLError(.unsupportedURL)) } ?? ()
                 }
                 let isShown = shown.map { ComputerFileURL.url(of: $0.path) == url } ?? false
-                let data = isShown ? shown?.data : try? await load(path).data
+                let data = isShown ? shown?.data : await picture(path)
                 end(task, id) { task in
                     guard let data else { return task.didFailWithError(URLError(.fileDoesNotExist)) }
                     task.didReceive(URLResponse(url: url, mimeType: ComputerFileURL.mimeType(of: path), expectedContentLength: data.count, textEncodingName: nil))

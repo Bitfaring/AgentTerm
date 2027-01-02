@@ -67,6 +67,7 @@ inline constexpr const char* kNotFound = "There is no such file on the computer.
 inline constexpr const char* kIsFolder = "That is a folder.";
 inline constexpr const char* kNotReadable = "The file could not be read.";
 inline constexpr const char* kOtherKind = "Only Markdown files and pictures are shown here.";
+inline constexpr const char* kTooManyAtOnce = "Too many files were asked for at once. Try again.";
 inline constexpr const char* kNotAPicture = "The picture could not be read.";
 std::string TooLarge(uint64_t bytes, size_t most);
 std::string PictureTooLarge(size_t bytes);

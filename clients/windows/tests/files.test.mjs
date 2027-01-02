@@ -137,3 +137,13 @@ test('a file that is not shown says why, and nothing of it is sent', async () =>
   }
   assert.equal((await read(999, 'a.md')).problem, 'no such session');
 });
+
+test('of many files asked for at once a few are read', async () => {
+  const file = path.join(host.home, 'large.png');
+  fs.writeFileSync(file, Buffer.alloc(5 * 1024 * 1024));
+  const { info } = await cmdSession(window);
+  const answers = await Promise.all(Array.from({ length: 30 }, () => read(info.id, file)));
+  assert.ok(answers.some(({ data }) => data !== undefined));
+  assert.ok(answers.some(({ problem }) => problem === 'Too many files were asked for at once. Try again.'));
+  assert.notEqual((await read(info.id, file)).data, undefined);
+});

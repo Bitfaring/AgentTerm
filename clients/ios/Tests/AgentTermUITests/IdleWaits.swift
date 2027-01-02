@@ -20,6 +20,13 @@ import XCTest
 /// replaced and the steps wait as before, which `isAvailable` tells.
 enum IdleWaits {
     private static var skipping = false
+    /// A wait for the app's animations took its whole minute: iOS counts one
+    /// that is over as still running, with nothing drawn and no work done,
+    /// until the app ends. Now and then the first keyboard after a launch
+    /// does that (iOS 27.3, 2027-01-03). From then on the steps
+    /// wait for the app alone, rather than a minute each.
+    private static var animationsNeverEnd = false
+    private static let wholeWait: TimeInterval = 45
     private static var installed = false
     /// The waits that were found to replace, by their names.
     private(set) static var found: [String] = []
@@ -38,6 +45,21 @@ enum IdleWaits {
         skipping = true
         defer { skipping = false }
         return try steps()
+    }
+
+    /// Before the first step of a test.
+    static func begin() {
+        install()
+        animationsNeverEnd = false
+    }
+
+    private static func timed(_ animations: Bool, _ wait: (Bool) -> Void) {
+        guard !skipping else { return }
+        let asks = animations && !animationsNeverEnd, began = Date()
+        wait(asks)
+        guard asks, Date().timeIntervalSince(began) > wholeWait else { return }
+        animationsNeverEnd = true
+        NSLog("MEASURE idle: the animations were never over; not waited for from here on")
     }
 
     private static func install() {
@@ -62,14 +84,14 @@ enum IdleWaits {
                 typealias Wait = @convention(c) (AnyObject, Selector, Bool) -> Void
                 let wait = unsafeBitCast(original, to: Wait.self)
                 let block: @convention(block) (AnyObject, Bool) -> Void = { process, animations in
-                    if !skipping { wait(process, selector, animations) }
+                    timed(animations) { wait(process, selector, $0) }
                 }
                 method_setImplementation(method, imp_implementationWithBlock(block))
             case 4:
                 typealias Wait = @convention(c) (AnyObject, Selector, Bool, Bool) -> Void
                 let wait = unsafeBitCast(original, to: Wait.self)
                 let block: @convention(block) (AnyObject, Bool, Bool) -> Void = { process, animations, before in
-                    if !skipping { wait(process, selector, animations, before) }
+                    timed(animations) { wait(process, selector, $0, before) }
                 }
                 method_setImplementation(method, imp_implementationWithBlock(block))
             default:

@@ -54,6 +54,43 @@ struct PictureStrip: View {
     }
 }
 
+/// The photo library and the camera, over the whole screen of a session:
+/// what presents them stays when the phone is turned.
+struct PicturePickers: ViewModifier {
+    @ObservedObject var pictures: PictureMessages
+    let session: SessionID
+    @State private var photos: [PhotosPickerItem] = []
+
+    private func isOpen(_ source: PictureMessages.Source) -> Binding<Bool> {
+        Binding {
+            pictures.source == source
+        } set: {
+            if !$0, pictures.source == source { pictures.source = nil }
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            // Out of the app's own hands: it is given the pictures picked,
+            // and asks for no leave to see the others.
+            .photosPicker(
+                isPresented: isOpen(.library), selection: $photos, maxSelectionCount: max(1, SentPicture.mostAtOnce - pictures.of(session).count),
+                selectionBehavior: .ordered, matching: .images
+            )
+            .onChange(of: photos) { _, picked in
+                guard !picked.isEmpty else { return }
+                photos = []
+                Task {
+                    var found: [Data] = []
+                    for item in picked { if let data = try? await item.loadTransferable(type: Data.self) { found.append(data) } }
+                    pictures.add(found, to: session)
+                    if found.count < picked.count { pictures.say(PictureWords.unreadable, of: session) }
+                }
+            }
+            .fullScreenCover(isPresented: isOpen(.camera)) { CameraPicker { pictures.add([$0], to: session) }.ignoresSafeArea() }
+    }
+}
+
 /// The camera, for one picture.
 struct CameraPicker: UIViewControllerRepresentable {
     static var isThere: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }

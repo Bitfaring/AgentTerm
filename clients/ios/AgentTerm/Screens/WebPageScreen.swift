@@ -25,7 +25,7 @@ struct WebPageScreen: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if page.hasShown, link.status != .connected { note("Reconnecting to \(link.name)…") }
+                if link.status != .connected { note("Reconnecting to \(link.name)…") }
                 if let problem = page.problem {
                     ContentUnavailableView {
                         Label(page.address, systemImage: "globe")
@@ -123,10 +123,13 @@ private final class WebPage: NSObject, ObservableObject {
     /// Without Pro, once the page has opened.
     @Published private(set) var triesLeft: Int?
 
-    private var ports: ComputerPorts?
     /// The port of this device that has the computer's.
     private var here: Int?
-    private var isStarting = false
+    /// Counts what begins and ends listening: an answer that comes after the
+    /// page was closed, or left, opens nothing.
+    private var attempt = 0
+    private var isListening = false
+    private var stopped: Date?
     private var watches: [NSKeyValueObservation] = []
 
     init(_ address: LocalWebAddress, on link: MacLink) {
@@ -176,14 +179,14 @@ private final class WebPage: NSObject, ObservableObject {
 
     /// The app is in front again, or the computer is back.
     func goOn() {
-        guard ports == nil, problem == nil, link.status == .connected else { return }
+        guard !isListening, problem == nil, link.status == .connected else { return }
         Task { await listen(loading: !hasShown) }
     }
 
     func pause() {
+        attempt += 1
+        isListening = false
         link.ports.use(nil)
-        ports?.close()
-        ports = nil
     }
 
     func close() {
@@ -192,26 +195,31 @@ private final class WebPage: NSObject, ObservableObject {
     }
 
     private func listen(loading: Bool) async {
-        guard !isStarting else { return }
-        isStarting = true
-        defer { isStarting = false }
         pause()
+        let mine = attempt
+        isListening = true
         do {
             let others = try await link.files.web(port: wanted.port)
+            guard mine == attempt else { return }
             guard let connection = link.connection?.direct else { throw ComputerFiles.Problem(FileWords.notConnected(link.name)) }
             let ports = ComputerPorts(through: connection)
-            self.ports = ports
             link.ports.use(ports)
-            guard let port = await ports.open(wanted.port) else { throw ComputerFiles.Problem(WebWords.noPort) }
+            let port = await ports.open(wanted.port, before: here)
+            // Closed with the pause that came meanwhile.
+            guard mine == attempt else { return }
+            guard let port else { throw ComputerFiles.Problem(WebWords.noPort) }
             // What the page calls beside its own server: only at the same port
             // is it found.
             for other in others { _ = await ports.open(other, onlyTheSame: true) }
+            guard mine == attempt else { return }
             let moved = here != nil && here != port
             here = port
             if loading || moved { view.load(URLRequest(url: url(at: port), cachePolicy: .reloadIgnoringLocalCacheData)) }
         } catch {
+            guard mine == attempt else { return }
             pause()
-            problem = error.localizedDescription
+            // Connected again, it goes on by itself.
+            if link.status == .connected { problem = error.localizedDescription }
         }
     }
 
@@ -224,7 +232,7 @@ private final class WebPage: NSObject, ObservableObject {
     // MARK: The page
 
     func reload() {
-        if ports == nil || view.url == nil { start() } else { view.reload() }
+        if !isListening || view.url == nil { start() } else { view.reload() }
     }
 
     @objc private func pulled() {
@@ -251,7 +259,13 @@ extension WebPage: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { reload() }
+
+    /// iOS stopped the page. Once it is loaded again; a page that is stopped
+    /// at once again would be so without end.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        defer { stopped = Date() }
+        if let stopped, Date().timeIntervalSince(stopped) < 30 { problem = WebWords.pageStopped } else { reload() }
+    }
 
     /// What a development server signs itself is taken from the computer's
     /// own ports alone, which nobody is in between of.

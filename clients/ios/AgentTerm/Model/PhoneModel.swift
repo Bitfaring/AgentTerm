@@ -115,6 +115,7 @@ final class PhoneModel: ObservableObject {
 
     func pruneDrafts(of mac: String, keeping sessions: [SessionInfo]) {
         drafts.prune(mac: mac, keeping: sessions, paired: Set(links.map(\.id)))
+        links.first { $0.id == mac }?.pictures.keep(Set(sessions.map { Drafts.key(mac: mac, session: $0) }))
     }
 
     // MARK: Told of the agents, in the app and out of it

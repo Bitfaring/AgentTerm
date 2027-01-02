@@ -87,6 +87,7 @@ private:
         std::optional<std::vector<Route>> routesTold;
         /// Its connections to web servers of this PC.
         std::shared_ptr<WebTunnels> tunnels;
+        int filesBeingRead = 0;
 
         bool IsAuthenticated() const { return identity.has_value(); }
         /// This PC's own app.

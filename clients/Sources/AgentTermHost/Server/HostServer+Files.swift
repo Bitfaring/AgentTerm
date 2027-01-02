@@ -47,11 +47,20 @@ extension HostServer {
 
     // MARK: Files
 
+    private static let mostFilesAtOnce = 4
+    private static let mostFilesUnsent = 2 * ReadableFile.picture.most
+
     /// A file the user touched in a session's terminal.
     func readFile(_ path: String, id: Int, of session: SessionID, for client: Client) {
         guard let session = sessions[session] else { return send(.fileRead(id: id, file: FileRead(path: path, problem: "no such session")), to: client) }
+        // Each is megabytes that wait here while a slow network takes them.
+        guard client.filesBeingRead < Self.mostFilesAtOnce, client.unsent < Self.mostFilesUnsent else {
+            return send(.fileRead(id: id, file: FileRead(path: path, problem: FileWords.tooManyAtOnce)), to: client)
+        }
+        client.filesBeingRead += 1
         let folders = [session.process.foregroundFolder, session.info.cwd].compactMap { $0 }, home = configuration.home
         work(for: client, { Self.read(path, in: folders, home: home) }) { server, client, file in
+            client.filesBeingRead -= 1
             server.send(.fileRead(id: id, file: file), to: client)
         }
     }

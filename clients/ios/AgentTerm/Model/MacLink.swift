@@ -56,6 +56,8 @@ final class MacLink: ObservableObject, Identifiable {
     let errands = Errands()
     /// Its files and web servers.
     private(set) lazy var files = ComputerFiles(self)
+    /// Messages with pictures, for its agents.
+    private(set) lazy var pictures = PictureMessages(self)
     /// Takes what comes of its web servers, where it comes.
     let ports = PortsInUse()
 

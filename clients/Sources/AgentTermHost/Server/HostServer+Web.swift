@@ -15,19 +15,22 @@ extension HostServer {
         var end: WebTunnelEnd?
         var answered = false
         end = WebTunnelEnd(port: port, queue: queue) { [weak self, weak client] event in
-            guard let self, let client, !answered else { return }
+            guard !answered else { return }
             switch event {
-            case .connected:
+            case .connected, .closed:
+                // Also once the device has gone, or it would stay open.
                 answered = true
                 end?.close()
                 end = nil
+            case .received, .took: return
+            }
+            guard let self, let client else { return }
+            switch event {
+            case .connected:
                 self.work(for: client, { ListeningPorts.of(descendantsOf: roots).subtracting([port, own]).filter { $0 >= 1_024 }.sorted() }) { server, client, ports in
                     server.send(.web(id: id, ports: Array(ports.prefix(WebTunnel.mostPorts)), problem: nil), to: client)
                 }
-            case .closed:
-                answered = true
-                end = nil
-                self.send(.web(id: id, ports: [], problem: WebWords.nothingListens(port, on: name)), to: client)
+            case .closed: self.send(.web(id: id, ports: [], problem: WebWords.nothingListens(port, on: name)), to: client)
             case .received, .took: break
             }
         }

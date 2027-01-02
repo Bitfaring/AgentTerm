@@ -1899,7 +1899,10 @@ does nothing on an iPhone, nor on an iPad narrowed to the compact width.
   servers, one question with one answer each, the connection lost being one.
   A picture is sent there first (`savePicture`); the agent is then given the
   path by a paste of its own (`SentPicture.typed`), the words after it, and
-  Return half a second later. The host keeps pictures in
+  Return half a second later. `PictureMessages` does this for the field,
+  which is another one once the phone is turned, and looks again before it
+  types and before the Return that the session's agent is there and asks
+  nothing: a shell would run the message. The host keeps pictures in
   a folder by session, removed when the session ends and when the host
   starts.
 - `FileScreen` shows `ReaderPage`'s HTML in a web view without JavaScript,
