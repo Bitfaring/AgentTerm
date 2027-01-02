@@ -79,7 +79,7 @@ test('a picture is kept in a file of the user’s alone while its session runs',
 test('a picture that is not kept says why', async () => {
   const { info } = await cmdSession(window);
   assert.deepEqual(await save(info.id, Buffer.from('#!/bin/sh')), { id: asked, problem: 'The picture could not be read.' });
-  assert.equal((await save(info.id, Buffer.concat([kJpeg, Buffer.alloc(kMostOfAPicture)]))).problem, 'The picture is 10.5 MB. Up to 10.5 MB can be sent.');
+  assert.equal((await save(info.id, Buffer.concat([kJpeg, Buffer.alloc(kMostOfAPicture)]))).problem, 'The picture is 10.1 MB. Up to 10 MB can be sent.');
   assert.equal((await save(999, kPng)).problem, 'no such session');
   phone.send('savePicture', { id: 0, session: info.id, data: 'no base64' });
   assert.equal((await phone.next('error'))._0, 'malformed message');
@@ -129,7 +129,7 @@ test('a file that is not shown says why, and nothing of it is sent', async () =>
     ['none.md', 'There is no such file on the computer.'],
     ['folder.md', 'That is a folder.'],
     ['key.pem', 'Only Markdown files and pictures are shown here.'],
-    ['large.md', 'The file is 2.1 MB. Up to 2.1 MB is shown here.'],
+    ['large.md', 'The file is 2.1 MB. Up to 2 MB is shown here.'],
   ]) {
     const answer = await read(info.id, file);
     assert.deepEqual([answer.problem, answer.data], [problem, undefined], file);

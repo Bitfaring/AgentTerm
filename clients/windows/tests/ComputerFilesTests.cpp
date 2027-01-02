@@ -48,14 +48,13 @@ using Places = std::vector<std::string>;
 
 }
 
-TEST(SizesAreWrittenAsMacOSWritesThem) {
-    // As ByteCountFormatter of macOS 27 wrote them.
-    const std::pair<uint64_t, const char*> sizes[] = {{0, "Zero KB"}, {1, "1 byte"}, {999, "999 bytes"}, {1000, "1 KB"}, {1499, "1 KB"}, {1500, "2 KB"}, {65'536, "66 KB"}, {999'499, "999 KB"}, {999'500, "1 MB"},
-        {1'049'000, "1 MB"}, {1'050'000, "1.1 MB"}, {1'949'999, "1.9 MB"}, {1'950'000, "2 MB"}, {2'097'153, "2.1 MB"}, {10'485'763, "10.5 MB"}, {20'971'520, "21 MB"}, {999'949'999, "999.9 MB"}, {999'950'000, "1 GB"},
-        {1'004'999'999, "1 GB"}, {1'005'000'000, "1.01 GB"}, {4'294'967'296, "4.29 GB"}, {12'345'678'901, "12.35 GB"}, {999'995'000'000, "1 TB"}, {1'230'000'000'000, "1.23 TB"}, {45'678'000'000'000, "45.68 TB"}};
+TEST(SizesAreWrittenAsTheMacWritesThem) {
+    // As FileWordsTests.swift has them.
+    const std::pair<uint64_t, const char*> sizes[] = {{0, "0 KB"}, {1, "1 KB"}, {1'025, "2 KB"}, {1'048'575, "1024 KB"}, {1'048'576, "1 MB"}, {1'048'577, "1.1 MB"}, {2'097'152, "2 MB"}, {2'097'153, "2.1 MB"},
+        {20'971'520, "20 MB"}, {12'345'678'901, "11773.8 MB"}};
     for (const auto& [bytes, words] : sizes) CHECK_EQUAL(SizeWords(bytes), words);
-    CHECK_EQUAL(file_words::TooLarge(2'097'153, MostOf(ReadableKind::Markdown)), "The file is 2.1 MB. Up to 2.1 MB is shown here.");
-    CHECK_EQUAL(file_words::PictureTooLarge(sent_picture::kMost + 3), "The picture is 10.5 MB. Up to 10.5 MB can be sent.");
+    CHECK_EQUAL(file_words::TooLarge(2'097'153, MostOf(ReadableKind::Markdown)), "The file is 2.1 MB. Up to 2 MB is shown here.");
+    CHECK_EQUAL(file_words::PictureTooLarge(sent_picture::kMost + 3), "The picture is 10.1 MB. Up to 10 MB can be sent.");
     CHECK_EQUAL(web_words::NothingListens(3000, "PC"), "Nothing answers on port 3000 of PC. Is the server running?");
 }
 
@@ -121,7 +120,7 @@ TEST(AFileThatIsNotShownSaysWhy) {
     folder.Write("whole.md", std::string(MostOf(ReadableKind::Markdown), 'a'));
     fs::create_directories(folder.path / "folder.md");
     const auto read = [&](const std::string& path) { return ReadComputerFile(path, {folder.Text()}, folder.Text()); };
-    std::vector<std::pair<std::string, std::string>> refused = {{"none.md", file_words::kNotFound}, {"folder.md", file_words::kIsFolder}, {"key.pem", file_words::kOtherKind}, {"large.md", "The file is 2.1 MB. Up to 2.1 MB is shown here."},
+    std::vector<std::pair<std::string, std::string>> refused = {{"none.md", file_words::kNotFound}, {"folder.md", file_words::kIsFolder}, {"key.pem", file_words::kOtherKind}, {"large.md", "The file is 2.1 MB. Up to 2 MB is shown here."},
         {"\\\\server\\share\\a.md", file_words::kNotFound}, {"//./pipe/a.md", file_words::kNotFound}};
     // A link that is called so leads to what it is. Windows lets only some users make one.
     std::error_code error;

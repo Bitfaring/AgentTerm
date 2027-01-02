@@ -58,7 +58,7 @@ inline constexpr size_t kMostPorts = 16;
 
 }
 
-/// "2.1 MB", as macOS writes the size of a file.
+/// "2.1 MB", as the Mac's host says it.
 std::string SizeWords(uint64_t bytes);
 
 namespace file_words {

@@ -100,7 +100,7 @@ public enum TouchedText: Equatable, Sendable {
             first = word
         }
         // Words above that are no path go on in none.
-        let path = before.firstIndex { $0.contains("/") }.map { before[$0...].joined() } ?? ""
+        let path = before.firstIndex { $0.contains("/") || $0.contains("\\") }.map { before[$0...].joined() } ?? ""
         // "plan.md" under "/Users/me/project/do" is the end of that path.
         if let alone {
             guard !path.isEmpty, case .file(let whole)? = meaning(of: path + touched.text) else { return alone }

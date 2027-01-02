@@ -67,7 +67,14 @@ public enum SentPicture {
 
 /// The words of both, the same from every host and in every app.
 public enum FileWords {
-    public static func size(_ bytes: Int) -> String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
+    /// The same from every host, whatever its language, in the units the
+    /// limits are set in. Rounded up: just over 2 MB is not "2 MB".
+    public static func size(_ bytes: Int) -> String {
+        let kilo = 1_024, mega = kilo * kilo
+        guard bytes >= mega else { return "\((bytes + kilo - 1) / kilo) KB" }
+        let tenths = (bytes * 10 + mega - 1) / mega
+        return tenths % 10 == 0 ? "\(tenths / 10) MB" : "\(tenths / 10).\(tenths % 10) MB"
+    }
     public static func olderComputer(_ name: String) -> String { "Update AgentTerm on \(name) to send it pictures, read its files and open its web pages." }
     public static func notConnected(_ name: String) -> String { "\(name) is not connected." }
     public static let notFound = "There is no such file on the computer."

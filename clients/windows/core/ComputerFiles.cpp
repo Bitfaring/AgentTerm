@@ -59,26 +59,11 @@ std::optional<std::string> sent_picture::EndingOf(ByteView data) {
 }
 
 std::string SizeWords(uint64_t bytes) {
-    if (bytes == 0) return "Zero KB";
-    if (bytes < 1000) return std::to_string(bytes) + (bytes == 1 ? " byte" : " bytes");
-    struct Unit {
-        const char* name;
-        uint64_t size;
-        /// One digit after the point is one of ten, two are one of a hundred.
-        uint64_t parts;
-    };
-    constexpr Unit kUnits[] = {{" KB", 1'000, 1}, {" MB", 1'000'000, 10}, {" GB", 1'000'000'000, 100}, {" TB", 1'000'000'000'000, 100}};
-    const Unit* unit = kUnits;
-    const auto rounded = [&] {
-        const uint64_t part = unit->size / unit->parts;
-        return bytes / part + (bytes % part >= part / 2 ? 1 : 0);
-    };
-    // "999,999 bytes" is 1 MB and not 1000 KB.
-    while (unit != std::end(kUnits) - 1 && rounded() >= 1000 * unit->parts) ++unit;
-    const uint64_t count = rounded();
-    std::string digits = unit->parts == 1 ? "" : std::to_string(unit->parts + count % unit->parts).substr(1);
-    while (digits.ends_with('0')) digits.pop_back();
-    return std::to_string(count / unit->parts) + (digits.empty() ? "" : "." + digits) + unit->name;
+    constexpr uint64_t kKilo = 1024, kMega = kKilo * kKilo;
+    if (bytes < kMega) return std::to_string((bytes + kKilo - 1) / kKilo) + " KB";
+    // Rounded up: just over 2 MB is not "2 MB".
+    const uint64_t tenths = bytes / kMega * 10 + (bytes % kMega * 10 + kMega - 1) / kMega;
+    return std::to_string(tenths / 10) + (tenths % 10 == 0 ? "" : "." + std::to_string(tenths % 10)) + " MB";
 }
 
 std::string file_words::TooLarge(uint64_t bytes, size_t most) {
