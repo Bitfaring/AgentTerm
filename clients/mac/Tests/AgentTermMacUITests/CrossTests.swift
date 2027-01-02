@@ -32,24 +32,14 @@ final class CrossTests: XCTestCase {
         XCTAssertTrue(condition(), "timed out waiting for: \(what). On screen:\n\(app.screen())")
     }
 
-    private func openSettings(_ pane: String) {
-        app.menu([environment["AGENTTERM_CROSS_APP"] ?? "AgentTerm Dev", "Settings…"])
-        app.press(.id("settings-\(pane.lowercased())"))
-    }
-
     /// Before the iPhone app runs: what the Mac does, for the phone to find.
     func testPart1WhatTheMacDoesFirst() throws {
         // A session, for the phone to list and to type in.
         app.menu(["File", "New Shell"])
         app.wait(for: .id("session-1"), timeout: 15)
-        // The Mac is kept awake, a setting the phone has to show as on.
-        openSettings("General")
-        app.press(.id("keep-awake"))
-        wait("the switch to be on") { self.app.first(.id("keep-awake"))?.value == "1" }
 
         // An agent, and a shell shown below it, narrower than neither, for
         // the phone to find beside it in the list.
-        app.press(.id("place-sessions"))
         app.press(.button("Claude Code"))
         app.wait(for: .id("session-2"), timeout: 15)
         let token = try String(contentsOfFile: try XCTUnwrap(environment["AGENTTERM_CROSS_TOKEN"]), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -71,19 +61,17 @@ final class CrossTests: XCTestCase {
         // than the phone's, for the phone to show all of.
         client.send(.attach(session: shell.id, size: shell.size))
         client.sendInput(Data("echo wide-line-$(printf 'x%.0s' $(seq 1 70))-end\n".utf8), to: shell.id)
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        // The size the Mac shows it at, for the phone to compare with its own.
+        let size = try XCTUnwrap(environment["AGENTTERM_CROSS_SIZES"]) + "/mac"
+        client.sendInput(Data("stty size > '\(size)'\n".utf8), to: shell.id)
+        wait("the shell to say its size") { (try? String(contentsOfFile: size, encoding: .utf8))?.isEmpty == false }
     }
 
     /// After the iPhone app ran: what it did, shown by the Mac.
     func testPart2WhatThePhoneDidShowsOnTheMac() throws {
-        // AWAKE-2: the option the phone switched on is on here.
-        openSettings("General")
-        wait("the display option the phone switched on") { self.app.first(.button("Keep the display on too"))?.value == "1" }
-        XCTAssertEqual(app.first(.id("keep-awake"))?.value, "1")
-
         // SES-6: the session the phone started is listed here too, in
-        // Sessions: after the Mac's two shells and its agent.
-        app.press(.id("place-sessions"))
+        // Sessions, the place in front: after the Mac's two shells and its
+        // agent. Pressed again, its button would hide the list.
         wait("the phone's own session beside the Mac's") { self.app.exists(.id("session-1")) && self.app.exists(.id("session-4")) }
 
         // Who is using a session is checked with the Mac app alone

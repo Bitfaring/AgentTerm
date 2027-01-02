@@ -286,16 +286,17 @@ was settled again on 2026-12-27, after the relay and other parts went):
 $4.99 a month, $29.99 a year, or $59.99 once.
 
 - **Pro**: the Apple Watch, the widgets, Siri and Shortcuts with the button
-  of Control Center, and more than one computer.
-- **Free**: one computer, its terminals and folders, every way to connect, what
+  of Control Center, and more than two computers.
+- **Free**: two computers (the owner's decision for 2.0, 2027-01-02; one
+  until then), their terminals and folders, every way to connect, what
   the agents are doing, notifications with Allow and Deny, the Live
   Activity, Handoff, the filter of a Focus. The Mac's app is free, a second
   Mac in it included.
 
-A Mac paired before Pro existed, or while it was on, stays paired and
-usable, and can be paired again; only another one takes Pro. The offer comes
-up when something of Pro is reached for, and from the button at the top left
-of Sessions, never by itself. It
+A computer paired while Pro was on stays paired and usable, and can be
+paired again; only another one takes Pro. The offer comes up when something
+of Pro is reached for, and from the button beside the + of Sessions, never
+by itself. It
 says what is in Pro, what stays free, each price and how it renews, and
 restores a purchase. Without Pro a widget says so and opens the offer, and
 Siri and the watch say it in words.
@@ -323,8 +324,8 @@ Without opening the iPhone's app (the owner's decision, 2026-12-27):
   Control Center, the Lock Screen and the Action button (iOS 18). With none
   waiting it opens the list.
 
-They ask the Mac the app was last connected to, over the way it was paired,
-and say plainly when it cannot be reached.
+They ask the computer last used in the app, over the way it is reached, and
+say plainly when it cannot be.
 
 ### The Apple Watch
 
@@ -481,7 +482,7 @@ nothing (decided by the owner on 2026-11-17).
 - A shell belongs to no agent: it is a session of its own, started in the
   folder picked, and goes on when any agent ends (the owner's decision,
   2026-12-27). An agent does not open, read or type into it.
-- **Settings > Shell**, on the Mac and in the iPhone's Settings. Which program
+- **Settings > Shell**, on the computer. Which program
   a new shell is (the login shell by default, or one of the Mac's shells, or
   any other program); a session that runs a command, an agent's, still starts
   through the login shell. What is run first in a shell the user opens, typed
@@ -749,18 +750,17 @@ all of what is sent.
 
 ### Keeping the Mac awake
 
-A switch in the Mac's Settings, in its menu bar menu, and in the iPhone
-app's Settings tab, keeps the Mac from going to sleep by itself while a session is
-open, so agents keep working and the phone can still reach them. The host
-holds the hold on sleep, so it works with the window closed, and lets go
+A switch in the Mac's Settings and in its menu bar menu keeps the Mac from
+going to sleep by itself while a session is open, so agents keep working and
+the phone can still reach them. The host holds the hold on sleep, so it works with the window closed, and lets go
 when the last session ends. Closing the lid still puts the Mac to sleep.
 Off by default.
 
 Four options go with it, in the same places, and like the switch they are
-the host's, so both apps show the same:
+the host's, so a second Mac that shows this one has the same:
 
 - **Turn off by itself** after 1, 2, 4 or 8 hours, counted from when it is
-  switched on. When the time is up the switch goes off, and both apps show
+  switched on. When the time is up the switch goes off, and it is shown
   when that will be.
 - **Keep the display on too.** Without it the display may turn off.
 - **Only while the Mac is plugged in.** On battery the Mac sleeps as usual,
@@ -787,12 +787,9 @@ is restarted there.
 Settings > General also links to the project's page on bitfaring.com and to
 the source on GitHub; the iPhone has the same two links in its Settings tab.
 
-The iPhone's Settings tab has, for the Mac it shows (#155), what the Mac's
-Settings has of the Mac's own: **Shell** (the program of new shells, what is
-run first in them; the terminal's looks are each device's) and **Agent
-Hooks** (each agent's parts, Install, Remove and Install for All at the top,
-run by the host there). A Mac showing another Mac sets its agents
-up the same way. Permissions stay on the Mac itself.
+A Mac showing another Mac has that one's **Shell** and **Agent Hooks** in
+its Settings (#155) and sets its agents up the same way. Permissions stay on
+the Mac itself.
 
 The setting "Keep AgentTerm in the menu bar when its window is closed", in
 Settings (⌘,), is on by default. With it off there is no icon, and closing
@@ -897,13 +894,19 @@ logging out) is not reported.
 ### What the two apps share
 
 The Mac and the iPhone offer the same things wherever the device allows:
-folders (add, remove, reorder), the arrangement of the agents' sessions
-(order and pins, kept by the host so both show the same and a change on
-one appears on the other), sessions (start, end), the terminal with its
-font, size, cursor and scrolling back, each device's own, and keeping the Mac awake with its options.
+folders (add, remove, reorder), sessions (start, end), the terminal with its
+font, size, cursor and scrolling back, each device's own. A computer's own
+settings (starting at login, keeping it awake, the program of new shells,
+the agents' hooks) are changed on the computer (the owner's decision,
+2027-01-02).
 
 They differ where the device does:
 
+- The order of the sessions and their pins are each side's own (the owner's
+  decision for 2.0, 2027-01-02; before, the host kept one for all). The
+  iPhone begins with the order of the computer's tabs, and keeps its own from
+  then on, for each computer; a new session comes last. The host still keeps
+  the order of the tabs for the computer's own windows.
 - The iPhone starts an agent in any folder through its folder picker. The Mac
   adds the folder to its list first.
 - Pairing is one sided: the Mac shows codes and manages devices, the iPhone
@@ -947,7 +950,7 @@ They differ where the device does:
   that works is kept; when it is lost, the ways are tried again. While it is
   connected the Mac tells it where else it is reached, now and whenever that
   changes, so a device paired at home knows the way from elsewhere. The
-  iPhone's list of Macs says which way is in use.
+  iPhone says beside each computer's name which way is in use.
 - Only the way that is taken is told who the device is. Another machine at
   the Mac's name on some network gets a greeting it cannot answer, and does
   not keep the device from the Mac.
@@ -980,32 +983,55 @@ They differ where the device does:
 
 ### iPhone app
 
-The app opens on **Computers**, the list of the computers it is paired with, each
-with whether it is connected and how many sessions it has. Picking one goes into
-it; pairing another adds it to the list, and holding one forgets it.
+The app opens on **Sessions**, the sessions of every computer it is paired
+with (the owner's decision for 2.0, 2027-01-02: before, it opened on a list
+of computers and showed one at a time). It is connected to all of them at
+once while it is in front.
 
 A host runs on a Mac or on a PC with Windows, and does not say which: the app
 names it, or says "computer", never "Mac", as the Windows app does and the Mac
-app does of another computer. "The Mac" below stands for either.
+app does of another computer.
 
-Inside a Mac there are two tabs, the places of the Mac's bar: **Sessions**
-(the folders and their sessions) and **Settings**, a list of its parts, each
-a screen of its own, in the order of the Mac's (the owner's decision,
-2026-12-28):
-General (starting at login, notifications, keeping the Mac awake with its
-options, the version and the links), Shell, Dictation, Read Aloud, Agent
-Hooks, Privacy. Under
-them in the same list is what only the phone has, the Mac itself (switching
-to another, forgetting this one). Permissions are the Mac's alone. The button at the top right of Sessions goes back to the list
-of Macs.
+- **Needs you** is at the top: the agents that wait, whichever computer they
+  run on, with what each asks. A command that can be read whole is allowed
+  or denied there, without opening its session, as from a notification;
+  everything else opens the session to be answered. What waits is listed
+  there only, not under its computer as well.
+- Then a section for each computer, in the order they were paired: its name,
+  how it is reached or that it is not, and its sessions, agents and shells
+  at one level, in this iPhone's own order, each with what its
+  agent does and the folder it runs in. A session is pinned, moved up or
+  down and ended from its menu, or dragged onto another of the same
+  computer.
+- With two computers or more, a row over the list shows one of them alone,
+  or all.
+- A computer out of reach says so under its own name: when it was last
+  seen, why, and what to look at, with Try Again. Nothing of the others
+  waits for it, and no alert comes up. While a dropped connection is only
+  being mended its sessions stay listed. It is tried again by itself, less
+  often the longer it does not answer (30 seconds at most), and at once
+  when the app comes back to the front.
+- With nothing running anywhere, the list offers what can be started, in the
+  folder of the last start.
+- The **+** starts a session: on which computer, in which folder, and which
+  agent or a shell. It begins with what was started last. The folders are
+  those of the computer's list, put in order and taken off it from their
+  menu; **Another Folder…** browses the computer's folders, starting at home,
+  and can add one to the list.
+- The button beside the + is AgentTerm Pro's.
 
-- The iPhone can be paired with several Macs. The Macs screen lists them
-  and pairs another one. It shows one Mac at a time, the one picked there.
-  Forgetting a Mac leaves the others paired.
-- List of sessions on the Mac on screen, by the folder each runs in, as
-  the Mac lists them: agents and shells at one level, in the order of the
-  Mac's tabs. A session is pinned and moved up or down from its menu, or
-  dragged onto another.
+**Settings**, the other tab, has the parts of this iPhone, each a screen of
+its own: Notifications, Terminal, Dictation, Read Aloud, Privacy. Then the
+paired computers, and pairing another: each opens to how it is reached, how
+many sessions and which agents it has, looking for its agents again, and
+forgetting it, which leaves the others paired. A computer's own settings are
+changed in AgentTerm there.
+
+Pairing another computer leaves those that are paired connected and on
+screen. The Live Activity, the widgets, Siri and the watch are of the
+computer last used: the one whose session was last opened, or that was
+paired last.
+
 - Full terminal for a session, sized to the screen.
 - A key bar above the keyboard for keys a phone keyboard lacks: Esc, Tab,
   Shift+Tab, Ctrl, arrows, and Enter.
@@ -1038,11 +1064,6 @@ of Macs.
   still asks that, and otherwise says that the agent has moved on. Once the
   agent no longer asks, the place to answer goes and the prompt is shown
   again, as it was.
-- Quick launch for the installed agents, in any folder known to the Mac.
-- A folder picker browses the Mac's folders, starting at home, to start an
-  agent or a shell in any of them. The folder can be added to the list the
-  Mac and the iPhone share.
-- A folder can be taken off the shared list.
 - Font and text size can be changed, which changes how many columns fit.
 - When the connection drops, the app reconnects on its own and returns to the
   session that was open.

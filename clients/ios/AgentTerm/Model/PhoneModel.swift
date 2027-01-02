@@ -1,195 +1,155 @@
 import AgentTermClient
 import AgentTermProtocol
 import AgentTermTerminal
+import Combine
 import SwiftUI
-
-enum LinkStatus: Equatable {
-    case connecting
-    case connected
-    case offline(String?)
-}
 
 /// A screen that can be pushed onto the navigation stack.
 enum Route: Hashable {
-    case session(SessionID)
+    /// A session, and the paired computer it runs on.
+    case session(mac: String, SessionID)
+    /// A computer: how it is reached, what it has, forgetting it.
+    case computer(String)
 }
 
+/// The app itself: the paired computers, each with a connection of its own
+/// (`MacLink`), what is on screen, and what the phone keeps.
 @MainActor
 final class PhoneModel: ObservableObject {
     /// The one there is: Siri, Shortcuts and the watch ask it with no
     /// screen of the app made.
     static let shared = PhoneModel()
 
-    /// Every Mac this iPhone is paired with.
-    @Published var hosts: [SavedHost] = []
-    /// The Mac on screen. There is one connection at a time, to this Mac.
-    @Published var pairing: SavedHost?
-    /// The sheet for pairing one more Mac.
+    // MARK: The computers
+
+    /// Every computer this iPhone is paired with, in the order they were.
+    @Published private(set) var links: [MacLink] = []
+    /// The computer last used. The Live Activity, the widgets, Siri and the
+    /// watch are of this one.
+    @Published private(set) var current: MacLink?
+    /// The one computer whose sessions are listed; nil for all.
+    @Published var filter: String?
+    private var watches: [String: AnyCancellable] = [:]
+    private static let currentKey = "currentHost"
+
+    var hosts: [SavedHost] { links.map(\.host) }
+
+    func link(_ mac: String) -> MacLink? { links.first { $0.id == mac } }
+
+    /// The computers whose sessions are listed.
+    var shown: [MacLink] { filter.map { id in links.filter { $0.id == id } } ?? links }
+
+    // MARK: Pairing
+
+    /// The sheet for pairing one more computer.
     @Published var showPairSheet = false
-    /// A pairing code is being traded for a token.
-    @Published var isPairing = false
-    @Published var status: LinkStatus = .offline(nil) {
-        // The Live Activity can only be kept true while connected (#24).
-        didSet { if status != oldValue { liveActivity.update() } }
-    }
-    @Published var sessions: [SessionInfo] = []
-    /// How the sessions are arranged: order, pins and groups. The Mac keeps
-    /// it, and its window and every phone show the same.
-    @Published var sessionLayout = TabLayout() {
-        didSet {
-            guard sessionLayout != oldValue, layoutKnown, !applyingHostLayout else { return }
-            connection?.send(.setTabLayout(sessionLayout))
-        }
-    }
-    /// Whether the Mac is kept awake while sessions run. Nil until the Mac
-    /// has said, which an older version never does.
-    @Published var keepAwake: Bool?
+    /// A pairing code being traded for a token, and where it came from.
+    @Published var pairing: PairingInfo?
+    /// A pairing link opened from elsewhere, waiting for the user to say
+    /// yes (#279): a page or another app can open one, and pairing sends
+    /// this device's name to the host it names.
+    @Published var pairingAsked: PairingInfo?
+    var pairingConnection: RoutedConnection?
+    /// Connections opened only to tell a forgotten computer to stop its pushes.
+    var farewells: [String: RoutedConnection] = [:]
 
-    /// Whether the Mac's host starts when its user logs in. Nil from a Mac
-    /// that cannot do that, or that has not said yet.
-    @Published var startAtLogin: Bool?
+    // MARK: On screen
 
-    /// The display too, only on power, and for how long. The Mac keeps
-    /// them, and its Settings show the same.
-    @Published var keepAwakeOptions = KeepAwakeOptions()
-
-    /// The protocol version the Mac's host speaks. Zero until it has said.
-    var hostVersion = 0
-
-    /// How the version of AgentTerm on the Mac compares with this app's.
-    @Published var hostMatch = ProtocolMatch.same
-    /// Parts of AgentTerm on the Mac that stopped without being asked to:
-    /// the host above all, whose sessions ended with it. Kept by the Mac
-    /// until the user has seen them here or on another device.
-    @Published var failures: [PartFailure] = []
-    /// The session being dragged in the list, from when it is picked up.
-    var draggedSession: String?
-    /// The folder being dragged in the list.
-    var draggedFolder: String?
-    /// True once the Mac has listed its sessions.
-    @Published var sessionsKnown = false
-    /// Whether `sessions` is what the Mac says now: not after the app was in
-    /// the background, where iOS may have held the connection without a
-    /// word, nor after it closed. A notification's reply or press waits for
-    /// a list said after it (#276).
-    var sessionsFresh = false
-    /// The session whose earlier output is being sent, until all of it is here.
-    @Published var replaying: SessionID?
-    /// True once it has sent the arrangement.
-    var layoutKnown = false
-    var applyingHostLayout = false
-    @Published var folders: [String] = []
-    @Published var agents: [AgentInfo] = []
-    @Published var agentsLoaded = false
     /// The screens on the navigation stack.
     @Published var path: [Route] = [] {
         // A notice hides by itself once its session is opened, however the
         // user got there, and does not come back when they leave it (#60).
         didSet {
-            guard let open = openSessionID else { return }
-            sawNotice(of: open)
+            guard let open = openSession else { return }
+            use(open.link)
+            open.link.sawNotice(of: open.session)
         }
     }
-
-    /// The last notice the Mac was told is seen, so it is told once.
-    var noticeSeenTold: (session: SessionID, state: AgentState)?
     /// The tab in front: "sessions" or "settings".
     @Published var tab = "sessions"
-    /// What each agent's account has used and has left, by agent.
-    @Published var accountUsage: [String: AccountUsage] = [:]
+    /// The sheet that starts a session.
+    @Published var showsNewSession = false
+    /// What is being dragged in the list: a session, by its computer.
+    var dragged: (link: MacLink, session: String)?
 
-    /// The folder shown in the folder picker.
-    @Published var listing: DirectoryListing?
-    @Published var showsFolderPicker = false
-    @Published var controller: TerminalController?
-    @Published var foreignSize: TermSize?
-    /// Who decides it, when the host says (#120).
-    @Published var sizeDriver: SizeDriver?
-    @Published var message: String?
+    /// What to tell in an alert, and over it the computer it is of.
+    @Published private(set) var message: String?
+    private(set) var messageTitle = "AgentTerm"
+
+    /// - Parameter link: named when there are several it could be of.
+    func say(_ words: String, of link: MacLink? = nil) {
+        messageTitle = links.count > 1 ? link?.name ?? "AgentTerm" : "AgentTerm"
+        message = words
+    }
+
+    func wasRead() { message = nil }
+
+    /// The session whose terminal is on screen, if one is on top.
+    var openSession: (link: MacLink, session: SessionID)? {
+        guard case .session(let mac, let id)? = path.last, let link = link(mac) else { return nil }
+        return (link, id)
+    }
+
+    /// Shows a session's terminal, wherever the app was; Back returns to the list.
+    func open(_ session: SessionID, of link: MacLink) {
+        showsNewSession = false
+        tab = "sessions"
+        path = [.session(mac: link.id, session)]
+    }
+
+    // MARK: What the phone keeps
+
     /// How the terminals look on this device.
     let looks = TerminalLooks()
+    /// What was written for a session and not sent yet.
+    let drafts = Drafts()
+    /// Where sessions were last started.
+    let starts = LastStarts()
 
-    var connection: RoutedConnection?
-    /// Where a pairing code came from, until the Mac answers it.
-    var pendingPairing: PairingInfo?
-    var openCreatedSession = false
-    var reattachAfterConnect = false
-    var retryScheduled = false
-    /// Attempts to connect since the last time it worked.
-    var failedAttempts = 0
-    /// Whether the app is in front. One that iOS launched in the background
-    /// (for a push) is not (#190).
-    var active = UIApplication.shared.applicationState != .background
-
-    // MARK: Agents that finished or need an instruction (#22)
-
-    var saidKeysDropped = false
+    func pruneDrafts(of mac: String, keeping sessions: [SessionInfo]) {
+        drafts.prune(mac: mac, keeping: sessions, paired: Set(links.map(\.id)))
+    }
 
     // MARK: Told of the agents, in the app and out of it
 
+    /// Whether the app is in front. One that iOS launched in the background
+    /// (for a push) is not (#190).
+    private(set) var active = UIApplication.shared.applicationState != .background
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+
     let notifications = AgentNotifications.shared
-    /// Whether, and how: the switches, and the registration with the Mac.
+    /// Whether, and how: the switches, and the registration with each computer.
     let switches = NotificationSwitches()
     /// Reads what an agent answered aloud.
     let reader = AnswerReader()
     let liveActivity = LiveActivityKeeper()
     let widgets = WidgetFeed()
-    let errands = Errands()
 
     /// Tells the parts above what they need to know, and what to do with
-    /// what they have to say to the Mac.
+    /// what they have to say to a computer.
     private func connectParts() {
-        switches.connectedMac = { [weak self] in self.flatMap { $0.status == .connected ? $0.pairing : nil } }
-        switches.register = { [weak self] in self?.connection?.send($0.map(ClientMessage.pushRegister) ?? .pushUnregister) }
+        switches.connectedMacs = { [weak self] in self?.links.filter { $0.status == .connected }.map(\.host) ?? [] }
+        switches.register = { [weak self] mac, registration in self?.link(mac)?.connection?.send(registration.map(ClientMessage.pushRegister) ?? .pushUnregister) }
         liveActivity.facts = { [weak self] in
-            LiveActivityKeeper.Facts(
-                isConnected: self?.status == .connected, isRegistered: self?.switches.hostState == .on,
-                status: AgentsStatus.of(sessions: self?.sessions ?? [], failures: self?.failures ?? []), mac: self?.pairing?.name ?? "the computer")
+            let link = self?.current
+            return LiveActivityKeeper.Facts(
+                isConnected: link?.status == .connected, isRegistered: link.map { self?.switches.hostStates[$0.id] == .on } ?? false,
+                status: AgentsStatus.of(sessions: link?.sessions ?? [], failures: link?.failures ?? []), mac: link?.name ?? "the computer")
         }
-        liveActivity.sendTokens = { [weak self] in self?.connection?.send(.liveActivity(token: $0, startToken: $1)) }
+        liveActivity.sendTokens = { [weak self] in self?.current?.connection?.send(.liveActivity(token: $0, startToken: $1)) }
     }
 
-    /// Replies from a notification that came through Apple, sent once the
-    /// Mac says its agent still asks exactly what was told.
-    var pendingPushAnswers: [(session: SessionID, digest: String, text: String)] = []
-    /// A session to open once the Mac it is on is reached.
-    var pendingOpen: SessionID?
-
-    // MARK: Handoff
-
-    /// One the Mac's app had in front, until its Mac has said its sessions.
-    var pendingHandoff: SessionHandoff?
-
-    // MARK: Asked without the app in front: Siri, Shortcuts, the watch
-
-    /// Replies given while the connection was gone, sent once it is back.
-    var pendingAnswers: [(session: SessionID, state: AgentState, text: String)] = []
-    var backgroundTask: UIBackgroundTaskIdentifier = .invalid
-
-    // MARK: Notices from the Mac (#66, decided 2026-11-19)
-
-    /// What the Mac told of and nobody has handled yet, by number: kept
-    /// while it may still be shown as a notification (`alerted`).
-    var noticesTold: [UInt64: Notice] = [:]
-
-    /// Dismissals made while the connection was gone, sent once it is back,
-    /// by Mac: a notice's number is its Mac's, and another Mac's of the same
-    /// number is another notice (#284).
-    var pendingDismissals: [String: [UInt64]] = [:]
-
-    // MARK: The widgets and the watch
-
-    /// An agent's name as the Mac lists it, its id when it is not listed.
-    func agentName(_ id: String) -> String { agents.first { $0.id == id }?.name ?? (id == "shell" ? "Shell" : id) }
-
     init() {
-        hosts = PairingStore.shared.load()
-        let last = UserDefaults.standard.string(forKey: Self.currentHostKey)
-        pairing = hosts.first { $0.id == last } ?? hosts.first
-        for host in hosts { PrivateFiles.remove(Self.inboxKey(host.id)) }
+        let hosts = PairingStore.shared.load()
+        // The Inbox of a release before 0.16.0, whose file held what agents
+        // said: gone with it.
+        for host in hosts { PrivateFiles.remove("inbox-\(host.id)") }
         notifications.model = self
-        looks.terminals = { [weak self] in self?.controller.map { [$0] } ?? [] }
+        looks.terminals = { [weak self] in self?.links.compactMap(\.controller) ?? [] }
         connectParts()
+        for host in hosts { add(host) }
+        let last = UserDefaults.standard.string(forKey: Self.currentKey)
+        current = last.flatMap(link) ?? links.first
         switches.start()
         #if DEBUG
         // For trying the notification service extension in a simulator,
@@ -201,46 +161,85 @@ final class PhoneModel: ObservableObject {
         }
         #endif
         liveActivity.watchPermission()
-        if pairing != nil { connect() }
+        // Launched by iOS for Siri, the watch or a push: only the computer
+        // those are of, and another when it is asked for.
+        for link in active ? links : [current].compactMap({ $0 }) { link.connect() }
     }
 
-    // MARK: What was written for a session and not sent yet
+    // MARK: Keeping the list
 
-    let drafts = Drafts()
+    /// A change of a computer's is one of the app's: the list shows them all.
+    @discardableResult
+    func add(_ host: SavedHost) -> MacLink {
+        let link = MacLink(host, model: self)
+        watches[link.id] = link.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        links.append(link)
+        return link
+    }
 
-    // MARK: Pairing
+    func savePaired() { PairingStore.shared.save(hosts) }
 
-    /// A pairing link opened from elsewhere, waiting for the user to say
-    /// yes (#279): a page or another app can open one, and pairing sends
-    /// this device's name to the host it names.
-    @Published var pairingAsked: PairingInfo?
+    /// The computer's connection ends and nothing of it stays on screen.
+    func drop(_ link: MacLink) {
+        if current === link { liveActivity.leave() }
+        link.letGo()
+        watches[link.id] = nil
+        links.removeAll { $0 === link }
+        if filter == link.id { filter = nil }
+        path.removeAll { route in
+            switch route {
+            case .session(let mac, _), .computer(let mac): return mac == link.id
+            }
+        }
+        switches.forget(mac: link.id)
+        widgets.forget(mac: link.id)
+        PushKeys.delete(mac: link.id)
+        LayoutsKept.forget(link.id)
+        LastSeen.keep(nil, of: link.id)
+        pruneDrafts(of: link.id, keeping: [])
+        savePaired()
+        guard current === link else { return }
+        current = nil
+        if let next = links.first { use(next) }
+    }
 
-    /// Whether the pairing under way was already counted as failed, so that
-    /// the connection closing after the Mac's refusal is not counted again.
-    var pairingFailureCounted = false
-    /// The Mac last said not to know this device, until another answers.
-    var saidUnknown: String?
+    /// This computer is the one last used from now on.
+    func use(_ link: MacLink) {
+        guard current !== link else { return }
+        // Its Live Activity ends with the change, told while it can be (#282).
+        if current != nil { liveActivity.leave() }
+        current = link
+        UserDefaults.standard.set(link.id, forKey: Self.currentKey)
+        liveActivity.update()
+        liveActivity.registered()
+        updateWidgets(leaving: true)
+    }
 
-    /// True once a Mac was picked from the list of Macs: the tabs then show
-    /// that Mac. The app opens on the list, so which Mac is on screen is
-    /// always something the user chose.
-    @Published var entered = false
+    // MARK: In front and away
 
-    /// Connections opened only to tell a forgotten Mac to stop its pushes.
-    var farewells: [String: RoutedConnection] = [:]
+    /// The app left the front: iOS lets it run a little longer, during
+    /// which the connections live.
+    func enteredBackground() {
+        updateWidgets(leaving: true)
+        active = false
+        for link in links { link.appLeft() }
+        guard backgroundTask == .invalid else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Agents") { [weak self] in self?.endBackgroundTask() }
+    }
 
-    // MARK: Connection
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
 
-    /// The session whose earlier lines are on their way.
-    @Published var loadingHistory: SessionID?
-    /// How many lines above the screen the open terminal has asked for, as
-    /// the tests read it.
-    @Published var historyLoaded: Int?
-
-    // MARK: The Mac's settings, from here (#155)
-
-    /// What each agent has of AgentTerm's in its configuration on the Mac.
-    @Published var agentSetup: AgentSetupReport?
-    /// How the Mac's shells are started.
-    @Published var shellSettings: MacShellSettings?
+    /// Called when the app comes to the front.
+    func resume() {
+        active = true
+        // Changed in the iPhone's Settings while the app was away.
+        liveActivity.readPermission()
+        switches.readPermission()
+        endBackgroundTask()
+        for link in links { link.appCameBack() }
+    }
 }

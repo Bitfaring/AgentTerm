@@ -6,6 +6,8 @@ import SwiftUI
 /// field.
 struct TerminalScreen: View {
     @EnvironmentObject private var model: PhoneModel
+    /// The computer the session runs on.
+    @EnvironmentObject private var link: MacLink
     let session: SessionID
     @State private var confirmingEnd = false
     @State private var showingUsage = false
@@ -19,10 +21,10 @@ struct TerminalScreen: View {
     private var isOnItsSide: Bool { verticalSize == .compact }
 
     private var controller: TerminalController? {
-        model.controller?.session == session ? model.controller : nil
+        link.controller?.session == session ? link.controller : nil
     }
 
-    private var readAnswer: some View { ReadAnswerButton(reader: model.reader, answer: model.session(session)?.state?.answer) }
+    private var readAnswer: some View { ReadAnswerButton(reader: model.reader, answer: link.session(session)?.state?.answer) }
 
     /// Text size and ending the session; on its side, which has no room for
     /// its button, reading the answer aloud too.
@@ -56,16 +58,16 @@ struct TerminalScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.status != .connected {
+            if link.status != .connected {
                 // The session is still running on the Mac. The app is
                 // getting back to it by itself; nothing to do but wait.
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text("Reconnecting to \(model.pairing?.name ?? "the computer")…")
+                    Text("Reconnecting to \(link.name)…")
                         .font(.footnote)
                         .lineLimit(1)
                     Spacer()
-                    Button("Try Now") { model.retry() }
+                    Button("Try Now") { link.retry() }
                         .font(.footnote.weight(.semibold))
                 }
                 .padding(.horizontal, 14)
@@ -77,7 +79,7 @@ struct TerminalScreen: View {
         }
         .background(Palette.canvas.ignoresSafeArea())
         // With what its agent is doing, when that is known (#3).
-        .navigationTitle(model.session(session).map { info in info.state.map { "\(info.displayName) · \($0.name)" } ?? info.displayName } ?? "Session")
+        .navigationTitle(link.session(session).map { info in info.state.map { "\(info.displayName) · \($0.name)" } ?? info.displayName } ?? "Session")
         // The terminal needs the room, and its own bars are under it.
         .toolbar(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
@@ -89,37 +91,37 @@ struct TerminalScreen: View {
             }
         }
         .confirmationDialog(CloseWords.endQuestion("this session"), isPresented: $confirmingEnd, titleVisibility: .visible) {
-            Button(CloseWords.endButton, role: .destructive) { model.end(session) }
+            Button(CloseWords.endButton, role: .destructive) { link.end(session) }
         } message: {
             Text(CloseWords.endMessage)
         }
-        .onReceive(model.reader.problems) { model.message = $0 }
-        .onAppear { model.open(session) }
-        .onDisappear { model.leave(session) }
+        .onReceive(model.reader.problems) { model.say($0) }
+        .onAppear { link.open(session) }
+        .onDisappear { link.leave(session) }
     }
 
     /// The terminal on screen, with its bars.
     @ViewBuilder private var terminalColumn: some View {
         VStack(spacing: 0) {
-            if let size = model.foreignSize {
+            if let size = link.foreignSize {
                 ForeignSizeBanner(size: size)
             }
             if let controller {
-                TerminalPane(controller: controller, foreignSize: model.foreignSize)
+                TerminalPane(controller: controller, foreignSize: link.foreignSize)
                     .id(ObjectIdentifier(controller))
                     .accessibilityIdentifier("terminal")
                     .overlay {
                         // The session's earlier output is on its way, up to
                         // megabytes of it: a terminal racing through all of
                         // that says less than a word that it is loading.
-                        if model.replaying == session {
+                        if link.replaying == session {
                             LoadingView("Loading the session…", cover: Palette.canvas.opacity(0.92))
                         }
                     }
                     .overlay(alignment: .top) {
                         // Earlier lines on their way, scrolled to the top of
                         // what was loaded: a strip, the screen stays (HIST-6).
-                        if model.loadingHistory == session {
+                        if link.loadingHistory == session {
                             HStack(spacing: 8) {
                                 ProgressView().controlSize(.small)
                                 Text("Loading earlier lines…").font(.footnote)
@@ -136,13 +138,13 @@ struct TerminalScreen: View {
                         Color.clear.frame(width: 1, height: 1)
                             .accessibilityElement()
                             .accessibilityIdentifier("history-loaded")
-                            .accessibilityValue(model.historyLoaded.map(String.init) ?? "")
+                            .accessibilityValue(link.historyLoaded.map(String.init) ?? "")
                     }
                     // Room around the text, so it does not sit on the
                     // screen's edges; under the last row too, which can
                     // otherwise sit right on what is below.
-                    .padding(.horizontal, model.foreignSize == nil ? TerminalInsets.horizontal(onItsSide: isOnItsSide) : 0)
-                    .padding(.vertical, model.foreignSize == nil ? TerminalInsets.vertical : 0)
+                    .padding(.horizontal, link.foreignSize == nil ? TerminalInsets.horizontal(onItsSide: isOnItsSide) : 0)
+                    .padding(.vertical, link.foreignSize == nil ? TerminalInsets.vertical : 0)
                 if isOnItsSide {
                     HStack(spacing: 0) {
                         Button {
@@ -165,23 +167,23 @@ struct TerminalScreen: View {
                     .overlay(alignment: .top) { Palette.hairline.frame(height: 1) }
                 } else {
                     // An agent typed by hand in a shell has one too, while it runs (#129).
-                    if let info = model.session(session), let agent = info.agent ?? info.typedAgent {
+                    if let info = link.session(session), let agent = info.agent ?? info.typedAgent {
                         HStack(spacing: 0) {
-                            UsageBar(agent: agent, name: info.agent == nil ? model.agentName(agent) : info.title, usage: info.usage, account: model.accountUsage[agent], compact: true) {
+                            UsageBar(agent: agent, name: info.agent == nil ? link.agentName(agent) : info.title, usage: info.usage, account: link.accountUsage[agent], compact: true) {
                                 showingUsage = true
                             }
                             // Whether its hooks talk to the Mac.
-                            if let link = info.link {
+                            if let hooks = info.link {
                                 Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1, height: 22)
-                                AgentLinkMark(link: link, typed: info.agent == nil ? model.agentName(agent) : nil, compact: true)
+                                AgentLinkMark(link: hooks, typed: info.agent == nil ? link.agentName(agent) : nil, compact: true)
                             }
                         }
                         .frame(height: 38)
                         .background(Palette.panel)
                         .sheet(isPresented: $showingUsage) {
                             ScrollView {
-                                UsageDetails(agent: agent, name: info.title, usage: info.usage, account: model.accountUsage[agent]) {
-                                    model.refreshAccountUsage()
+                                UsageDetails(agent: agent, name: info.title, usage: info.usage, account: link.accountUsage[agent]) {
+                                    link.refreshAccountUsage()
                                 }
                             }
                             .background(Palette.canvas.ignoresSafeArea())
@@ -215,19 +217,20 @@ private struct TerminalPane: UIViewRepresentable {
 }
 
 private struct ForeignSizeBanner: View {
-    @EnvironmentObject private var model: PhoneModel
+    /// The computer the session runs on.
+    @EnvironmentObject private var link: MacLink
     let size: TermSize
 
     var body: some View {
         HStack(spacing: 8) {
             // The device's own icon; none for a Mac (#157).
-            if let symbol = SizeDriver.symbol(for: model.sizeDriver) { Image(systemName: symbol).foregroundStyle(.secondary) }
-            Text(SizeDriver.inUse(by: model.sizeDriver, size: size))
+            if let symbol = SizeDriver.symbol(for: link.sizeDriver) { Image(systemName: symbol).foregroundStyle(.secondary) }
+            Text(SizeDriver.inUse(by: link.sizeDriver, size: size))
                 .font(.footnote)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             Spacer()
-            Button(StateWords.useThisSize) { model.takeControl() }
+            Button(StateWords.useThisSize) { link.takeControl() }
                 .font(.footnote.weight(.semibold))
         }
         .padding(.horizontal, 14)
@@ -316,6 +319,8 @@ private struct KeyBar: View {
 /// answer (`ComposeSend`).
 private struct ComposeBar: View {
     @EnvironmentObject private var model: PhoneModel
+    /// The computer the session runs on.
+    @EnvironmentObject private var link: MacLink
     let controller: TerminalController
     /// In the one row a phone on its side has for everything.
     var isOnItsSide = false
@@ -332,7 +337,7 @@ private struct ComposeBar: View {
     @State private var dictated: String?
     @Environment(\.scenePhase) private var scenePhase
 
-    private var state: AgentState? { model.session(controller.session)?.state }
+    private var state: AgentState? { link.session(controller.session)?.state }
     private var side: ComposeSend.Side { ComposeSend.side(picked, state: state) }
 
     var body: some View {
@@ -414,8 +419,8 @@ private struct ComposeBar: View {
         .padding(.bottom, isOnItsSide ? 4 : 8)
         .background(Palette.panel)
         .onAppear {
-            text = model.composeDraft(for: controller.session)
-            if let state, state.isWaiting { answer = model.answerDraft(for: controller.session, to: state) }
+            text = link.composeDraft(for: controller.session)
+            if let state, state.isWaiting { answer = link.answerDraft(for: controller.session, to: state) }
         }
         .onDisappear { dictation.stop() }
         .onChange(of: dictation.phase) { _, now in model.reader.isHeld = now != .idle }
@@ -423,13 +428,13 @@ private struct ComposeBar: View {
         .onChange(of: side) { _, _ in dictation.stop() }
         .onChange(of: text) { _, written in
             stopDictation(ifTyped: written, on: .prompt)
-            model.setComposeDraft(written, for: controller.session)
+            link.setComposeDraft(written, for: controller.session)
         }
         .onChange(of: answer) { _, written in
             stopDictation(ifTyped: written, on: .answer)
-            if let state, state.isWaiting { model.setAnswerDraft(written, for: controller.session, to: state) }
+            if let state, state.isWaiting { link.setAnswerDraft(written, for: controller.session, to: state) }
         }
-        .onChange(of: model.status) { _, now in
+        .onChange(of: link.status) { _, now in
             // The Mac back: what was said of a Send it was away for goes.
             if now == .connected { held = nil }
         }
@@ -440,7 +445,7 @@ private struct ComposeBar: View {
             held = nil
             if answered != now { answered = nil }
             if let now, now.isWaiting {
-                answer = model.answerDraft(for: controller.session, to: now)
+                answer = link.answerDraft(for: controller.session, to: now)
             } else {
                 answer = ""
                 picked = .prompt
@@ -541,10 +546,10 @@ private struct ComposeBar: View {
         guard !reply.isEmpty else { return }
         switch ComposeSend.send(state: state, side: .answer, answered: answered) {
         case .answer(let to):
-            model.answer(session: controller.session, to: to, text: reply)
+            link.answer(session: controller.session, to: to, text: reply)
             answered = to
             answer = ""
-            model.setAnswerDraft("", for: controller.session, to: to)
+            link.setAnswerDraft("", for: controller.session, to: to)
             held = nil
             picked = .prompt
         case .held(let why):
@@ -566,8 +571,8 @@ private struct ComposeBar: View {
         }
         // Never into a connection that is not there: the message is kept,
         // and why it was not sent is said (#280).
-        guard model.status == .connected else {
-            held = ComposeWords.notConnected(model.pairing?.name ?? "the computer")
+        guard link.status == .connected else {
+            held = ComposeWords.notConnected(link.name)
             return
         }
         let message = text
@@ -589,7 +594,7 @@ private struct ComposeBar: View {
 }
 
 /// Room around the terminal. A new session's size is worked out with it
-/// taken off (`PhoneModel.startingSize`), so it starts at the size it is shown at.
+/// taken off (`MacLink.startingSize`), so it starts at the size it is shown at.
 enum TerminalInsets {
     static func horizontal(onItsSide: Bool) -> CGFloat { onItsSide ? 8 : 10 }
     static let vertical: CGFloat = 6

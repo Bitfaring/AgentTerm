@@ -61,7 +61,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
             case nil: return .failed(.refused("Update AgentTerm on your iPhone and your watch: they did not understand each other."))
             }
             let cards = try await model.agentsNow()
-            return .agents(WatchAgents(mac: model.pairing?.name ?? "Computer", cards: cards, at: Date()))
+            return .agents(WatchAgents(mac: model.current?.name ?? "Computer", cards: cards, at: Date()))
         } catch {
             return .failed(error as? AgentErrand.Failure ?? .refused(error.localizedDescription))
         }

@@ -37,29 +37,15 @@ final class CrossTests: XCTestCase {
         XCTAssertTrue(macSession.waitForExistence(timeout: 20), "the session started on the Mac is not listed")
         capture("1-sessions")
 
-        // AWAKE-2: switched on on the Mac, it is on here; an option switched on here is for the Mac to show.
-        app.openSettings("general")
-        XCTAssertTrue(app.switches["start-at-login"].waitForExistence(timeout: 10))
-        let keepAwake = app.switches["keep-awake"]
-        app.scrollDown(to: keepAwake)
-        XCTAssertTrue(keepAwake.exists)
-        XCTAssertEqual(keepAwake.value as? String, "1", "Keep Mac Awake was switched on on the Mac and is off here")
-        let display = app.switches["Keep the display on too"]
-        app.scrollDown(to: display)
-        XCTAssertTrue(display.exists)
-        (display.switches.firstMatch.exists ? display.switches.firstMatch : display).tap()
-        capture("2-settings")
-        app.tab("Sessions").tap()
-
         // A session of the phone's own, for the Mac to list.
-        let start = app.buttons[environment["AGENTTERM_LAUNCH"] ?? "Start Shell"].firstMatch
-        XCTAssertTrue(start.waitForExistence(timeout: 10))
-        start.tap()
+        app.startSession(environment["AGENTTERM_LAUNCH"] ?? "Start Shell")
         let compose = app.descendants(matching: .any)["compose"].firstMatch
         XCTAssertTrue(compose.waitForExistence(timeout: 15))
+        let phones = try size(saidIn: "phone", app: app, compose: compose)
         app.navigationBars.buttons.firstMatch.tap()
 
         // SES-6: the Mac's session opens here and takes what is typed.
+        // First in the list: the phone's own has the same name.
         XCTAssertTrue(macSession.waitForExistence(timeout: 10))
         macSession.tap()
         XCTAssertTrue(compose.waitForExistence(timeout: 15))
@@ -70,40 +56,46 @@ final class CrossTests: XCTestCase {
         capture("5-in-the-macs-session")
         app.navigationBars.buttons.firstMatch.tap()
 
-        try wideShell(app)
+        try wideShell(app, compose: compose, phones: phones)
+    }
+
+    /// The columns of the shell on screen, as it says them itself: written
+    /// down, since neither the list nor the terminal says them.
+    private func size(saidIn name: String, app: XCUIApplication, compose: XCUIElement) throws -> Int {
+        let file = try XCTUnwrap(environment["AGENTTERM_CROSS_SIZES"]) + "/" + name
+        // The terminal takes the phone's size a moment after it opens.
+        sleep(2)
+        compose.tap()
+        compose.typeText("stty size > '\(file)'")
+        app.buttons["Send"].tap()
+        let isSaid = NSPredicate { _, _ in (try? String(contentsOfFile: file, encoding: .utf8))?.isEmpty == false }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: isSaid, object: nil)], timeout: 10), .completed, "the shell did not say its size")
+        return try columns(in: name)
+    }
+
+    private func columns(in name: String) throws -> Int {
+        let said = try String(contentsOfFile: try XCTUnwrap(environment["AGENTTERM_CROSS_SIZES"]) + "/" + name, encoding: .utf8)
+        return try XCTUnwrap(said.split(whereSeparator: \.isWhitespace).last.flatMap { Int($0) }, said)
     }
 
     /// The Mac's wide shell, a session like any other, opened here at the
     /// phone's size.
-    private func wideShell(_ app: XCUIApplication) throws {
+    private func wideShell(_ app: XCUIApplication, compose: XCUIElement, phones: Int) throws {
         // #108: the shell, opened here, takes the phone's size, not
         // the Mac's part's, so that none of its characters are cut
-        // off. Its row says its size.
-        func size(_ row: XCUIElement) -> (cols: Int, rows: Int)? {
-            guard let range = row.label.range(of: #"\d+×\d+"#, options: .regularExpression) else { return nil }
-            let parts = row.label[range].split(separator: "×").compactMap { Int($0) }
-            return parts.count == 2 ? (parts[0], parts[1]) : nil
-        }
+        // off.
         let shellRow = app.buttons.matching(NSPredicate(format: "label CONTAINS 'wide-shell'")).firstMatch
         XCTAssertTrue(shellRow.waitForExistence(timeout: 10), "the shell has no row")
-        let macs = try XCTUnwrap(size(shellRow), shellRow.label)
         shellRow.tap()
         XCTAssertTrue(app.descendants(matching: .any)["terminal"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(app.segmentedControls["agent-parts"].exists, "the screen still holds an agent and its shells")
-        sleep(3)
+        sleep(1)
         capture("6a-wide-shell")
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(shellRow.waitForExistence(timeout: 10))
-        sleep(2)
-        let phones = try XCTUnwrap(size(shellRow), shellRow.label)
-        // The phone's width is that of the shells it opened, whatever text
+        // The phone's width is that of the shell it opened, whatever text
         // size the app has: not a number of columns, which held only at the
         // size an earlier run of test-ios.sh left behind (#208).
-        let shells = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'zsh'")).allElementsBoundByIndex
-        let phoneWidths = Set(shells.compactMap { size($0)?.cols })
-        XCTAssertFalse(phoneWidths.isEmpty, "no shell the phone opened is listed with its size")
-        XCTAssertTrue(
-            phones.cols < macs.cols && phoneWidths.contains(phones.cols),
-            "the shell is \(phones.cols) × \(phones.rows) after the phone showed it, the Mac's \(macs.cols) × \(macs.rows), the phone's shells \(phoneWidths.sorted()) wide")
+        let wide = try size(saidIn: "wide", app: app, compose: compose)
+        let macs = try columns(in: "mac")
+        XCTAssertTrue(wide < macs && wide == phones, "the shell is \(wide) wide after the phone showed it, the Mac's \(macs), the phone's own \(phones)")
     }
 }

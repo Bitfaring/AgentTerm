@@ -1,4 +1,3 @@
-import AgentTermClient
 import AgentTermFirebase
 import AgentTermProtocol
 import AgentTermTelemetry
@@ -69,14 +68,7 @@ struct AgentTermApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if model.hosts.isEmpty {
-                    PairView()
-                } else if model.entered {
-                    RootTabs()
-                } else {
-                    // First the Mac, then what is on it.
-                    MacsScreen()
-                }
+                if model.links.isEmpty { PairView() } else { RootTabs() }
             }
             .environmentObject(model)
             .preferredColorScheme(.dark)

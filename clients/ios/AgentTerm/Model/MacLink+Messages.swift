@@ -4,22 +4,13 @@ import AgentTermTelemetry
 import AgentTermTerminal
 import SwiftUI
 
-/// What the Mac says: `handle` says whose it is, and what takes more than a
-/// few lines has a function of its own.
-extension PhoneModel {
+/// What a computer says: `handle` says whose it is, and what takes more than
+/// a few lines has a function of its own.
+extension MacLink {
     func handle(_ message: ServerMessage) {
         #if DEBUG
         TouchLog.received(message)
         #endif
-        // While pairing, the host asked is not the Mac on screen: only its
-        // answer to the code is taken, nothing it says of sessions, folders
-        // or the Mac on screen's notices (#279).
-        if isPairing {
-            switch message {
-            case .paired, .error: break
-            default: return
-            }
-        }
         switch message {
         case .welcome(let version, _, _, _):
             welcomed(by: version)
@@ -27,43 +18,32 @@ extension PhoneModel {
         case .routes(let routes):
             reached(by: routes)
         case .sessions(let list):
-            listed(list)
+            heard(list)
         case .agents(let list):
             agents = list
             agentsLoaded = true
-        case .startAtLogin(let on):
-            startAtLogin = on
         case .noticeSeen(let session, let state):
             // Seen on the Mac or on another device, perhaps while this one
             // was away and could not be told its notice was handled.
             let digest = PushNotice.digest(state)
-            if let mac = pairing?.id { notifications.remove(mac: mac) { $0 == session && $1 == digest } }
-        case .shellSettings(let settings, let loginShell, let shells):
-            shellSettings = MacShellSettings(settings: settings, loginShell: loginShell, shells: shells)
+            model.notifications.remove(mac: id) { $0 == session && $1 == digest }
         case .macInUse:
-            liveActivity.update()
+            model.stateChanged(of: self)
         case .pushState(let state):
-            switches.hostSaid(state)
+            model.switches.hostSaid(state, mac: id)
             // Registered: the Live Activity's tokens with it (#168).
-            if state == .on { liveActivity.registered() }
+            if state == .on, model.current === self { model.liveActivity.registered() }
         case .notice(let notice):
             told(notice)
         case .noticeAlert(let id, let notice):
             alerted(id, notice)
         case .noticeHandled(let id, _):
             noticeHandled(id)
-        case .keepAwake(let on):
-            keepAwake = on
-        case .keepAwakeOptions(let options):
-            keepAwakeOptions = options
-        case .agentSetup(let report):
-            // Set up from here too (#155), as in the Mac's Settings > Agent Hooks.
-            agentSetup = report
         case .tabLayout(let layout):
+            // Only to begin with: from then on this phone has its own.
+            guard !layoutKnown else { return }
             layoutKnown = true
-            applyingHostLayout = true
             sessionLayout = layout
-            applyingHostLayout = false
             syncSessionLayout()
         case .folders(let list):
             folders = list
@@ -77,76 +57,78 @@ extension PhoneModel {
             resized(id, to: size, driver: driver, by: by)
         case .exited:
             break
-        case .paired(_, let token):
-            paired(token: token)
         case .error(let text, _):
             refused(text)
         case .directory(let listing):
             self.listing = listing
         case .accountUsage(let list):
             accountUsage = Dictionary(list.map { ($0.agent, $0) }, uniquingKeysWith: { $1 })
-            updateWidgets()
+            model.updateWidgets(of: self)
         case .failures(let list):
             failures = list
             // What stopped is counted in the Live Activity (#168).
-            liveActivity.update()
-            updateWidgets()
-        case .pairingCode, .devices, .remoteWays:
-            break
+            model.stateChanged(of: self)
+            model.updateWidgets(of: self)
+        // A computer's own settings are changed in AgentTerm there.
+        case .startAtLogin, .keepAwake, .keepAwakeOptions, .shellSettings, .agentSetup: break
+        // Said to the computer's own app, and to a device that pairs.
+        case .pairingCode, .devices, .remoteWays, .paired: break
         }
     }
 
-    /// The Mac let this iPhone in.
+    /// The computer let this iPhone in.
     private func welcomed(by version: Int) {
+        hostVersion = version
         hostMatch = ProtocolMatch(host: version)
-        saidUnknown = nil
+        saidUnknown = false
+        isLost = false
         if hostMatch != .same { Telemetry.shared.record(.versionMismatch(hostIsOlder: hostMatch == .hostOlder)) }
         status = .connected
         // In front or in the background, from the start (#190).
-        connection?.send(.deviceInBackground(!active))
-        if let mac = pairing?.id {
-            for id in pendingDismissals[mac] ?? [] { connection?.send(.handleNotice(id: id, how: .dismissed)) }
-            pendingDismissals[mac] = nil
-        }
-        switches.connected()
-        for answer in pendingAnswers { connection?.send(.answer(session: answer.session, to: answer.state, text: answer.text)) }
-        pendingAnswers.removeAll()
+        connection?.send(.deviceInBackground(!model.active))
+        for notice in pendingDismissals { connection?.send(.handleNotice(id: notice, how: .dismissed)) }
+        pendingDismissals.removeAll()
+        model.switches.connected(mac: id)
+        sendPendingAnswers()
         failedAttempts = 0
         reattachAfterConnect = true
         connection?.send(.agents(refresh: false))
-        hostVersion = version
     }
 
-    /// The Mac said its sessions as they are now.
-    private func listed(_ list: [SessionInfo]) {
-        if let controller, active {
+    private func sendPendingAnswers() {
+        for answer in pendingAnswers { connection?.send(.answer(session: answer.session, to: answer.state, text: answer.text)) }
+        pendingAnswers.removeAll()
+    }
+
+    /// The computer said its sessions as they are now.
+    private func heard(_ list: [SessionInfo]) {
+        if let controller, model.active {
             let open = controller.session
-            reader.stateChanged(from: session(open)?.state, to: list.first { $0.id == open }?.state, isDriving: controller.isDriver)
+            model.reader.stateChanged(from: session(open)?.state, to: list.first { $0.id == open }?.state, isDriving: controller.isDriver)
         }
         sessions = list
         sessionsKnown = true
         // Back after a while away: what was handled meanwhile goes from
         // Notification Center.
-        if !sessionsFresh, let mac = pairing?.id {
-            notifications.remove(mac: mac) { PushNotice.isOver(session: $0, digest: $1, sessions: list) }
+        if !sessionsFresh {
+            model.notifications.remove(mac: id) { PushNotice.isOver(session: $0, digest: $1, sessions: list) }
         }
         sessionsFresh = true
-        liveActivity.update()
-        updateWidgets()
+        model.stateChanged(of: self)
+        model.updateWidgets(of: self)
         errands.heard(list)
         if !pendingPushAnswers.isEmpty { sendPushAnswers() }
-        for answer in pendingAnswers { connection?.send(.answer(session: answer.session, to: answer.state, text: answer.text)) }
-        pendingAnswers.removeAll()
+        sendPendingAnswers()
         if let pendingOpen { openNotified(pendingOpen) }
         openPendingHandoff()
-        if let pairing { pruneDrafts(of: pairing.id, keeping: list) }
+        model.pruneDrafts(of: id, keeping: list)
         syncSessionLayout()
         if let open = openSessionID, !list.contains(where: { $0.id == open }) {
             // The session ended: back to the screen it was opened from.
-            path.removeLast()
+            model.path.removeLast()
             controller = nil
             foreignSize = nil
-        } else if let open = openSessionID, active {
+        } else if let open = openSessionID, model.active {
             // Done or asking while its terminal is on screen: seen (#67).
             sawNotice(of: open)
         }
@@ -175,12 +157,7 @@ extension PhoneModel {
             // Started here: the host sends all of it, as for any create.
             controller?.historyAsked = nil
             foreignSize = nil
-            showsFolderPicker = false
-            // On top of wherever it was started from, so Back returns there.
-            path.removeAll { if case .session = $0 { return true } else { return false } }
-            path.append(.session(info.id))
-            // The terminal is in the Sessions tab, wherever it was started from.
-            tab = "sessions"
+            model.open(info.id, of: self)
         }
         // What follows is the session's earlier output, until `replayed`.
         if controller?.session == info.id {
@@ -228,71 +205,28 @@ extension PhoneModel {
         sizeDriver = driver ? nil : by
     }
 
-    /// The Mac took the code, and gave this iPhone a token of its own.
-    func paired(token: String) {
-        Telemetry.shared.record(.devicePaired)
-        guard let info = pendingPairing else { return }
-        let saved = SavedHost(id: UUID().uuidString, host: info.host, port: info.port, name: info.name, token: token, way: info.way, routes: info.routes)
-        // Pairing again with a Mac replaces what was saved for it, and
-        // what was kept under its former id goes (#283).
-        for old in hosts where old.isSame(as: saved) {
-            PushKeys.delete(mac: old.id)
-            PrivateFiles.remove(Self.inboxKey(old.id))
-            pruneDrafts(of: old.id, keeping: [])
-        }
-        hosts.removeAll { $0.isSame(as: saved) }
-        hosts.append(saved)
-        PairingStore.shared.save(hosts)
-        clearHostState()
-        setCurrent(saved)
-        pendingPairing = nil
-        isPairing = false
-        showPairSheet = false
-        // Paired: iOS is asked now whether the app may notify, rather
-        // than when the first agent is told of, which is shown with the
-        // app open too (#66).
-        if switches.tellsOfAgents { notifications.askOnce() }
-        // A Mac that was just paired is the one to look at.
-        path = []
-        tab = "sessions"
-        entered = true
-    }
-
-    /// The Mac could not do what it was asked, or lets this iPhone in no longer.
+    /// It could not do what it was asked, or lets this iPhone in no longer.
     private func refused(_ text: String) {
         // Refused while Siri or the watch waits to hear: said there.
         if errands.refused(text) { return }
-        if isPairing, !pairingFailureCounted {
-            pairingFailureCounted = true
-            let reason: TelemetryEvent.PairingFailure
-            switch text {
-            case "invalid pairing code": reason = .expired
-            case "malformed message": reason = .olderHost
-            default: reason = .refused
-            }
-            Telemetry.shared.record(.pairingFailed(reason: reason))
-        }
-        if text == "invalid token", !isPairing {
-            // Of the Mac on screen, never of one being paired (#279):
-            // that one was not asked with a token of this iPhone's.
-            let name = pairing?.name ?? "The computer"
-            forgetMac()
-            self.message = "\(name) removed this \(ThisDevice.name) from its paired devices. Pair it again to reconnect."
-        } else if text == HostErrorWords.unknownDevice, saidUnknown == pairing?.id {
-            // Said once, not at every try to connect again.
-            return
-        } else if text == "invalid pairing code" {
-            self.message = "That pairing code has expired or was already used. Show a new one on the computer and try again."
-        } else if text == "malformed message" {
-            // A Mac from before 0.4.0 does not know what was asked and
+        switch text {
+        case "invalid token":
+            model.forget(self, isToldToStop: false)
+            model.say("\(name) removed this \(ThisDevice.name) from its paired devices. Pair it again to reconnect.")
+        case "malformed message":
+            // A computer from before 0.4.0 does not know what was asked and
             // will never answer it.
             openCreatedSession = false
-            self.message = HostErrorWords.olderHost
-        } else {
+            model.say(HostErrorWords.olderHost, of: self)
+        case HostErrorWords.unknownDevice:
+            // Said once, not at every try to connect again.
+            guard !saidUnknown else { return }
+            saidUnknown = true
+            model.say(HostErrorWords.words(for: text), of: self)
+        default:
             // A request that was going to open a session failed.
             openCreatedSession = false
-            if text == HostErrorWords.unknownDevice { saidUnknown = pairing?.id }
-            self.message = HostErrorWords.words(for: text)
+            model.say(HostErrorWords.words(for: text), of: self)
         }
     }
 }

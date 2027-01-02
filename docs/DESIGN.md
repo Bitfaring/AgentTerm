@@ -42,14 +42,14 @@ that owns it: it asks and tells through closures set in one place
 |---|---|
 | `HostServer` | `RemoteListeners`: the ways a device reaches the Mac. `AwakeKeeper`: keeping it awake. `AccountUsageKeeper`: what the accounts have left. `ActivityFeed`: the Live Activity through Apple. `NoticeCenter`, `PushCenter`, `DeviceRegistry`. All on the host's queue. |
 | `AppModel` | `HostKeeper`: this Mac's host as a program. `NoticeStack`: the notices over the window. `TerminalLooks` (terminal package, the iPhone's too): font, cursor, scrolling back. `FrontState`: what is in front. |
-| `PhoneModel` | `TerminalLooks`: as the Mac's. `NotificationSwitches`: the switches, and registering for push. `LiveActivityKeeper`. `WidgetFeed`: the widgets and the watch. `Errands`: who waits for an answer without the app in front. `Drafts`: what was not sent yet. `SessionArrangement` (protocol package): the order sessions are listed in. |
+| `PhoneModel` | `MacLink`: one paired computer, its connection and all it said of itself. `TerminalLooks`: as the Mac's. `NotificationSwitches`: the switches, and registering for push. `LiveActivityKeeper`. `WidgetFeed`: the widgets and the watch. `Errands`: who waits for an answer without the app in front (one in each `MacLink`). `Drafts`: what was not sent yet. `LastStarts`: what was started last, and where. `SessionArrangement` (protocol package): the order sessions are listed in. |
 
 A message from the other side comes in at `handle`, which only says whose it
 is: what takes more than a few lines has a function of its own.
 
 What is left of a type is one file for its state and how it starts, and one
 for each thing it does, named after it: `HostServer+Clients.swift`,
-`AppModel+OtherMacs.swift`, `PhoneModel+Macs.swift`. `MacTerminalView` is
+`AppModel+OtherMacs.swift`, `MacLink+Sessions.swift`. `MacTerminalView` is
 written the same way. What such files share cannot be `private`, so SwiftLint
 keeps the views from setting what only `AppModel` and `PhoneModel` may
 (`views_only_read` in `.swiftlint.yml`).
@@ -1174,9 +1174,10 @@ launches the app for Siri. `ProPlan.Holding` is the plan it has, what the
 subscription renews as (`Product.SubscriptionInfo.status`) and what can still
 be bought. `ProView` is the offer, and once Pro is bought the plan and the
 others to change to. What is locked is locked in
-one place each: `PhoneModel.sessionsNow` for Siri and the watch,
-`WidgetFeed` for the widgets, which without Pro are given the Mac's name
-and nothing else, and `pair` for another Mac.
+one place each: `PhoneModel.forErrands` for Siri and the watch,
+`WidgetFeed` for the widgets, which without Pro are given the computer's name
+and nothing else, and `pair` for another computer than the two that are free
+(`ProPlan.freeComputers`).
 
 The products are `com.manhpham.agentterm.pro.yearly`, `.monthly` (one
 subscription group) and `.lifetime` (a non-consumable). `clients/ios/Pro.storekit` is
@@ -1191,7 +1192,8 @@ what it can be answered with. `AgentCard.answer` decides what may be sent, so
 that a sentence is never taken for leave.
 
 **The iPhone's side is one place**, `PhoneModel.agentsNow()` and
-`PhoneModel.send(_:to:digest:named:)`. `PhoneModel.shared` exists without a
+`PhoneModel.send(_:to:digest:named:)`, which ask the computer last used
+(`PhoneModel.current`). `PhoneModel.shared` exists without a
 screen, since iOS launches the app in the background for an intent or the
 watch. `agentsNow` waits for the Mac to say its sessions anew
 (`askForSessions`), twelve seconds at most, and connects once more when the
@@ -1230,7 +1232,7 @@ switched off. Its link,
 `<scheme>://session?id=<n>`, opens the session that waits; the widgets' links
 say the Mac too (`&mac=<id>`), which need not be the one the app is on. When the
 app does not know the session yet, it opens once the Mac has said its sessions
-(`PhoneModel.openFromLink`, `pendingOpen`). No push token is
+(`PhoneModel.openFromLink`, `MacLink.pendingOpen`). No push token is
 asked for: updates come from the app while iOS lets it run.
 
 Its bundle identifier is the app's with `.LiveActivity`; the release lane
@@ -1726,11 +1728,28 @@ scroll content, so their background and scroll bar stay at its edges; it
 does nothing on an iPhone, nor on an iPad narrowed to the compact width.
 `ThisDevice.name` is what the app's words call the device.
 
-- `PhoneModel` holds the paired Macs, the connection and the single
-  `TerminalController` for the session on screen.
-- There is one connection at a time, to the Mac on screen. Switching Macs
-  closes it and opens another, so a Mac that is not on screen costs nothing
-  and its sessions are not resized by this phone.
+- `PhoneModel` is the app: what is on screen, and a `MacLink` for each paired
+  computer, which is the connection to it and everything it said (sessions,
+  folders, agents, failures, the `TerminalController` of its session on
+  screen, what waits until it is reached). All are connected while the app is
+  in front. What a message, a tap or a reply is about is a `MacLink` and a
+  session: a session's number alone means nothing, since each host counts
+  its own from one.
+- A view that shows something of a computer watches its `MacLink`
+  (`@ObservedObject`, in a terminal's screen `@EnvironmentObject`).
+  `PhoneModel` says it changed whenever one of them does, but a row of a
+  `ForEach` over the links is not made again for that, as the link is the
+  same object: a part that only read from it there kept showing what had
+  gone (2027-01-02, a dismissed banner).
+- `PhoneModel.current` is the computer last used. iOS has the app one Live
+  Activity, one set of widgets and one answer for Siri and the watch, and
+  they are of that one. Changing it ends the Live Activity of the one before
+  while its host can still be told (#282). Launched in the background, for a
+  push or an intent, the app connects to that one alone.
+- Pairing has a connection of its own (`PhoneModel+Pairing.swift`), made with
+  the code and closed once the token is there. iOS drops an alert or a sheet
+  that is shown while another closes, so what came of a link waits for the
+  question about it to be gone (`onceClear`).
 - The paired Macs, each with this phone's token for it, are kept in the
   Keychain as one list. Pairing again with a Mac replaces its entry.
 - `PairView` scans with VisionKit's `DataScannerViewController`. Where there
@@ -1738,7 +1757,7 @@ does nothing on an iPhone, nor on an iPad narrowed to the compact width.
   also opens `agentterm://pair` links.
 - `TerminalScreen` stacks the terminal, the key bar and the compose field.
   What is written in the compose field and not sent is kept per session on
-  the phone (`PhoneModel.composeDraft`), so it is there again after leaving
+  the phone (`MacLink.composeDraft`), so it is there again after leaving
   the terminal or closing the app. The Mac needs nothing for this: what is
   typed there is already in the program's own input, in the session.
   The keyboard shrinks the terminal's frame, which resizes the PTY.
@@ -1795,9 +1814,12 @@ does nothing on an iPhone, nor on an iPad narrowed to the compact width.
   waited for, and after ten seconds that it is taking long, with Try Again
   where asking again is possible. A terminal is covered by it while the
   session's earlier output is on its way (`replaying`).
-- While the app is in front it reconnects after a drop, at once the first
-  time and then every few seconds, and re-attaches to the session that was
-  open. The terminal screen says so meanwhile.
+- While the app is in front each computer is reconnected to after a drop, at
+  once the first time and then as `RetryPace` says: every three seconds while
+  a session of it is on screen, else less and less often, every thirty
+  seconds at most, so that one that is off for the day costs little. The
+  session that was open is attached to again. The terminal screen says so
+  meanwhile.
 - A drop is rarely announced: the network changes or the app was asleep,
   and what is sent just goes nowhere. `AgentTermConnection` therefore asks
   a host that has been quiet for four seconds for a WebSocket pong, and

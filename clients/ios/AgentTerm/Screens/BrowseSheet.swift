@@ -2,11 +2,12 @@ import AgentTermProtocol
 import AgentTermTerminal
 import SwiftUI
 
-/// Picks any folder on the Mac to start an agent in.
+/// Picks any folder on a computer to start an agent in.
 struct BrowseSheet: View {
-    @EnvironmentObject private var model: PhoneModel
+    @ObservedObject var link: MacLink
+    let onPick: (String) -> Void
     @Environment(\.dismiss) private var dismiss
-    private var listing: DirectoryListing? { model.listing }
+    private var listing: DirectoryListing? { link.listing }
     private var name: String {
         guard let listing else { return "Folders" }
         return listing.isHome ? "Home" : (listing.path == "/" ? "Macintosh HD" : HostPath.name(listing.path))
@@ -19,7 +20,7 @@ struct BrowseSheet: View {
                     List {
                         if let parent = listing.parent {
                             Button {
-                                model.browse(parent)
+                                link.browse(parent)
                             } label: {
                                 Label("Up to \(parent == "/" ? "Macintosh HD" : HostPath.name(parent))", systemImage: "arrow.up")
                                     .foregroundStyle(.secondary)
@@ -28,7 +29,7 @@ struct BrowseSheet: View {
                         }
                         ForEach(listing.folders, id: \.self) { folder in
                             Button {
-                                model.browse((listing.path as NSString).appendingPathComponent(folder))
+                                link.browse((listing.path as NSString).appendingPathComponent(folder))
                             } label: {
                                 HStack(spacing: 10) {
                                     Image(systemName: "folder.fill").foregroundStyle(Palette.tint)
@@ -61,7 +62,7 @@ struct BrowseSheet: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        model.browse(nil)
+                        link.browse(nil)
                     } label: {
                         Image(systemName: "house")
                     }
@@ -70,46 +71,44 @@ struct BrowseSheet: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if let listing {
-                    StartHere(path: listing.path, name: name)
+                    PickHere(link: link, path: listing.path, name: name) {
+                        onPick(listing.path)
+                        dismiss()
+                    }
                 }
             }
-            .onAppear { if model.listing == nil { model.browse(nil) } }
+            .onAppear { if link.listing == nil { link.browse(nil) } }
             // The alert on the main screen cannot appear over this sheet, so
             // a folder that cannot be opened is reported here.
-            .alert("AgentTerm", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(model.message ?? "")
-            }
+            .tellsMessages()
         }
     }
 }
 
-/// Starts an agent in the folder being looked at, or keeps the folder.
-private struct StartHere: View {
-    @EnvironmentObject private var model: PhoneModel
+/// Picks the folder being looked at, or keeps it in the list.
+private struct PickHere: View {
+    @ObservedObject var link: MacLink
     let path: String
     let name: String
+    let onPick: () -> Void
 
-    private var isListed: Bool { model.folders.contains(path) }
+    private var isListed: Bool { link.folders.contains(path) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Start in \(name)")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer()
-                Button(isListed ? "In Your Folders" : "Add to Folders") { model.addFolder(path) }
-                    .font(.footnote.weight(.semibold))
-                    .disabled(isListed)
-            }
-            LaunchGrid(folder: path, labelSuffix: " here")
+        HStack(spacing: 12) {
+            Button(isListed ? "In Your Folders" : "Add to Folders") { link.addFolder(path) }
+                .font(.footnote.weight(.semibold))
+                .disabled(isListed)
+            Spacer(minLength: 0)
+            Button("Use \(name)", action: onPick)
+                .font(.headline)
+                .lineLimit(1)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .accessibilityIdentifier("folder-use")
         }
         .padding(.horizontal, 16)
-        .padding(.top, 12)
-        .padding(.bottom, 10)
+        .padding(.vertical, 12)
         .background(Palette.panel)
         .overlay(alignment: .top) { Palette.hairline.frame(height: 1) }
     }

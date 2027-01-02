@@ -35,7 +35,8 @@ public enum TelemetryEvent: Equatable, Sendable {
     public enum ProPlace: String, Sendable, CaseIterable {
         /// The button over the sessions.
         case header
-        case secondMac = "second_mac"
+        /// One computer more than is free. Named as when that was the second.
+        case oneMoreComputer = "second_mac"
         /// A widget, or the button of Control Center.
         case outside
     }

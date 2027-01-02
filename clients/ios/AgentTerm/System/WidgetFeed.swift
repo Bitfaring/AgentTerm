@@ -9,7 +9,7 @@ final class WidgetFeed {
     /// What the widgets were last given.
     private var snapshot: WidgetSnapshot?
     /// The agents as the watch was last told of them.
-    private var watchCards: [AgentCard]?
+    private var watchCards: (mac: String, cards: [AgentCard])?
 
     /// `again` also when it says the same, so that its time is the last one
     /// known. Without Pro they are given the Mac's name and nothing else.
@@ -22,8 +22,8 @@ final class WidgetFeed {
             return
         }
         let cards = AgentCard.cards(of: sessions)
-        if cards != watchCards {
-            watchCards = cards
+        if watchCards?.mac != now.macID || watchCards?.cards != cards {
+            watchCards = (now.macID, cards)
             WatchLink.shared.tell(.agents(WatchAgents(mac: now.mac, cards: cards, at: now.at)))
         }
         if again || !now.says(theSameAs: snapshot) { keep(now) }

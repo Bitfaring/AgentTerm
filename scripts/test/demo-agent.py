@@ -16,6 +16,9 @@ done, that many seconds after (the iPhone's tests of notices, #67, #71).
 With AGENTTERM_DEMO_ASK_AFTER=<seconds>, `claude` asks a question with
 choices that many seconds after it starts, and is done once it is
 answered; what it is sent is written down (`ask_later`, #232).
+With AGENTTERM_DEMO_ALLOW_AFTER=<seconds>, `claude` asks to run a command
+that many seconds after it starts, and once more after it was answered;
+what it was told is written down too (`ask_to_run_later`, HOME-5).
 With AGENTTERM_DEMO_STATES, each tells its hooks what the store's pictures
 show it doing: Claude Code and Antigravity done, Copilot at work, Codex
 waiting to be allowed a command.
@@ -196,6 +199,61 @@ def ask_later():
     timer.start()
 
 
+COMMAND = "swift test --filter ParserTests"
+# Set while it asks to run that (AGENTTERM_DEMO_ALLOW_AFTER).
+asking_to_run = threading.Event()
+
+
+def ask_to_run_later():
+    """Claude Code's question for leave to run a command, told to its hooks
+    and drawn as it draws it, twice; and what was answered each time, in
+    `~/.demo-agent/claude-allowed`: ALLOWED or DENIED."""
+    after = os.environ.get("AGENTTERM_DEMO_ALLOW_AFTER")
+    if not after or not TOOL:
+        return
+    folder = os.path.expanduser("~/.demo-agent")
+    os.makedirs(folder, exist_ok=True)
+    answers = []
+
+    def ask():
+        asking_to_run.set()
+        redraw.set()
+        # Drawn before it is told: the host looks at the terminal.
+        time.sleep(0.6)
+        given = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": COMMAND}}
+        run_tool(["hook", "claude", "PermissionRequest"], given)
+
+    def later(seconds):
+        timer = threading.Timer(seconds, ask)
+        timer.daemon = True
+        timer.start()
+
+    def read():
+        while True:
+            try:
+                received = os.read(sys.stdin.fileno(), 4096)
+            except OSError:
+                return
+            if not received:
+                return
+            if not asking_to_run.is_set() or received not in (b"\r", b"\n", b"\x1b"):
+                continue
+            allowed = received != b"\x1b"
+            answers.append(allowed)
+            with open(os.path.join(folder, "claude-allowed"), "a") as written:
+                written.write("ALLOWED\n" if allowed else "DENIED\n")
+            asking_to_run.clear()
+            redraw.set()
+            # Refused in the terminal, it tells its hooks nothing.
+            if allowed:
+                run_tool(["hook", "claude", "Stop"], {"hook_event_name": "Stop", "last_assistant_message": "The tests pass."})
+            if len(answers) < 2:
+                later(6)
+
+    threading.Thread(target=read, daemon=True).start()
+    later(float(after))
+
+
 def claude(cols):
     out = []
     width = max(cols - 4, 20)
@@ -225,6 +283,11 @@ def claude(cols):
         out.append(BOLD + QUESTION + RESET)
         out.extend(("❯ " if index == 0 else "  ") + f"{index + 1}. {choice}" for index, choice in enumerate(CHOICES))
         out.append(f"  {len(CHOICES) + 1}. Type something.")
+        return out
+    if asking_to_run.is_set():
+        edge = "╌" * cols
+        out.extend([BOLD + " Bash command" + RESET, edge, " " + COMMAND, edge])
+        out.extend([" Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and don't ask again for swift test", "   3. No", "", " tab to amend · esc to cancel"])
         return out
     out.append("❯ " + ESC + "7m" + NEXT[0] + ESC + "27m" + DIM + NEXT[1:] + RESET)
     out.append(rule)
@@ -257,9 +320,12 @@ def main():
     if NAME == "claude":
         report_usage()
         tell_done_later()
-    os.system("stty -echo 2>/dev/null")
+    # Key by key where it is answered with Escape, which ends no line.
+    by_key = " -icanon" if os.environ.get("AGENTTERM_DEMO_ALLOW_AFTER") else ""
+    os.system("stty -echo" + by_key + " 2>/dev/null")
     if NAME == "claude":
         ask_later()
+        ask_to_run_later()
     # Drawn again whenever the terminal has another size, or the question
     # comes or goes. Looked at now and then rather than on the signal: a
     # signal in the middle of drawing would leave the screen half drawn.

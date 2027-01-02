@@ -3,16 +3,19 @@ import XCTest
 @testable import AgentTermProtocol
 
 final class ProPlanTests: XCTestCase {
-    /// PRO-1: the first Mac is free, one paired already can be paired again,
-    /// and only another one takes Pro.
+    /// PRO-1: two computers are free, one paired already can be paired
+    /// again, and only a third takes Pro.
     func testWhichMacsCanBePaired() {
+        XCTAssertEqual(ProPlan.freeComputers, 2)
         XCTAssertTrue(ProPlan.mayPair("Studio", with: [], isPro: false))
         XCTAssertTrue(ProPlan.mayPair("Studio", with: ["Studio"], isPro: false))
-        XCTAssertFalse(ProPlan.mayPair("Mini", with: ["Studio"], isPro: false))
-        XCTAssertTrue(ProPlan.mayPair("Mini", with: ["Studio"], isPro: true))
-        // Two from before Pro: both stay, a third takes it.
+        XCTAssertTrue(ProPlan.mayPair("Mini", with: ["Studio"], isPro: false))
         XCTAssertTrue(ProPlan.mayPair("Mini", with: ["Studio", "Mini"], isPro: false))
         XCTAssertFalse(ProPlan.mayPair("Air", with: ["Studio", "Mini"], isPro: false))
+        XCTAssertTrue(ProPlan.mayPair("Air", with: ["Studio", "Mini"], isPro: true))
+        // Three from while Pro was on: all stay, a fourth takes it.
+        XCTAssertTrue(ProPlan.mayPair("Air", with: ["Studio", "Mini", "Air"], isPro: false))
+        XCTAssertFalse(ProPlan.mayPair("PC", with: ["Studio", "Mini", "Air"], isPro: false))
     }
 
     /// PRO-1: the names the App Store knows the products by, which can never

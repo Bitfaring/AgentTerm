@@ -22,7 +22,33 @@ extension XCUIApplication {
 
     func leaveSettings() {
         navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(buttons["settings-general"].firstMatch.waitForExistence(timeout: 5), "the way back is not to the list of Settings")
+        XCTAssertTrue(buttons["settings-notifications"].firstMatch.waitForExistence(timeout: 5), "the way back is not to the list of Settings")
+    }
+
+    /// Starts a session: with the button a list with nothing in it has,
+    /// else from the New Session sheet, on `computer` and in the folder
+    /// shown there as `folder` when they are given.
+    /// - Parameter name: "Start Shell", "Start Claude Code".
+    func startSession(_ name: String, on computer: String? = nil, in folder: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
+        let new = buttons["new-session"].firstMatch
+        XCTAssertTrue(new.waitForExistence(timeout: 15), "no button for a new session", file: file, line: line)
+        if computer == nil, folder == nil, buttons[name].firstMatch.exists { return buttons[name].firstMatch.tap() }
+        new.tap()
+        let start = buttons["new-start"].firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 10), "the New Session sheet did not open", file: file, line: line)
+        if let computer { buttons.matching(identifier: "new-computer").matching(NSPredicate(format: "label == %@", computer)).firstMatch.tap() }
+        if let folder { staticTexts.matching(identifier: "folder-name").matching(NSPredicate(format: "label == %@", folder)).firstMatch.tap() }
+        let tile = buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'new-' AND label == %@", String(name.dropFirst("Start ".count)))).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 15), "the sheet has no tile for \(name)", file: file, line: line)
+        tile.tap()
+        XCTAssertEqual(start.label, name, file: file, line: line)
+        start.tap()
+        XCTAssertTrue(start.waitForNonExistence(timeout: 15), "the sheet stayed: nothing was started", file: file, line: line)
+    }
+
+    /// The row a computer's sessions are listed under.
+    func computerRow(_ name: String) -> XCUIElement {
+        descendants(matching: .any).matching(identifier: "computer-row").matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
     }
 
     /// Scrolls down to what is lower in a list: a row is not made until it

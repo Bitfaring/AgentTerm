@@ -172,7 +172,7 @@ public final class AgentTermConnection: @unchecked Sendable {
                 if case .waiting = state, self.asksForLocalNetwork(self.connection) { return self.waitForPermission() }
                 // `.waiting` covers "connection refused" and "no route". The
                 // caller decides when to retry, so do not linger here.
-                self.finish(reason: error.localizedDescription)
+                self.finish(reason: ConnectionReason.words(for: error))
             case .cancelled:
                 self.finish(reason: nil)
             default:
@@ -419,7 +419,7 @@ public final class AgentTermConnection: @unchecked Sendable {
         connection.receiveMessage { [weak self] data, context, _, error in
             guard let self else { return }
             if let error {
-                self.finish(reason: error.localizedDescription)
+                self.finish(reason: ConnectionReason.words(for: error))
                 return
             }
             let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata

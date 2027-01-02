@@ -25,13 +25,14 @@ when the window is closed. Your iPhone reaches the same sessions on your own net
 - **Sessions that keep running** with the app closed, in tabs and split panes on the Mac.
 - **Light**: the Mac app draws its own terminals, only what changed in them, and does nothing while nothing happens
   ([figures](docs/PERFORMANCE.md)).
-- **iPhone remote**: pair with a QR code for the same sessions and folders, with a key bar made for prompts.
+- **iPhone remote**: pair with a QR code for the sessions of all your computers in one list, those that wait for you
+  first, with a key bar made for prompts.
 - **Connects by itself**: scan one code. The iPhone reaches the computer directly on your own network, and over Tailscale
   from anywhere else. No account with us, and encrypted from one device to the other.
 - **Told when an agent is done or needs you**, on the Mac and the iPhone at once, with Allow and Deny in the
   notification, widgets and a Live Activity.
-- **AgentTerm Pro**, bought in the iPhone app, adds the Apple Watch, widgets, Siri and Shortcuts, and more than one
-  computer. Everything else is free.
+- **AgentTerm Pro**, bought in the iPhone app, adds the Apple Watch, widgets, Siri and Shortcuts, and more than two
+  computers. Everything else is free.
 - **Without opening the app**: ask Siri which agents are waiting and answer them, on the iPhone or the Apple Watch, and
   carry a session from one device to the other with Handoff.
 - **Talk and listen**: say what an agent is to do, and hear its answer. On the Mac and the iPhone (macOS 26, iOS 26)

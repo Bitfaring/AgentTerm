@@ -6,13 +6,13 @@ import UserNotifications
 
 /// Whether this iPhone is told of the agents, by the app and through Apple
 /// while it is closed (#66): the switches of the Settings tab, what iOS
-/// allows, and the registration with the Mac on screen that follows.
+/// allows, and the registration with each computer that follows.
 @MainActor
 final class NotificationSwitches: ObservableObject {
-    /// The Mac on screen while it is connected, else nil.
-    var connectedMac: () -> SavedHost? = { nil }
-    /// Registers with that Mac, or (nil) no longer.
-    var register: (PushRegistration?) -> Void = { _ in }
+    /// The computers that are connected.
+    var connectedMacs: () -> [SavedHost] = { [] }
+    /// Registers with one of them, by its id, or (nil) no longer.
+    var register: (String, PushRegistration?) -> Void = { _, _ in }
 
     private let notifications = AgentNotifications.shared
 
@@ -70,15 +70,15 @@ final class NotificationSwitches: ObservableObject {
 
     // MARK: Through Apple while the app is closed (#66)
 
-    /// What the Mac on screen says of it.
-    @Published private(set) var hostState: PushState?
+    /// What each computer says of it, by its id.
+    @Published private(set) var hostStates: [String: PushState] = [:]
     /// What stops it on this iPhone, when something does.
     @Published private var problem: String?
     private var deviceToken: String?
     private var watches: Set<AnyCancellable> = []
-    /// Registered on this connection already: once each time, so that the
+    /// Registered on their connections already: once each time, so that the
     /// host's ticket from the relay stays fresh.
-    private var isAsked = false
+    private var asked: Set<String> = []
 
     /// Whether iOS has notifications turned off for the app, as its
     /// Settings say when the app comes to the front (#213).
@@ -117,7 +117,7 @@ final class NotificationSwitches: ObservableObject {
     }
 
     /// What the switch's footnote says (principle 3): what holds it back,
-    /// else what the Mac says.
+    /// else what the computers say, first one that cannot.
     var state: PushState? {
         guard tellsOfAgents else { return nil }
         // Said whatever the switch keeps, which shows off then (#212).
@@ -125,31 +125,41 @@ final class NotificationSwitches: ObservableObject {
         if !isAllowed { return .unavailable(reason: PushWords.notAllowed) }
         guard alsoWhileClosed else { return nil }
         if let problem { return .unavailable(reason: problem) }
-        return hostState
+        let macs = connectedMacs()
+        let said = macs.compactMap { mac in hostStates[mac.id].map { (mac: mac, state: $0) } }
+        for (mac, state) in said {
+            if case .unavailable(let reason) = state { return .unavailable(reason: macs.count > 1 ? "\(mac.name): \(reason)" : reason) }
+        }
+        return said.first { $0.state == .on }?.state ?? said.first?.state
     }
 
-    /// A new connection: the Mac has not said, and is asked again.
-    func connected() {
-        isAsked = false
-        hostState = nil
+    /// A new connection: the computer has not said, and is asked again.
+    func connected(mac: String) { forget(mac: mac) }
+
+    func forget(mac: String) {
+        asked.remove(mac)
+        hostStates[mac] = nil
     }
 
-    func hostSaid(_ state: PushState) {
-        hostState = state
-        // Off on a new connection, or forgotten by the Mac: asked again.
-        if state == .off { isAsked = false }
+    func hostSaid(_ state: PushState, mac: String) {
+        hostStates[mac] = state
+        // Off on a new connection, or forgotten by the computer: asked again.
+        if state == .off { asked.remove(mac) }
         update()
     }
 
-    /// Registers with the Mac on screen, or no longer, as the switches say.
+    /// Registers with each computer, or no longer, as the switches say.
     private func update() {
-        guard let mac = connectedMac() else { return }
+        for mac in connectedMacs() { update(mac) }
+    }
+
+    private func update(_ mac: SavedHost) {
         // Nor while iOS has them off (#213): the switch shows off then.
         guard tellsOfAgents, alsoWhileClosed, AppChannel.current == .release, !isRefused else {
-            if hostState == .on { register(nil) }
+            if hostStates[mac.id] == .on { register(mac.id, nil) }
             return
         }
-        guard !isAsked else { return }
+        guard !asked.contains(mac.id) else { return }
         guard let deviceToken else {
             notifications.askOnce { allowed in
                 DispatchQueue.main.async {
@@ -165,7 +175,7 @@ final class NotificationSwitches: ObservableObject {
             return
         }
         problem = nil
-        isAsked = true
-        register(PushRegistration(token: deviceToken, key: key, mac: mac.id))
+        asked.insert(mac.id)
+        register(mac.id, PushRegistration(token: deviceToken, key: key, mac: mac.id))
     }
 }

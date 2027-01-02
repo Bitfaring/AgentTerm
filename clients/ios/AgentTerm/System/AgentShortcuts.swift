@@ -47,7 +47,7 @@ struct WaitingAgentsIntent: AppIntent {
 
     @MainActor func perform() async throws -> some IntentResult & ReturnsValue<[AgentEntity]> & ProvidesDialog {
         let cards = try await PhoneModel.shared.agentsNow()
-        let words = AgentWords.waiting(cards, mac: PhoneModel.shared.pairing?.name ?? "your computer")
+        let words = AgentWords.waiting(cards, mac: PhoneModel.shared.current?.name ?? "your computer")
         return .result(value: cards.filter(\.kind.isWaiting).map(AgentEntity.init), dialog: "\(words)")
     }
 }
@@ -79,7 +79,7 @@ struct OpenAgentIntent: OpenIntent {
     @Parameter(title: "Agent", requestValueDialog: "Which agent?") var target: AgentEntity
 
     @MainActor func perform() async throws -> some IntentResult {
-        guard let mac = PhoneModel.shared.pairing else { throw AgentErrand.Failure.notPaired }
+        guard let mac = PhoneModel.shared.current else { throw AgentErrand.Failure.notPaired }
         guard ProStore.shared.isPro else {
             ProStore.shared.offer(from: .outside)
             return .result()

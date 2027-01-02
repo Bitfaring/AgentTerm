@@ -6,6 +6,7 @@
 #   ./scripts/test/test-ios.sh --list            # show the simulators and stop
 #   SHOTS=/some/folder ./scripts/test/test-ios.sh    # also save screenshots there
 #   AGENTTERM_LAUNCH="Start Claude Code" ./scripts/test/test-ios.sh
+#   LANE=1 ./scripts/test/test-ios.sh "iPhone 17"    # beside another run: a simulator and ports of its own
 #
 # The hosts use their own state folders and ports, so your real pairing,
 # folders and sessions are not touched. The keychain of the simulator the test
@@ -39,14 +40,19 @@ if [ "${WATCH:-}" = only ]; then
     [ -n "$WATCH_DEVICE" ] || { echo "test-ios.sh: no watch simulator is paired with $SIM_NAME: xcrun simctl pair <watch> $DEVICE" >&2; exit 1; }
 fi
 echo "Testing on $SIM_NAME ($SIM_UDID)."
-PORT=7798
-SECOND_PORT=7799
-WATCH_PORT=7797
-ports_must_be_free "$PORT" "$SECOND_PORT" "$WATCH_PORT"
+# Runs beside each other take a lane each: 100 ports further on.
+SHIFT=$((${LANE:-0} * 100))
+PORT=$((7798 + SHIFT))
+SECOND_PORT=$((7799 + SHIFT))
+WATCH_PORT=$((7797 + SHIFT))
+THIRD_PORT=$((7796 + SHIFT))
+ports_must_be_free "$PORT" "$SECOND_PORT" "$WATCH_PORT" "$THIRD_PORT"
 STATE="$(mktemp -d)"
 SECOND_STATE="$(mktemp -d)"
+THIRD_STATE="$(mktemp -d)"
 LOG="$(mktemp)"
 
+hold_build
 swift build --product agenttermd
 AGENTTERMD="$(swift build --show-bin-path)/agenttermd"
 # Something for the first host to show: a project, and folders to browse.
@@ -86,29 +92,39 @@ if [ "${NOTNOW:-}" = only ]; then DONE_AFTER=8; fi
 # enough for the test to write a prompt first (IOS-12, #232).
 ASK_AFTER=""
 if [ "${ASK:-}" = only ] || [ "${SIRI:-}" = only ] || [ "${WATCH:-}" = only ] || [ "${WIDGET:-}" = only ]; then ASK_AFTER=15; fi
-HOME="$FAKE_HOME" ZDOTDIR="$FAKE_HOME" CFFIXED_USER_HOME="$FAKE_HOME" AGENTTERM_STATE_DIR="$STATE" AGENTTERM_DEMO_DONE_AFTER="$DONE_AFTER" AGENTTERM_DEMO_ASK_AFTER="$ASK_AFTER" AGENTTERM_DEMO_TOOL="$AGENTTERMD" AGENTTERM_TAILSCALE_ADDRESS="$TAILSCALE_STANDIN" "$AGENTTERMD" --port "$PORT" --local-only --no-account-usage --home "$FAKE_HOME" --agents "$AGENTS" > "$STATE/daemon.log" 2>&1 &
+# ALLOW=only has it ask to run a command, twice (HOME-5).
+ALLOW_AFTER=""
+if [ "${ALLOW:-}" = only ]; then ALLOW_AFTER=10; fi
+HOME="$FAKE_HOME" ZDOTDIR="$FAKE_HOME" CFFIXED_USER_HOME="$FAKE_HOME" AGENTTERM_STATE_DIR="$STATE" AGENTTERM_DEMO_ALLOW_AFTER="$ALLOW_AFTER" AGENTTERM_DEMO_DONE_AFTER="$DONE_AFTER" AGENTTERM_DEMO_ASK_AFTER="$ASK_AFTER" AGENTTERM_DEMO_TOOL="$AGENTTERMD" AGENTTERM_TAILSCALE_ADDRESS="$TAILSCALE_STANDIN" "$AGENTTERMD" --port "$PORT" --local-only --no-account-usage --home "$FAKE_HOME" --agents "$AGENTS" > "$STATE/daemon.log" 2>&1 &
 DAEMON=$!
 # The second one says it is of an older release, to see the phone's warning.
 # Neither asks the agents' services, nor runs in the home of the person
 # running the tests (#310).
 HOME="$FAKE_HOME" ZDOTDIR="$FAKE_HOME" CFFIXED_USER_HOME="$FAKE_HOME" AGENTTERM_STATE_DIR="$SECOND_STATE" "$AGENTTERMD" --port "$SECOND_PORT" --local-only --no-account-usage --home "$FAKE_HOME" --agents "$AGENTS" --protocol-version 1 > "$SECOND_STATE/daemon.log" 2>&1 &
 SECOND_DAEMON=$!
-# SET-4: once the phone keeps the second Mac awake, that Mac goes out of
-# reach, for the phone to show its settings as they were and not change them.
-( while ! grep -q '"keepAwake":true' "$SECOND_STATE/settings.json" 2>/dev/null; do sleep 0.3; done; kill "$SECOND_DAEMON" ) &
+# PRO=only needs a third computer: two are free (PRO-2).
+THIRD_DAEMON=""
+if [ "${PRO:-}" = only ]; then
+    HOME="$FAKE_HOME" ZDOTDIR="$FAKE_HOME" CFFIXED_USER_HOME="$FAKE_HOME" AGENTTERM_STATE_DIR="$THIRD_STATE" "$AGENTTERMD" --port "$THIRD_PORT" --local-only --no-account-usage --home "$FAKE_HOME" --agents "$AGENTS" > "$THIRD_STATE/daemon.log" 2>&1 &
+    THIRD_DAEMON=$!
+fi
+# HOME-4: once the test has seen both computers, the second goes out of
+# reach, for the phone to say so while the first one's sessions stay.
+( while [ ! -f "$SECOND_STATE/gone" ]; do sleep 0.3; done; kill "$SECOND_DAEMON" ) &
 GONE_WATCH=$!
 TAKEOVER_PID=""
 OFFLINE_WATCH=""
 LEAK_LOOKS=""
 cleanup() {
     local status=$?
+    release_build
     release_simulator
     # It answers the watch on a port the next run needs.
     if [ "${WATCH:-}" = only ]; then xcrun simctl terminate "$DEVICE" com.manhpham.agentterm.dev 2>/dev/null || true; fi
-    stop_then_remove "$DAEMON $SECOND_DAEMON $GONE_WATCH $TAKEOVER_PID $OFFLINE_WATCH $LEAK_LOOKS"
+    stop_then_remove "$DAEMON $SECOND_DAEMON $THIRD_DAEMON $GONE_WATCH $TAKEOVER_PID $OFFLINE_WATCH $LEAK_LOOKS"
     # Whatever else is on the hosts' ports or runs from their folders (#221).
-    stop_what_is_left "$PORT $SECOND_PORT" "$STATE" "$SECOND_STATE"
-    stop_then_remove "" "$STATE" "$SECOND_STATE"
+    stop_what_is_left "$PORT $SECOND_PORT $THIRD_PORT" "$STATE" "$SECOND_STATE" "$THIRD_STATE"
+    stop_then_remove "" "$STATE" "$SECOND_STATE" "$THIRD_STATE"
     exit "$status"
 }
 trap cleanup EXIT
@@ -145,10 +161,17 @@ if [ "${WATCH:-}" = only ]; then
     fi
 fi
 
+release_build
+
 TEST_RUNNER_AGENTTERM_PAIR_URL="$(AGENTTERM_STATE_DIR="$STATE" "$AGENTTERMD" pairing-link --port "$PORT" --host 127.0.0.1 --name "First Mac")"
 export TEST_RUNNER_AGENTTERM_PAIR_URL
 TEST_RUNNER_AGENTTERM_SECOND_PAIR_URL="$(AGENTTERM_STATE_DIR="$SECOND_STATE" "$AGENTTERMD" pairing-link --port "$SECOND_PORT" --host 127.0.0.1 --name "Second Mac")"
 export TEST_RUNNER_AGENTTERM_SECOND_PAIR_URL
+export TEST_RUNNER_AGENTTERM_SECOND_GONE_MARK="$SECOND_STATE/gone"
+if [ -n "$THIRD_DAEMON" ]; then
+    TEST_RUNNER_AGENTTERM_THIRD_PAIR_URL="$(AGENTTERM_STATE_DIR="$THIRD_STATE" "$AGENTTERMD" pairing-link --port "$THIRD_PORT" --host 127.0.0.1 --name "Third Mac")"
+    export TEST_RUNNER_AGENTTERM_THIRD_PAIR_URL
+fi
 export TEST_RUNNER_AGENTTERM_LAUNCH="${AGENTTERM_LAUNCH:-Start Shell}"
 export TEST_RUNNER_AGENTTERM_TEST_PROJECT=1
 # Not with BADSTATE=only, whose banner of the settings is a second one.
@@ -180,7 +203,13 @@ if [ -n "${TOUCHES:-}" ]; then export TEST_RUNNER_AGENTTERM_TOUCH_LOG="$TOUCHES"
 # question it asks meanwhile from the place to answer, then sends the prompt
 # (IOS-12), and nothing else. What the stand-in received is checked after.
 if [ "${ASK:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_ASK=1; fi
-# PRO=only has the test store sell AgentTerm Pro when a second Mac is paired
+# ALLOW=only has a stand-in Claude Code ask to run a command twice, allowed
+# and then refused from the list of sessions (HOME-5), and nothing else.
+if [ "${ALLOW:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_ALLOW=1; fi
+# ARRANGE=only puts sessions in another order, from a row's menu and by
+# dragging one onto another (HOME-3), and nothing else.
+if [ "${ARRANGE:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_ARRANGE=1; fi
+# PRO=only has the test store sell AgentTerm Pro when a third computer is paired
 # (PRO-2), and nothing else.
 if [ "${PRO:-}" = only ]; then export TEST_RUNNER_AGENTTERM_ONLY_PRO=1; fi
 # SIRI=only answers a stand-in Claude Code's question through the app's
@@ -269,7 +298,6 @@ if "${XCODEBUILD[@]}" test-without-building > "$LOG" 2>&1; then
         echo "test-ios.sh: nothing was checked: $why. Full log in $LOG" >&2
         exit 1
     fi
-    # The test arranged the sessions; the host has to have kept that.
     if [ "${TAKEOVER:-}" = only ]; then echo "iOS UI test passed (Mac takeover only)."; rm -f "$LOG"; exit 0; fi
     if [ "${LANDSCAPE:-}" = only ]; then echo "iOS UI test passed (landscape only)."; rm -f "$LOG"; exit 0; fi
     if [ "${PAGES:-}" = only ]; then echo "iOS UI test passed (paged history only)."; rm -f "$LOG"; exit 0; fi
@@ -281,6 +309,12 @@ if "${XCODEBUILD[@]}" test-without-building > "$LOG" 2>&1; then
     if [ "${BADSTATE:-}" = only ]; then echo "iOS UI test passed (a state file the host could not read only)."; rm -f "$LOG"; exit 0; fi
     if [ "${OFFLINE:-}" = only ]; then echo "iOS UI test passed (typing while the Mac is gone only)."; rm -f "$LOG"; exit 0; fi
     if [ "${PRO:-}" = only ]; then echo "iOS UI test passed (AgentTerm Pro only)."; rm -f "$LOG"; exit 0; fi
+    if [ "${ARRANGE:-}" = only ]; then echo "iOS UI test passed (the order of the sessions only)."; rm -f "$LOG"; exit 0; fi
+    if [ "${ALLOW:-}" = only ]; then
+        ANSWERS="$FAKE_HOME/.demo-agent/claude-allowed"
+        [ "$(cat "$ANSWERS" 2>/dev/null | tr '\n' ' ')" = "ALLOWED DENIED " ] || { echo "test-ios.sh: the agent was not told what the list was; it received:" >&2; cat "$ANSWERS" >&2; exit 1; }
+        echo "iOS UI test passed (Allow and Deny in the list only)."; rm -f "$LOG"; exit 0
+    fi
     if [ "${SIRI:-}" = only ]; then
         INPUT="$FAKE_HOME/.demo-agent/claude-input"
         grep -qF 'INPUT "\u001b[B\n"' "$INPUT" && grep -qF 'add tests for it' "$INPUT" || { echo "test-ios.sh: the agent did not get what Siri was told; it received:" >&2; cat "$INPUT" >&2; exit 1; }
@@ -336,8 +370,9 @@ if "${XCODEBUILD[@]}" test-without-building > "$LOG" 2>&1; then
     if [ "${NARROW:-}" = only ]; then grep -E "MEASURE narrow" "$LOG" | sed 's/^.*MEASURE //'; echo "iOS UI test passed (the window narrowed only)."; rm -f "$LOG"; exit 0; fi
     if [ -n "${MENU:-}" ]; then grep -E "MEASURE menu" "$LOG" | sed 's/^.*MEASURE //' | cut -c1-200; echo "iOS UI test passed (menu touches counted)."; rm -f "$LOG"; exit 0; fi
     if [ "${SCROLL:-}" = only ]; then grep -E "Measured \[|average:" "$LOG" | cut -c1-300; echo "iOS UI test passed (scrolling measured)."; rm -f "$LOG"; exit 0; fi
-    # TAB-6: the test pinned an agent's session that still runs.
-    grep -q '"pinned":\["s:' "$STATE/tabs.json" || { echo "test-ios.sh: the host did not save the arrangement of the sessions" >&2; exit 1; }
+    # TAB-6: the test pinned an agent's session that still runs. The order and
+    # the pins are the phone's own.
+    if grep -qs '"pinned":\["s:' "$STATE/tabs.json"; then echo "test-ios.sh: the phone's pin went to the host" >&2; exit 1; fi
     # A gesture that had to be made again (#83) is said, though the test passed.
     grep -E "MEASURE gesture" "$LOG" | sed 's/^.*MEASURE //' | cut -c1-200 || true
     grep -E "Test Case .* (passed|failed)|Executed [0-9]+ test" "$LOG" | tail -3

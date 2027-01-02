@@ -38,7 +38,7 @@ public enum AgentLinkWords {
     public static func hooks(_ heard: Bool?) -> String {
         switch heard {
         case true?: return "Hooks: heard. Its state and notifications work."
-        case false?: return "No hook event received after the first message. Check \(title) in Settings if the agent has responded."
+        case false?: return "No hook event received after the first message. If the agent has responded, check \(title) in Settings on the computer it runs on."
         case nil: return "Hooks: not heard yet."
         }
     }

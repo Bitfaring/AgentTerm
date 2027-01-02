@@ -101,16 +101,26 @@ final class FlowTests: XCTestCase {
     /// menu is lost. "Move Down" is chosen again and again, as the main
     /// test chooses it once, and each time the order is looked at. Printed
     /// as `MEASURE`, with a picture of each loss; nothing fails on it.
-    private func measureMenuTouches(_ app: XCUIApplication, launchButton: String) {
+    private func measureMenuTouches(_ app: XCUIApplication) {
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.buttons[launchButton].firstMatch.waitForExistence(timeout: 10))
-        // A second listed folder, so the first can move down.
-        app.buttons["Open Another Folder…"].tap()
+        app.buttons["new-session"].tap()
+        addHomeToTheFolders(app)
+        countMenuTouches(app)
+    }
+
+    /// In the New Session sheet: a second listed folder, so the first can
+    /// move down.
+    private func addHomeToTheFolders(_ app: XCUIApplication) {
+        app.buttons["another-folder"].tap()
         let add = app.buttons["Add to Folders"]
         XCTAssertTrue(add.waitForExistence(timeout: 10), "the folder being looked at cannot be added to the list")
+        // It opens where it was left.
+        app.buttons["Home folder"].tap()
+        XCTAssertTrue(app.buttons["Use Home"].waitForExistence(timeout: 10), "no way to the home folder")
         add.tap()
-        app.buttons["Cancel"].tap()
-        countMenuTouches(app)
+        XCTAssertTrue(app.buttons["In Your Folders"].waitForExistence(timeout: 10), "the folder was not added to the list")
+        app.buttons["folder-use"].tap()
+        XCTAssertTrue(app.buttons["new-start"].waitForExistence(timeout: 10), "picking a folder did not return to the sheet")
     }
 
     /// Chooses "Move Down" in the first listed folder's menu, again and
@@ -207,10 +217,8 @@ final class FlowTests: XCTestCase {
         // Two agents' sessions in the list: an agent's menu has Pin, a
         // shell's only End Session (#127).
         app.navigationBars.buttons.firstMatch.tap()
-        let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start Claude Code")).firstMatch
         for _ in 0..<2 {
-            XCTAssertTrue(claude.waitForExistence(timeout: 10), "no Claude Code to start")
-            claude.tap()
+            app.startSession("Start Claude Code")
             XCTAssertTrue(compose.waitForExistence(timeout: 10))
             app.navigationBars.buttons.firstMatch.tap()
         }
@@ -253,9 +261,8 @@ final class FlowTests: XCTestCase {
         app.terminate()
         app.launch()
         passNotificationAsk(app)
-        if app.buttons["First Mac"].waitForExistence(timeout: 15) { app.buttons["First Mac"].tap() }
         let row = app.staticTexts["zsh"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
         row.tap()
         let terminal = app.descendants(matching: .any)["terminal"].firstMatch
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
@@ -330,16 +337,14 @@ final class FlowTests: XCTestCase {
         let asked = springboard.alerts.firstMatch
         XCTAssertFalse(asked.waitForExistence(timeout: 5), "iOS asked whether the app may notify after Not Now: \(asked.label)")
         // A notice after Not Now: no question of iOS when it comes.
-        let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start Claude Code")).firstMatch
-        XCTAssertTrue(claude.waitForExistence(timeout: 10), "no Claude Code to start")
-        claude.tap()
+        app.startSession("Start Claude Code")
         XCTAssertTrue(app.descendants(matching: .any)["compose"].firstMatch.waitForExistence(timeout: 10), "the Claude Code session did not open")
         app.navigationBars.buttons.firstMatch.tap()
         let done = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'state-' AND label == %@", "done")).firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 20), "the agent's session is not said done")
         XCTAssertFalse(asked.waitForExistence(timeout: 10), "iOS asked whether the app may notify when a notice came after Not Now: \(asked.label)")
         capture("NN-0-notice-after-not-now")
-        app.openSettings("general")
+        app.openSettings("notifications")
         let notify = app.switches["notify-agents"].firstMatch
         for _ in 0..<5 where !(notify.exists && notify.isHittable) { app.swipeUp() }
         XCTAssertTrue(notify.waitForExistence(timeout: 5), "Settings has no switch for the app's notifications")
@@ -408,16 +413,8 @@ final class FlowTests: XCTestCase {
             let isDone = NSPredicate { _, _ in FileManager.default.fileExists(atPath: "\(marks)/\(name).done") }
             XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: isDone, object: nil)], timeout: 90), .completed, "no one looked at the app")
         }
-        func switchMac(to name: String) {
-            IdleWaits.skipped {
-                tap(app.buttons["mac-menu"], "no menu of Macs")
-                tap(app.buttons[name], "\(name) is not in the menu")
-            }
-            XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 15), "\(name) is not on screen")
-            XCTAssertTrue(start.waitForExistence(timeout: 15), "not connected to \(name)")
-        }
         func round() {
-            tap(start, "no button to start a shell")
+            app.startSession(launchButton)
             XCTAssertTrue(compose.waitForExistence(timeout: 15), "no terminal")
             compose.tap()
             compose.typeText("seq 1 200")
@@ -433,18 +430,26 @@ final class FlowTests: XCTestCase {
             tap(app.buttons["End Session"].firstMatch, "ending the session did not ask")
             XCTAssertTrue(start.waitForExistence(timeout: 15), "ending the session did not return to the list")
 
-            tap(app.buttons["Open Another Folder…"].firstMatch, "no way to another folder")
-            tap(app.buttons["Cancel"], "the folders have no Cancel")
+            tap(app.buttons["new-session"].firstMatch, "no button for a new session")
+            tap(app.buttons["another-folder"].firstMatch, "no way to another folder")
+            XCTAssertTrue(app.buttons["folder-use"].waitForExistence(timeout: 10), "the folders did not open")
+            tap(app.navigationBars["Home"].buttons["Cancel"].firstMatch, "the folders have no Cancel")
+            XCTAssertTrue(app.buttons["folder-use"].waitForNonExistence(timeout: 10))
+            tap(app.buttons["Cancel"].firstMatch, "the New Session sheet has no Cancel")
 
-            for part in ["shell", "hooks"] {
+            for part in ["terminal", "privacy"] {
                 app.openSettings(part)
                 app.leaveSettings()
             }
+            tap(app.buttons["settings-computer"].firstMatch, "Settings lists no computer")
+            XCTAssertTrue(app.buttons["forget-computer"].waitForExistence(timeout: 10), "the computer did not open")
+            app.leaveSettings()
             app.tab("Sessions").tap()
 
-            // Each switch closes a connection and makes another.
-            switchMac(to: "Second Mac")
-            switchMac(to: "First Mac")
+            // One computer's list, and all of them again.
+            let second = app.buttons.matching(identifier: "filter-computer").matching(NSPredicate(format: "label == 'Second Mac'")).firstMatch
+            tap(second, "no way to one computer's sessions")
+            tap(app.buttons["filter-all"], "no way back to all computers")
         }
         let rounds = Int(environment["AGENTTERM_LEAK_ROUNDS"] ?? "") ?? 5
         for _ in 0..<2 { round() }
@@ -510,27 +515,27 @@ final class FlowTests: XCTestCase {
             app.buttons["failure-dismiss"].firstMatch.tap()
             XCTAssertTrue(card.waitForNonExistence(timeout: 10), "the report stayed after it was dismissed")
         }
-        // The second Mac is paired now, while its link is fresh: a link
-        // lives five minutes, and its part of the test comes later. Paired,
-        // it is the one on screen; the first comes back from the menu.
+        // The second computer is paired now, while its link is fresh: a link
+        // lives five minutes, and its part of the test comes later. Both are
+        // on screen from then on (HOME-1).
         if environment["AGENTTERM_ONLY_PRO"] != nil { return try buyPro(app) }
         if let second = environment["AGENTTERM_SECOND_PAIR_URL"] {
             app.openPairingLink(try XCTUnwrap(URL(string: second)))
-            XCTAssertTrue(app.staticTexts["Second Mac"].waitForExistence(timeout: 15), "the second Mac did not pair")
-            app.buttons["mac-menu"].tap()
-            app.buttons["First Mac"].tap()
-            XCTAssertTrue(app.staticTexts["First Mac"].waitForExistence(timeout: 10))
-            XCTAssertTrue(start.waitForExistence(timeout: 15), "not connected to the first Mac again")
+            XCTAssertTrue(app.buttons["Second Mac"].waitForExistence(timeout: 15), "the second computer did not pair")
+            XCTAssertTrue(app.buttons["First Mac"].exists, "the first computer is gone from the list")
+            XCTAssertTrue(start.waitForExistence(timeout: 15), "nothing can be started with two computers")
         }
         capture("2-sessions")
         // IPAD-2 (#88): on the iPad's screen the list keeps a column's width.
         if UIDevice.current.userInterfaceIdiom == .pad {
-            let another = app.buttons["Open Another Folder…"].firstMatch
+            let another = app.buttons["start-folder"].firstMatch
             XCTAssertTrue(another.waitForExistence(timeout: 10))
             XCTAssertLessThanOrEqual(another.frame.width, 760, "the list is as wide as the screen")
         }
         if let marks = environment["AGENTTERM_LEAK_MARKS"] { return openAndCloseEverything(app, launchButton: launchButton, marks: marks) }
-        start.tap()
+        // Nothing runs yet: what can be started is on the screen itself.
+        XCTAssertTrue(app.staticTexts["Nothing is running"].exists, "an empty list does not say so")
+        app.startSession(launchButton)
 
         // The terminal opens with the key bar and the compose field.
         let compose = app.descendants(matching: .any)["compose"].firstMatch
@@ -564,7 +569,7 @@ final class FlowTests: XCTestCase {
             return
         }
         if environment["AGENTTERM_ONLY_MENU"] != nil {
-            measureMenuTouches(app, launchButton: launchButton)
+            measureMenuTouches(app)
             return
         }
         if environment["AGENTTERM_ONLY_TERMINAL_MENU"] != nil {
@@ -580,6 +585,14 @@ final class FlowTests: XCTestCase {
             app.navigationBars.buttons.firstMatch.tap()
             answerWhileWritingAPrompt(app, compose: compose)
             return
+        }
+        if environment["AGENTTERM_ONLY_ALLOW"] != nil {
+            app.navigationBars.buttons.firstMatch.tap()
+            return allowFromTheList(app, compose: compose)
+        }
+        if environment["AGENTTERM_ONLY_ARRANGE"] != nil {
+            app.navigationBars.buttons.firstMatch.tap()
+            return arrangeThree(app, compose: compose)
         }
         if environment["AGENTTERM_ONLY_SIRI"] != nil {
             app.navigationBars.buttons.firstMatch.tap()
@@ -731,8 +744,6 @@ final class FlowTests: XCTestCase {
         app.terminate()
         app.launch()
         passNotificationAsk(app)
-        XCTAssertTrue(app.buttons["First Mac"].waitForExistence(timeout: 15))
-        app.buttons["First Mac"].tap()
         XCTAssertTrue(app.staticTexts["zsh"].firstMatch.waitForExistence(timeout: 15))
         app.staticTexts["zsh"].firstMatch.tap()
         XCTAssertTrue(compose.waitForExistence(timeout: 10))
@@ -744,8 +755,7 @@ final class FlowTests: XCTestCase {
 
         // Back in the list the session is there to return to.
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.buttons[launchButton].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["First Mac"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.computerRow("First Mac").waitForExistence(timeout: 5))
         let session = app.staticTexts["zsh"].firstMatch
         XCTAssertTrue(session.waitForExistence(timeout: 5))
         // SES-25: ending it from its row's menu asks first.
@@ -763,43 +773,36 @@ final class FlowTests: XCTestCase {
         waitForExpectations(timeout: 10)
         XCTAssertTrue(session.waitForExistence(timeout: 5), "the session ended though it was not confirmed")
         if environment["AGENTTERM_TEST_PROJECT"] != nil {
-            // IOS-7: the Settings tab lists its parts, in the order of the
-            // Mac's list.
+            // IOS-7: the Settings tab lists the phone's parts, then the
+            // computers; nothing of a computer's own settings.
             app.tab("Settings").tap()
-            var parts = ["general", "shell", "dictation", "read-aloud", "hooks", "privacy"]
+            var parts = ["notifications", "terminal", "dictation", "read-aloud", "privacy"]
             if #unavailable(iOS 26.0) { parts.removeAll { $0 == "dictation" } }
             let rows = parts.map { app.buttons["settings-\($0)"].firstMatch }
             for (part, row) in zip(parts, rows) { XCTAssertTrue(row.waitForExistence(timeout: 5), "Settings does not list \(part)") }
-            XCTAssertEqual(rows.map(\.frame.minY), rows.map(\.frame.minY).sorted(), "Settings is not in the order of the Mac's")
+            XCTAssertEqual(rows.map(\.frame.minY), rows.map(\.frame.minY).sorted(), "Settings is not in its order")
+            XCTAssertEqual(app.buttons.matching(identifier: "settings-computer").count, 2, "Settings does not list both computers")
             XCTAssertFalse(app.buttons["pro-get"].exists, "Pro is still in Settings")
             capture("7-settings-tab")
 
-            app.openSettings("general")
-            // Start at Login is there only for a host that is in an app's
-            // bundle, which the test's is not.
-            XCTAssertTrue(app.switches["notify-agents"].firstMatch.waitForExistence(timeout: 5), "General does not say what is told")
-            let awake = app.switches["keep-awake"].firstMatch
-            app.scrollDown(to: awake)
-            XCTAssertTrue(awake.exists, "General has no Keep Computer Awake switch")
+            app.openSettings("notifications")
+            XCTAssertTrue(app.switches["notify-agents"].firstMatch.waitForExistence(timeout: 5), "Notifications does not say what is told")
             // IPAD-3 (#88): what the app says names the device it runs on.
             let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
-            let said = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "this \(device) can still reach them")).firstMatch
+            let said = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "While you work from this \(device)")).firstMatch
             app.scrollDown(to: said)
             XCTAssertTrue(said.exists, "Settings does not say this \(device)")
-            capture("7-settings-general")
+            capture("7-settings-notifications")
             app.leaveSettings()
 
-            // SET-6 (#155): the Mac's Shell and Agent Hooks, as its own Settings
-            // has them; Install runs on the Mac.
-            app.openSettings("shell")
-            XCTAssertTrue(app.descendants(matching: .any)["shell-program"].firstMatch.waitForExistence(timeout: 10), "the Shell screen has no program")
+            app.openSettings("terminal")
             // SHELL-5: how the terminals look on this device.
             for id in ["terminal-font", "terminal-font-size", "terminal-cursor", "terminal-cursor-blinks", "terminal-scrollback"] {
                 let setting = app.descendants(matching: .any)[id].firstMatch
                 app.scrollDown(to: setting)
-                XCTAssertTrue(setting.exists, "the Shell screen has no \(id)")
+                XCTAssertTrue(setting.exists, "the Terminal screen has no \(id)")
             }
-            capture("7-settings-shell")
+            capture("7-settings-terminal")
             app.leaveSettings()
             // IOS-32: the language dictation listens for is picked here.
             if #available(iOS 26.0, *) {
@@ -830,15 +833,13 @@ final class FlowTests: XCTestCase {
             capture("7-settings-voice")
             app.navigationBars.buttons.firstMatch.tap()
             app.leaveSettings()
-            app.openSettings("hooks")
-            let install = app.buttons["setup-install-claude"].firstMatch
-            XCTAssertTrue(install.waitForExistence(timeout: 20), "Claude Code's Install is not offered")
-            capture("7-settings-hooks")
-            install.tap()
-            // Run on the Mac, whose stand-in agent has no such command: what
-            // came of it reaches the phone, said.
-            let outcome = app.descendants(matching: .any)["setup-problem-claude"].firstMatch
-            XCTAssertTrue(outcome.waitForExistence(timeout: 30) || app.buttons["setup-remove-claude"].exists, "what Install came to did not reach the phone")
+            // HOME-7: a computer: how it is reached and what it has.
+            app.buttons.matching(identifier: "settings-computer").matching(NSPredicate(format: "label BEGINSWITH 'First Mac'")).firstMatch.tap()
+            XCTAssertTrue(app.buttons["forget-computer"].waitForExistence(timeout: 10), "the computer did not open")
+            let agents = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Claude Code'")).firstMatch
+            XCTAssertTrue(agents.waitForExistence(timeout: 20), "the computer's agents are not said")
+            XCTAssertFalse(app.switches.firstMatch.exists, "a computer's own settings are still changed here")
+            capture("7-computer")
             app.leaveSettings()
             // Two places, as the Mac's bar has: what went with 0.16.0 has none.
             for gone in ["History", "Schedules"] { XCTAssertFalse(app.tab(gone).exists, "\(gone) is still a tab") }
@@ -847,18 +848,24 @@ final class FlowTests: XCTestCase {
         capture("7-session-listed")
 
         if environment["AGENTTERM_TEST_PROJECT"] != nil {
-            // Any folder on the Mac can be picked to start in.
-            app.buttons["Open Another Folder…"].tap()
+            // Any folder on the computer can be picked to start in.
+            app.buttons["new-session"].tap()
+            capture("7d-new-session")
+            app.buttons["another-folder"].tap()
             XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 10), "the home folder is not listed")
             capture("7e-browse-home")
             app.buttons["Projects"].tap()
             XCTAssertTrue(app.buttons["demo"].waitForExistence(timeout: 10))
             app.buttons["demo"].tap()
-            let startHere = app.buttons["Start Shell here"]
-            XCTAssertTrue(startHere.waitForExistence(timeout: 10))
-            XCTAssertTrue(app.staticTexts["Start in demo"].waitForExistence(timeout: 5))
+            let use = app.buttons["Use demo"]
+            XCTAssertTrue(use.waitForExistence(timeout: 10))
             capture("7f-browse-demo")
-            startHere.tap()
+            use.tap()
+            let begin = app.buttons["new-start"]
+            XCTAssertTrue(begin.waitForExistence(timeout: 10))
+            XCTAssertTrue(app.staticTexts["demo"].waitForExistence(timeout: 5), "the picked folder is not in the sheet")
+            app.buttons["new-shell"].tap()
+            begin.tap()
             XCTAssertTrue(compose.waitForExistence(timeout: 10), "no terminal opened for the picked folder")
             compose.tap()
             compose.typeText("pwd")
@@ -869,9 +876,8 @@ final class FlowTests: XCTestCase {
             XCTAssertTrue(app.staticTexts["demo"].waitForExistence(timeout: 5), "the session's folder is not listed")
         }
 
-        let startAgent = app.buttons["Start Claude Code"].firstMatch
-        if startAgent.exists {
-            startAgent.tap()
+        if environment["AGENTTERM_TEST_PROJECT"] != nil {
+            app.startSession("Start Claude Code")
             XCTAssertTrue(compose.waitForExistence(timeout: 15), "no terminal opened for the agent")
             // LINK-7 (#129): the mark of whether its hooks are heard, at the
             // end of its usage band. The stand-in runs them as one
@@ -883,58 +889,20 @@ final class FlowTests: XCTestCase {
             app.buttons["session-menu"].tap()
             app.buttons["End Session"].tap()
             app.buttons["End Session"].firstMatch.tap()
-            XCTAssertTrue(app.buttons[launchButton].firstMatch.waitForExistence(timeout: 10), "ending the session did not return to the list")
+            XCTAssertTrue(app.buttons["new-session"].waitForExistence(timeout: 10), "ending the session did not return to the list")
         }
 
-        // A second Mac can be paired. It becomes the one on screen, with
-        // nothing of the first Mac's sessions.
         guard environment["AGENTTERM_SECOND_PAIR_URL"] != nil else { return }
-        app.buttons["mac-menu"].tap()
-        app.buttons["Second Mac"].tap()
-        XCTAssertTrue(app.staticTexts["Second Mac"].waitForExistence(timeout: 15), "the second Mac is not on screen")
-        XCTAssertTrue(app.buttons[launchButton].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.staticTexts["zsh"].exists, "the first Mac's session must not show under the second")
-        // The second Mac's host says it is of an older release: the phone says so.
-        let versionCard = app.descendants(matching: .any)["version-card"].firstMatch
-        XCTAssertTrue(versionCard.waitForExistence(timeout: 5), "a Mac of another version is not pointed out")
-        XCTAssertTrue(versionCard.label.contains("AgentTerm on Second Mac is from an older release"), versionCard.label)
-        capture("8-second-mac")
-
-        // SET-4: the second Mac kept awake, then out of reach (the script
-        // stops its host): its settings stay as it last said them, and
-        // cannot be changed until it is reached again.
-        app.openSettings("general")
-        XCTAssertTrue(app.switches["notify-agents"].firstMatch.waitForExistence(timeout: 10), "General did not open")
-        let awake = app.switches["keep-awake"].firstMatch
-        app.scrollDown(to: awake)
-        XCTAssertTrue(awake.exists, "the second Mac's settings are not shown")
-        (awake.switches.firstMatch.exists ? awake.switches.firstMatch : awake).tap()
-        let gone = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Not connected to Second Mac'")).firstMatch
-        XCTAssertTrue(gone.waitForExistence(timeout: 20), "nothing says the Mac is out of reach")
-        XCTAssertFalse(awake.isEnabled, "the setting of a Mac out of reach can still be changed")
-        XCTAssertEqual(awake.value as? String, "1", "the setting is not as the Mac last said")
-        capture("8a-second-mac-gone")
-        app.tab("Sessions").tap()
-
-        // The menu lists both, and switching goes back to the first Mac and
-        // its session, which kept running.
-        app.buttons["mac-menu"].tap()
-        XCTAssertTrue(app.buttons["Second Mac"].waitForExistence(timeout: 5))
-        capture("9-mac-menu")
-        app.buttons["First Mac"].tap()
-        XCTAssertTrue(app.staticTexts["First Mac"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["zsh"].firstMatch.waitForExistence(timeout: 10), "the first Mac's session is back")
-        XCTAssertFalse(versionCard.exists, "the warning about the second Mac's version is still shown on the first")
-        capture("10-back-on-first")
+        twoComputers(app, compose: compose)
 
         // TABS-1: the shells are listed at one level with everything else:
         // three in the project now, and one in another folder.
         guard environment["AGENTTERM_TEST_PROJECT"] != nil else { return }
         for _ in 0..<2 {
-            app.buttons[launchButton].firstMatch.tap()
+            app.startSession(launchButton, on: "First Mac", in: "project")
             XCTAssertTrue(compose.waitForExistence(timeout: 10))
             app.navigationBars.buttons.firstMatch.tap()
-            XCTAssertTrue(app.buttons[launchButton].firstMatch.waitForExistence(timeout: 10))
+            XCTAssertTrue(app.computerRow("First Mac").waitForExistence(timeout: 10))
         }
         let rows = app.staticTexts.matching(identifier: "zsh")
         XCTAssertEqual(rows.count, 4)
@@ -942,14 +910,128 @@ final class FlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["session-group"].exists, "a group of sessions is still listed")
         capture("11-shells")
 
-        // Listed folders can be put in another order, from the menu of a
-        // folder's name and by dragging one onto another. A second folder
-        // is listed first.
-        app.buttons["Open Another Folder…"].tap()
-        let add = app.buttons["Add to Folders"]
-        XCTAssertTrue(add.waitForExistence(timeout: 10), "the folder being looked at cannot be added to the list")
-        add.tap()
-        app.buttons["Cancel"].tap()
+        arrangeTheSessions(app)
+        if arrangeTheFolders(app) { return }
+        readANote(app, compose: compose)
+    }
+
+    /// HOME-1 to HOME-4 and HOME-6: the sessions of two computers in one
+    /// list, one computer's alone, and one that goes out of reach while the
+    /// other stays. Starts in the list, and ends there.
+    private func twoComputers(_ app: XCUIApplication, compose: XCUIElement) {
+        // HOME-1: one started on the second computer stands under its name,
+        // with the first one's still listed.
+        app.startSession("Start Shell", on: "Second Mac")
+        XCTAssertTrue(compose.waitForExistence(timeout: 15), "no terminal opened on the second computer")
+        compose.tap()
+        compose.typeText("echo on-the-second")
+        app.buttons["Send"].tap()
+        sleep(1)
+        capture("8-on-the-second")
+        app.navigationBars.buttons.firstMatch.tap()
+        let first = app.computerRow("First Mac")
+        let second = app.computerRow("Second Mac")
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "the first computer is not listed")
+        app.scrollDown(to: second)
+        XCTAssertTrue(second.exists, "the second computer is not listed")
+        XCTAssertLessThan(first.frame.minY, second.frame.minY, "the computers are not in the order they were paired")
+        let shells = app.staticTexts.matching(identifier: "zsh")
+        XCTAssertEqual(shells.count, 3, "the sessions of both computers are not in one list")
+        // The second one's host says it is of an older release: said under
+        // its name alone.
+        let versionCard = app.descendants(matching: .any)["version-card"].firstMatch
+        XCTAssertTrue(versionCard.waitForExistence(timeout: 5), "a computer of another version is not pointed out")
+        XCTAssertTrue(versionCard.label.contains("AgentTerm on Second Mac is from an older release"), versionCard.label)
+        XCTAssertGreaterThan(versionCard.frame.minY, second.frame.minY, "the warning is not under the computer it is of")
+        capture("8a-two-computers")
+
+        // HOME-2: one computer's alone.
+        app.swipeDown()
+        let chips = app.buttons.matching(identifier: "filter-computer")
+        chips.matching(NSPredicate(format: "label == 'First Mac'")).firstMatch.tap()
+        XCTAssertTrue(second.waitForNonExistence(timeout: 5), "the other computer is still listed")
+        XCTAssertEqual(shells.count, 2)
+        capture("8b-one-computer")
+        app.buttons["filter-all"].tap()
+        XCTAssertEqual(shells.count, 3)
+
+        // HOME-4: the second out of reach (the script stops its host once
+        // the file is there): said under its name, with what to do, and the
+        // first one's sessions stay.
+        guard let gone = environment["AGENTTERM_SECOND_GONE_MARK"] else { return XCTFail("run this test through scripts/test/test-ios.sh") }
+        FileManager.default.createFile(atPath: gone, contents: nil)
+        let again = app.buttons["try-again"].firstMatch
+        for _ in 0..<4 where !again.waitForExistence(timeout: 5) { app.swipeUp() }
+        XCTAssertTrue(again.exists, "nothing says the second computer is out of reach")
+        XCTAssertTrue(second.label.contains("Not reachable"), second.label)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Last seen at'")).firstMatch.exists, "when it was last reached is not said")
+        XCTAssertEqual(shells.count, 2, "the sessions of a computer out of reach are listed as if they could be opened")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "a computer out of reach interrupts with an alert")
+        capture("9-second-out-of-reach")
+        // Nothing can be started there.
+        app.buttons["new-session"].tap()
+        let choice = app.buttons.matching(identifier: "new-computer").matching(NSPredicate(format: "label == 'Second Mac'")).firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 10))
+        XCTAssertFalse(choice.isEnabled, "a session can be started on a computer out of reach")
+        capture("9a-new-session-out-of-reach")
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(choice.waitForNonExistence(timeout: 5))
+        app.swipeDown()
+    }
+
+    /// HOME-3: a computer's sessions put in another order, from a row's menu
+    /// and by dragging one onto another. Told apart by their folders.
+    private func arrangeTheSessions(_ app: XCUIApplication) {
+        let folders = app.staticTexts.matching(identifier: "session-folder")
+        func order() -> [String] { (0..<folders.count).map { folders.element(boundBy: $0).label } }
+        func orderBecomes(_ wanted: [String]) -> Bool {
+            let deadline = Date().addingTimeInterval(8)
+            while Date() < deadline { if order() == wanted { return true }; usleep(300_000) }
+            return false
+        }
+        XCTAssertTrue(orderBecomes(["project", "demo", "project", "project"]), "\(order())")
+        pick("Move Down", fromMenuOf: folders.element(boundBy: 1), in: app)
+        XCTAssertTrue(orderBecomes(["project", "project", "demo", "project"]), "Move Down did not move the session: \(order())")
+        // Upwards: the row's menu opens below it, and a finger that goes
+        // down picks from that. Slowly: the rows are near each other.
+        folders.element(boundBy: 2).press(forDuration: 0.7, thenDragTo: folders.element(boundBy: 0), withVelocity: 80, thenHoldForDuration: 0.6)
+        XCTAssertTrue(orderBecomes(["demo", "project", "project", "project"]), "dragging a session onto another did not move it: \(order())")
+        capture("12-sessions-arranged")
+    }
+
+    /// The same alone: three sessions, the second in a folder of its own.
+    private func arrangeThree(_ app: XCUIApplication, compose: XCUIElement) {
+        app.buttons["new-session"].tap()
+        app.buttons["another-folder"].tap()
+        XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 10), "the home folder is not listed")
+        app.buttons["Projects"].tap()
+        app.buttons["demo"].tap()
+        app.buttons["Use demo"].tap()
+        app.buttons["new-shell"].tap()
+        app.buttons["new-start"].tap()
+        XCTAssertTrue(compose.waitForExistence(timeout: 10))
+        app.navigationBars.buttons.firstMatch.tap()
+        for _ in 0..<2 {
+            app.startSession("Start Shell", on: "First Mac", in: "project")
+            XCTAssertTrue(compose.waitForExistence(timeout: 10))
+            app.navigationBars.buttons.firstMatch.tap()
+        }
+        arrangeTheSessions(app)
+        // It is the phone's own, which the computer is not told: kept here.
+        app.terminate()
+        app.launch()
+        passNotificationAsk(app)
+        let folders = app.staticTexts.matching(identifier: "session-folder")
+        XCTAssertTrue(folders.element(boundBy: 3).waitForExistence(timeout: 20), "the sessions are not listed after a start")
+        XCTAssertEqual((0..<4).map { folders.element(boundBy: $0).label }, ["demo", "project", "project", "project"], "the order was not kept")
+    }
+
+    /// The listed folders, in the New Session sheet, put in another order
+    /// from a folder's menu. True when only the touches were to be counted.
+    private func arrangeTheFolders(_ app: XCUIApplication) -> Bool {
+        app.buttons["new-session"].tap()
+        XCTAssertTrue(app.buttons["another-folder"].waitForExistence(timeout: 10))
+        addHomeToTheFolders(app)
         let names = app.staticTexts.matching(identifier: "folder-name")
         func order() -> [String] { (0..<names.count).map { names.element(boundBy: $0).label } }
         func orderBecomes(_ wanted: [String]) -> Bool {
@@ -957,26 +1039,50 @@ final class FlowTests: XCTestCase {
             while Date() < deadline { if order() == wanted { return true }; usleep(300_000) }
             return false
         }
-        // The project, the folder just added, then the unlisted one a session runs in.
-        XCTAssertTrue(orderBecomes(["project", "home", "demo"]), "\(order())")
+        XCTAssertTrue(orderBecomes(["project", "home"]), "\(order())")
         // PERF-13: here, after everything before it, the menu's entry
         // chosen again and again.
         if environment["AGENTTERM_MENU_AFTER"] != nil {
             countMenuTouches(app)
-            return
+            return true
         }
         // IOS-10 (#83): the finger kept on the entry 4 seconds, for the list
         // to be drawn again meanwhile. The menu was made anew under it, and
         // the entry not chosen.
         pick("Move Down", fromMenuOf: names.element(boundBy: 0), in: app, hold: 4) { capture("15-folder-menu") }
-        XCTAssertTrue(orderBecomes(["home", "project", "demo"]), "Move Down, held, did not move the folder: \(order())")
-        // Back to the top of the list, so both names are on screen and
-        // clear of the bars: one is dragged onto the other.
-        app.swipeDown()
-        names.element(boundBy: 1).press(forDuration: 0.7, thenDragTo: names.element(boundBy: 0), withVelocity: .slow, thenHoldForDuration: 0.6)
-        XCTAssertTrue(orderBecomes(["project", "home", "demo"]), "dragging a folder onto another did not move it: \(order())")
+        XCTAssertTrue(orderBecomes(["home", "project"]), "Move Down, held, did not move the folder: \(order())")
         capture("16-folders-reordered")
-        readANote(app, compose: compose)
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["new-start"].waitForNonExistence(timeout: 5))
+        return false
+    }
+
+    /// HOME-5: a stand-in Claude Code asks to run a command, and is allowed
+    /// it and then refused it from the list, without its session opened. What
+    /// it was told is what it wrote down, which scripts/test/test-ios.sh checks.
+    private func allowFromTheList(_ app: XCUIApplication, compose: XCUIElement) {
+        app.startSession("Start Claude Code")
+        XCTAssertTrue(compose.waitForExistence(timeout: 10), "the Claude Code session did not open")
+        app.navigationBars.buttons.firstMatch.tap()
+        let heading = app.descendants(matching: .any)["needs-you"].firstMatch
+        func button(_ name: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "waiting-\(name)-")).firstMatch }
+        XCTAssertTrue(heading.waitForExistence(timeout: 40), "an agent that asks is not listed above the others")
+        let command = "swift test --filter ParserTests"
+        let rowWithIt = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", command)).firstMatch
+        XCTAssertTrue(app.staticTexts[command].exists || rowWithIt.exists, "the command is not shown")
+        XCTAssertLessThan(heading.frame.minY, app.computerRow("First Mac").frame.minY)
+        XCTAssertTrue(button("deny").exists)
+        capture("25-needs-you")
+        button("allow").tap()
+        XCTAssertTrue(heading.waitForNonExistence(timeout: 10), "allowed, the agent is still listed as waiting")
+        let done = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'state-' AND label == 'done'")).firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "the agent that was allowed is not said done")
+        capture("26-allowed")
+        XCTAssertTrue(heading.waitForExistence(timeout: 30), "the second question is not listed")
+        button("deny").tap()
+        XCTAssertTrue(heading.waitForNonExistence(timeout: 10), "refused, the agent is still listed as waiting")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        sleep(1)
     }
 
     /// WIDGET-3: both widgets are in the home screen's gallery, and one put
@@ -991,8 +1097,8 @@ final class FlowTests: XCTestCase {
     }
 
     /// WIDGET-6 (#362): a session touched in the wide widget opens, though
-    /// iOS had ended the app: it starts on the list of Macs, and knows no
-    /// session until the Mac says them.
+    /// iOS had ended the app: it knows no session until the computer says
+    /// them.
     private func touchASessionInTheWidget(_ app: XCUIApplication) {
         HomeScreenWidgets.add("Agents", isWide: true)
         XCTAssertEqual(app.state, .notRunning, "the app runs: this is not the case to test")
@@ -1021,15 +1127,15 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(said.waitForExistence(timeout: 15), "the refused code was not said")
         capture("pairing-refused")
         app.alerts.buttons["OK"].tap()
-        // The list of Macs, where pairing is: the first still there and
-        // connected, the refused one not kept.
-        let first = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "First Mac")).firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 10), "the paired Mac is gone")
-        let connected = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Connected")).firstMatch
-        XCTAssertTrue(connected.waitForExistence(timeout: 5), "the paired Mac's connection was dropped")
-        XCTAssertFalse(app.staticTexts["Stale Mac"].exists, "the refused Mac was kept")
-        first.tap()
-        XCTAssertTrue(app.buttons[launchButton].firstMatch.waitForExistence(timeout: 15), "the paired Mac does not open")
+        // The first computer is still there and connected, its session still
+        // listed; the refused one is not kept.
+        XCTAssertTrue(app.staticTexts["zsh"].firstMatch.waitForExistence(timeout: 10), "the paired computer's session is gone")
+        let first = app.computerRow("First Mac")
+        XCTAssertTrue(first.exists, "the paired computer is gone")
+        XCTAssertFalse(first.label.contains("Connecting") || first.label.contains("Not reachable"), "the paired computer's connection was dropped: \(first.label)")
+        XCTAssertFalse(app.staticTexts["Stale Mac"].exists, "the refused computer was kept")
+        app.startSession(launchButton)
+        XCTAssertTrue(app.descendants(matching: .any)["compose"].firstMatch.waitForExistence(timeout: 15), "nothing can be started on the paired computer")
     }
 
     /// IPAD-2 (#88): the iPad's window narrowed by the handle at its bottom
@@ -1049,7 +1155,7 @@ final class FlowTests: XCTestCase {
         }
         // A window left narrow by a run before this one is made whole first.
         if app.windows.firstMatch.frame.width < screenWidth - 40 { dragCorner(to: screenWidth - 2) }
-        let another = app.buttons["Open Another Folder…"].firstMatch
+        let another = app.computerRow("First Mac")
         XCTAssertTrue(another.waitForExistence(timeout: 10))
         let window = app.windows.firstMatch.frame
         let wide = another.frame.width
@@ -1071,29 +1177,32 @@ final class FlowTests: XCTestCase {
     /// once the agent no longer asks, the prompt is sent. Where each went
     /// is what the stand-in received, which scripts/test/test-ios.sh checks.
     /// Before the fix the prompt went in as the answer.
-    /// PRO-2: a second Mac brings up the offer, with the store's prices; a
-    /// purchase turns Pro on, and the second Mac pairs. PRO-5: the plan is
+    /// PRO-2: a second computer pairs, a third brings up the offer, with the
+    /// store's prices; a purchase turns Pro on, and the third pairs. PRO-5: the plan is
     /// changed from the same button.
     private func buyPro(_ app: XCUIApplication) throws {
-        // PRO-4: the button over the sessions, across from the Macs'.
+        let second = try XCTUnwrap(environment["AGENTTERM_SECOND_PAIR_URL"].flatMap(URL.init(string:)))
+        app.openPairingLink(second)
+        XCTAssertTrue(app.buttons["Second Mac"].waitForExistence(timeout: 15), "a second computer did not pair without Pro")
+        // PRO-4: the button over the sessions.
         let header = app.buttons["pro-header"]
         XCTAssertTrue(header.waitForExistence(timeout: 10), "no way to Pro over the sessions")
-        XCTAssertLessThan(header.frame.maxX, app.buttons["mac-menu"].frame.minX)
+        XCTAssertLessThan(header.frame.maxX, app.buttons["new-session"].frame.midX)
         capture("pro-header")
         // The app knows this store once it is started again, as the link does.
         let store = try SKTestSession(configurationFileNamed: "Pro")
         store.resetToDefaultState()
         store.clearTransactions()
         store.disableDialogs = true
-        let second = try XCTUnwrap(environment["AGENTTERM_SECOND_PAIR_URL"].flatMap(URL.init(string:)))
-        app.openPairingLink(second)
+        let third = try XCTUnwrap(environment["AGENTTERM_THIRD_PAIR_URL"].flatMap(URL.init(string:)))
+        app.openPairingLink(third)
         let buy = app.buttons["pro-buy"]
-        XCTAssertTrue(buy.waitForExistence(timeout: 20), "a second Mac did not bring up the offer of Pro, or it has no prices")
+        XCTAssertTrue(buy.waitForExistence(timeout: 20), "a third computer did not bring up the offer of Pro, or it has no prices")
         XCTAssertTrue(buy.label.contains("29.99"), buy.label)
         capture("pro-offer")
         app.buttons["pro-close"].tap()
         XCTAssertTrue(buy.waitForNonExistence(timeout: 10))
-        if !header.waitForExistence(timeout: 3) { app.buttons["mac-row"].firstMatch.tap() }
+        XCTAssertFalse(app.buttons["Third Mac"].exists, "a third computer paired without Pro")
         XCTAssertTrue(header.waitForExistence(timeout: 10))
         header.tap()
         XCTAssertTrue(buy.waitForExistence(timeout: 20), "the button over the sessions did not bring up the offer")
@@ -1102,8 +1211,9 @@ final class FlowTests: XCTestCase {
         app.buttons["pro-yearly"].tap()
         buy.tap()
         XCTAssertTrue(buy.waitForNonExistence(timeout: 20), "the offer stayed after the purchase")
-        app.openPairingLink(second)
-        XCTAssertTrue(app.staticTexts["Second Mac"].waitForExistence(timeout: 15), "the second Mac did not pair with Pro")
+        app.openPairingLink(third)
+        XCTAssertTrue(app.buttons["Third Mac"].waitForExistence(timeout: 15), "the third computer did not pair with Pro")
+        XCTAssertTrue(app.buttons["Second Mac"].exists && app.buttons["First Mac"].exists, "the others are gone")
         changePlan(app, header: header, buy: buy)
     }
 
@@ -1141,9 +1251,7 @@ final class FlowTests: XCTestCase {
     /// SIRI-3, once the stand-in Claude Code asks (scripts/test/test-ios.sh).
     /// A stand-in Claude Code that asks its question, and the app not running.
     private func leaveAnAgentThatAsks(_ app: XCUIApplication) {
-        let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start Claude Code")).firstMatch
-        XCTAssertTrue(claude.waitForExistence(timeout: 10), "no Claude Code to start")
-        claude.tap()
+        app.startSession("Start Claude Code")
         XCTAssertTrue(app.buttons["compose-answer-button"].waitForExistence(timeout: 40), "the stand-in asked nothing")
         app.terminate()
     }
@@ -1161,9 +1269,7 @@ final class FlowTests: XCTestCase {
     }
 
     private func answerWhileWritingAPrompt(_ app: XCUIApplication, compose: XCUIElement) {
-        let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start Claude Code")).firstMatch
-        XCTAssertTrue(claude.waitForExistence(timeout: 10), "no Claude Code to start")
-        claude.tap()
+        app.startSession("Start Claude Code")
         XCTAssertTrue(compose.waitForExistence(timeout: 10), "the Claude Code session did not open")
         let prompt = "add tests for the JSON parser first"
         compose.tap()
@@ -1219,16 +1325,14 @@ final class FlowTests: XCTestCase {
     /// touched, its mark shows the words, and the session does not open.
     /// Starts in the sessions list.
     private func readANote(_ app: XCUIApplication, compose: XCUIElement) {
-        let antigravity = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Start Antigravity")).firstMatch
-        XCTAssertTrue(antigravity.waitForExistence(timeout: 10), "no Antigravity to start")
-        antigravity.tap()
+        app.startSession("Start Antigravity")
         XCTAssertTrue(compose.waitForExistence(timeout: 10), "the Antigravity session did not open")
         app.navigationBars.buttons.firstMatch.tap()
         let mark = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "state-note-")).firstMatch
         XCTAssertTrue(mark.waitForExistence(timeout: 10), "no note on the Antigravity session's row")
         // TAB-6 (#127): an agent's session pinned from here, from the menu
-        // of its row; it runs on, for scripts/test/test-ios.sh to find the pin
-        // kept by the host. Its name, on the row of its note's mark: the
+        // of its row; it runs on, for scripts/test/test-ios.sh to find that the
+        // host was not told. Its name, on the row of its note's mark: the
         // folder's buttons to start one say it too.
         let names = app.staticTexts.matching(identifier: "Antigravity")
         let name = (0..<names.count).map { names.element(boundBy: $0) }.first { abs($0.frame.midY - mark.frame.midY) < 20 }

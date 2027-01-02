@@ -132,6 +132,28 @@ release_simulator() {
     return 0
 }
 
+# Runs beside each other, each on a simulator of its own, build into one
+# folder: one at a time, the next waits. The first builds, and for the others
+# there is nothing left to.
+#
+#   hold_build       before building
+#   release_build    once built, and in the script's cleanup
+hold_build() {
+    local lock="$PWD/.build/ios-build.lock" holder
+    mkdir -p .build
+    while ! mkdir "$lock" 2>/dev/null; do
+        holder="$(cat "$lock/pid" 2>/dev/null || true)"
+        if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then rm -rf "$lock"; else sleep 0.5; fi
+    done
+    echo "$$" > "$lock/pid"
+    BUILD_LOCK="$lock"
+}
+
+release_build() {
+    if [ -n "${BUILD_LOCK:-}" ]; then rm -rf "$BUILD_LOCK"; fi
+    BUILD_LOCK=""
+}
+
 # Shows the software keyboard in a simulator, as on a device with no
 # keyboard attached. Once a Mac's keyboard has been typed on in an iPad's
 # simulator, iPadOS remembers it and shrinks its own keyboard to a small

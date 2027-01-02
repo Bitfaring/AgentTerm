@@ -412,7 +412,7 @@ void Window::LinkDetails(Rect& at, SessionId id) {
     canvas_->Text(!hooks ? "Checking…" : *hooks ? "Heard" : "Not heard", row, Style(12).Medium().Aligned(Align::End), !hooks ? theme::kDim : *hooks ? theme::kGreen : theme::kOrange);
     if (hooks == false) {
         at.CutTop(Px(8));
-        Label(at, "No hook event received after the first message. Check Agent Hooks in Settings if the agent has responded.", Style(12).Wrapped(), theme::kDim, Px(8));
+        Label(at, "No hook event received after the first message. If the agent has responded, check Agent Hooks in Settings on the computer it runs on.", Style(12).Wrapped(), theme::kDim, Px(8));
         Label(at, "Settings > Agent Hooks on " + ComputerName() + " adds them to the agent's own configuration.", Style(12).Wrapped(), theme::kDim, Px(10));
         const ButtonWords open{.label = "Agent Hooks…"};
         Button(at.CutTop(ButtonHeight(Size::Small)).CutLeft(ButtonWidth(open, Size::Small)), open, Look::Raised, [this] { popover_.reset(), ShowSettings(SettingsTab::Hooks); }, true, Size::Small);

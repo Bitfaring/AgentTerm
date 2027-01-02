@@ -96,10 +96,10 @@ public enum ProPlan {
         Feature(symbol: "applewatch", title: "Apple Watch", detail: "See which agent waits, and answer it from your wrist."),
         Feature(symbol: "square.grid.2x2", title: "Widgets", detail: "Your agents and what their accounts have left, on the Home and Lock Screen."),
         Feature(symbol: "waveform", title: "Siri and Shortcuts", detail: "Ask which agents are waiting, send them a message, or open one from Control Center."),
-        Feature(symbol: "macbook.and.iphone", title: "More than one computer", detail: "Pair every computer you work on and switch between them."),
+        Feature(symbol: "macbook.and.iphone", title: "More than two computers", detail: "Pair every computer you work on and see all their agents in one list."),
     ]
 
-    public static let stillFree = "Everything else stays free: one computer, its terminals, and notifications with Allow and Deny."
+    public static let stillFree = "Everything else stays free: two computers, their terminals, and notifications with Allow and Deny."
     public static let renewal =
         "Monthly and yearly renew by themselves at the price shown until cancelled, at least a day before the period ends, in your Apple Account's subscriptions. Lifetime is paid once."
     public static let manage = "Manage Subscription"
@@ -115,9 +115,12 @@ public enum ProPlan {
     /// Apple's standard terms, which hold for an app that has none of its own.
     public static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
 
-    /// Whether one more Mac can be paired. A Mac paired before stays, Pro or
-    /// not, and can be paired again.
+    /// How many computers can be paired without Pro.
+    public static let freeComputers = 2
+
+    /// Whether one more computer can be paired. One paired before stays, Pro
+    /// or not, and can be paired again.
     public static func mayPair(_ name: String, with paired: [String], isPro: Bool) -> Bool {
-        isPro || paired.isEmpty || paired.contains(name)
+        isPro || paired.count < freeComputers || paired.contains(name)
     }
 }

@@ -1,8 +1,8 @@
 import AgentTermProtocol
 import SwiftUI
 
-/// The app's places inside a Mac, as the Mac's bar of places has them: its
-/// sessions and the settings.
+/// The app's two places: the sessions of every paired computer, and the
+/// phone's settings.
 struct RootTabs: View {
     @EnvironmentObject private var model: PhoneModel
 
@@ -31,7 +31,37 @@ struct RootTabs: View {
         // and an alert attached to a tab that is not in front does not
         // appear. For the same reason not on a list inside a tab, which
         // another screen, such as a terminal, may be on top of.
-        .alert("AgentTerm", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
+        // A sheet tells it itself.
+        .tellsMessages(unless: model.showPairSheet || model.showsNewSession)
+        .sheet(isPresented: $model.showPairSheet, onDismiss: model.wasRead) {
+            NavigationStack {
+                PairView(addingAnother: true)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { model.showPairSheet = false }
+                        }
+                    }
+            }
+            .environmentObject(model)
+            .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $model.showsNewSession) {
+            NewSessionSheet().environmentObject(model).preferredColorScheme(.dark).tint(Palette.tint)
+        }
+    }
+}
+
+extension View {
+    /// Shows what the app has to tell (`PhoneModel.say`) in an alert over this screen.
+    func tellsMessages(unless isCovered: Bool = false) -> some View { modifier(MessageAlert(isCovered: isCovered)) }
+}
+
+private struct MessageAlert: ViewModifier {
+    @EnvironmentObject private var model: PhoneModel
+    let isCovered: Bool
+
+    func body(content: Content) -> some View {
+        content.alert(model.messageTitle, isPresented: Binding(get: { model.message != nil && !isCovered }, set: { if !$0 { model.wasRead() } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.message ?? "")
@@ -39,37 +69,47 @@ struct RootTabs: View {
     }
 }
 
-/// What the Mac says has stopped or cannot be done, above every tab as the
-/// Mac shows it above every place, in room of its own: nothing of a tab is
-/// hidden under it (#328), as it was when it floated over them.
+/// What a computer says has stopped or cannot be done, above every tab as
+/// the Mac's app shows it above every place, in room of its own: nothing of a
+/// tab is hidden under it (#328), as it was when it floated over them.
 private struct TopBanners: View {
     @EnvironmentObject private var model: PhoneModel
 
     var body: some View {
         VStack(spacing: 8) {
-            // What stopped, until it is dismissed on some device (#66).
-            ForEach(model.failures) { failure in
-                FailureBanner(failure: failure)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
+            ForEach(model.links) { FailuresOfOne(link: $0) }
         }
         .padding(.horizontal, 12)
-        .padding(.bottom, model.failures.isEmpty ? 0 : 8)
+        .padding(.bottom, model.links.allSatisfy(\.failures.isEmpty) ? 0 : 8)
     }
 }
 
-/// A part of AgentTerm on the Mac that stopped (#66: a top banner on both
+/// Watches its computer: the list of them is the same one after a banner was
+/// dismissed, and is not drawn again for it.
+private struct FailuresOfOne: View {
+    @ObservedObject var link: MacLink
+
+    var body: some View {
+        // What stopped, until it is dismissed on some device (#66).
+        ForEach(link.failures) { failure in
+            FailureBanner(link: link, failure: failure)
+                .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+}
+
+/// A part of AgentTerm on a computer that stopped (#66: a top banner on both
 /// apps, principle 3): what and why, in the words the Mac uses, until it
 /// is dismissed on some device.
 private struct FailureBanner: View {
-    @EnvironmentObject private var model: PhoneModel
+    let link: MacLink
     let failure: PartFailure
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 2) {
-                Text(failure.headline(on: model.pairing?.name ?? "the computer"))
+                Text(failure.headline(on: link.name))
                     .font(.subheadline.weight(.semibold))
                     // Squeezed by other cards, the details give way first:
                     // the headline says what and where (#274).
@@ -82,7 +122,7 @@ private struct FailureBanner: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("failure-card")
             Spacer(minLength: 0)
-            Button("Dismiss") { model.dismiss(failure) }
+            Button("Dismiss") { link.dismiss(failure) }
                 .font(.footnote.weight(.semibold))
                 .accessibilityIdentifier("failure-dismiss")
         }

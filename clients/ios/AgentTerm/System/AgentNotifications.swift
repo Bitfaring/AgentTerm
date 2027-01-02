@@ -180,11 +180,7 @@ final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate {
                             ?? (info[NoticeContent.choicesKey] as? [String: String])?[action] ?? button
                     }
                     if let text {
-                        if let state, model.pairing?.id == mac {
-                            model.answer(session: session, to: state, text: text)
-                        } else if let digest {
-                            model.answer(session: session, onMac: mac, digest: digest, text: text)
-                        }
+                        model.answer(session: session, onMac: mac, to: state, digest: digest, text: text)
                     } else if action == UNNotificationDefaultActionIdentifier {
                         model.open(session: session, onMac: mac)
                     }
@@ -199,9 +195,10 @@ final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        let session = (notification.request.content.userInfo["session"] as? Int).map { SessionID(truncatingIfNeeded: $0) }
+        let info = notification.request.content.userInfo
+        let session = (info["session"] as? Int).map { SessionID(truncatingIfNeeded: $0) }
         DispatchQueue.main.async { [weak self] in
-            if let session, session == self?.model?.openSessionID {
+            if let session, self?.model?.isOpen(session, onMac: info["mac"] as? String) == true {
                 completionHandler([])
             } else {
                 completionHandler([.banner, .list, .sound])

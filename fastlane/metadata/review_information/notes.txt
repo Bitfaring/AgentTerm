@@ -8,7 +8,7 @@ HOW TO TEST
 1. On a Mac with macOS 14 or later, on the same network as the iPhone, install AgentTerm 1.0.1 from https://github.com/Bitfaring/AgentTerm/releases/tag/v1.0.1 (under Assets, AgentTerm-1.0.1.dmg; open it and drag the app to Applications), and open it. Please use this version: an older one does not work with this iPhone app.
 2. In the Mac app, click "Pair Device". It shows a QR code.
 3. On the iPhone, open AgentTerm and scan the code. The camera is used only for this. iOS asks to allow the local network: allow it, since the app reaches the Mac over it. Without a camera, "Enter a pairing link" accepts the link shown under the code.
-4. The iPhone lists the Mac's folders. Tap "Shell" under a folder to start a terminal session; no coding agent or account is needed to test.
+4. The iPhone says that nothing is running on the Mac. Tap "Open a Shell" to start a terminal session; no coding agent or account is needed to test. Later ones are started with the + at the top right.
 5. In the terminal, type in the Message field and tap Send. The key bar above the keyboard has Esc, Tab, Ctrl-C and the arrow keys.
 6. Go back: the session stays in the list and goes on running on the Mac. Open it again, or hold it to end it.
 
@@ -18,7 +18,7 @@ MICROPHONE
 With iOS 26, the microphone beside the Message field turns what is said into text on the device. The text is put in the field and sent only with Send; the sound is not kept or sent. The language is picked in Settings > Dictation.
 
 AGENTTERM PRO
-The button at the top left of the list of sessions shows the offer: a monthly and a yearly subscription and a lifetime purchase, with Restore Purchases, the terms and the privacy policy. Once Pro is bought the same button shows the plan, the others to change to and Manage Subscription. Pro adds the Apple Watch app, the widgets, Siri and Shortcuts, and pairing more than one computer. Everything in the steps above works without it.
+The button with the stars, beside the + over the list of sessions, shows the offer: a monthly and a yearly subscription and a lifetime purchase, with Restore Purchases, the terms and the privacy policy. Once Pro is bought the same button shows the plan, the others to change to and Manage Subscription. Pro adds the Apple Watch app, the widgets, Siri and Shortcuts, and pairing more than two computers. Everything in the steps above works without it.
 
 DATA
 The app sends crash reports through Firebase Crashlytics only after the user agrees in a prompt at first launch, and counts of feature use through Firebase Analytics, which can be switched off in Settings > Privacy. No terminal content, prompts or file names are sent. The advertising identifier is not used.

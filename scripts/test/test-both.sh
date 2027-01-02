@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the Mac app and the iPhone app together on one host, and checks that
-# each shows what the other did: sessions, settings, an agent's own shell,
-# and who is using a session.
+# each shows what the other did: sessions, an agent's own shell, and who is
+# using a session.
 #
 #   ./scripts/test/test-both.sh                   # the simulator "iPhone Air"
 #   ./scripts/test/test-both.sh "iPhone 17e"      # a simulator by name, or by UDID
@@ -38,11 +38,13 @@ STATE="$ROOT/state"
 PROJECT="$ROOT/project"
 FAKE_HOME="$ROOT/home"
 AGENTS="$ROOT/agents"
+# Where a shell writes its size down: the phone's list does not say it.
+SIZES="$ROOT/sizes"
 LOG="$(mktemp)"
 # The Mac app as a bundle, under an identifier of
 # its own: its preferences are not those of an AgentTerm the user runs.
 IDENTIFIER=com.manhpham.agentterm.both
-mkdir -p "$STATE" "$PROJECT" "$FAKE_HOME" "$AGENTS"
+mkdir -p "$STATE" "$PROJECT" "$FAKE_HOME" "$AGENTS" "$SIZES"
 
 swift build --build-tests
 BIN="$(swift build --show-bin-path)"
@@ -107,6 +109,7 @@ HOME="$FAKE_HOME" ZDOTDIR="$FAKE_HOME" AGENTTERM_STATE_DIR="$STATE" AGENTTERM_PO
 MAC=$!
 
 export AGENTTERM_CROSS_PID="$MAC" AGENTTERM_CROSS_APP="AgentTerm Dev" AGENTTERM_CROSS_PORT="$PORT" AGENTTERM_CROSS_TOKEN="$STATE/token"
+export AGENTTERM_CROSS_SIZES="$SIZES" TEST_RUNNER_AGENTTERM_CROSS_SIZES="$SIZES"
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS"; export AGENTTERM_SHOT_DIR="$SHOTS" TEST_RUNNER_AGENTTERM_SHOT_DIR="$SHOTS"; fi
 
 part() {
