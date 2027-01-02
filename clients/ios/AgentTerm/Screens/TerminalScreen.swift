@@ -11,6 +11,7 @@ struct TerminalScreen: View {
     let session: SessionID
     @State private var confirmingEnd = false
     @State private var showingUsage = false
+    @StateObject private var keyboard = KeyboardWatcher()
     @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.dismiss) private var dismiss
 
@@ -85,6 +86,7 @@ struct TerminalScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(isOnItsSide ? .hidden : .visible, for: .navigationBar)
         .toolbar {
+            ToolbarItem(placement: .principal) { SessionTitle(link: link, session: session, saysWhatIsLeft: keyboard.isUp) }
             ToolbarItem(placement: .topBarTrailing) { readAnswer }
             ToolbarItem(placement: .topBarTrailing) {
                 sessionMenu
@@ -167,7 +169,9 @@ struct TerminalScreen: View {
                     .overlay(alignment: .top) { Palette.hairline.frame(height: 1) }
                 } else {
                     // An agent typed by hand in a shell has one too, while it runs (#129).
-                    if let info = link.session(session), let agent = info.agent ?? info.typedAgent {
+                    // With the keyboard up the terminal has its room, and the
+                    // title says what is left.
+                    if !keyboard.isUp, let info = link.session(session), let agent = info.agent ?? info.typedAgent {
                         HStack(spacing: 0) {
                             UsageBar(agent: agent, name: info.agent == nil ? link.agentName(agent) : info.title, usage: info.usage, account: link.accountUsage[agent], compact: true) {
                                 showingUsage = true
