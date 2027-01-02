@@ -111,6 +111,9 @@ private:
     std::thread thread_;
 };
 
+/// Sends all of it on a socket that waits. False once the other side is gone.
+bool SendAll(SOCKET socket, ByteView data);
+
 /// What a Windows error is, in words.
 std::string ErrorWords(unsigned long code);
 

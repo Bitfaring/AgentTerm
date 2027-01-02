@@ -30,10 +30,18 @@ public:
     }
     bool Wait(const std::string& start) {
         std::unique_lock lock(mutex_);
-        return wake_.wait_for(lock, kPatience, [&] { return std::any_of(all_.begin(), all_.end(), [&](const std::string& one) { return one.starts_with(start); }); });
+        return wake_.wait_for(lock, kPatience, [&] { return IsThere(start); });
+    }
+    bool Has(const std::string& start) {
+        const std::lock_guard lock(mutex_);
+        return IsThere(start);
     }
 
 private:
+    bool IsThere(const std::string& start) const {
+        return std::any_of(all_.begin(), all_.end(), [&](const std::string& one) { return one.starts_with(start); });
+    }
+
     std::mutex mutex_;
     std::condition_variable wake_;
     std::vector<std::string> all_;
@@ -53,8 +61,13 @@ struct StandIn {
                                            if (!receiver->Open(data, message) || !message) return;
                                            const auto said = Message::Decode(AsText(message->data));
                                            heard.Add("host heard " + (said ? said->name : std::string("nothing")));
-                                           if (said && said->name == "hello")
-                                               for (const Bytes& piece : sender->Seal(AsBytes(Message{"welcome", {{"version", kProtocolVersion + 1}, {"host", "Studio"}}}.Encoded()), true)) connection->Send(Opcode::Binary, piece);
+                                           if (!said || said->name != "hello") return;
+                                           Say({"welcome", {{"version", kProtocolVersion + 1}, {"host", "Studio"}}});
+                                           // What other devices ask for, and this app does not.
+                                           Seal(DataFrame{DataFrame::Kind::Tunnel, 9, ToBytes("HTTP/1.1")}.Encoded(), false);
+                                           Say({"tunnelClosed", {{"id", 9}}});
+                                           Say({"pictureSaved", {{"id", 1}, {"path", "C:/a.jpg"}}});
+                                           Say(Message::Of("macInUse", true));
                                            return;
                                        }
                                        auto answer = token.empty() ? std::nullopt : greeting::Answer(data, ChannelKey::OfText(token));
@@ -72,6 +85,10 @@ struct StandIn {
     ~StandIn() {
         listener.reset();
         if (connection) connection->Close();
+    }
+    void Say(const Message& message) { Seal(ToBytes(message.Encoded()), true); }
+    void Seal(const Bytes& data, bool isText) {
+        for (const Bytes& piece : sender->Seal(data, isText)) connection->Send(Opcode::Binary, piece);
     }
     std::shared_ptr<Connection> connection;
     std::optional<SecureSender> sender;
@@ -97,6 +114,8 @@ TEST(AnotherWayIsUsedWhenAStrangerAnswersOne) {
     // One of another version is connected to all the same: the window says so.
     CHECK(heard.Wait("message welcome"));
     CHECK(heard.Wait("host heard routes"));
+    // What is not for it is no message that could not be read.
+    CHECK(heard.Wait("message macInUse") && !heard.Has("message error"));
 }
 
 TEST(AHostThatDoesNotKnowTheDeviceIsNotAskedAgain) {

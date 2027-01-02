@@ -19,6 +19,9 @@ struct DataFrame {
         MessagePart = 2,
         /// Its last piece.
         MessageEnd = 3,
+        /// Bytes of a connection to a web server of this computer's, either way; `session` is the number the
+        /// client opened it with.
+        Tunnel = 4,
     };
     static constexpr size_t kHeaderSize = 5;
 

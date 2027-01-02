@@ -405,6 +405,13 @@ const std::map<std::string, std::vector<Field>, std::less<>>& ClientMessages() {
         {"pushUnregister", {}},
         {"handleNotice", {{"id", Kind::Whole}, {"how", Kind::Text}}},
         {"liveActivity", {{"token", Kind::Text, true}, {"startToken", Kind::Text, true}}},
+        {"savePicture", {{"id", Kind::Whole}, {"session", Kind::Session}, {"data", Kind::Text}}},
+        {"readFile", {{"id", Kind::Whole}, {"session", Kind::Session}, {"path", Kind::Text}}},
+        {"openWeb", {{"id", Kind::Whole}, {"port", Kind::Whole}}},
+        // A connection's number is the size of a session's.
+        {"tunnelOpen", {{"id", Kind::Session}, {"port", Kind::Whole}}},
+        {"tunnelTook", {{"id", Kind::Session}, {"bytes", Kind::Whole}}},
+        {"tunnelClose", {{"id", Kind::Session}}},
     };
     return kMessages;
 }

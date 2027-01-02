@@ -26,15 +26,6 @@ std::string Header(std::string_view head, std::string_view name) {
     return {};
 }
 
-bool SendAll(SOCKET socket, ByteView data) {
-    while (!data.empty()) {
-        const int count = send(socket, reinterpret_cast<const char*>(data.data()), int(std::min<size_t>(data.size(), 1 << 20)), 0);
-        if (count <= 0) return false;
-        data = data.subspan(size_t(count));
-    }
-    return true;
-}
-
 void SetUp(SOCKET socket) {
     const DWORD on = 1;
     // A key typed is sent at once.
@@ -45,6 +36,15 @@ void SetUp(SOCKET socket) {
     WSAIoctl(socket, SIO_KEEPALIVE_VALS, &alive, sizeof alive, nullptr, 0, &unused, nullptr, nullptr);
 }
 
+}
+
+bool SendAll(SOCKET socket, ByteView data) {
+    while (!data.empty()) {
+        const int count = send(socket, reinterpret_cast<const char*>(data.data()), int(std::min<size_t>(data.size(), 1 << 20)), 0);
+        if (count <= 0) return false;
+        data = data.subspan(size_t(count));
+    }
+    return true;
 }
 
 void StartSockets() {

@@ -20,6 +20,7 @@
 #include "HostMarker.h"
 #include "Loop.h"
 #include "NoticeCenter.h"
+#include "Pictures.h"
 #include "Protocol.h"
 #include "PushCenter.h"
 #include "RemoteListeners.h"
@@ -28,6 +29,7 @@
 #include "Watcher.h"
 #include "TabLayout.h"
 #include "WebSocket.h"
+#include "WebTunnel.h"
 
 namespace agentterm {
 
@@ -36,8 +38,8 @@ namespace agentterm {
 ///
 /// Server.cpp has its start and stop, ServerClients.cpp who gets in and what goes out,
 /// ServerMessages.cpp what a client asks, ServerSessions.cpp the terminals, ServerAgents.cpp the
-/// agents in them, ServerQuestions.cpp what they are answered, ServerNotices.cpp what the user is told of, ServerSettings.cpp what is kept for
-/// every app.
+/// agents in them, ServerQuestions.cpp what they are answered, ServerNotices.cpp what the user is told of, ServerFiles.cpp the
+/// PC's files and web servers, ServerSettings.cpp what is kept for every app.
 class Server {
 public:
     Server();
@@ -83,6 +85,8 @@ private:
         std::optional<SessionId> refusedMessage;
         bool asksForRoutes = false;
         std::optional<std::vector<Route>> routesTold;
+        /// Its connections to web servers of this PC.
+        std::shared_ptr<WebTunnels> tunnels;
 
         bool IsAuthenticated() const { return identity.has_value(); }
         /// This PC's own app.
@@ -216,6 +220,12 @@ private:
     void SendPush(const PushCenter::Push& push);
     void TellPushState(const std::string& device, const Json& state);
 
+    // ServerFiles.cpp
+    void SavePicture(Client& client, const Json& id, SessionId session, const std::string& data);
+    void ReadFile(Client& client, const Json& id, SessionId session, const std::string& path);
+    void OpenWeb(Client& client, const Json& id, double port);
+    std::shared_ptr<WebTunnels> TunnelsOf(ClientId id);
+
     // ServerSettings.cpp
     std::vector<std::string> LoadSettings();
     void SaveSettings();
@@ -242,6 +252,7 @@ private:
     std::optional<std::vector<AgentInfo>> agents_;
     std::vector<PartFailure> failures_;
     std::optional<HostMarker> marker_;
+    const Pictures pictures_{StateDirectory()};
     /// When the programs are looked at next.
     std::optional<Loop::Clock::time_point> lookDue_;
     bool isLookingAtPrograms_ = false;
@@ -288,6 +299,9 @@ private:
     ActivityFeed activity_;
     AccountUsageKeeper accounts_;
     Loop work_{"work"};
+    /// What a device asked for that may take a while, one after the other: a folder may be on a computer
+    /// that does not answer.
+    Loop asked_{"asked"};
     /// The agents' services, which may be slow to answer.
     Loop services_{"services"};
     /// Apart from the rest: an agent takes seconds to answer, and the relay may.

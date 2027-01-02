@@ -183,6 +183,18 @@ void Server::Handle(Client& client, const Message& message) {
     } else if (name == "dismissFailure") {
         // Seen on one device is seen: it goes from every one.
         TakeBack(body["id"]);
+    } else if (name == "savePicture") {
+        SavePicture(client, body["id"], body["session"], body["data"].get_ref<const std::string&>());
+    } else if (name == "readFile") {
+        ReadFile(client, body["id"], body["session"], body["path"]);
+    } else if (name == "openWeb") {
+        OpenWeb(client, body["id"], body["port"]);
+    } else if (name == "tunnelOpen") {
+        client.tunnels->Open(body["id"], body["port"], port_);
+    } else if (name == "tunnelTook") {
+        client.tunnels->Took(body["id"], body["bytes"]);
+    } else if (name == "tunnelClose") {
+        client.tunnels->Close(body["id"]);
     }
 }
 
@@ -204,6 +216,7 @@ void Server::JoinPiece(Client& client, const DataFrame& frame) {
 
 void Server::Handle(Client& client, const DataFrame& frame) {
     if (frame.kind == DataFrame::Kind::MessagePart || frame.kind == DataFrame::Kind::MessageEnd) return JoinPiece(client, frame);
+    if (frame.kind == DataFrame::Kind::Tunnel) return client.tunnels->Received(frame.session, frame.payload);
     if (!client.IsAuthenticated() || frame.kind != DataFrame::Kind::Input || !client.attached.contains(frame.session)) return;
     Session* session = FindSession(frame.session);
     if (!session) return;

@@ -307,6 +307,7 @@ void Server::Exited(SessionId id, int32_t status) {
     if (node.empty()) return;
     Session& session = *node.mapped();
     ForgetFiles(id);
+    pictures_.Remove(id);
     if (const auto reason = Crash(status); reason && !session.isEndAsked) {
         PartFailure failure = PartFailure::Make("session", session.info.DisplayName(), *reason);
         failure.ended = {{session.info.DisplayName(), session.info.cwd, session.info.agent}};

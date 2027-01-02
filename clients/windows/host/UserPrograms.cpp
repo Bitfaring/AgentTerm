@@ -1,13 +1,13 @@
 #include "UserPrograms.h"
 
 #include <shellapi.h>
-#include <tlhelp32.h>
 #include <userenv.h>
 
 #include <algorithm>
 #include <filesystem>
 
 #include "Files.h"
+#include "ProcessTree.h"
 #include "Programs.h"
 #include "Text.h"
 
@@ -216,21 +216,6 @@ std::wstring CommandLineFor(const std::string& command, const Environment& envir
 
 namespace {
 
-struct Running {
-    DWORD parent;
-    std::wstring file;
-};
-
-std::map<DWORD, Running> AllPrograms() {
-    std::map<DWORD, Running> all;
-    const OwnedHandle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
-    if (!snapshot) return all;
-    PROCESSENTRY32W entry{};
-    entry.dwSize = sizeof entry;
-    for (BOOL more = Process32FirstW(snapshot.Get(), &entry); more; more = Process32NextW(snapshot.Get(), &entry)) all[entry.th32ProcessID] = {entry.th32ParentProcessID, entry.szExeFile};
-    return all;
-}
-
 /// How a program was started. Windows has it since 8.1, in no header.
 std::wstring CommandLineOf(DWORD program) {
     constexpr ULONG kCommandLine = 60;
@@ -289,7 +274,7 @@ std::map<DWORD, Descendants> LookAtDescendants(const std::vector<DWORD>& program
             const auto session = found.find(above);
             if (session != found.end()) {
                 const auto shell = all.find(above);
-                const bool isOfShell = _wcsicmp(running.file.c_str(), L"conhost.exe") == 0 || _wcsicmp(running.file.c_str(), L"OpenConsole.exe") == 0 ||
+                const bool isOfShell = IsConsoleHost(running.file) ||
                     // Git Bash starts another of itself, and so does WSL.
                     (shell != all.end() && _wcsicmp(running.file.c_str(), shell->second.file.c_str()) == 0);
                 if (!isOfShell) session->second.hasProgram = true;
