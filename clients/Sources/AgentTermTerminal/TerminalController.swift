@@ -236,6 +236,9 @@ public final class TerminalController: NSObject {
     public var historyKept: Int?
     /// How many more lines each look past the top asks for.
     public static let historyPage = 1_000
+    /// The phone's view says where it is as a share of its lines, and that it
+    /// is at the top a little before it is.
+    private static let rowsTakenForTheTop = 2
     /// Earlier lines are on their way: shown in a strip, not over the screen.
     public private(set) var loadingHistory = false {
         didSet { if loadingHistory != oldValue { onLoadingHistory?(loadingHistory) } }
@@ -262,6 +265,10 @@ public final class TerminalController: NSObject {
         // while the view says it scrolled: `onTop` comes here async.
         guard !view.isOnOtherScreen else { return }
         let loaded = min(asked, historyKept ?? asked)
+        // Said before the page that came last put its line back in view: a
+        // swipe stopped at the top says so once more, and one swipe then
+        // loaded page after page.
+        guard view.topRow(of: loaded) <= Self.rowsTakenForTheTop else { return }
         inView = (loaded, view.topRow(of: loaded))
         loadingHistory = true
         historyAsked = asked + Self.historyPage
