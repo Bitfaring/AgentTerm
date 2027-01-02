@@ -7,6 +7,7 @@ import SwiftUI
 /// it is paired with. What is a computer's is changed in AgentTerm there.
 struct SettingsTab: View {
     @EnvironmentObject private var model: PhoneModel
+    @ObservedObject private var prompts = PhoneModel.shared.prompts
 
     var body: some View {
         NavigationStack {
@@ -14,6 +15,7 @@ struct SettingsTab: View {
                 Section("This \(ThisDevice.name)") {
                     row("Notifications", "bell", id: "notifications") { NotificationSettingsScreen() }
                     row(ShellWords.terminal, "textformat.size", id: "terminal") { TerminalSettingsScreen(looks: model.looks) }
+                    row(PromptWords.settings, "bookmark", id: "prompts", value: "\(prompts.saved.count)") { PromptsScreen(prompts: prompts, kind: .saved) }
                     if Dictation.isThere { row(DictationWords.settings, "mic", id: "dictation") { DictationSettingsScreen() } }
                     row(SpokenWords.settings, "speaker.wave.2", id: "read-aloud") { ReadAloudSettingsScreen() }
                     row("Privacy", "hand.raised", id: "privacy") { PrivacySettingsScreen() }
@@ -48,9 +50,15 @@ struct SettingsTab: View {
         }
     }
 
-    private func row<Screen: View>(_ title: String, _ symbol: String, id: String, @ViewBuilder screen: @escaping () -> Screen) -> some View {
-        NavigationLink(destination: screen) { Label(title, systemImage: symbol) }
-            .accessibilityIdentifier("settings-\(id)")
+    private func row<Screen: View>(_ title: String, _ symbol: String, id: String, value: String? = nil, @ViewBuilder screen: @escaping () -> Screen) -> some View {
+        NavigationLink(destination: screen) {
+            LabeledContent {
+                if let value { Text(value) }
+            } label: {
+                Label(title, systemImage: symbol)
+            }
+        }
+        .accessibilityIdentifier("settings-\(id)")
     }
 }
 

@@ -373,6 +373,7 @@ private struct ComposeBar: View {
             } else if let held {
                 // Why the last Send did not send, with no question asked:
                 // the Mac is not connected (#280).
+                PromptMenu(isSmall: isOnItsSide, add: put)
                 Text(held)
                     .font(.footnote)
                     .foregroundStyle(.orange)
@@ -489,6 +490,12 @@ private struct ComposeBar: View {
                         ForEach(Array(question.choices.enumerated()), id: \.offset) { index, choice in
                             Button(choice) { sendAnswer(choice) }
                                 .font(.footnote)
+    /// A prompt picked from the lists, after what is written on the side
+    /// shown. Sent by Send only.
+    private func put(_ prompt: String) {
+        if side == .answer { answer = Prompts.field(answer, adding: prompt) } else { text = Prompts.field(text, adding: prompt) }
+    }
+
                                 .lineLimit(1)
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
@@ -569,6 +576,8 @@ private struct ComposeBar: View {
         case .held(let why):
             // The agent asks something: the prompt is kept, and why it was
             // not sent is said.
+        // An agent's alone: what a shell is sent may be a password it asked for.
+        if let info = link.session(controller.session), info.agent ?? info.typedAgent != nil { model.prompts.sent(message) }
             held = why
             return
         case .answer: return

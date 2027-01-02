@@ -105,6 +105,8 @@ final class PhoneModel: ObservableObject {
     let drafts = Drafts()
     /// Where sessions were last started.
     let starts = LastStarts()
+    /// The prompts saved, and those sent last.
+    let prompts = Prompts()
 
     func pruneDrafts(of mac: String, keeping sessions: [SessionInfo]) {
         drafts.prune(mac: mac, keeping: sessions, paired: Set(links.map(\.id)))

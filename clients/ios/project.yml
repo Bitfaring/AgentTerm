@@ -325,6 +325,7 @@ targets:
       - Shared/Notifications
       - AgentTerm/Model/Drafts.swift
       - AgentTerm/Model/PrivateFiles.swift
+      - AgentTerm/Model/Prompts.swift
     dependencies:
       - package: AgentTerm
         product: AgentTermTerminal
