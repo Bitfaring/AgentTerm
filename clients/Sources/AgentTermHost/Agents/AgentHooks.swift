@@ -13,9 +13,16 @@ import Foundation
 /// (`AppChannel.eventsVariable`), and does nothing outside a session of
 /// this build of AgentTerm.
 public enum AgentHooks {
-    static let claudeEvents = ["UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Notification", "Stop"]
-    static let codexEvents = ["UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "Interrupt"]
-    static let copilotEvents = ["userPromptSubmitted", "preToolUse", "permissionRequest", "postToolUse", "postToolUseFailure", "agentStop"]
+    static let claudeEvents = [
+        "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "Notification", "Stop", "StopFailure", "Interrupt",
+        "SubagentStart", "SubagentStop", "PreCompact", "PostCompact",
+    ]
+    static let codexEvents = [
+        "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "Interrupt", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact",
+    ]
+    static let copilotEvents = [
+        "userPromptSubmitted", "preToolUse", "permissionRequest", "postToolUse", "postToolUseFailure", "agentStop", "subagentStart", "subagentStop", "preCompact",
+    ]
     static let antigravityEvents = ["PreInvocation", "PreToolUse", "PostToolUse", "Stop"]
 
     /// What a hook runs.
@@ -30,8 +37,14 @@ public enum AgentHooks {
 
     // MARK: What a hook does
 
-    /// Saves what a hook was told, for the host: the latest event only,
-    /// since the state follows from it.
+    /// How the file a session's environment names ends, for a host that takes
+    /// every event: each is then a file of its own beside it. One that ends
+    /// otherwise is from a host before 2.0, still running after an update,
+    /// which reads the latest event in that very file.
+    static let eventsSuffix = ".events"
+
+    /// Saves what a hook was told, for the host. Two hooks can run at once:
+    /// none writes over what another said.
     public static func save(_ input: Data, agent: String, event: String, to file: String, now: Date = Date()) {
         let told = (try? JSONSerialization.jsonObject(with: input)) ?? [:]
         var record: [String: Any] = ["agent": agent, "event": event, "at": now.timeIntervalSince1970, "input": told]
@@ -41,7 +54,10 @@ public enum AgentHooks {
             record[formOrder] = JSONKeys.order(ofObjectAt: ["toolArgs", "requestedSchema", "properties"], in: input)
         }
         guard let data = try? JSONSerialization.data(withJSONObject: record) else { return }
-        try? data.write(to: URL(fileURLWithPath: file), options: .atomic)
+        var place = file
+        // In the order they began, by their names.
+        if file.hasSuffix(eventsSuffix) { place += String(format: ".%015.0f-%d", now.timeIntervalSince1970 * 1_000, getpid()) }
+        try? data.write(to: URL(fileURLWithPath: place), options: .atomic)
     }
 
     /// Where a record holds the order of a form's questions.
@@ -82,6 +98,9 @@ public enum AgentHooks {
         let toolInput = input["tool_input"] as? [String: Any] ?? [:]
         switch event {
         case "UserPromptSubmit", "PostToolUse": return .set(.working(since: now))
+        // What `PostToolUse` is for a tool that failed; or the user stopped
+        // it, which `Interrupt` says.
+        case "PostToolUseFailure": return input["is_interrupt"] as? Bool == true ? .keep : .set(.working(since: now))
         case "PreToolUse", "PermissionRequest":
             if tool == "AskUserQuestion", let question = claudeQuestions(toolInput).first { return .set(.waitingForAnswer(question)) }
             if event == "PreToolUse" { return .set(.working(since: now)) }
@@ -90,7 +109,21 @@ public enum AgentHooks {
             guard input["notification_type"] as? String == "elicitation_dialog" else { return .keep }
             return .set(.waitingForAnswer(AgentQuestion(text: input["message"] as? String ?? "")))
         case "Stop": return .set(.done(said: input["last_assistant_message"] as? String))
+        case "StopFailure": return .set(.done(said: input["last_assistant_message"] as? String, stopped: claudeStop(input["error"] as? String)))
+        case "Interrupt": return .set(.done(said: nil, stopped: .interrupted))
+        // By itself, in the middle of a turn. Asked to, it is done still.
+        case "PreCompact": return input["trigger"] as? String == "auto" ? .set(.working(since: now)) : .keep
         default: return .keep
+        }
+    }
+
+    /// The errors Claude Code names, which its documentation lists; the first
+    /// two and "server_error" were seen with 2.1.358.
+    private static func claudeStop(_ error: String?) -> AgentStop {
+        switch error {
+        case "rate_limit", "billing_error": return .limit
+        case "authentication_failed", "oauth_org_not_allowed", "account_on_hold", "cloud_credential_error": return .signIn
+        default: return .error
         }
     }
 
@@ -101,8 +134,8 @@ public enum AgentHooks {
             let toolInput = input["tool_input"] as? [String: Any] ?? [:]
             return .set(.waitingForPermission(permission(tool: input["tool_name"] as? String, input: toolInput, reason: toolInput["description"] as? String)))
         case "Stop": return .set(.done(said: input["last_assistant_message"] as? String))
-        // The user stopped the turn: what comes next is not known.
-        case "Interrupt": return .set(nil)
+        case "Interrupt": return .set(.done(said: nil, stopped: .interrupted))
+        case "PreCompact": return input["trigger"] as? String == "auto" ? .set(.working(since: now)) : .keep
         default: return .keep
         }
     }
@@ -117,7 +150,9 @@ public enum AgentHooks {
         case "permissionRequest":
             let toolInput = input["toolInput"] as? [String: Any] ?? [:]
             return .set(.waitingForPermission(AgentQuestion(text: describe(tool: tool, input: toolInput))))
-        case "agentStop": return .set(.done(said: nil))
+        // A subagent of its own says so too, while the turn goes on.
+        case "agentStop": return input["agentId"] == nil ? .set(.done(said: nil)) : .keep
+        case "preCompact": return input["trigger"] as? String == "auto" ? .set(.working(since: now)) : .keep
         default: return .keep
         }
     }

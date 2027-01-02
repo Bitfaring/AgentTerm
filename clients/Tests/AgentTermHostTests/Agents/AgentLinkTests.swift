@@ -78,10 +78,8 @@ final class AgentLinkTests: XCTestCase {
         return lines.filter { $0.contains(" \(tty) ") }
     }
 
-    /// An event as `agenttermd hook` saves it.
-    private func event(_ agent: String, _ name: String) -> String {
-        #"printf '{"agent":"\#(agent)","event":"\#(name)","at":%s,"input":{}}' "$(date +%s)" > "$\#(AppChannel.current.eventsVariable)""#
-    }
+    /// A line of shell with which an agent's hook says an event.
+    private func event(_ agent: String, _ name: String) -> String { HookLine.saying(name, of: agent) }
 
     /// LINK-2: an agent's session hears its hooks.
     func testAnAgentsHooksAreHeard() throws {

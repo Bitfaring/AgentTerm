@@ -362,6 +362,10 @@
       "sessions" : {
         "_0" : [
           {
+            "activity" : {
+              "kind" : "command",
+              "subagents" : 2
+            },
             "agent" : "claude",
             "conversationID" : "c-1",
             "createdAt" : 1766900000,

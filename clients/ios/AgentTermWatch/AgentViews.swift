@@ -88,7 +88,7 @@ private struct AgentDetail: View {
         }
         if card.takesAReply {
             TextFieldLink(prompt: Text("Message")) {
-                Label(card.kind == .done ? "Next Instruction" : "Reply", systemImage: "mic.fill").frame(maxWidth: .infinity)
+                Label(card.kind != .asking ? "Next Instruction" : "Reply", systemImage: "mic.fill").frame(maxWidth: .infinity)
             } onSubmit: {
                 send($0, to: card)
             }

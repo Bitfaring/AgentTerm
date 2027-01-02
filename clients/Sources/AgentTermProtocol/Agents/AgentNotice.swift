@@ -25,7 +25,7 @@ public struct AgentNotice: Equatable, Sendable {
     /// Why it is told, in a few words: "is done", "needs permission".
     public var why: String {
         switch state {
-        case .done: return "is done"
+        case .done(_, let stopped): return stopped?.name ?? "is done"
         case .waitingForPermission: return "needs permission"
         case .waitingForAnswer: return "asks a question"
         case .working: return "is working"
@@ -35,7 +35,7 @@ public struct AgentNotice: Equatable, Sendable {
     /// What it said or asks, enough to decide without opening it.
     public var detail: String? {
         switch state {
-        case .done(let said): return said.flatMap { $0.isEmpty ? nil : String($0.suffix(Self.detailLength)) }
+        case .done(let said, _): return said.flatMap { $0.isEmpty ? nil : String($0.suffix(Self.detailLength)) }
         case .waitingForPermission(let question): return question.text.isEmpty ? nil : question.text
         case .waitingForAnswer(let question):
             return question.headed + (question.choices.isEmpty ? "" : "\n" + question.choices.joined(separator: " · "))
@@ -51,7 +51,7 @@ public struct AgentNotice: Equatable, Sendable {
     /// it, which is where an agent comes to the point.
     public var full: String? {
         switch state {
-        case .done(let said): return said.flatMap { $0.isEmpty ? nil : $0 }
+        case .done(let said, _): return said.flatMap { $0.isEmpty ? nil : $0 }
         case .waitingForPermission, .waitingForAnswer, .working: return detail
         }
     }
@@ -98,7 +98,9 @@ public struct AgentNotice: Equatable, Sendable {
     /// answered with its buttons or in the session.
     public var takesAReply: Bool {
         switch state {
-        case .done, .waitingForAnswer: return true
+        // Signed out, it takes no instruction.
+        case .done(_, let stopped): return stopped != .signIn
+        case .waitingForAnswer: return true
         case .waitingForPermission, .working: return false
         }
     }
@@ -123,6 +125,8 @@ public struct AgentNotice: Equatable, Sendable {
             }
             guard told[session.id] != state else { continue }
             told[session.id] = state
+            // The user's own doing.
+            if state.stopped == .interrupted { continue }
             notices.append(AgentNotice(session: session.id, name: session.displayName, folder: session.cwd, state: state))
         }
         // Sessions that ended are forgotten.
@@ -142,7 +146,8 @@ public struct AgentsStatus: Codable, Hashable, Sendable {
     public var asking: Int
     /// Done and not seen on any device (`SessionInfo.unseen`).
     public var done: Int
-    /// The host or a session's program stopped, not dismissed yet.
+    /// The host or a session's program stopped, not dismissed yet, or an
+    /// agent ended its turn early and was not seen since.
     public var failed: Int
     /// The names of the sessions that wait, the first one's number.
     public var waiting: [String]
@@ -169,12 +174,13 @@ public struct AgentsStatus: Codable, Hashable, Sendable {
             if case .done = session.state { return session.unseen == true }
             return false
         }
+        let stopped = done.filter { $0.state?.stopped != nil }.count
         return AgentsStatus(
             working: sessions.filter { $0.state?.isWorking == true }.count,
             permission: sessions.filter { if case .waitingForPermission = $0.state { return true } else { return false } }.count,
             asking: sessions.filter { if case .waitingForAnswer = $0.state { return true } else { return false } }.count,
-            done: done.count, failed: failures.filter { $0.part == .host || $0.part == .session }.count,
-            waiting: Array(waiting.map(\.displayName).prefix(5)), firstWaiting: waiting.first?.id, doneNames: Array(done.map(\.displayName).prefix(5)))
+            done: done.count - stopped, failed: failures.filter { $0.part == .host || $0.part == .session }.count + stopped,
+            waiting: Array(waiting.map(\.displayName).prefix(5)), firstWaiting: waiting.first?.id, doneNames: Array(done.filter { $0.state?.stopped == nil }.map(\.displayName).prefix(5)))
     }
 
     /// An agent works or waits: it is shown.

@@ -170,7 +170,7 @@ final class AgentStateTests: XCTestCase {
                 #"{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"touch probe.txt","description":"Create the probe file"}}"#),
             .set(.waitingForPermission(PermissionChoice.question(command: "touch probe.txt", reason: "Create the probe file"))))
         XCTAssertEqual(change("codex", "Stop", #"{"hook_event_name":"Stop","last_assistant_message":"Done."}"#), .set(.done(said: "Done.")))
-        XCTAssertEqual(change("codex", "Interrupt", #"{"hook_event_name":"Interrupt"}"#), .set(nil))
+        XCTAssertEqual(change("codex", "Interrupt", #"{"hook_event_name":"Interrupt"}"#), .set(.done(said: nil, stopped: .interrupted)))
     }
 
     // MARK: - What each agent is given, in its own configuration (#129)
@@ -1001,8 +1001,8 @@ final class AgentStateWatchTests: XCTestCase {
         let script = root.appendingPathComponent("claude")
         try """
         #!/bin/sh
-        read line; printf '{"agent":"claude","event":"UserPromptSubmit","at":%s,"input":{}}' "$(date +%s)" > "$\(AppChannel.current.eventsVariable).new"; mv "$\(AppChannel.current.eventsVariable).new" "$\(AppChannel.current.eventsVariable)"
-        read line; printf '{"agent":"claude","event":"Stop","at":%s,"input":{}}' "$(date +%s)" > "$\(AppChannel.current.eventsVariable).new"; mv "$\(AppChannel.current.eventsVariable).new" "$\(AppChannel.current.eventsVariable)"
+        read line; \(HookLine.saying("UserPromptSubmit", of: "claude"))
+        read line; \(HookLine.saying("Stop", of: "claude"))
         exec sleep 600
         """.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)

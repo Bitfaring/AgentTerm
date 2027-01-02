@@ -79,11 +79,11 @@ struct StateMark: View {
     let session: SessionInfo
 
     var body: some View {
-        if let state = session.state {
-            Image(systemName: state.symbol)
+        if let mark = session.mark, let doing = session.doing {
+            Image(systemName: mark.symbol)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(state.color)
-                .accessibilityLabel(state.name)
+                .foregroundStyle(mark.color)
+                .accessibilityLabel(doing)
                 .accessibilityIdentifier("state-\(session.id)")
         }
         // A note, when the state is not known, is `NoteMark`'s, beside the
@@ -91,12 +91,14 @@ struct StateMark: View {
     }
 }
 
-extension AgentState {
+extension AgentCard.Kind {
     fileprivate var color: Color {
         switch self {
         case .working: return .blue
-        case .waitingForPermission, .waitingForAnswer: return .orange
+        case .permission, .asking: return .orange
         case .done: return .green
+        case .stopped: return .red
+        case .interrupted, .unknown: return .secondary
         }
     }
 }
@@ -223,11 +225,13 @@ private struct SessionRow: View {
                 Text(session.displayName).font(.body).lineLimit(1)
             }
             HStack(spacing: 4) {
-                if let state = session.state {
-                    Text(state.name.prefix(1).uppercased() + state.name.dropFirst())
+                if let mark = session.mark, let doing = session.doing {
+                    Text(doing.prefix(1).uppercased() + doing.dropFirst())
                         .fontWeight(.semibold)
-                        .foregroundStyle(state.color)
-                        .accessibilityLabel(state.name)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                        .foregroundStyle(mark.color)
+                        .accessibilityLabel(doing)
                         .accessibilityIdentifier("state-\(session.id)")
                     Text("·").accessibilityHidden(true)
                 }

@@ -133,6 +133,7 @@ final class ContractTests: XCTestCase {
         session.typedAgent = "codex"
         session.link = AgentLink(hooks: true)
         session.running = true
+        session.activity = AgentActivity(kind: .command, subagents: 2)
         return session
     }()
     private static let shell = SessionInfo(id: 4, title: "zsh", cwd: "/Users/me", size: size, createdAt: at)
@@ -311,7 +312,7 @@ final class ContractTests: XCTestCase {
         ]
         let states: [AgentState] = [
             .done(said: "Đã sửa a/b \"x\"\n"), .done(said: nil), .waitingForPermission(PermissionChoice.question(command: "rm -rf build/")), .waitingForAnswer(Self.question),
-            .waitingForAnswer(Self.severalQuestion),
+            .waitingForAnswer(Self.severalQuestion), .done(said: "API Error", stopped: .limit),
         ]
         try check(
             "bytes.json",

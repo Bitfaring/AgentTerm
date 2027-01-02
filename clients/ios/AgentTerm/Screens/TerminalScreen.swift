@@ -84,7 +84,7 @@ struct TerminalScreen: View {
         }
         .background(Palette.canvas.ignoresSafeArea())
         // With what its agent is doing, when that is known (#3).
-        .navigationTitle(link.session(session).map { info in info.state.map { "\(info.displayName) · \($0.name)" } ?? info.displayName } ?? "Session")
+        .navigationTitle(link.session(session).map { info in info.doing.map { "\(info.displayName) · \($0)" } ?? info.displayName } ?? "Session")
         // The terminal needs the room, and its own bars are under it.
         .toolbar(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)

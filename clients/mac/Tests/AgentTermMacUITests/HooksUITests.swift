@@ -232,7 +232,7 @@ final class HooksUITests: MacUITestCase {
     /// session as it goes: its hooks being checked, then heard.
     func testTheMarksPopoverFollowsTheSessionWhileItIsOpen() throws {
         let hooksNow = root.appendingPathComponent("hooks-now")
-        let event = #"printf '{"agent":"claude","event":"SessionStart","at":%s,"input":{}}' "$(date +%s)" > "$\#(AppChannel.current.eventsVariable)""#
+        let event = "printf '{}' | '\(products.appendingPathComponent("agenttermd").path)' hook claude SessionStart"
         // A stand-in Claude Code that is heard when the test says so.
         try """
         #!/bin/sh

@@ -702,7 +702,20 @@ them in, so every client shows the same name without reading any files:
 
 `SessionInfo.state` is an `AgentState`: `working(since:)`,
 `waitingForPermission(AgentQuestion)`, `waitingForAnswer(AgentQuestion)`,
-`done(said:)`, or nil when it is not known. `stateNote` says why it cannot
+`done(said:stopped:)`, or nil when it is not known. `stopped` (`AgentStop`)
+is why a turn ended early; an app from before 2.0 does not read it and shows
+done. An answer names a state as the app knows it, and `isNamed(by:)` and the
+digest of a push take both for the same.
+
+`SessionInfo.activity` (`AgentActivity`) is what a working agent is at: the
+kind of its last tool and the number of its subagents, kept by the host in
+`AgentWork`. It is beside the state, not in it, so that no notice, push or
+Live Activity follows from it, and it has no command and no file name. A
+command, the web and compacting are over at the tool's end; reading, editing
+and searching last until the next tool, as each is over too soon to be read. What a
+subagent does itself does not change it. A change of it alone is sent to
+clients at most every 0.4 seconds. Compacting asked for by the user comes
+after a turn: the session stays done, and is marked as working meanwhile. `stateNote` says why it cannot
 all be known, when there is something to say. The host works both out, so
 every client shows the same. A note is a mark on the session's row: the Mac
 shows its words when the pointer rests on it, the iPhone in a popover when
@@ -720,16 +733,19 @@ and what was found by running it, with its version, is in
 
 | Agent | Where its hooks are | Events |
 |---|---|---|
-| Claude Code | a plugin (`hooks/hooks.json`) | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `Notification`, `Stop` |
-| Codex | its `config.toml`, each under a comment that says it is AgentTerm's (below): Codex 0.169 removed plugins' hooks (`plugin_hooks`) | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `Stop`, `Interrupt` |
-| Copilot CLI | a plugin, in its own layout (`hooks.json`) | `sessionStart`, `userPromptSubmitted`, `preToolUse`, `permissionRequest`, `postToolUse`, `postToolUseFailure`, `agentStop` |
+| Claude Code | a plugin (`hooks/hooks.json`) | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `Notification`, `Stop`, `StopFailure`, `Interrupt`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact` |
+| Codex | its `config.toml`, each under a comment that says it is AgentTerm's (below): Codex 0.169 removed plugins' hooks (`plugin_hooks`) | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `Stop`, `Interrupt`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact` |
+| Copilot CLI | a plugin, in its own layout (`hooks.json`) | `sessionStart`, `userPromptSubmitted`, `preToolUse`, `permissionRequest`, `postToolUse`, `postToolUseFailure`, `agentStop`, `subagentStart`, `subagentStop`, `preCompact` |
 | Antigravity | a plugin, in its own layout (`hooks.json`) | `SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop` |
 
 Every hook runs `agenttermd hook <agent> <event>`. It saves what it is told,
-with the agent, the event and the time, in the file the session's
-environment names (`AppChannel.eventsVariable`, each build's own, so that
+with the agent, the event and the time, in a file of its own, whose name
+begins with what the session's environment names (`AppChannel.eventsVariable`, each build's own, so that
 the other build's hooks leave this one's sessions alone):
-`events/session-<id>.json` in the usage folder. A host started from inside
+`events/session-<id>.events.<milliseconds>-<process>` in the usage folder.
+Two hooks can run at once, a subagent's and the agent's, and none writes over
+the other. Given a name that does not end in `.events`, by a host from before
+2.0 that runs on after an update, it writes that very file, as it did. A host started from inside
 a session of AgentTerm gives its sessions none of that session's own
 variables, of either build (`HostEnvironment.sessionsOwnVariables`, #207),
 only its own. Every session has one, a
@@ -771,8 +787,8 @@ hooks no longer change the state of the session it was run in.
 
 The host watches that `events` folder, which holds nothing else (Claude
 Code's status line writes its usage next to it several times a second),
-and reads a session's file when it changes, and on every refresh in case a change was missed; only the latest
-event is kept, since the state follows from it. `AgentHooks.change` makes
+and reads the files in it when one comes, and on every refresh in case one was
+missed: in the order of their names, each deleted once read. `AgentHooks.change` makes
 the state from it, from what each agent was seen to tell its hooks on
 2026-11-13 (Claude Code 2.1.323, Copilot CLI 1.0.110, Antigravity 1.5.7;
 Codex 0.167.2 from its documentation, since it runs no hook it was not told
@@ -821,8 +837,9 @@ What cannot be known:
   reads the session's screen for the agent's question, that command and
   the marked row. An agent that changes those words is answered in its
   session until the new ones are tried.
-- **A turn the user stops** is told by Codex (`Interrupt`) and not by the
-  others. Escape alone or Control C typed to a working session makes its
+- **A turn the user stops** is told by Codex and Claude Code (`Interrupt`)
+  and not by the others. Why a turn failed is told by Claude Code alone
+  (`StopFailure`, its `error`). Escape alone or Control C typed to a working session makes its
   state not known until the agent says more.
 
 ## When an agent is done or needs you

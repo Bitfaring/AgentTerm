@@ -204,7 +204,7 @@ private final class NoticeCard: Ground {
     }
 
     private func showWords(_ notice: AgentNotice) {
-        let color = SessionMarks.color(for: notice.state)
+        let color = SessionMarks.color(for: AgentCard.Kind(notice.state))
         icon.image = Symbols.image(notice.state.symbol, 13, .regular, color)
         // Not see-through: it is read over a terminal's text.
         self.color = Self.fill(tint: color)

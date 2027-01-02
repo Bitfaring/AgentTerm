@@ -28,7 +28,8 @@ enum WatchPalette {
         case .permission, .asking: return .orange
         case .done: return .green
         case .working: return .blue
-        case .unknown: return .secondary
+        case .stopped: return .red
+        case .interrupted, .unknown: return .secondary
         }
     }
 }

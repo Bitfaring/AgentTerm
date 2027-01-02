@@ -38,6 +38,11 @@ struct ClaudeTurn {
             waits = []
             return change
         }
+        // Ended, and nothing of it asks any more.
+        if next.stopped != nil {
+            waits = []
+            return change
+        }
         if next.isWaiting {
             waits.removeAll { $0.agent == agent }
             waits.append((agent, next))

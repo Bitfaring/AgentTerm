@@ -118,8 +118,7 @@ extension HostServer {
                 for step in AgentAnswer.steps(agent: agent, state: state, text: choice.rawValue) ?? [] { session.process.write(Data(step.utf8)) }
                 // A refusal stops the turn, which not every agent says.
                 guard choice == .deny else { return }
-                session.info.state = nil
-                session.info.unseen = nil
+                self.forgetState(of: session)
                 self.broadcastSessions()
             }
         }

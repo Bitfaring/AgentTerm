@@ -16,9 +16,9 @@ struct SessionMarks {
 
     @MainActor
     init(_ session: SessionInfo, model: AppModel, driverSize: CGFloat) {
-        if let state = session.state {
-            symbols.append((state.symbol, 10, .semibold, Self.color(for: state)))
-            words.append(AgentStateMark.help(for: state))
+        if let mark = session.mark {
+            symbols.append((mark.symbol, 10, .semibold, Self.color(for: mark)))
+            words.append(AgentStateMark.help(for: session))
         } else if let note = session.stateNote {
             symbols.append(("exclamationmark.circle", 10, .regular, .secondaryLabelColor))
             words.append(note)
@@ -30,11 +30,13 @@ struct SessionMarks {
         }
     }
 
-    static func color(for state: AgentState) -> NSColor {
-        switch state {
+    static func color(for mark: AgentCard.Kind) -> NSColor {
+        switch mark {
         case .working: return .systemBlue
-        case .waitingForPermission, .waitingForAnswer: return .systemOrange
+        case .permission, .asking: return .systemOrange
         case .done: return .systemGreen
+        case .stopped: return .systemRed
+        case .interrupted, .unknown: return .secondaryLabelColor
         }
     }
 

@@ -122,6 +122,15 @@
           }
         }
       }
+    },
+    {
+      "digest" : "df3093be7eae173b6025e21e3d1ca482",
+      "state" : {
+        "done" : {
+          "said" : "API Error",
+          "stopped" : "limit"
+        }
+      }
     }
   ]
 }

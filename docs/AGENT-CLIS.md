@@ -33,15 +33,18 @@ added it. No agent has a command of its own for hooks:
 
 - Every hook runs `<agenttermd> hook <agent> <event>`, the host's program of
   the build that set it up (`/Applications/AgentTerm.app/Contents/MacOS/agenttermd`
-  for the release). It saves what it is given, replacing the last, in the
-  file the session's environment names (`AGENTTERM_EVENTS`, or
-  `AGENTTERM_DEV_EVENTS` for a development build); the host reads it
+  for the release). It saves what it is given in a
+  file of its own, named after what the session's environment names (`AGENTTERM_EVENTS`, or
+  `AGENTTERM_DEV_EVENTS` for a development build); the host reads and deletes it
   (`AgentHooks.change`). Outside a session of AgentTerm's it does nothing.
 - The events asked for: Claude Code `SessionStart UserPromptSubmit PreToolUse
-  PermissionRequest PostToolUse Notification Stop`; Codex `SessionStart
-  UserPromptSubmit PreToolUse PermissionRequest PostToolUse Stop Interrupt`;
-  Copilot CLI `sessionStart userPromptSubmitted preToolUse permissionRequest
-  postToolUse postToolUseFailure agentStop`; Antigravity `SessionStart
+  PermissionRequest PostToolUse PostToolUseFailure Notification Stop
+  StopFailure Interrupt SubagentStart SubagentStop PreCompact PostCompact`;
+  Codex `SessionStart UserPromptSubmit PreToolUse PermissionRequest
+  PostToolUse Stop Interrupt SubagentStart SubagentStop PreCompact
+  PostCompact`; Copilot CLI `sessionStart userPromptSubmitted preToolUse
+  permissionRequest postToolUse postToolUseFailure agentStop subagentStart
+  subagentStop preCompact`; Antigravity `SessionStart
   PreInvocation PreToolUse PostToolUse Stop`. The start's says at once that
   the hooks are there.
 - Claude Code's status line runs `<agenttermd> statusline`, which saves what
@@ -267,10 +270,26 @@ what is left. A subagent
 that was waited for ends with the main conversation's `PostToolUse` of
 `Agent`, whose `tool_response` has its `agentId`.
 
-So the end of a turn is told by every agent, an interruption only by Codex;
-for the others it has to be taken from the key that interrupted
+So the end of a turn is told by every agent, an interruption only by Codex
+and, since 2.1.335, Claude Code (below); for the others it has to be taken from the key that interrupted
 (`AgentHooks.mayStopATurn`). Copilot can begin a turn of its own after one
 ended.
+
+### What an agent is at, and why a turn ended (2027-01-02)
+
+Recorded with a hook that writes down what it is given, then shown through the
+host (`AgentWorkTests.testTheRealAgentsSayWhatTheyAreAt`), with Haiku at low
+effort in Claude Code, `gpt-6-luna` at low in Codex and Claude Haiku 4.5 in
+Copilot CLI:
+
+| | Claude Code 2.1.358 | Codex 0.180.0 | Copilot CLI 1.0.129 |
+|---|---|---|---|
+| Tools | `tool_name` `Bash` `Read` `Edit` `Write` `Grep` `Agent`… | Nearly all `Bash`, edits too; `collaborationspawn_agent`, `collaborationwait_agent` | `toolName` `bash` `view` `edit` `grep` `task` |
+| A tool that failed | `PostToolUseFailure`, no `PostToolUse` | `PostToolUse` | `postToolUseFailure` |
+| A subagent | `SubagentStart` and `SubagentStop` with `agent_id` and `agent_type`; its tools' hooks have both. `SubagentStop` comes for helpers of its own too, with an empty `agent_type` | `SubagentStart`, `SubagentStop` with `agent_id` | `subagentStart`, `subagentStop` with `agentId`. The subagent sends `userPromptSubmitted` and **`agentStop`** of its own, with its `agentId`: not the end of the turn |
+| Compacting | `PreCompact`, `PostCompact` with `trigger` `manual` or `auto` | The same | `preCompact` only |
+| Interrupted | `Interrupt`, `source` `user`; no `Stop` | `Interrupt` | Nothing |
+| The turn failed | `StopFailure` with `error`: `rate_limit`, `authentication_failed`, `server_error` seen, from a stand-in server; others from its documentation | Nothing | `errorOccurred` is documented, and was not seen |
 
 ### Several questions in one call (#382, 2027-01-02)
 

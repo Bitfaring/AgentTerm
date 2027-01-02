@@ -61,6 +61,8 @@ public struct SessionInfo: Codable, Equatable, Identifiable, Sendable {
     /// What the agent is doing, as it says it itself. Nil when that is not
     /// known: a shell, an agent that has said nothing yet.
     public var state: AgentState?
+    /// What its agent is at while it works, as far as it says.
+    public var activity: AgentActivity?
     /// Why the state of this session's agent is not known, or not all of
     /// it, and what to do about it, when there is something to say.
     public var stateNote: String?

@@ -316,10 +316,11 @@ Most are sentences for the user. These are codes, which a client puts into words
 | Type | Fields |
 |---|---|
 | `TermSize` | `cols`, `rows` |
-| `SessionInfo` | `id`, `title`, `cwd`, `size`, `createdAt`, `agent?`, `summary?`, `conversationID?`, `usage?`: `SessionUsage`, `state?`: `AgentState`, `stateNote?`, `unseen?`, `typedAgent?`, `link?`: {`hooks?`}, `running?` |
+| `SessionInfo` | `id`, `title`, `cwd`, `size`, `createdAt`, `agent?`, `summary?`, `conversationID?`, `usage?`: `SessionUsage`, `state?`: `AgentState`, `activity?`: `AgentActivity`, `stateNote?`, `unseen?`, `typedAgent?`, `link?`: {`hooks?`}, `running?` |
 | `CreateRequest` | `command?` (left out: a shell), `cwd?` (left out: home), `title?`, `size`, `typed?` (typed for the user, without Return), `requestID?` |
 | `AgentInfo` | `id`, `name`, `path?` (left out: not installed) |
-| `AgentState` | `working` {`since`} · `waitingForPermission` {`_0`: `AgentQuestion`} · `waitingForAnswer` {`_0`: `AgentQuestion`} · `done` {`said?`} |
+| `AgentState` | `working` {`since`} · `waitingForPermission` {`_0`: `AgentQuestion`} · `waitingForAnswer` {`_0`: `AgentQuestion`} · `done` {`said?`, `stopped?`}. `stopped`, why the turn ended early: `limit` · `signIn` · `error` · `interrupted`, or one to come, to be shown as `error` |
+| `AgentActivity` | `kind?`: `command` · `editing` · `reading` · `searching` · `web` · `compacting`, or one to come, to be left out; `subagents?`, how many. Shown while the state is `working`; `compacting` in any state but the two that wait |
 | `AgentQuestion` | `text`, `choices`: [text], `number?`, `of?`, `several?`, `details?`: [text], what the agent says of each choice |
 | `SessionUsage` | `model?`, `contextTokens?`, `contextWindow?`, `limits`: [{`windowMinutes`, `usedPercent`, `resetsAt?`}], `premiumRequests?`, `effort?`. Percentages and requests may have a fraction |
 | `AccountUsage` | `agent`, `plan?`, `showsRemaining`, `groups`: [{`title?`, `note?`, `limits`: [{`id`, `title`, `shortTitle`, `usedPercent`, `resetsAt?`, `detail?`}]}], `notes`: [{`label`, `value`}], `fetchedAt`, `problem?` |

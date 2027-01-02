@@ -71,6 +71,8 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             case .asking: return "asks"
             case .working: return "working"
             case .done: return "done"
+            case .stopped: return "stopped"
+            case .interrupted: return "interrupted"
             case .unknown: return "open"
             }
         }
@@ -81,20 +83,16 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     /// and not seen, each in the Mac's order.
     public static func rows(of sessions: [SessionInfo]) -> [Row] {
         let rows = sessions.compactMap { session -> Row? in
-            switch session.state {
-            case .waitingForPermission: return Row(session.id, session.displayName, .permission)
-            case .waitingForAnswer: return Row(session.id, session.displayName, .asking)
-            case .working: return Row(session.id, session.displayName, .working)
-            case .done: return session.unseen == true ? Row(session.id, session.displayName, .done) : nil
-            case nil: return nil
-            }
+            guard let state = session.state else { return nil }
+            if case .done = state, session.unseen != true { return nil }
+            return Row(session.id, session.displayName, AgentCard.Kind(state))
         }
         return byKind(rows).flatMap { $0 }
     }
 
     /// Those that wait, those that work and those that are done; no empty one.
     private static func byKind(_ rows: [Row]) -> [[Row]] {
-        [rows.filter(\.kind.isWaiting), rows.filter { $0.kind == .working }, rows.filter { $0.kind == .done }].filter { !$0.isEmpty }
+        [rows.filter(\.kind.isWaiting), rows.filter { $0.kind == .working }, rows.filter { $0.kind == .done || $0.kind == .stopped }].filter { !$0.isEmpty }
     }
 
     /// The rows of a widget with room for `most`; where not all fit, each

@@ -32,8 +32,10 @@ extension HostServer {
         var endAsked = false
         /// What the status line relay could not save was reported.
         var usageFailureReported = false
-        /// The last event its agent's hooks saved, as read.
-        var lastEvent: Data?
+        /// What its agent is at while it works.
+        var work = AgentWork()
+        /// A change of that alone is told in a moment, with what follows it.
+        var isTellingWork = false
         /// What Claude Code has under way in it, in the background too.
         var claudeTurn = ClaudeTurn()
         /// The questions its agent asked together, while it asks them (#382).

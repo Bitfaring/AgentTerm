@@ -15,11 +15,30 @@ extension HostServer {
     /// Where the hooks write, apart from the usage files: Claude Code's
     /// status line writes those several times a second, and the watch of
     /// the hooks' folder is not to wake for it.
-    private var eventsDirectory: URL? { configuration.usageDirectory?.appendingPathComponent("events", isDirectory: true) }
+    var eventsDirectory: URL? { configuration.usageDirectory?.appendingPathComponent("events", isDirectory: true) }
 
-    /// What a session's agent's hooks last said (`AgentHooks`).
+    /// What the hooks of a session's agent are given to write to: every event
+    /// in a file of its own, whose name begins so (`AgentHooks.save`).
     func eventsFile(for id: SessionID) -> URL? {
-        eventsDirectory?.appendingPathComponent("session-\(id).json")
+        eventsDirectory?.appendingPathComponent("session-\(id)" + AgentHooks.eventsSuffix)
+    }
+
+    /// The events of every session not read yet, in the order they began.
+    private func unreadEvents() -> [SessionID: [URL]] {
+        guard let directory = eventsDirectory else { return [:] }
+        var events: [SessionID: [URL]] = [:]
+        for name in ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).sorted() {
+            // "session-3.events.001798903588123-4711"; a file still being
+            // written has another name.
+            let parts = name.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.count == 3, "." + parts[1] == AgentHooks.eventsSuffix, parts[0].hasPrefix("session-"), let id = SessionID(parts[0].dropFirst(8)) else { continue }
+            events[id, default: []].append(directory.appendingPathComponent(name))
+        }
+        return events
+    }
+
+    func removeEvents(of id: SessionID) {
+        for file in unreadEvents()[id] ?? [] { try? FileManager.default.removeItem(at: file) }
     }
 
     func watchEvents() {
@@ -38,41 +57,83 @@ extension HostServer {
     /// every client of a state that changed.
     func readEvents() {
         var changed = false
-        for session in sessions.values {
-            guard let file = eventsFile(for: session.info.id), let data = FileManager.default.contents(atPath: file.path),
-                data != session.lastEvent
-            else { continue }
-            session.lastEvent = data
-            guard let record = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                let agent = record["agent"] as? String, let event = record["event"] as? String
-            else { continue }
-            // Its hooks are heard (#129); in a shell, the agent typed in it.
-            if hooksHeard(from: session, agent: agent) { changed = true }
-            let at = (record["at"] as? Double).map(Date.init(timeIntervalSince1970:)) ?? Date()
-            var input = record["input"] as? [String: Any] ?? [:]
-            if let order = record[AgentHooks.formOrder] { input[AgentHooks.formOrder] = order }
-            let change =
-                agent == "claude"
-                ? session.claudeTurn.change(event: event, input: input, from: session.info.state, now: at)
-                : AgentHooks.change(agent: agent, event: event, input: input, now: at)
-            guard case .set(var state) = change else { continue }
-            state = session.asked(state, by: AgentHooks.questions(agent: agent, event: event, input: input))
+        for (id, files) in unreadEvents() {
+            for file in files {
+                let data = FileManager.default.contents(atPath: file.path)
+                try? FileManager.default.removeItem(at: file)
+                guard let session = sessions[id], let data, let record = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
+                if take(record, in: session) { changed = true }
+            }
+        }
+        if changed { broadcastSessions() }
+    }
+
+    /// What one event makes of a session; true when it is to be told at once.
+    private func take(_ record: [String: Any], in session: Session) -> Bool {
+        guard let agent = record["agent"] as? String, let event = record["event"] as? String else { return false }
+        // Its hooks are heard (#129); in a shell, the agent typed in it.
+        let wasHeard = hooksHeard(from: session, agent: agent)
+        let at = (record["at"] as? Double).map(Date.init(timeIntervalSince1970:)) ?? Date()
+        var input = record["input"] as? [String: Any] ?? [:]
+        if let order = record[AgentHooks.formOrder] { input[AgentHooks.formOrder] = order }
+        let change =
+            agent == "claude"
+            ? session.claudeTurn.change(event: event, input: input, from: session.info.state, now: at)
+            : AgentHooks.change(agent: agent, event: event, input: input, now: at)
+        session.work.take(agent: agent, event: event, input: input)
+        var changed = false
+        if case .set(let next) = change {
+            var state = session.asked(next, by: AgentHooks.questions(agent: agent, event: event, input: input))
             // Still working is working since it began.
             if case .working = state, case .working(let since)? = session.info.state { state = .working(since: since) }
             let note = AgentHooks.note(agent: session.info.agent, beforeAnyEvent: false)
-            guard state != session.info.state || note != session.info.stateNote else { continue }
-            // Done anew: unseen until a device shows it (#67). Any other
-            // state takes that back; a question is told of by itself.
-            if case .done = state {
-                if session.info.state != state { session.info.unseen = true }
-            } else {
-                session.info.unseen = nil
+            if state != session.info.state || note != session.info.stateNote {
+                // Done anew: unseen until a device shows it (#67). Any other
+                // state takes that back; a question is told of by itself, and
+                // who stopped a turn knows.
+                if case .done = state, state?.stopped != .interrupted {
+                    if session.info.state != state { session.info.unseen = true }
+                } else {
+                    session.info.unseen = nil
+                }
+                session.info.state = state
+                session.info.stateNote = note
+                changed = true
             }
-            session.info.state = state
-            session.info.stateNote = note
-            changed = true
         }
-        if changed { broadcastSessions() }
+        tellWork(of: session, withState: changed)
+        return changed || wasHeard
+    }
+
+    /// Tells what an agent is at: with its state when that changed, else once
+    /// for all that follows in the next moment, as tools can come many a
+    /// second.
+    private func tellWork(of session: Session, withState isTold: Bool) {
+        if isTold {
+            session.info.activity = session.work.activity(in: session.info.state)
+            return
+        }
+        guard !session.isTellingWork, session.work.activity(in: session.info.state) != session.info.activity else { return }
+        session.isTellingWork = true
+        queue.asyncAfter(deadline: .now() + Self.betweenActivities) { [weak self, weak session] in
+            guard let self, let session else { return }
+            session.isTellingWork = false
+            let activity = session.work.activity(in: session.info.state)
+            guard activity != session.info.activity else { return }
+            session.info.activity = activity
+            self.broadcastSessions()
+        }
+    }
+
+    private static let betweenActivities: TimeInterval = 0.4
+
+    /// Its state is not known any more: the turn may have been stopped, or
+    /// its agent ended.
+    func forgetState(of session: Session) {
+        session.info.state = nil
+        session.info.unseen = nil
+        session.info.activity = nil
+        session.work = AgentWork()
     }
 
     /// Looks up what each agent session is about and tells the clients when

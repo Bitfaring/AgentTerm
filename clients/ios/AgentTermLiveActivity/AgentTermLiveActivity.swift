@@ -46,7 +46,8 @@ enum AgentsLook {
         case .permission, .asking: return .orange
         case .working: return .blue
         case .done: return .green
-        case .unknown: return .secondary
+        case .stopped: return .red
+        case .interrupted, .unknown: return .secondary
         }
     }
 }

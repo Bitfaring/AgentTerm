@@ -46,7 +46,7 @@ extension HostServer {
         // what they need to reach this host: an agent typed by hand in it
         // is heard as one started from a button.
         if let events = eventsFile(for: id) {
-            try? FileManager.default.removeItem(at: events)
+            removeEvents(of: id)
             environment[AppChannel.current.eventsVariable] = events.path
         }
         if let usage = usageFile(for: id) {
@@ -175,7 +175,7 @@ extension HostServer {
             try? FileManager.default.removeItem(at: file)
             try? FileManager.default.removeItem(atPath: StatusLineRelay.failureFile(for: file.path))
         }
-        if let file = eventsFile(for: id) { try? FileManager.default.removeItem(at: file) }
+        removeEvents(of: id)
         if !session.endAsked, let reason = Self.unexpectedEnd(code: status) {
             report(
                 PartFailure(

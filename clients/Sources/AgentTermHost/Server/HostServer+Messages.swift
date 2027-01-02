@@ -195,8 +195,7 @@ extension HostServer {
         session.process.write(frame.payload)
         // It may have stopped the turn, and not every agent says so.
         if session.info.state?.isWorking == true, AgentHooks.mayStopATurn(frame.payload) {
-            session.info.state = nil
-            session.info.unseen = nil
+            forgetState(of: session)
             broadcastSessions()
         }
     }

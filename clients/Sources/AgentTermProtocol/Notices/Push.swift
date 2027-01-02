@@ -123,7 +123,7 @@ public struct PushNotice: Codable, Equatable, Sendable {
                     AgentQuestion(text: cut(asked.text), choices: asked.choices.map(cut), number: asked.number, of: asked.of, several: asked.several)
                 }
                 switch shortened {
-                case .done(let said): state = .done(said: said.map { String($0.suffix(Int(Double($0.count) * share))) })
+                case .done(let said, let stopped): state = .done(said: said.map { String($0.suffix(Int(Double($0.count) * share))) }, stopped: stopped)
                 // Not to be allowed from here once a part of it is cut off.
                 case .waitingForPermission(let asked): state = .waitingForPermission(AgentQuestion(text: cut(asked.text)))
                 case .waitingForAnswer(let asked): state = .waitingForAnswer(question(asked))
@@ -148,7 +148,7 @@ public struct PushNotice: Codable, Equatable, Sendable {
                 number: question.number, of: question.of, several: question.several)
         }
         switch state {
-        case .done(let said): return .done(said: said.map { String($0.suffix(AgentNotice.detailLength)) })
+        case .done(let said, let stopped): return .done(said: said.map { String($0.suffix(AgentNotice.detailLength)) }, stopped: stopped)
         case .waitingForPermission(let question): return .waitingForPermission(cut(question))
         case .waitingForAnswer(let question): return .waitingForAnswer(cut(question))
         case .working: return state

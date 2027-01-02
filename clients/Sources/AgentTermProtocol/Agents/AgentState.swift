@@ -13,18 +13,12 @@ public enum AgentState: Codable, Equatable, Hashable, Sendable {
     /// permission.
     case waitingForAnswer(AgentQuestion)
     /// It finished its turn and waits for the next instruction, with the
-    /// end of what it said when the agent tells it.
-    case done(said: String?)
+    /// end of what it said when the agent tells it; or its turn ended before
+    /// that, and why (`stopped`), which earlier apps take for done.
+    case done(said: String?, stopped: AgentStop? = nil)
 
     /// Its mark, as `AgentCard.Kind` has it.
-    public var symbol: String {
-        switch self {
-        case .working: return AgentCard.Kind.working.symbol
-        case .waitingForPermission: return AgentCard.Kind.permission.symbol
-        case .waitingForAnswer: return AgentCard.Kind.asking.symbol
-        case .done: return AgentCard.Kind.done.symbol
-        }
-    }
+    public var symbol: String { AgentCard.Kind(self).symbol }
 
     /// In words, for VoiceOver and for a tooltip.
     public var name: String {
@@ -32,7 +26,7 @@ public enum AgentState: Codable, Equatable, Hashable, Sendable {
         case .working: return "working"
         case .waitingForPermission: return "waiting for permission"
         case .waitingForAnswer: return "waiting for an answer"
-        case .done: return "done"
+        case .done(_, let stopped): return stopped?.name ?? "done"
         }
     }
 
@@ -46,9 +40,12 @@ public enum AgentState: Codable, Equatable, Hashable, Sendable {
 
     /// What it said at the end of its turn, when it is done and told it.
     public var answer: String? {
-        if case .done(let said?) = self, !said.isEmpty { return said }
+        if case .done(let said?, nil) = self, !said.isEmpty { return said }
         return nil
     }
+
+    /// Why its turn ended early, when it did.
+    public var stopped: AgentStop? { if case .done(_, let stopped) = self { return stopped } else { return nil } }
 
     public var isWorking: Bool { if case .working = self { return true } else { return false } }
 }
@@ -113,15 +110,16 @@ public struct AgentQuestion: Codable, Equatable, Hashable, Sendable {
 }
 
 extension AgentState {
-    /// Whether `other`, the state a device answers, is this one.
-    public func isNamed(by other: AgentState) -> Bool {
-        if case .waitingForAnswer(let mine) = self, case .waitingForAnswer(let theirs) = other { return mine.isNamed(by: theirs) }
-        return self == other
-    }
+    /// Whether `other`, the state a device answers, is this one, from an
+    /// earlier app too.
+    public func isNamed(by other: AgentState) -> Bool { other == self || other == plain }
 
     /// As an app from before 2.0 knows it.
     var plain: AgentState {
-        if case .waitingForAnswer(let question) = self { return .waitingForAnswer(question.plain) }
-        return self
+        switch self {
+        case .waitingForAnswer(let question): return .waitingForAnswer(question.plain)
+        case .done(let said, _): return .done(said: said)
+        case .working, .waitingForPermission: return self
+        }
     }
 }

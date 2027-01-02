@@ -6,8 +6,20 @@ import Foundation
 public struct AgentCard: Codable, Equatable, Identifiable, Sendable {
     public enum Kind: String, Codable, Sendable {
         case permission, asking, done, working
+        /// Its turn ended early: by itself, or the user ended it.
+        case stopped, interrupted
         /// It has not said what it is doing.
         case unknown
+
+        public init(_ state: AgentState) {
+            switch state {
+            case .working: self = .working
+            case .waitingForPermission: self = .permission
+            case .waitingForAnswer: self = .asking
+            case .done(_, .interrupted): self = .interrupted
+            case .done(_, let stopped): self = stopped == nil ? .done : .stopped
+            }
+        }
 
         public var isWaiting: Bool { self == .permission || self == .asking }
 
@@ -19,6 +31,8 @@ public struct AgentCard: Codable, Equatable, Identifiable, Sendable {
             case .asking: return "questionmark.bubble.fill"
             case .done: return "checkmark.circle.fill"
             case .working: return "circle.dotted"
+            case .stopped: return "xmark.octagon.fill"
+            case .interrupted: return "stop.circle"
             case .unknown: return "terminal"
             }
         }
@@ -43,6 +57,8 @@ public struct AgentCard: Codable, Equatable, Identifiable, Sendable {
     public var digest: String?
     /// Done, and not seen on any device.
     public var isNew: Bool
+    /// Why its turn ended early, when it did.
+    public var stopped: AgentStop?
 
     public var id: SessionID { session }
 
@@ -54,13 +70,8 @@ public struct AgentCard: Codable, Equatable, Identifiable, Sendable {
         folder = HostPath.name(info.cwd)
         isNew = info.unseen == true
         digest = info.state.map(PushNotice.digest)
-        switch info.state {
-        case .working: kind = .working
-        case .waitingForPermission: kind = .permission
-        case .waitingForAnswer: kind = .asking
-        case .done: kind = .done
-        case nil: kind = .unknown
-        }
+        kind = info.mark ?? .unknown
+        stopped = info.state?.stopped
         let notice = info.state.map { AgentNotice(session: info.id, name: info.displayName, folder: info.cwd, state: $0) }
         words = notice?.words
         choices = notice?.buttons.map(\.title) ?? []
@@ -74,6 +85,8 @@ public struct AgentCard: Codable, Equatable, Identifiable, Sendable {
         case .asking: return "asks a question"
         case .done: return "is done"
         case .working: return "is working"
+        case .stopped: return (stopped ?? .error).name
+        case .interrupted: return "was interrupted"
         case .unknown: return "is open"
         }
     }
@@ -83,7 +96,7 @@ public struct AgentCard: Codable, Equatable, Identifiable, Sendable {
     public static func cards(of sessions: [SessionInfo]) -> [AgentCard] {
         func rank(_ card: AgentCard) -> Int {
             if card.kind.isWaiting { return 0 }
-            if card.kind == .done, card.isNew { return 1 }
+            if card.kind == .done || card.kind == .stopped, card.isNew { return 1 }
             return card.kind == .working ? 2 : 3
         }
         return sessions.compactMap(AgentCard.init).enumerated()

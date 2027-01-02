@@ -42,9 +42,8 @@ extension HostServer {
                     // It ended: a shell again, with nothing of the agent's.
                     session.info.typedAgent = nil
                     session.info.link = nil
-                    session.info.state = nil
+                    forgetState(of: session)
                     session.asked = nil
-                    session.info.unseen = nil
                     session.agentSince = nil
                     heardEarly.remove(session.info.id)
                     changed = true

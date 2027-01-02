@@ -173,7 +173,8 @@ final class AgentInNoTerminalTests: XCTestCase {
         wait("its hook to have run") { FileManager.default.fileExists(atPath: done.path) }
         // Long enough for the host to hear what was said, had it been.
         RunLoop.main.run(until: Date().addingTimeInterval(3))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: events), "its hook wrote into the session's file")
+        let folder = (events as NSString).deletingLastPathComponent
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder), [], "its hook said something as the session")
         XCTAssertEqual(sessions.first?.link, AgentLink(), "the session heard an agent that is not its own")
         XCTAssertNil(sessions.first?.state, "the session shows the state of an agent that is not its own")
     }

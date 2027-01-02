@@ -99,6 +99,14 @@ says names the device it runs on.
   AgentTerm's hooks in the agent's own configuration (see "The agents' hooks"),
   never from the screen. A state that is shown is true; where it is not
   known, nothing is shown.
+- While it works, the session says what the agent is at, as far as it
+  tells: running a command, editing files, reading files, searching, using
+  the web, compacting its conversation, and how many subagents work for it.
+  Never which command or file. It is in the sessions list and the terminal's
+  title on the iPhone, and where the pointer rests on the mark on the Mac.
+- A turn that ended early says why: the limit is reached, a sign-in is
+  needed, or an error stopped it (Claude Code only), which is told as a
+  notification too; or the user interrupted it, which is not.
 - A shell has no state, unless an agent typed in it has the hooks. An
   agent that has just started has none until it says something. After
   Escape or Control C is typed to a working agent, its state is not known
