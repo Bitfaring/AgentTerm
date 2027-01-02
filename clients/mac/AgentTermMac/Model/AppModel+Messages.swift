@@ -28,6 +28,8 @@ extension AppModel {
             break
         case .macInUse(let inUse):
             hostSaysMacInUse = inUse
+        // A phone's: the Mac app has the files and the browser itself.
+        case .pictureSaved, .fileRead, .web, .tunnelTook, .tunnelClosed: break
         case .pushState:
             // For the iPhone (#66): a Mac is not told through Apple.
             break

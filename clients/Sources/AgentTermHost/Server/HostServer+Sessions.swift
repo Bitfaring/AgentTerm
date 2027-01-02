@@ -176,6 +176,7 @@ extension HostServer {
             try? FileManager.default.removeItem(atPath: StatusLineRelay.failureFile(for: file.path))
         }
         removeEvents(of: id)
+        removePictures(of: id)
         if !session.endAsked, let reason = Self.unexpectedEnd(code: status) {
             report(
                 PartFailure(

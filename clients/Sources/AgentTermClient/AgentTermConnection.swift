@@ -42,6 +42,17 @@ public final class AgentTermConnection: @unchecked Sendable {
     public var onState: ((State) -> Void)?
     public var onMessage: ((ServerMessage) -> Void)?
     public var onOutput: ((SessionID, Data) -> Void)?
+    /// Bytes of a connection to a web server of the computer's. Called where
+    /// they came, not on the main queue: they are many, and not the app's.
+    public var onTunnel: ((TunnelEvent) -> Void)?
+
+    /// Something of a connection to a web server of the computer's, by the
+    /// number it was opened with.
+    public enum TunnelEvent: Equatable, Sendable {
+        case received(UInt32, Data)
+        case took(UInt32, bytes: Int)
+        case closed(UInt32)
+    }
 
     private let credential: Credential
     private let clientName: String
@@ -306,6 +317,10 @@ public final class AgentTermConnection: @unchecked Sendable {
         send(DataFrame(kind: .input, session: session, payload: data).encoded(), opcode: .binary)
     }
 
+    public func sendTunnel(_ data: Data, of connection: UInt32) {
+        send(DataFrame(kind: .tunnel, session: connection, payload: data).encoded(), opcode: .binary)
+    }
+
     public func close() {
         finish(reason: nil)
     }
@@ -342,7 +357,12 @@ public final class AgentTermConnection: @unchecked Sendable {
         let counted = arriving
         arriving = connection.startDataTransferReport()
         counted?.collect(queue: queue) { [weak self] report in
-            guard let self, self.heartbeat != nil, report.aggregatePathReport.receivedTransportByteCount > 0 else { return }
+            guard let self, self.heartbeat != nil else { return }
+            // So does a picture that is still going out: the ping waits
+            // behind it. Once nobody answers, no more goes out than fits on
+            // the way, and far more than a ping is asked for here.
+            guard report.aggregatePathReport.receivedTransportByteCount > 0 || report.aggregatePathReport.sentTransportByteCount > Self.stillSending
+            else { return }
             self.heard()
         }
         if sinceTick > heartbeatInterval * 3 {
@@ -358,6 +378,8 @@ public final class AgentTermConnection: @unchecked Sendable {
             ping()
         }
     }
+
+    private static let stillSending: UInt64 = 4_096
 
     private func ping() {
         pingSentAt = .now()
@@ -459,6 +481,9 @@ public final class AgentTermConnection: @unchecked Sendable {
     private func received(_ data: Data?, isText: Bool) {
         if isText {
             if let data, let message = MessageCoding.decode(ServerMessage.self, from: data) {
+                // In their order with the bytes, which do not wait for the main queue.
+                if case .tunnelTook(let id, let bytes) = message { onTunnel?(.took(id, bytes: bytes)) }
+                if case .tunnelClosed(let id) = message { onTunnel?(.closed(id)) }
                 noteProtocol(of: message)
                 deliver { if !self.closed { self.onMessage?(message) } }
             } else {
@@ -469,6 +494,8 @@ public final class AgentTermConnection: @unchecked Sendable {
         guard let data, let frame = DataFrame(decoding: data) else { return }
         if frame.kind == .output {
             deliver { if !self.closed { self.onOutput?(frame.session, frame.payload) } }
+        } else if frame.kind == .tunnel {
+            onTunnel?(.received(frame.session, frame.payload))
         } else if let whole = joiner.add(frame) {
             // A large message, sent in pieces.
             if let message = MessageCoding.decode(ServerMessage.self, from: whole) {

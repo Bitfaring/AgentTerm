@@ -71,6 +71,7 @@ One byte kind, four bytes number (big endian), then the payload.
 | 1 input | Client | Session | What the user typed, raw |
 | 2 piece | Either | Message | A part of a large JSON message |
 | 3 last piece | Either | Message | Its end: the message can be read |
+| 4 tunnel | Either | Connection, `tunnelOpen`'s | Its bytes, raw, at most 32 KB a frame |
 
 A JSON message over 256 KB (262,144 bytes) is sent as pieces, each frame at most that long with its header. The
 sender numbers its large messages; the pieces of one follow each other, though other frames may come between. A host
@@ -261,6 +262,12 @@ device.
 | `pushUnregister` | | Device | → `pushState` |
 | `handleNotice` | `id`, `how` | All | Opened, answered or dismissed here. → `noticeHandled`, to all |
 | `liveActivity` | `token?`, `startToken?` | Device | The tokens of the iPhone's Live Activity |
+| `savePicture` | `id`, `session`, `data` | All | A JPEG or PNG of at most 10 MB for the session's agent. → `pictureSaved` |
+| `readFile` | `id`, `session`, `path` | All | A Markdown file (at most 2 MB) or a picture (20 MB), the path as the terminal shows it: whole, from `~`, or relative to the folder of the program in front, then of the session. → `fileRead` |
+| `openWeb` | `id`, `port` | All | The user opens a web server of the computer's. → `web` |
+| `tunnelOpen` | `id`, `port` | All | A connection to that port of the computer, by a number the client picks; its bytes may follow at once. At most 64 are open |
+| `tunnelTook` | `id`, `bytes` | All | The client took so many more bytes of it. See [below](#web-servers-of-the-computer) |
+| `tunnelClose` | `id` | All | |
 
 ## Messages from a host
 
@@ -296,6 +303,20 @@ device.
 | `notice` | `_0`: `Notice` | New: for the app's own banner. Not a notification yet |
 | `noticeAlert` | `id`, `notice?` | Now show it as a system notification |
 | `noticeHandled` | `id`, `handled` | Take it away wherever it is shown |
+| `pictureSaved` | `id`, `path?`, `problem?` | The picture is in this file until the session ends; or why it is not. The path has no space: paste it, then a space, then the words |
+| `fileRead` | `id`, `file`: {`path`, `data?`, `modifiedAt?`, `problem?`} | What is in the file, or why it is not shown, a sentence |
+| `web` | `id`, `ports`, `problem?` | Something answers there, or why not, a sentence. `ports` are others that programs of this host's sessions listen on |
+| `tunnelTook` | `id`, `bytes` | The host's side took so many more bytes |
+| `tunnelClosed` | `id` | The server closed it, or nothing is there. Every byte came before |
+
+The `id` of the first three is the client's own number for what it asked, given back to it.
+
+### Web servers of the computer
+
+A client shows a page of a server that only the computer itself can reach by carrying its connections (since 48). For
+each, it sends `tunnelOpen`, then bytes in frames of kind 4 both ways. Each side counts what it sent of a connection and
+was not yet told is taken: never more than 256 KB, or it waits. Each says `tunnelTook` once it passed on 64 KB more.
+The host connects to `127.0.0.1`, then `::1`, never to another machine and never to its own port.
 
 ## Errors
 

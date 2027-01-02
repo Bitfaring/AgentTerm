@@ -71,6 +71,14 @@ extension MacLink {
             model.updateWidgets(of: self)
         // A computer's own settings are changed in AgentTerm there.
         case .startAtLogin, .keepAwake, .keepAwakeOptions, .shellSettings, .agentSetup: break
+        case .pictureSaved(let id, let path, let problem):
+            errandsOfFiles.pictureSaved(id, path: path, problem: problem)
+        case .fileRead(let id, let file):
+            errandsOfFiles.fileRead(id, file)
+        case .web(let id, let ports, let problem):
+            errandsOfFiles.web(id, ports: ports, problem: problem)
+        // Taken where they came (`ComputerPorts`).
+        case .tunnelTook, .tunnelClosed: break
         // Said to the computer's own app, and to a device that pairs.
         case .pairingCode, .devices, .remoteWays, .paired: break
         }

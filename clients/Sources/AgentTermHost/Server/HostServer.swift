@@ -146,6 +146,8 @@ public final class HostServer {
     @discardableResult
     public func start() throws -> UInt16 {
         let port = try listen(on: "127.0.0.1", port: configuration.port)
+        // Of a host that died with its sessions: this one has the port now.
+        queue.sync { removePictures(of: nil) }
         queue.sync { if let aside = remote.load() { setAsideAtStart.append(("the ways to reach this Mac", aside)) } }
         // The login shell is asked once, here off every queue, so that what
         // needs its PATH or the agents' folders (#264) does not wait for it.
@@ -215,13 +217,17 @@ public final class HostServer {
             summaryTimer = nil
             loopback?.cancel()
             loopback = nil
-            clients.values.forEach { $0.connection.cancel() }
+            clients.values.forEach { client in
+                client.connection.cancel()
+                client.tunnels.values.forEach { $0.close() }
+            }
             clients.removeAll()
             sessions.values.forEach {
                 $0.endAsked = true
                 $0.process.hangUp()
             }
             sessions.removeAll()
+            removePictures(of: nil)
             awake.letGo()
         }
     }

@@ -139,6 +139,18 @@ extension HostServer {
             push.setActivity(device: id, token: token, start: start)
         case .handleNotice(let id, let how):
             if let notice = notices.handle(id, how: how, now: configuration.now()) { tellHandled(notice) }
+        case .savePicture(let id, let session, let data):
+            savePicture(data, id: id, of: session, for: client)
+        case .readFile(let id, let session, let path):
+            readFile(path, id: id, of: session, for: client)
+        case .openWeb(let id, let port):
+            openWeb(port: port, id: id, for: client)
+        case .tunnelOpen(let id, let port):
+            openTunnel(id, to: port, for: client)
+        case .tunnelTook(let id, let bytes):
+            client.tunnels[id]?.took(bytes)
+        case .tunnelClose(let id):
+            client.tunnels.removeValue(forKey: id)?.close()
         }
     }
 
@@ -173,6 +185,10 @@ extension HostServer {
     func handle(_ frame: DataFrame, from client: Client) {
         if frame.kind == .messagePart || frame.kind == .messageEnd {
             return joinPiece(frame, from: client)
+        }
+        if frame.kind == .tunnel {
+            client.tunnels[frame.session]?.send(frame.payload)
+            return
         }
         guard client.authenticated, frame.kind == .input,
             client.attached.contains(frame.session), let session = sessions[frame.session]
