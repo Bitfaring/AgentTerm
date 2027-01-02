@@ -21,7 +21,9 @@ struct SessionTitle: View {
     private var lines: [String] {
         func says(_ words: String?) -> String? { words.map { $0.prefix(1).uppercased() + $0.dropFirst() } }
         let doing = says(info?.doing), briefly = says(info?.doing(briefly: true)), state = says(info?.state?.name)
-        let parts = [[link.name, doing, left], [link.name, briefly, left], [briefly, left], [state, left], [left ?? state ?? link.name]]
+        // "Stopped" of "Stopped: limit reached".
+        let word = state?.split(separator: ":").first.map(String.init)
+        let parts = [[link.name, doing, left], [link.name, briefly, left], [briefly, left], [state, left], [word, left], [left ?? state ?? link.name]]
         return parts.map { $0.compactMap { $0 }.joined(separator: " · ") }.reduce(into: []) { lines, line in
             if !line.isEmpty, !lines.contains(line) { lines.append(line) }
         }

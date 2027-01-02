@@ -36,6 +36,10 @@ extension FlowTests {
         says("Compacting")
         capture("54-compacting")
         goOn()
+        // Beside what is left there is room for one word on a narrow iPhone.
+        says("Stopped")
+        says("Week 62% left")
+        app.buttons["hide-keyboard"].tap()
         says("Stopped: limit reached")
         listSays("stopped: limit reached", picture: "55-stopped-in-the-list")
     }
