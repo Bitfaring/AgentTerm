@@ -49,8 +49,9 @@ public enum SentPicture {
     public static let pause = 0.5
 
     /// What is typed to an agent for a picture the computer keeps at `path`:
-    /// pasted by itself, as a file dropped on a terminal is, which all four
-    /// take for the picture (tried 2027-01-02), and a space before what follows.
+    /// pasted by itself, as a file dropped on a terminal is, and a space
+    /// before what follows. Claude Code and Copilot CLI make it a picture of
+    /// the message; Codex and Antigravity open the file (tried 2027-01-03).
     public static func typed(_ path: String, bracketedPaste: Bool) -> String {
         bracketedPaste ? SentText.pasteStart + path + SentText.pasteEnd + " " : path + " "
     }
