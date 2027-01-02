@@ -22,7 +22,7 @@ TermSize TermSize::Clamped() const {
 
 bool SessionInfo::IsBusy() const {
     // An agent whose state is not known is taken to be at work.
-    if (agent || typedAgent) return !(state && state->kind == AgentState::Kind::Done);
+    if (agent || typedAgent) return !(state && state->kind == AgentState::Kind::Done) || (activity && activity->IsCompacting());
     return running == true;
 }
 

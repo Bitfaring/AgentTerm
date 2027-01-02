@@ -957,6 +957,7 @@ read back pixel by pixel. `AGENTTERM_PICTURES=<folder>` keeps them as PNG files.
 | WIN-61 | The window moved and sized, the app quit | It is opened again | It is where it was, and as large. Before the fix it came at a place of Windows' own | W (`TheHostIsStartedAgainFromTheNotificationArea`); maximized, by hand |
 | WIN-62 | An event of an agent's hook that another program holds open, with a later one of the same session and one of another | The host reads the folder; the file is let go | The other session's is read at once, the two in their order once the first can be read, each once, also while it cannot be deleted | W (`AnEventThatCannotBeReadYetIsNotLost`) |
 | WIN-63 | An agent done with its turn and asked to compact; one that just used a tool | Escape is typed; the session is ended within the 0.4 seconds | It is done as before, not compacting; nothing is told of the one that ended, and the host goes on | W (`work.test.mjs`) |
+| WIN-69 | An agent done with its turn that compacts | The PC is kept awake only while agents work; its session is ended | It is kept awake, and ending is asked first | W (`AnAgentThatCompactsIsBusy`) |
 | WIN-33 | The build with AddressSanitizer | Every W test | None stops at memory used wrongly | W (`build.ps1 -Sanitize`) |
 
 ### The tests themselves

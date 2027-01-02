@@ -47,17 +47,18 @@ void AwakeKeeper::Apply() {
     events_.changed();
 }
 
+bool AwakeKeeper::IsNeeded(const std::vector<SessionInfo>& sessions, const KeepAwakeOptions& options) {
+    if (!options.onlyWhileWorking) return !sessions.empty();
+    return std::any_of(sessions.begin(), sessions.end(), [](const SessionInfo& info) { return info.Mark() == AgentMark::Working; });
+}
+
 void AwakeKeeper::Update() {
     if (isOn_ && options_.until && *options_.until <= Now()) {
         isOn_ = false;
         options_.until.reset();
         events_.changed();
     }
-    const auto sessions = events_.sessions();
-    const bool isRunning = options_.onlyWhileWorking
-        ? std::any_of(sessions.begin(), sessions.end(), [](const SessionInfo& info) { return info.state && info.state->kind == AgentState::Kind::Working; })
-        : !sessions.empty();
-    const bool isWanted = isOn_ && isRunning && (!options_.onlyOnPower || IsOnPower());
+    const bool isWanted = isOn_ && IsNeeded(events_.sessions(), options_) && (!options_.onlyOnPower || IsOnPower());
     if (Hold(isWanted, options_.display) || !isWanted) {
         if (refusal_ && isWanted) events_.heldAgain(*refusal_);
         refusal_.reset();

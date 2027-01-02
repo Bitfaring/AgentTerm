@@ -5,6 +5,7 @@
 
 #include "AgentHooks.h"
 #include "AgentWork.h"
+#include "AwakeKeeper.h"
 #include "ClaudeTurn.h"
 #include "Files.h"
 #include "HookEvents.h"
@@ -127,6 +128,34 @@ TEST(CompactingIsSaid) {
     session.state = AgentState::Permission({"ls", {}});
     CHECK_EQUAL(session.Help(), "Waiting for permission: ls");
     CHECK(session.Mark() == AgentMark::Permission);
+}
+
+// WORK-3: no hook says that Escape ended it. What goes on beside it does so still.
+TEST(EscapeEndsTheMarkOfCompacting) {
+    hooks::AgentWork work;
+    work.Take("claude", "SubagentStart", Json{{"agent_id", "a1"}, {"agent_type", "Explore"}});
+    CHECK(!work.StopCompacting());
+    work.Take("claude", "PreCompact", Json{{"trigger", "manual"}});
+    CHECK(work.ActivityIn(AgentState::Done("Hi.")).has_value());
+    CHECK(work.StopCompacting() && !work.StopCompacting());
+    CHECK(!work.ActivityIn(AgentState::Done("Hi.")));
+    CHECK((work.ActivityIn(AgentState::Working(5)) == AgentActivity{std::nullopt, 1}));
+}
+
+// WORK-3
+TEST(AnAgentThatCompactsIsBusy) {
+    SessionInfo session;
+    session.agent = "claude";
+    session.state = AgentState::Done("Hi.");
+    KeepAwakeOptions working;
+    working.onlyWhileWorking = true;
+    CHECK(!session.IsBusy() && !AwakeKeeper::IsNeeded({session}, working) && AwakeKeeper::IsNeeded({session}, {}));
+    session.activity = AgentActivity{AgentActivity::kCompacting, std::nullopt};
+    CHECK(session.IsBusy() && AwakeKeeper::IsNeeded({session}, working));
+    session.activity.reset();
+    session.state = AgentState::Working(5);
+    CHECK(session.IsBusy() && AwakeKeeper::IsNeeded({session}, working));
+    CHECK(!AwakeKeeper::IsNeeded({}, {}));
 }
 
 // WORK-4

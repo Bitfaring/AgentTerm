@@ -38,6 +38,12 @@ std::optional<AgentActivity> AgentWork::ActivityIn(const std::optional<AgentStat
     return activity;
 }
 
+bool AgentWork::StopCompacting() {
+    if (kind_ != AgentActivity::kCompacting) return false;
+    kind_.reset();
+    return true;
+}
+
 void AgentWork::Take(const std::string& agent, const std::string& event, const Json& input) {
     // Copilot CLI has names of its own for the same events.
     const std::string name = Capitalized(event);

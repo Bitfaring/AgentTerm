@@ -24,6 +24,10 @@ public:
     AwakeKeeper(Loop& loop, Events events) : loop_(loop), events_(std::move(events)) {}
     ~AwakeKeeper() { LetGo(); }
 
+    /// Whether anything runs the PC is kept awake for: any session, or only an agent at work, one that
+    /// compacts after its turn too.
+    static bool IsNeeded(const std::vector<SessionInfo>& sessions, const KeepAwakeOptions& options);
+
     bool IsOn() const { return isOn_; }
     const KeepAwakeOptions& Options() const { return options_; }
     void Restore(bool isOn, const KeepAwakeOptions& options);

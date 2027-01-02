@@ -15,6 +15,9 @@ namespace agentterm::hooks {
 class AgentWork {
 public:
     void Take(const std::string& agent, const std::string& event, const Json& input);
+    /// Escape was typed, which ends the compacting the user asked for: no hook says so. Whether it was
+    /// compacting.
+    bool StopCompacting();
     /// What is told of it, in the state the session is in.
     std::optional<AgentActivity> ActivityIn(const std::optional<AgentState>& state) const;
 

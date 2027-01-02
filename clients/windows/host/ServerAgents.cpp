@@ -170,13 +170,9 @@ void Server::Typed(Session& session, ByteView input) {
     // It may have stopped the turn, and not every agent says so.
     if (!hooks::MayStopATurn(input)) return;
     if (info.state && info.state->kind == AgentState::Kind::Working) return StateIsNotKnown(session);
-    // Compacting that was asked for, after a turn, may be stopped the same way: what the hooks say then was
-    // not recorded, and without a word of theirs it would be told until the next prompt.
-    if (const auto at = session.agentWork.ActivityIn(info.state); at && at->IsCompacting()) {
-        session.agentWork = {};
-        info.activity.reset();
-        BroadcastSessions();
-    }
+    if (!session.agentWork.StopCompacting()) return;
+    info.activity = session.agentWork.ActivityIn(info.state);
+    BroadcastSessions();
 }
 
 void Server::StateIsNotKnown(Session& session) {
