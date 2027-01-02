@@ -105,11 +105,12 @@ public struct SessionInfo: Codable, Equatable, Identifiable, Sendable {
 
     /// Whether ending it stops work in progress, which is asked first: an
     /// agent, started or typed, that is not done with its turn (one whose
-    /// state is not known is taken to be at work), or a program running in
+    /// state is not known is taken to be at work) or compacts its
+    /// conversation, or a program running in
     /// a shell. A shell at its prompt and a done agent end at once.
     public var isBusy: Bool {
         if agent != nil || typedAgent != nil {
-            if case .done? = state { return false }
+            if case .done? = state { return activity?.kind == .compacting }
             return true
         }
         return running == true

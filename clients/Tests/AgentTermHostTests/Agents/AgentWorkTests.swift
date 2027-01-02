@@ -178,6 +178,36 @@ final class AgentWorkTests: XCTestCase {
         XCTAssertEqual(server.eventsDirectory.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path) }, [])
     }
 
+    /// WORK-3: Escape ends the compacting the user asked for after a turn,
+    /// which no hook tells; the turn stays done.
+    func testEscapeEndsCompacting() throws {
+        let folder = try ReviewCore.Folder("compact")
+        defer { folder.remove() }
+        let server = HostServer(configuration: folder.configuration())
+        let client = ReviewCore.Client(port: try server.start(), name: "phone", kind: .iphone)
+        defer {
+            client.connection.close()
+            server.stop()
+        }
+        var info: SessionInfo? { client.messages.lazy.compactMap { if case .sessions(let list) = $0 { return list.first } else { return nil } }.last }
+        let script = folder.root.appendingPathComponent("claude")
+        let hook = shellQuote(HookLine.tool.path) + " hook claude"
+        try """
+        #!/bin/sh
+        printf '{"last_assistant_message":"Hi."}' | \(hook) Stop
+        printf '{"trigger":"manual"}' | \(hook) PreCompact
+        exec cat
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        client.connection.send(.create(CreateRequest(command: script.path, cwd: folder.root.path, title: "agent")))
+        XCTAssertTrue(ReviewCore.spin { info?.doing == "compacting" }, "\(String(describing: info))")
+        XCTAssertEqual(info?.isBusy, true, "it is closed without asking")
+        client.connection.sendInput(Data([0x1B]), to: try XCTUnwrap(info?.id))
+        XCTAssertTrue(ReviewCore.spin(3) { info?.activity == nil }, "\(String(describing: info))")
+        XCTAssertEqual(info?.state, .done(said: "Hi."))
+        XCTAssertEqual(info?.isBusy, false)
+    }
+
     /// WORK-6, by hand only, as it spends a little of the owner's accounts:
     /// what the real agents are said to be at through tools, a subagent and
     /// an interrupt (`AGENTTERM_TRIAL_WORK=<a folder they trust> swift test

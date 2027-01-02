@@ -19,6 +19,8 @@ public final class PhoneTerminalView: TerminalView, TerminalViewDelegate {
     /// The grid it has now, picked to fit its frame.
     public var onFit: ((TermSize) -> Void)?
     public var onLink: ((URL) -> Void)?
+    /// The path of a file that can be read here was touched.
+    public var onFile: ((String) -> Void)?
     public var onCopy: ((String) -> Void)?
     /// Scrolled to the first line there is.
     public var onTop: (() -> Void)?
@@ -53,6 +55,14 @@ public final class PhoneTerminalView: TerminalView, TerminalViewDelegate {
             }
         }
         panGestureRecognizer.addTarget(self, action: #selector(dragged))
+        // What a touch is on is worked out here (`TouchedText`): the
+        // emulator knows no "README.md", and took the touch on any path of
+        // a source file, to do nothing with it.
+        touchLinkActivation = .none
+        let onText = UITapGestureRecognizer(target: self, action: #selector(touchedText))
+        onText.delegate = textTouches
+        textTouches.target = { [weak self] in self?.text(at: $0) }
+        addGestureRecognizer(onText)
     }
 
     @available(*, unavailable)
@@ -74,6 +84,42 @@ public final class PhoneTerminalView: TerminalView, TerminalViewDelegate {
             sayAtTop()
         }
     }
+
+    private let textTouches = TextTouches()
+
+    @objc private func touchedText(_ tap: UITapGestureRecognizer) {
+        switch text(at: tap.location(in: self)) {
+        case .web(let url): onLink?(url)
+        case .file(let path): onFile?(path)
+        case nil: break
+        }
+    }
+
+    /// The address or the file's path at a point of the view. A link the
+    /// program made itself (OSC 8) is what it says, whatever its text is.
+    public func text(at point: CGPoint) -> TouchedText? {
+        if let link = linkRequest(at: point), link.isExplicit { return TouchedText.meaning(of: link.link) }
+        guard let screen = terminalContentSnapshot(region: .history(maximumScrollbackRows: 0)), screen.dimensions.rows > 0, screen.dimensions.cols > 0 else { return nil }
+        let cell = CGSize(width: gridSize.width / CGFloat(screen.dimensions.cols), height: gridSize.height / CGFloat(screen.dimensions.rows))
+        // Its rows are numbered from the first there ever was; the view has
+        // those still kept, one under the other.
+        let kept = Int((contentSize.height / cell.height).rounded())
+        let touched = screen.liveTopRow + screen.dimensions.rows - kept + Int(point.y / cell.height)
+        // As far around it as one path goes.
+        guard let around = terminalContentSnapshot(region: .rows((touched - Self.rowsAround)..<(touched + Self.rowsAround + 1))),
+            let row = around.rows.firstIndex(where: { $0.absoluteRow == touched })
+        else { return nil }
+        let rows = around.rows.map { row in
+            TouchedText.Row(
+                cells: row.cells.indices.map { index in
+                    // The second column of a wide character, which is no blank.
+                    index > 0 && row.cells[index - 1].width == 2 ? "" : row.cells[index].text
+                }, isWrapped: row.isWrapped)
+        }
+        return TouchedText.at(row: row, column: Int(point.x / cell.width), in: rows)
+    }
+
+    private static let rowsAround = 12
 
     /// No one shows it any more. Without this the screen's clock and the
     /// notification center keep what SwiftTerm gave them for each terminal
@@ -185,8 +231,9 @@ public final class PhoneTerminalView: TerminalView, TerminalViewDelegate {
         DispatchQueue.main.async { [weak self] in self?.sayAtTop() }
     }
 
+    /// Of a pointer's click with Command held.
     nonisolated public func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-        guard let url = URL(string: link), ["http", "https"].contains(url.scheme?.lowercased()) else { return }
+        guard case .web(let url)? = TouchedText.meaning(of: link) else { return }
         DispatchQueue.main.async { [weak self] in self?.onLink?(url) }
     }
 
@@ -200,5 +247,23 @@ public final class PhoneTerminalView: TerminalView, TerminalViewDelegate {
     nonisolated public func bell(source: TerminalView) {}
     nonisolated public func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
     nonisolated public func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+}
+
+/// Lets a touch through to the terminal at once unless it is on an address
+/// or a file, and after two touches, which select a word.
+private final class TextTouches: NSObject, UIGestureRecognizerDelegate {
+    var target: (CGPoint) -> TouchedText? = { _ in nil }
+
+    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool { target(gesture.location(in: gesture.view)) != nil }
+
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool { Self.touches(of: other, in: gesture) == 1 }
+
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+        Self.touches(of: other, in: gesture).map { $0 > 1 } ?? false
+    }
+
+    private static func touches(of other: UIGestureRecognizer, in gesture: UIGestureRecognizer) -> Int? {
+        other.view === gesture.view ? (other as? UITapGestureRecognizer)?.numberOfTapsRequired : nil
+    }
 }
 #endif

@@ -210,8 +210,12 @@ extension HostServer {
         }
         session.process.write(frame.payload)
         // It may have stopped the turn, and not every agent says so.
-        if session.info.state?.isWorking == true, AgentHooks.mayStopATurn(frame.payload) {
+        guard AgentHooks.mayStopATurn(frame.payload) else { return }
+        if session.info.state?.isWorking == true {
             forgetState(of: session)
+            broadcastSessions()
+        } else if session.work.stopCompacting() {
+            session.info.activity = session.work.activity(in: session.info.state)
             broadcastSessions()
         }
     }
