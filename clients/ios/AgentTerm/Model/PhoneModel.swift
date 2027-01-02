@@ -109,6 +109,8 @@ final class PhoneModel: ObservableObject {
     let prompts = Prompts()
     /// The keys over the keyboard.
     let keyBar = KeyBarLayout()
+    /// Whether the app asks for Face ID first.
+    let lock = AppLock(.device)
 
     func pruneDrafts(of mac: String, keeping sessions: [SessionInfo]) {
         drafts.prune(mac: mac, keeping: sessions, paired: Set(links.map(\.id)))
@@ -140,6 +142,8 @@ final class PhoneModel: ObservableObject {
                 isConnected: link?.status == .connected, isRegistered: link.map { self?.switches.hostStates[$0.id] == .on } ?? false,
                 status: AgentsStatus.of(sessions: link?.sessions ?? [], failures: link?.failures ?? []), mac: link?.name ?? "the computer")
         }
+        // The buttons of a notification open the app first while it is on.
+        watches["lock"] = lock.$isOn.dropFirst().sink { [notifications] _ in notifications.lockChanged() }
         liveActivity.sendTokens = { [weak self] in self?.current?.connection?.send(.liveActivity(token: $0, startToken: $1)) }
     }
 

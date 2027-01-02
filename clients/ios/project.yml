@@ -96,6 +96,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSCameraUsageDescription: AgentTerm uses the camera to scan the pairing code shown on your Mac.
+        NSFaceIDUsageDescription: AgentTerm asks for Face ID before it opens, when you turn on App Lock.
         NSMicrophoneUsageDescription: AgentTerm listens while you dictate a message to an agent. What you say is turned into text on this device and is not sent anywhere as sound.
         NSLocalNetworkUsageDescription: AgentTerm connects to the AgentTerm host running on your Mac.
         ITSAppUsesNonExemptEncryption: false
@@ -289,6 +290,8 @@ targets:
     sources:
       - Tests/AgentTermUITests
       - Shared/Notifications/NoticeContent.swift
+      - Shared/Notifications/AppLockSwitch.swift
+      - Shared/Notifications/PushKeys.swift
       # What the store sells, for the test that buys it (PRO-2).
       - path: Pro.storekit
         buildPhase: resources
@@ -327,6 +330,8 @@ targets:
       - AgentTerm/Model/PrivateFiles.swift
       - AgentTerm/Model/Prompts.swift
       - AgentTerm/Model/KeyBarLayout.swift
+      - AgentTerm/Model/AppLock.swift
+      - AgentTerm/Device/ThisDevice.swift
     dependencies:
       - package: AgentTerm
         product: AgentTermTerminal

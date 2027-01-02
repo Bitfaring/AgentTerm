@@ -9,6 +9,7 @@ struct SettingsTab: View {
     @EnvironmentObject private var model: PhoneModel
     @ObservedObject private var prompts = PhoneModel.shared.prompts
     @ObservedObject private var keyBar = PhoneModel.shared.keyBar
+    @ObservedObject private var lock = PhoneModel.shared.lock
 
     var body: some View {
         NavigationStack {
@@ -20,6 +21,7 @@ struct SettingsTab: View {
                     row(PromptWords.settings, "bookmark", id: "prompts", value: "\(prompts.saved.count)") { PromptsScreen(prompts: prompts, kind: .saved) }
                     if Dictation.isThere { row(DictationWords.settings, "mic", id: "dictation") { DictationSettingsScreen() } }
                     row(SpokenWords.settings, "speaker.wave.2", id: "read-aloud") { ReadAloudSettingsScreen() }
+                    row(LockWords.title, "faceid", id: "app-lock", value: lock.isOn ? "On" : "Off") { AppLockSettingsScreen(lock: lock) }
                     row("Privacy", "hand.raised", id: "privacy") { PrivacySettingsScreen() }
                 }
                 Section {
