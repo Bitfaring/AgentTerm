@@ -32,9 +32,7 @@ struct SessionTitle: View {
     var body: some View {
         VStack(spacing: 1) {
             Text(info?.displayName ?? "Session").font(.headline).lineLimit(1)
-            // Never cut, not even while the bar changes its size: iOS 27 moves
-            // a title that is cut, and went on with one that no longer was.
-            ViewThatFits(in: .horizontal) { ForEach(lines, id: \.self) { Text($0).fixedSize() } }
+            ViewThatFits(in: .horizontal) { ForEach(lines, id: \.self) { Text($0) } }
                 .monospacedDigit()
                 .font(.caption)
                 .foregroundStyle(.secondary)
